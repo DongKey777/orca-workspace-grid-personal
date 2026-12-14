@@ -19,7 +19,7 @@ import { createAttachments, attachmentsCss, type Attachment } from "./attachment
 import { withUploads } from "./upload";
 import { connectionCss, connectionDialog } from "./connection";
 import { offerStreamWelcome } from "./welcome";
-import { createOptions, optionsCss, type OptionKey, type SessionOptions } from "./options";
+import { createOptions, optionsCss, type SessionOptions } from "./options";
 import { suggestionField, suggestionCss } from "./suggestion";
 import { registerGridShortcut } from "./grid-shortcut";
 import {
@@ -50,7 +50,15 @@ import { createRail, railCss } from "./rail";
 import { appearance, openLayout, menuCss } from "./menu";
 import { neighbor, dragTitle, firstNew } from "./interaction";
 import { createReply, replyCss } from "./reply";
-import { createDraftStore, hasDraft, sendRoute, type Draft } from "./drafts";
+import {
+  createDraftStore,
+  deliveredPick,
+  hasDraft,
+  sendRoute,
+  type Draft,
+  type DraftPick,
+  type PickValues,
+} from "./drafts";
 
 setImageLoader(loadChatImage);
 style(
@@ -152,7 +160,9 @@ let wantFocus: Cell | undefined;
 let menuClose: (() => void) | undefined;
 const focusKey = () => storageKey + ".focus";
 const menuOpen = () =>
-  !!document.querySelector(".layout-menu,.picker,.session-options,.file-menu,dialog[open]");
+  !!document.querySelector(
+    '.layout-menu,.picker,.session-options,.file-menu,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]',
+  );
 function filesPaneFocused() {
   return !!document.activeElement?.closest(".file-pane");
 }
@@ -510,7 +520,7 @@ class Cell {
   slash = createSlash(
     this.input,
     () => this.openOriginal(),
-    () => this.options.openModel(),
+    (id) => this.options.openModel(id),
     () => {
       this.optionsRead = 0;
       void this.refresh(true);
@@ -519,7 +529,10 @@ class Cell {
       !this.settings || (requireChoices && !this.settings.models.length)
         ? this.loadModels(signal)
         : this.settings,
-    (key, value, version) => this.changeOption(key, value, version),
+    async (key, value, version) => {
+      await this.changeOptions({ [key]: value }, version);
+      if (this.draft.pick) this.selectAgent(undefined);
+    },
   );
   submittedSuggestion?: string;
   head = el("div", "pane-head");
@@ -545,11 +558,41 @@ class Cell {
   streamButton = button("실시간 응답 연결", "context-stream", "activity");
   optionRevision = 0;
   changingOption = false;
-  options = createOptions(
-    (key, value, version) => this.changeOption(key, value, version),
-    () => this.openOriginal(),
-    (signal) => this.loadModels(signal),
-  );
+  options = createOptions({
+    change: (values, version) => this.changeOptions(values, version),
+    select: (pick) => this.selectAgent(pick),
+    reveal: () => this.openOriginal(),
+    load: (signal) => this.loadModels(signal),
+    focus: () => {
+      if (!this.disposed && !this.node.hidden && active === this.index && !this.input.disabled)
+        this.input.focus({ preventScroll: true });
+    },
+    error: (note) => {
+      if (this.disposed || this.draft.uncertain) return;
+      this.draft.note = note;
+      this.update();
+    },
+  });
+  selectAgent(pick: DraftPick | undefined) {
+    const id = this.id;
+    if (
+      !id ||
+      this.disposed ||
+      !this.scope ||
+      this.scope !== this.draft.scope ||
+      doc.readOnly ||
+      !valid ||
+      !online ||
+      this.stale ||
+      sending.has(id) ||
+      (pick && (pick.pickedFromAgent !== lookup.get(id)?.agent || !this.queueView?.key))
+    )
+      throw { code: "conflict" };
+    this.draft.pick = pick;
+    if (!this.draft.uncertain) this.draft.note = undefined;
+    this.backup();
+    this.update();
+  }
   async loadModels(life: AbortSignal): Promise<SessionOptions> {
     const { id, scope } = this;
     if (!id || this.changingOption) throw { code: "conflict" };
@@ -575,7 +618,11 @@ class Cell {
       check();
       await requestSlot();
       check();
-      const result = await orca.plugin.request("grid.options", { id, action: "catalog" }, { signal });
+      const result = await orca.plugin.request(
+        "grid.options",
+        { id, action: "catalog" },
+        { signal },
+      );
       check();
       if (result.listingInProgress) continue;
       this.settings = result;
@@ -585,7 +632,7 @@ class Cell {
     }
     throw { code: "unavailable" };
   }
-  async changeOption(key: OptionKey, value: string, version: string) {
+  async changeOptions(values: PickValues, version: string) {
     const id = this.id;
     if (
       !id ||
@@ -605,15 +652,30 @@ class Cell {
     this.optionsRead = 0;
     this.update();
     try {
-      const result = await orca.plugin.request("grid.options", {
-        id,
-        action: "set",
-        key,
-        value,
-        version,
-      });
-      if (this.disposed || revision !== this.optionRevision) throw { code: "conflict" };
-      this.settings = result;
+      for (const key of ["model", "effort", "serviceTier", "fastMode"] as const) {
+        const value = values[key];
+        if (value === undefined) continue;
+        const settings: SessionOptions | undefined = this.settings;
+        if (!settings || settings.agent !== lookup.get(id)?.agent || this.stale || this.id !== id)
+          throw { code: "conflict" };
+        const selected: string | undefined =
+          key === "model" || key === "effort"
+            ? settings[key]
+            : settings.speed?.key === key
+              ? settings.speed.value
+              : undefined;
+        if (selected === value) continue;
+        const result: SessionOptions = await orca.plugin.request("grid.options", {
+          id,
+          action: "set" as const,
+          key,
+          value,
+          version: settings.version,
+        });
+        if (this.disposed || revision !== this.optionRevision || this.id !== id)
+          throw { code: "conflict" };
+        this.settings = result;
+      }
       this.optionsRead = Date.now();
     } finally {
       this.changingOption = false;
@@ -649,11 +711,10 @@ class Cell {
     const currentLink = () => {
       if (this.disposed || this.id !== id || this.scope !== scope) return;
       if (container.contains(button) && (!fromChange || button.matches(changedRow))) return button;
-      return Array.from(container.querySelectorAll<HTMLButtonElement>(selector)).find(
-        (candidate) =>
-          href
-            ? candidate.dataset.fileHref === href && (!fromChange || candidate.matches(changedRow))
-            : !!key && candidate.dataset.attachmentKey === key,
+      return Array.from(container.querySelectorAll<HTMLButtonElement>(selector)).find((candidate) =>
+        href
+          ? candidate.dataset.fileHref === href && (!fromChange || candidate.matches(changedRow))
+          : !!key && candidate.dataset.attachmentKey === key,
       );
     };
     const fail = (error: unknown) => {
@@ -1222,9 +1283,31 @@ class Cell {
     this.reply.setDisabled(this.input.disabled);
     this.where.hidden = !!this.settings;
     this.state.hidden = !!this.settings && !this.stale;
+    if (s && this.draft.pick && s.agent !== this.draft.pick.pickedFromAgent) {
+      this.draft.pick = undefined;
+      this.backup();
+    }
+    if (s && this.settings && this.settings.agent !== s.agent) {
+      this.settings = undefined;
+      ++this.optionRevision;
+      this.optionsRead = 0;
+    }
+    const queuedAgent = this.queueView?.cards.find(
+      (card) => card.targetAgent && s && card.targetAgent !== s.agent,
+    )?.targetAgent;
     this.options.update(
-      this.settings,
-      !this.input.disabled && online && !this.stale && !this.changingOption,
+      this.settings && id && s
+        ? {
+            id,
+            scope: this.scope ?? "",
+            settings: this.settings,
+            pick: this.draft.pick,
+            queuedAgent,
+            working: !!working,
+            writable:
+              !this.input.disabled && online && !this.stale && !this.changingOption && !!this.scope,
+          }
+        : undefined,
       !!this.queueView?.key && online && !!s,
     );
     const hasFiles = this.attachments.items().length > 0;
@@ -1890,6 +1973,8 @@ class Cell {
       return;
     }
     const text = this.reply.value(draft);
+    const sendingAgent = lookup.get(id)?.agent;
+    const pick = owner.pick;
     const suggestionAtSend = this.promptSuggestion?.id;
     if (text.length > 16000) {
       owner.note = "인용문을 포함한 메시지가 16,000자를 넘어요. 내용을 줄인 뒤 보내세요.";
@@ -1916,6 +2001,8 @@ class Cell {
           !lookup.has(id)
         )
           throw Error("session changed");
+        if (owner.pick !== pick || sendingAgent !== lookup.get(id)?.agent)
+          throw Error("agent changed");
         if (parts) {
           if (
             !key ||
@@ -1923,13 +2010,26 @@ class Cell {
             !parts.every((p): p is string => typeof p === "string")
           )
             throw Error("session changed");
+          const pinCurrent =
+            this.options.supportsSwitch() ||
+            !!this.queueView.cards.some((card) => card.targetAgent);
+          const selection = deliveredPick(pick, sendingAgent, pinCurrent);
           dispatched = true;
           return orca.plugin.request(
             "grid.sendFiles",
-            { id, text, nonce, attachments: parts, key, ...(steer ? { steer: true } : {}) },
+            {
+              id,
+              text,
+              nonce,
+              attachments: parts,
+              key,
+              ...selection,
+              ...(steer && !pick ? { steer: true } : {}),
+            },
             { timeoutMs: 32000 },
           );
         }
+        if (pick) throw Error("agent selection requires native delivery");
         dispatched = true;
         return orca.plugin.request("grid.send", { id, text, nonce }, { timeoutMs: 32000 });
       };
@@ -1955,7 +2055,7 @@ class Cell {
       if (this.input.value === draft) this.input.value = "";
       const receipt =
         response.delivery === "admitted_queued"
-          ? steer
+          ? steer && !pick
             ? "전달 요청됨"
             : "대기열에 추가했어요."
           : "전송됨";

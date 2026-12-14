@@ -4,6 +4,8 @@ import type { Entry } from "./transcript";
 import type { SideFile } from "./side-file";
 import type { FileInfo, FileDestination } from "./file-menu";
 import type { SessionOptions } from "./options";
+import type { PickerAgents, PickerModels } from "./picker-data";
+import type { TargetSelection } from "./drafts";
 import type { QueueAction, QueueCard } from "./queue";
 export type QueueView = { key: string; cards: QueueCard[]; pause?: string };
 export type PromptSuggestion = { id: string; text: string };
@@ -61,6 +63,12 @@ declare module "orca" {
     "grid.older": {
       input: { id: string; token: string };
       output: OlderPage;
+    };
+    "grid.picker": {
+      input:
+        | { id: string; action: "agents" }
+        | { id: string; action: "models"; agent: string; selectedModel?: string; relist?: true };
+      output: PickerAgents | PickerModels;
     };
     "grid.options": {
       input:
@@ -152,6 +160,8 @@ declare module "orca" {
         id: string;
         text: string;
         attachments: string[];
+        targetSelection?: TargetSelection;
+        fromAgent?: string;
         key: string;
         nonce: string;
         steer?: boolean;
@@ -238,14 +248,14 @@ export function describeError(e: unknown) {
 }
 export const statusLabel = (s: string) =>
   (
-    ({
+    {
       working: "작업 중",
       blocked: "확인 필요",
       waiting: "응답 대기",
       done: "완료",
       failed: "실패",
       idle: "대기",
-    }) as Record<string, string>
+    } as Record<string, string>
   )[s] || "상태 확인 중";
 export function recent(sessions: Session[], slots: readonly (string | null)[]) {
   const selected = new Set(slots);

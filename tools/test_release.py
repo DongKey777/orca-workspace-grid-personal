@@ -47,11 +47,24 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(files.namelist(), sorted(release.REQUIRED | {"worker/extra.mjs", "docs/intro.md"}))
             self.assertIsNone(files.testzip())
 
+    def test_picker_ships_with_declarations_and_licenses(self):
+        self.write("tools/vendor/picker/build.cjs", "build tool")
+        release.build(self.root)
+        with zipfile.ZipFile(self.root / "dist/Workspace-Grid-Plugin-1.0.2.zip") as files:
+            self.assertNotIn("tools/vendor/picker/build.cjs", files.namelist())
+            for name in [
+                "editor/native-picker.mjs", "editor/native-picker-style.mjs",
+                "editor/native-picker.d.mts", "editor/native-picker-style.d.mts",
+                "PICKER-NOTICES.txt",
+            ]:
+                self.assertIn(name, files.namelist())
+
     def test_invalid_name_template_or_missing_source(self):
         for name, contents in [
             ("orca-plugin.json", '{"id":"workspace-grid","version":"../../outside"}'),
             ("empty.workspace-grid", '{"version":1,"slots":["sample_id"],"splits":{}}'),
             ("worker/main.mjs", None),
+            ("PICKER-NOTICES.txt", None),
         ]:
             with self.subTest(name=name):
                 path = self.root / name

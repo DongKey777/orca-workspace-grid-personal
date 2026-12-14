@@ -1,5 +1,5 @@
 import { backupFor } from "./backup";
-import { hasDraft, type Draft } from "./drafts";
+import { hasDraft, restorePick, type Draft } from "./drafts";
 import type { Attachment } from "./attachments";
 
 type RecordState = {
@@ -13,6 +13,7 @@ const states = new WeakMap<Draft, RecordState>();
 const pasted = new WeakMap<File, Promise<string>>();
 type Stored = {
   text: string;
+  pick?: Draft["pick"];
   reply?: Draft["reply"];
   position?: Draft["position"];
   pasted?: string[];
@@ -45,7 +46,11 @@ export function restoreChat(draft: Draft, identity: string) {
         file: new File([text], "붙여넣은 텍스트.txt", { type: "text/plain;charset=utf-8" }),
         pastedText: true,
       }));
-      if (next.uncertain) {
+      draft.pick = restorePick(next.pick);
+      if (next.pick !== undefined && !draft.pick) {
+        draft.uncertain = true;
+        draft.note = "이전 에이전트 선택을 복원하지 못했어요. 전송할 모델을 확인하세요.";
+      } else if (next.uncertain) {
         draft.uncertain = true;
         draft.note = "이전 전송 결과를 확인한 뒤 다시 보내세요.";
       } else if (next.reattach) draft.note = "초안을 복원했어요. 첨부 파일을 다시 선택하세요.";
@@ -96,6 +101,7 @@ export function backUpChat(draft: Draft, warning: (text: string) => void) {
   }
   const data: Stored = {
     text: draft.text,
+    pick: draft.pick,
     position: draft.position,
     reply: draft.reply,
     uncertain: draft.uncertain,

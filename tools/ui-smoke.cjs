@@ -225,6 +225,20 @@ async function modelPicker(page) {
     const current = new Map();
     let attempts = 0;
     orca.plugin.request = async (method, input, options) => {
+      if (method === "grid.picker") {
+        if (input.action === "agents")
+          return {
+            activeAgent: "codex",
+            canSwitch: true,
+            agents: [{ agent: "codex", label: "Codex" }],
+          };
+        return {
+          activeAgent: "codex",
+          agent: "codex",
+          catalog: { origin: "unknown" },
+          structured: {},
+        };
+      }
       if (method !== "grid.options") return request(method, input, options);
       const { id, action, key, value, version } = input;
       const model = current.get(id) ?? "alpha";
@@ -254,8 +268,9 @@ async function modelPicker(page) {
   const compose = first.locator(".compose textarea");
   await second.locator(".compose textarea").fill("Another draft");
   await compose.fill("My draft");
-  await first.locator(".model-trigger").click();
-  const menu = page.locator(".model-options");
+  const siblingModel = await second.locator(".model-trigger button").textContent();
+  await first.locator(".model-trigger button").click();
+  const menu = page.locator("[data-grid-picker=portal] [role=dialog]");
   await menu.getByRole("button", { name: "다시 시도" }).click();
   const search = menu.getByRole("combobox");
   await search.fill("bet");
@@ -270,8 +285,8 @@ async function modelPicker(page) {
   assert.ok(await first.locator(".send").isDisabled());
   await page.evaluate(() => testGrid.applyModel());
   await menu.waitFor({ state: "hidden" });
-  assert.equal(await first.locator(".model-name").textContent(), "Beta");
-  assert.equal(await second.locator(".model-name").textContent(), "alpha");
+  assert.match(await first.locator(".model-trigger button").textContent(), /Beta/);
+  assert.equal(await second.locator(".model-trigger button").textContent(), siblingModel);
   assert.equal(await second.locator(".compose textarea").inputValue(), "Another draft");
   assert.equal(await compose.inputValue(), "My draft");
   assert.deepEqual(await page.evaluate(() => testGrid.picks), [
@@ -287,6 +302,129 @@ async function modelPicker(page) {
   await page.evaluate(() => testGrid.finish());
   await page.waitForFunction(() => !document.querySelector('[data-slot="0"] textarea').value);
   console.log("PASS model list retry, search focus, per-chat selection and draft preservation");
+}
+
+async function agentPicker(page, mount) {
+  async function load(backups = {}) {
+    await mount({ seen: true }, false, backups);
+    await page.evaluate(() => {
+      const request = orca.plugin.request;
+      const agents = [
+        { agent: "codex", label: "Codex" },
+        { agent: "claude", label: "Claude" },
+        { agent: "opencode", label: "OpenCode" },
+      ];
+      const model = (id, label, isDefault = false) => ({
+        id,
+        label,
+        isDefault,
+        efforts: ["low", "medium", "high"].map((value) => ({ value, label: value })),
+        defaultEffort: "medium",
+      });
+      const lists = {
+        codex: [
+          model("gpt-6.2-sol", "GPT-6.2-Sol", true),
+          model("gpt-6.1-sol", "GPT-6.1-Sol"),
+          model("gpt-6.1-terra", "GPT-6.1-Terra"),
+        ],
+        claude: [model("sonnet", "Sonnet", true), model("opus", "Opus")],
+        opencode: [{ ...model("local/example", "Local", true), effortsKnown: false, efforts: [] }],
+      };
+      testGrid.switchRequests = [];
+      testGrid.optionsSaved = [];
+      testGrid.effortReads = [];
+      orca.plugin.request = async (method, input, options) => {
+        if (method === "grid.picker") {
+          if (input.action === "agents") return { activeAgent: "codex", canSwitch: true, agents };
+          if (input.selectedModel) testGrid.effortReads.push(input.selectedModel);
+          const models = lists[input.agent];
+          return {
+            activeAgent: "codex",
+            agent: input.agent,
+            catalog: { origin: "probe", fetchedAt: 1, models },
+            structured: { model: models[0].id },
+          };
+        }
+        if (method === "grid.options") {
+          if (input.action === "set") testGrid.optionsSaved.push(input);
+          return {
+            version: input.id,
+            agent: "codex",
+            model: lists.codex[0].id,
+            models: lists.codex,
+            effort: "medium",
+          };
+        }
+        if (method === "grid.sendFiles") testGrid.switchRequests.push(input);
+        return request(method, input, options);
+      };
+    });
+    await page.locator(".recent:visible").first().click();
+    await page.locator('[data-slot="0"] .model-trigger button').waitFor();
+  }
+  await load();
+  const first = page.locator('[data-slot="0"]');
+  const input = first.locator(".compose textarea");
+  const sibling = page.locator('[data-slot="1"] .compose textarea');
+  const trigger = first.locator(".model-trigger button");
+  const menu = page.locator("[data-grid-picker=portal] [role=dialog]");
+  const search = menu.getByRole("combobox");
+  await sibling.fill("Another project");
+  await input.fill("Review the migration");
+  await trigger.press("ArrowDown");
+  await menu.getByRole("tab", { name: "Claude" }).waitFor();
+  assert.equal(await menu.evaluate((node) => node.offsetWidth), 416);
+  await menu.getByText(/모델 더 보기/).click();
+  await menu.getByRole("option", { name: "GPT-6.1-Sol" }).waitFor();
+  await menu.getByRole("tab", { name: "OpenCode" }).click();
+  await menu.getByRole("option", { name: "Local" }).waitFor();
+  await page.waitForFunction(() => !!testGrid.effortReads.length);
+  await menu.getByRole("tab", { name: "Claude" }).click();
+  assert.match(await trigger.textContent(), /GPT-6.2-Sol/);
+  await menu.getByRole("option", { name: "Opus" }).click();
+  await menu.getByText(/다음 메시지부터 Claude/).waitFor();
+  await menu.getByRole("button", { name: "취소" }).click();
+  await menu.getByText(/다음 메시지부터/).waitFor({ state: "hidden" });
+  await menu.getByRole("tab", { name: "Codex" }).click();
+  await search.fill("opus");
+  await menu.getByRole("option", { name: "Opus" }).waitFor();
+  await search.press("Enter");
+  await menu.waitFor({ state: "hidden" });
+  assert.match(await trigger.textContent(), /Opus/);
+  assert.deepEqual(await page.evaluate(() => testGrid.optionsSaved), []);
+  assert.deepEqual(await page.evaluate(() => testGrid.effortReads), ["local/example"]);
+  assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+  await page.waitForFunction(() =>
+    Object.values(testGrid.backups).some((row) => {
+      if (!row.content) return false;
+      const data = JSON.parse(
+        new TextDecoder().decode(Uint8Array.from(atob(row.content), (c) => c.charCodeAt(0))),
+      );
+      return data.pick?.agent === "claude" && data.pick.options.model === "opus";
+    }),
+  );
+  await load(await page.evaluate(() => testGrid.backups));
+  await page.waitForFunction(() =>
+    document.querySelector('[data-slot="0"] .model-trigger')?.textContent.includes("Opus"),
+  );
+  assert.equal(await sibling.inputValue(), "Another project");
+  assert.equal(await input.inputValue(), "Review the migration");
+  await input.press("Enter");
+  await page.waitForFunction(() => !!testGrid.finish);
+  const requests = await page.evaluate(() => testGrid.switchRequests);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].id, "example-chat-0");
+  assert.equal(requests[0].fromAgent, "codex");
+  assert.equal(requests[0].targetSelection.agent, "claude");
+  assert.equal(requests[0].targetSelection.options.model, "opus");
+  assert.equal(requests[0].text, "Review the migration");
+  assert.deepEqual(requests[0].attachments, []);
+  assert.equal(await sibling.inputValue(), "Another project");
+  await page.evaluate(() => testGrid.finish());
+  await page.waitForFunction(() => !document.querySelector('[data-slot="0"] textarea').value);
+  console.log(
+    "PASS native agent tabs, legacy rows, global search, cancellation and draft-bound delivery",
+  );
 }
 
 async function olderHistory(page) {
@@ -946,7 +1084,13 @@ async function run() {
   const browser = await chromium.launch({
     executablePath,
     headless: true,
-    args: ["--disable-background-networking", "--disable-extensions", "--no-first-run"],
+    args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
+      "--disable-background-networking",
+      "--disable-extensions",
+      "--no-first-run",
+    ],
   });
   try {
     const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
@@ -987,6 +1131,7 @@ async function run() {
     console.log("PASS optional live setup, no automatic pairing or chat reads, skip remembered");
 
     await modelPicker(page);
+    await agentPicker(page, mount);
     await mount({ seen: true });
     await olderHistory(page);
     await mount();

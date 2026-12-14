@@ -34,7 +34,13 @@ async function run() {
   const browser = await chromium.launch({
     headless: true,
     executablePath,
-    args: ["--disable-background-networking", "--disable-extensions", "--no-first-run"],
+    args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
+      "--disable-background-networking",
+      "--disable-extensions",
+      "--no-first-run",
+    ],
   });
   try {
     const context = await browser.newContext({ offline: true, serviceWorkers: "block" });

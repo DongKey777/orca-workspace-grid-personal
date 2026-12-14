@@ -71,7 +71,7 @@ let instance = 0;
 export function createSlash(
   input: HTMLTextAreaElement,
   reveal: () => Promise<void>,
-  showModel: () => void | HTMLButtonElement,
+  showModel: (id: "model" | "effort") => void,
   refresh: () => void,
   settings: (signal: AbortSignal, requireChoices: boolean) => Promise<SessionOptions | undefined>,
   change: (key: "model" | "effort", value: string, version: string) => Promise<void>,
@@ -259,11 +259,7 @@ export function createSlash(
         if (signal.aborted || !canRun()) return { accepted: false };
         if (!data) return await original(name, canRun);
         if (!argument) {
-          const button = showModel();
-          if (button instanceof HTMLButtonElement) {
-            if (button.disabled || button.hidden) return refused("모델 목록을 불러오지 못했어요.");
-            button.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
-          }
+          showModel(name);
           return { accepted: true };
         }
         if (!data.models.length)

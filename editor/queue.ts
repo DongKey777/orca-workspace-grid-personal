@@ -9,6 +9,7 @@ import type { ImageRef } from "./images";
 
 export type QueueCard = {
   id: string;
+  targetAgent?: string;
   text: string;
   fingerprint: string;
   editable: boolean;

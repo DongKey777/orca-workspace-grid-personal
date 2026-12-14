@@ -1,5 +1,46 @@
 import { assert, test } from "orca/testing";
-import { createDraftStore, hasDraft, sendRoute } from "./drafts";
+import { createDraftStore, deliveredPick, hasDraft, restorePick, sendRoute } from "./drafts";
+
+test("a selected agent follows the chat across pane moves, never a new chat in the same tab", () => {
+  const get = createDraftStore();
+  const draft = get("tab", "before");
+  draft.pick = {
+    pickedFromAgent: "codex",
+    agent: "claude",
+    modelLabel: "Sonnet",
+    options: { model: "sonnet", effort: "high" },
+  };
+  assert.equal(hasDraft(draft), true);
+  assert.equal(sendRoute(draft), "blocked");
+  assert.equal(sendRoute(draft, "key"), "native");
+  const kept = restorePick(JSON.parse(JSON.stringify(get("tab", "before").pick)));
+  assert.deepEqual(deliveredPick(kept, "codex", true), {
+    fromAgent: "codex",
+    targetSelection: { agent: "claude", options: { model: "sonnet", effort: "high" } },
+  });
+  assert.throws(() => deliveredPick(kept, "another", true));
+  assert.equal(get("tab", "after").pick, undefined);
+  draft.text = "/compact";
+  assert.equal(sendRoute(draft, "key"), "blocked");
+});
+
+test("restored selections cannot supply an access mode, account, or send options for the active agent", () => {
+  const pick = { pickedFromAgent: "codex", agent: "claude" };
+  assert.deepEqual(restorePick(pick), pick);
+  for (const invalid of [
+    { ...pick, permissionMode: "full-access" },
+    { ...pick, options: { account: "other" } },
+    { ...pick, options: { fastMode: true } },
+    { ...pick, agent: "codex" },
+    { ...pick, agent: "bad\nagent" },
+  ])
+    assert.equal(restorePick(invalid), undefined);
+  assert.deepEqual(deliveredPick(undefined, "codex", true), {
+    fromAgent: "codex",
+    targetSelection: { agent: "codex" },
+  });
+  assert.deepEqual(deliveredPick(undefined, "codex", false), {});
+});
 
 test("a new conversation in the same tab never inherits a draft, attachment or reading position", () => {
   const select = createDraftStore();

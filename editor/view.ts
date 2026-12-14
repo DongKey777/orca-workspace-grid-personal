@@ -57,6 +57,7 @@ export function style(extras: string) {
  @font-face{font-family:"Geist";src:url("./Geist-Variable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
  :root{--app-font:var(--orca-font-sans,"Geist",-apple-system,system-ui,sans-serif);--chat-font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--chat-canvas:light-dark(var(--bg),color-mix(in srgb,var(--fg) 5%,var(--bg)));--chat-ui-size:14px;--code-font:var(--orca-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);--chat-size:13px;--chat-line:20px;--code-size:12px;--reader-width:46rem;--bg:var(--orca-background,#fff);--fg:var(--orca-foreground,#252525);--muted:var(--orca-muted-foreground,#737373);--line:var(--orca-border,color-mix(in srgb,var(--fg) 15%,transparent));--hover:var(--orca-accent,color-mix(in srgb,var(--fg) 7%,var(--bg)));--accent:var(--orca-primary,var(--fg));--danger:var(--orca-destructive,#d14a40);--success:light-dark(#188254,#66cd9d)}
  :root.dark{color-scheme:dark} :root.light{color-scheme:light}
+ @scope (:root) to ([data-grid-picker]) {
  *{box-sizing:border-box}
  body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 var(--app-font);letter-spacing:.01em;-webkit-font-smoothing:antialiased;height:100vh;display:flex;flex-direction:column;overflow:hidden}
  button,input,textarea{font:inherit;color:inherit;background:transparent;border:none;outline:none}
@@ -159,6 +160,7 @@ export function style(extras: string) {
  @container(max-height:265px){.foot{padding-block:2px 5px}.compose{padding:4px 7px}.compose .meta{margin:0}}
  ` +
     transcriptCss +
-    extras;
+    extras +
+    "}";
   document.head.append(css);
 }
