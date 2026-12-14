@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 f535b6b3d759873f22573058b3c432ef8e1e536d0dff40f0c5037d455142d982
-// Payload SHA-256 ab6ace9eeb0d818fedfeb592ef4e1f7c20aafc26da3ed25f5208b76f69a54321
+// Sources SHA-256 c566e229aed6bff7559418efa5e40584d7f23460eec29e38afbeaf9f1e0d5292
+// Payload SHA-256 a5d2c9bb98e54635988f996b5859ad1c3affe533b898c85e404bcfe12b9d0dbb
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -2161,8 +2161,7 @@ function clamp(n, low, high) {
 }
 function layoutGrid(root2, cells3, splits, commit) {
   const rows = columns[cells3.length];
-  if (!rows?.length) return () => {
-  };
+  if (!rows?.length) return;
   const cuts = boundaries(cells3.length);
   let saved = validSplits(cells3.length, splits);
   let drag = null;
@@ -2270,12 +2269,8 @@ function layoutGrid(root2, cells3, splits, commit) {
     paint();
     commit([...saved]);
   }
-  function paint() {
-    const { values, ranges } = geometry();
-    if (drag && drag.at !== null) {
-      const { min, max } = ranges[drag.index];
-      values[drag.index] = clamp(drag.at, min, max);
-    }
+  let displayed = [];
+  function placeCells(values) {
     const y = rows.length === 1 ? 100 : values[values.length - 1];
     let k = 0;
     let cell = 0;
@@ -2293,6 +2288,16 @@ function layoutGrid(root2, cells3, splits, commit) {
         left = right;
       }
     });
+    return y;
+  }
+  function paint() {
+    const { values, ranges } = geometry();
+    if (drag && drag.at !== null) {
+      const { min, max } = ranges[drag.index];
+      values[drag.index] = clamp(drag.at, min, max);
+    }
+    displayed = values;
+    const y = placeCells(values);
     handles.forEach((h, i) => {
       const { row } = cuts[i];
       if (row === -1) h.style.top = y + "%";
@@ -2310,11 +2315,20 @@ function layoutGrid(root2, cells3, splits, commit) {
   paint();
   const observer = new ResizeObserver(paint);
   observer.observe(root2);
-  return () => {
-    drag = null;
-    if (frame2) cancelAnimationFrame(frame2);
-    observer.disconnect();
-    for (const h of handles) h.remove();
+  return {
+    reuse(next, boundaries2) {
+      if (drag || next.length !== cells3.length || boundaries2.length !== saved.length || saved.some((value, i) => value !== boundaries2[i]))
+        return false;
+      cells3 = next;
+      placeCells(displayed);
+      return true;
+    },
+    dispose() {
+      drag = null;
+      if (frame2) cancelAnimationFrame(frame2);
+      observer.disconnect();
+      for (const h of handles) h.remove();
+    }
   };
 }
 
@@ -11250,8 +11264,11 @@ function rememberFocus() {
     void orca.storage.set(focusKey(), active2).catch(() => {
     });
 }
-var disposeLayout = () => {
-};
+var layout;
+function disposeLayout() {
+  layout?.dispose();
+  layout = void 0;
+}
 var dismissPicker;
 var sessions2 = [];
 var lookup = /* @__PURE__ */ new Map();
@@ -12849,35 +12866,37 @@ orca.plugin.on("grid.changed", ({ ids: ids2, appends }) => {
   }
 });
 function position() {
-  disposeLayout();
   cells2.forEach((cell, i) => {
     const hidden = cell.node.hidden;
-    cell.node.hidden = zoomed && i !== active2;
-    if (hidden && !cell.node.hidden) void cell.refresh(true);
+    const shouldHide = zoomed && i !== active2;
+    if (hidden !== shouldHide) cell.node.hidden = shouldHide;
+    if (hidden && !shouldHide) void cell.refresh(true);
     cell.node.classList.toggle("zoomed", zoomed && i === active2);
-    cell.zoom.hidden = cells2.length === 1;
+    const single = cells2.length === 1;
+    if (cell.zoom.hidden !== single) cell.zoom.hidden = single;
     const name2 = zoomed ? "원래 크기로 복원" : "확대";
+    const tooltip = name2 + " (⌃⌥Enter)";
+    if (cell.zoom.title === tooltip) return;
     cell.zoom.setAttribute("aria-label", name2);
-    cell.zoom.title = name2 + " (⌃⌥Enter)";
+    cell.zoom.title = tooltip;
     cell.zoom.replaceChildren(icon(zoomed ? "shrink" : "zoom"));
   });
   const shown = cells2.filter((c) => !c.node.hidden);
   reportVisible();
   const n = shown.length;
-  if (!n) return;
+  if (!n) return disposeLayout();
   if (railButton.parentElement !== shown[0].head) shown[0].head.prepend(railButton);
   root.style.minWidth = (n === 4 ? 2 : Math.min(3, n)) * 190 + "px";
   root.style.minHeight = (n > 3 ? 2 : 1) * 185 + "px";
-  disposeLayout = layoutGrid(
-    root,
-    shown.map((c) => c.node),
-    validSplits(n, board.splits[n]),
-    (cuts) => {
-      if (!valid2 || doc.readOnly) return;
-      board.splits[n] = cuts;
-      persist();
-    }
-  );
+  const nodes = shown.map((c) => c.node);
+  const splits = validSplits(n, board.splits[n]);
+  if (layout?.reuse(nodes, splits)) return;
+  disposeLayout();
+  layout = layoutGrid(root, nodes, splits, (cuts) => {
+    if (!valid2 || doc.readOnly) return;
+    board.splits[n] = cuts;
+    persist();
+  });
 }
 function draw() {
   menuClose?.();
@@ -12888,15 +12907,17 @@ function draw() {
     const old = Array.from(previous).find((c) => c.id === ref);
     const cell = old ?? new Cell(index, ref);
     previous.delete(cell);
-    cell.node.dataset.slot = String(index);
-    cell.index = index;
+    if (cell.index !== index) {
+      cell.node.dataset.slot = String(index);
+      cell.index = index;
+    }
     if (!old) root.append(cell.node);
     return cell;
   });
   previous.forEach((c) => c.dispose());
   position();
   focus(Math.min(active2, cells2.length - 1));
-  controls2();
+  controls2(lookup);
   for (const c of cells2) {
     c.grow();
     void c.refresh();

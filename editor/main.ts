@@ -178,7 +178,11 @@ function rememberFocus() {
     void orca.storage.set(focusKey(), active).catch(() => {});
 }
 
-let disposeLayout = () => {};
+let layout: ReturnType<typeof layoutGrid>;
+function disposeLayout() {
+  layout?.dispose();
+  layout = undefined;
+}
 let dismissPicker: (() => void) | undefined;
 let sessions: Session[] = [];
 let lookup = new Map<string, Session>();
@@ -2189,35 +2193,37 @@ orca.plugin.on("grid.changed", ({ ids, appends }) => {
   }
 });
 function position() {
-  disposeLayout();
   cells.forEach((cell, i) => {
     const hidden = cell.node.hidden;
-    cell.node.hidden = zoomed && i !== active;
-    if (hidden && !cell.node.hidden) void cell.refresh(true);
+    const shouldHide = zoomed && i !== active;
+    if (hidden !== shouldHide) cell.node.hidden = shouldHide;
+    if (hidden && !shouldHide) void cell.refresh(true);
     cell.node.classList.toggle("zoomed", zoomed && i === active);
-    cell.zoom.hidden = cells.length === 1;
+    const single = cells.length === 1;
+    if (cell.zoom.hidden !== single) cell.zoom.hidden = single;
     const name = zoomed ? "원래 크기로 복원" : "확대";
+    const tooltip = name + " (⌃⌥Enter)";
+    if (cell.zoom.title === tooltip) return;
     cell.zoom.setAttribute("aria-label", name);
-    cell.zoom.title = name + " (⌃⌥Enter)";
+    cell.zoom.title = tooltip;
     cell.zoom.replaceChildren(icon(zoomed ? "shrink" : "zoom"));
   });
   const shown = cells.filter((c) => !c.node.hidden);
   reportVisible();
   const n = shown.length;
-  if (!n) return;
+  if (!n) return disposeLayout();
   if (railButton.parentElement !== shown[0].head) shown[0].head.prepend(railButton);
   root.style.minWidth = (n === 4 ? 2 : Math.min(3, n)) * 190 + "px";
   root.style.minHeight = (n > 3 ? 2 : 1) * 185 + "px";
-  disposeLayout = layoutGrid(
-    root,
-    shown.map((c) => c.node),
-    validSplits(n, board.splits[n]),
-    (cuts) => {
-      if (!valid || doc.readOnly) return;
-      board.splits[n] = cuts;
-      persist();
-    },
-  );
+  const nodes = shown.map((c) => c.node);
+  const splits = validSplits(n, board.splits[n]);
+  if (layout?.reuse(nodes, splits)) return;
+  disposeLayout();
+  layout = layoutGrid(root, nodes, splits, (cuts) => {
+    if (!valid || doc.readOnly) return;
+    board.splits[n] = cuts;
+    persist();
+  });
 }
 function draw() {
   menuClose?.();
@@ -2228,15 +2234,17 @@ function draw() {
     const old = Array.from(previous).find((c) => c.id === ref);
     const cell = old ?? new Cell(index, ref);
     previous.delete(cell);
-    cell.node.dataset.slot = String(index);
-    cell.index = index;
+    if (cell.index !== index) {
+      cell.node.dataset.slot = String(index);
+      cell.index = index;
+    }
     if (!old) root.append(cell.node);
     return cell;
   });
   previous.forEach((c) => c.dispose());
   position();
   focus(Math.min(active, cells.length - 1));
-  controls();
+  controls(lookup);
   for (const c of cells) {
     c.grow();
     void c.refresh();

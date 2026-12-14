@@ -1070,6 +1070,43 @@ async function editableFiles(page) {
   console.log("PASS conflict comparison and cancel/discard preserve the external version");
 }
 
+async function switchPane(page, mount) {
+  const slots = ["example-chat-0", "example-chat-1"];
+  await mount({
+    seen: true,
+    "grid.rail.open.v1": true,
+    "grid.layout.v2.default": JSON.stringify({ version: 2, slots, splits: {} }),
+  });
+  const first = page.locator('[data-slot="0"]');
+  const next = page.locator('[data-slot="1"] .compose textarea');
+  await next.fill("두 번째 채팅");
+  await first.locator(".compose textarea").fill("첫 번째 채팅");
+  const divider = page.locator('[data-grid-divider="1"]');
+  const handle = await divider.elementHandle();
+  const width = async () => (await first.boundingBox()).width;
+  const start = await width();
+  await divider.press("ArrowRight");
+  const wider = await width();
+  assert.ok(wider > start);
+  await page.locator(".rail-session").filter({ hasText: "Third" }).click();
+  await first.locator(".compose textarea:enabled").waitFor();
+  assert.ok(await handle.evaluate((e) => e.isConnected));
+  assert.equal(await width(), wider);
+  assert.equal(await next.inputValue(), "두 번째 채팅");
+  assert.equal(await first.locator(".compose textarea").inputValue(), "");
+  await divider.press("ArrowLeft");
+  assert.equal(await width(), start);
+  await first.locator(".maximize").click();
+  assert.equal(await page.locator(".pane:visible").count(), 1);
+  await first.locator(".maximize").click();
+  assert.equal(await width(), start);
+  await page.locator(".rail-session").filter({ hasText: "First" }).click();
+  await first.locator(".compose textarea:enabled").waitFor();
+  assert.equal(await first.locator(".compose textarea").inputValue(), "첫 번째 채팅");
+  assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+  console.log("PASS session switch retains the divider, neighbor draft, zoom and original draft");
+}
+
 async function quietPanes(page, mount) {
   const now = new Date("2026-01-05T12:00:00Z");
   await page.clock.install({ time: now });
@@ -1534,6 +1571,7 @@ async function run() {
     await at(".stream-remove").click();
     await at(".stream-auto").waitFor();
     assert.deepEqual(await actions(), ["status", "disconnect"]);
+    await switchPane(page, mount);
     await quietPanes(page, mount);
     assert.deepEqual(errors, []);
     console.log("PASS saved layout, remembered connection and recovery without re-pairing");

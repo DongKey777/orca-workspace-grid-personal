@@ -47,9 +47,9 @@ export function layoutGrid(
   cells: HTMLElement[],
   splits: number[],
   commit: (cuts: number[]) => void,
-): () => void {
+) {
   const rows = columns[cells.length];
-  if (!rows?.length) return () => {};
+  if (!rows?.length) return;
   const cuts = boundaries(cells.length);
   let saved = validSplits(cells.length, splits);
   let drag: { id: number; index: number; offset: number; at: number | null } | null = null;
@@ -165,12 +165,8 @@ export function layoutGrid(
     commit([...saved]);
   }
 
-  function paint() {
-    const { values, ranges } = geometry();
-    if (drag && drag.at !== null) {
-      const { min, max } = ranges[drag.index];
-      values[drag.index] = clamp(drag.at, min, max);
-    }
+  let displayed: number[] = [];
+  function placeCells(values: number[]) {
     const y = rows.length === 1 ? 100 : values[values.length - 1];
     let k = 0;
     let cell = 0;
@@ -188,6 +184,17 @@ export function layoutGrid(
         left = right;
       }
     });
+    return y;
+  }
+
+  function paint() {
+    const { values, ranges } = geometry();
+    if (drag && drag.at !== null) {
+      const { min, max } = ranges[drag.index];
+      values[drag.index] = clamp(drag.at, min, max);
+    }
+    displayed = values;
+    const y = placeCells(values);
     handles.forEach((h, i) => {
       const { row } = cuts[i];
       if (row === -1) h.style.top = y + "%";
@@ -206,10 +213,24 @@ export function layoutGrid(
   paint();
   const observer = new ResizeObserver(paint);
   observer.observe(root);
-  return () => {
-    drag = null;
-    if (frame) cancelAnimationFrame(frame);
-    observer.disconnect();
-    for (const h of handles) h.remove();
+  return {
+    reuse(next: HTMLElement[], boundaries: number[]) {
+      if (
+        drag ||
+        next.length !== cells.length ||
+        boundaries.length !== saved.length ||
+        saved.some((value, i) => value !== boundaries[i])
+      )
+        return false;
+      cells = next;
+      placeCells(displayed);
+      return true;
+    },
+    dispose() {
+      drag = null;
+      if (frame) cancelAnimationFrame(frame);
+      observer.disconnect();
+      for (const h of handles) h.remove();
+    },
   };
 }
