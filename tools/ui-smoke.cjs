@@ -997,6 +997,15 @@ async function editableFiles(page) {
   await rich.waitFor();
   await page.keyboard.insertText("검토 ");
   await dirty.waitFor();
+  await page
+    .locator('[data-slot="1"] [data-file-href="file:///project/README.md"]')
+    .click({ modifiers: ["Alt", "Meta"] });
+  await pane.locator('[data-mode="preview"][aria-pressed="true"]').waitFor();
+  assert.equal(await pane.locator(".file-content > .side-markdown h1").textContent(), "검토 Demo");
+  assert.equal(await disk(readme), original);
+  assert.equal(await pane.locator(".file-tab").count(), 1);
+  await pane.locator('[data-mode="rich"]').click();
+  await rich.waitFor();
   await page.keyboard.press(undo);
   await saved.waitFor();
   assert.equal(await rich.locator("h1").textContent(), "Demo");

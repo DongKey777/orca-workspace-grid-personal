@@ -50,6 +50,10 @@ async function run() {
     for (const file of files)
       await writeFile(join(root, file), file === doc ? "PK\u0003\u0004\u0000" : "Example");
     await writeFile(join(root, "readme.md"), "[문서](<./" + doc + ">)\n");
+    const guide =
+      "# 시작하기\n\n| 파일 | 상태 |\n| --- | --- |\n| [예제](sample.MD) | **준비** |\n\n<!-- keep -->\n";
+    await writeFile(join(root, "guide.md"), guide);
+    await writeFile(join(root, "sample.MD"), "# 예제 문서\n\nTest\n");
     const outside = join(base, "다른 프로젝트 (실습)");
     const outsideDoc = join(outside, "보고서 (초안 (최종)).docx");
     await mkdir(outside);
@@ -180,6 +184,9 @@ async function run() {
             "[원본](<./" + doc + ">)",
             "[파일 URI](file://" + encodeURI(join(root, doc)) + ")",
             "[문서 내부](readme.md)",
+            "[시작 문서](guide.md)",
+            "[예제 보기](sample.MD)",
+            "[예제 행](sample.MD#L3C1)",
             "[자료 미리보기](manual.pdf)",
             "[다른 프로젝트](" + outsideDoc + ")",
             ...files.filter((f) => f !== doc).map((f) => "[" + f + "](./" + f + ")"),
@@ -463,6 +470,36 @@ async function run() {
     assert.equal(await input.inputValue(), "유지할 초안");
     console.log(
       "PASS ordinary and context menu, binary preview actions, stored HTML, nested Markdown and intact draft",
+    );
+    const asPreview = { modifiers: ["Alt", "Meta"] };
+    const previewMode = side.locator('[data-mode="preview"][aria-pressed="true"]');
+    const rendered = side.locator(".file-content > .side-markdown");
+    const opened = launches.length;
+    await text("시작 문서").click({ modifiers: ["Meta"] });
+    await side.locator(".side-markdown h1, .monaco-editor").first().waitFor();
+    assert.equal(await previewMode.count(), 1, "Unsupported rich Markdown should open in preview");
+    assert.equal(await rendered.locator("h1").textContent(), "시작하기");
+    assert.equal(await rendered.locator("table strong").textContent(), "준비");
+    await rendered.getByRole("link", { name: "예제", exact: true }).click(asPreview);
+    await rendered.getByRole("heading", { name: "예제 문서" }).waitFor();
+    assert.equal(await previewMode.count(), 1);
+    const tabCount = await side.locator(".file-tab").count();
+    await side.locator('[data-mode="source"]').click();
+    await side.locator(".monaco-editor").waitFor();
+    await text("예제 보기").click(asPreview);
+    await previewMode.waitFor();
+    assert.equal(await rendered.locator("h1").textContent(), "예제 문서");
+    assert.equal(await side.locator(".file-tab").count(), tabCount);
+    await text("예제 행").click({ modifiers: ["Meta"] });
+    await side.locator('[data-mode="source"][aria-pressed="true"]').waitFor();
+    await text("예제 보기").press("Alt+Meta+Enter");
+    await previewMode.waitFor();
+    assert.equal(await side.locator(".file-tab").count(), tabCount);
+    assert.equal(launches.length, opened);
+    await check(text("시작 문서"), [join(root, "guide.md")]);
+    assert.equal(await input.inputValue(), "유지할 초안");
+    console.log(
+      "PASS Markdown preview on rich fallback, nested and existing links, line jump and system open",
     );
     const picker = page.waitForEvent("filechooser");
     await pane.locator(".compose .attachment-trigger").click();
