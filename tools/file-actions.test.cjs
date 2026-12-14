@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { existsSync } = require("node:fs");
-const { realpath, writeFile, mkdir, mkdtemp, rm } = require("node:fs/promises");
+const { copyFile, realpath, writeFile, mkdir, mkdtemp, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { randomUUID } = require("node:crypto");
@@ -271,27 +271,7 @@ async function run() {
     wav.write("data", 36);
     wav.writeUInt32LE(wav.length - 44, 40);
     await writeFile(join(root, "voice.wav"), wav);
-    const webm = await page.evaluate(async () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 16;
-      const ctx = canvas.getContext("2d");
-      const stream = canvas.captureStream(10);
-      const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8" });
-      const chunks = [];
-      recorder.ondataavailable = (e) => chunks.push(e.data);
-      const stopped = new Promise((resolve) => (recorder.onstop = resolve));
-      recorder.start();
-      for (const fill of ["orange", "blue", "white"]) {
-        ctx.fillStyle = fill;
-        ctx.fillRect(0, 0, 16, 16);
-        await new Promise((resolve) => setTimeout(resolve, 130));
-      }
-      recorder.stop();
-      await stopped;
-      stream.getTracks().forEach((track) => track.stop());
-      return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()));
-    });
-    await writeFile(join(root, "movie.webm"), Buffer.from(webm));
+    await copyFile(join(__dirname, "browser/fixtures/three-colors.webm"), join(root, "movie.webm"));
     const origin = "https://grid.invalid";
     const csp =
       "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -467,7 +447,16 @@ async function run() {
     await text("voice.wav").click({ modifiers: ["Meta"] });
     await page.waitForFunction(() => document.querySelector(".file-pane audio")?.duration === 1);
     await text("movie.webm").click({ modifiers: ["Meta"] });
-    await page.waitForFunction(() => document.querySelector(".file-pane video")?.videoWidth === 16);
+    await page.waitForFunction(() => {
+      const video = document.querySelector(".file-pane video");
+      return !!(video && (video.videoWidth > 0 || video.error));
+    });
+    assert.deepEqual(
+      await side
+        .locator("video")
+        .evaluate((video) => [video.videoWidth, video.videoHeight, video.error?.code ?? 0]),
+      [16, 16, 0],
+    );
     console.log(
       "PASS offline plugin CSP, two-page PDF, PCM audio and recorded VP8 video via the worker",
     );
