@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 07c04d599f6f2e8383fd35ddfc042861f17062f09d13cc0946760a2c8f69a73c
-// Payload SHA-256 ecb687657dbce7e467d8725d730f51e09d69bf3b1a7a90afa76cbbdf201f32bc
+// Sources SHA-256 2b6912a25927d4a8307b05708704236423f1f8985fd5512069cb44168081f085
+// Payload SHA-256 429f982c361a4a71e2a3fbeef4e6af93e226181ebe3eb868b9bfe083d49c74f1
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -12098,7 +12098,7 @@ var Cell = class {
   stale = "";
   stamp = "";
   lastRead = 0;
-  readPending = false;
+  readPending;
   again = false;
   loaded = false;
   following = true;
@@ -12158,6 +12158,7 @@ var Cell = class {
   }
   dispose() {
     this.rememberDraft();
+    this.readPending = void 0;
     void flushChat(this.draft);
     this.slash.dispose();
     this.finder.dispose();
@@ -12331,12 +12332,49 @@ var Cell = class {
       }
     }
   }
+  acceptsReply(patch) {
+    return !this.disposed && !this.node.hidden && !document.hidden && !this.stale && online && this.id === patch.id && lookup.has(patch.id) && this.live && !!this.liveRevision && !!this.scope && (patch.role === "assistant" || patch.role === "reasoning") && typeof patch.itemId === "string" && !!patch.itemId && typeof patch.text === "string" && typeof patch.from === "string" && !!patch.from && typeof patch.to === "string" && !!patch.to && patch.from !== patch.to;
+  }
+  holdReply(patch) {
+    const pending = this.readPending;
+    if (!pending) return false;
+    if (pending === "queued" || this.again) return true;
+    const last = pending.at(-1);
+    if (!this.acceptsReply(patch) || this.editing || last && last.to !== patch.from || pending.some((part) => part.from === patch.to) || pending.length >= 8 || pending.reduce((n, part) => n + part.text.length, patch.text.length) > 1e5)
+      this.again = true;
+    else pending.push(patch);
+    return true;
+  }
+  finishRead(scope, received2) {
+    const pending = this.readPending;
+    this.readPending = void 0;
+    if (!pending || pending === "queued" || !pending.length || this.disposed || this.again) return;
+    if (!received2 || this.scope !== scope || this.editing || !this.live) {
+      this.again = true;
+      return;
+    }
+    if (pending.at(-1)?.to === received2) return;
+    const start2 = pending.findIndex((patch) => patch.from === received2);
+    if (start2 < 0) {
+      this.again = true;
+      return;
+    }
+    const top = this.following ? void 0 : this.stream.scrollTop;
+    for (let i = start2; i < pending.length; i++) {
+      if (!this.appendReply(pending[i])) {
+        this.again = true;
+        break;
+      }
+    }
+    if (top === void 0) this.end();
+    else this.stream.scrollTop = top;
+  }
   appendReply(patch) {
-    if (this.disposed || !this.live || this.readPending || this.stale || this.id !== patch.id || !this.liveRevision || this.liveRevision !== patch.from || !this.scope)
+    if (this.readPending || !this.acceptsReply(patch) || this.liveRevision !== patch.from)
       return false;
     const index = this.entries.findIndex((entry) => entry.itemId === patch.itemId);
     const item = this.entries[index];
-    if (!item || item.kind !== "message" || item.role !== patch.role || item.shortened || !item.text || item.text.length !== patch.offset || typeof patch.text !== "string" || patch.offset + patch.text.length > 1e5)
+    if (!item || item.kind !== "message" || item.role !== patch.role || item.shortened || !item.text || item.text.length !== patch.offset || patch.offset + patch.text.length > 1e5)
       return false;
     this.liveRevision = patch.to;
     if (!patch.text) return true;
@@ -12382,7 +12420,9 @@ var Cell = class {
     if (!force && this.loaded && stamp === this.stamp && age < (this.question?.pending ? 800 : this.queueView?.pause && this.queueView.cards.length ? 350 : this.live ? 5e3 : s.state === "working" || this.observedState === "working" || this.queueView?.cards.length ? 440 : this.queueOffline ? 5e3 : 12500))
       return;
     if (!force && this.stale && age < 6500) return;
-    this.readPending = true;
+    this.readPending = "queued";
+    const scope = this.scope;
+    let received2;
     let redraw = true;
     const revision2 = this.queueRevision;
     try {
@@ -12390,6 +12430,7 @@ var Cell = class {
         await requestSlot();
         if (this.disposed || this.id !== id || !lookup.has(id)) throw { code: "cancelled" };
         this.again = false;
+        this.readPending = [];
         return orca.plugin.request(
           "grid.read",
           { id, limit: 100, ...this.version ? { ifVersion: this.version } : {} },
@@ -12407,6 +12448,7 @@ var Cell = class {
       this.stale = "";
       if (data.unchanged) {
         this.liveRevision = data.liveRevision;
+        if (this.version && this.version === data.version) received2 = data.liveRevision;
         return;
       }
       if (this.editing && data.scope && this.draft.scope !== data.scope) {
@@ -12499,6 +12541,7 @@ var Cell = class {
         } else this.stream.scrollTop = first ? this.draft.scroll?.top ?? 0 : scroll;
         this.bottom.hidden = this.unreadFrom === void 0 && this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
       } else this.end();
+      received2 = data.liveRevision;
     } catch (e) {
       if (this.disposed) return;
       this.lastRead = Date.now();
@@ -12514,7 +12557,7 @@ var Cell = class {
       this.version = void 0;
       announce();
     } finally {
-      this.readPending = false;
+      this.finishRead(scope, received2);
       if (!this.disposed) {
         if (redraw) {
           this.update();
@@ -12522,7 +12565,7 @@ var Cell = class {
         }
         if (this.again) {
           this.again = false;
-          void this.refresh(true);
+          if (!document.hidden) void this.refresh(true);
         }
       }
     }
@@ -12858,6 +12901,7 @@ orca.plugin.on("grid.changed", ({ ids: ids2, appends }) => {
   for (const cell of cells2) {
     if (!cell.id || cell.node.hidden || !ids2.includes(cell.id)) continue;
     const patch = appends?.find((item) => item.id === cell.id);
+    if (patch && cell.holdReply(patch)) continue;
     if (patch)
       patches.push({ cell, patch, top: cell.following ? void 0 : cell.stream.scrollTop });
     else void cell.refresh(true);

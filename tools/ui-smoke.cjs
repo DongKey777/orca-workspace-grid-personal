@@ -1311,6 +1311,183 @@ async function deliveryRefresh(page, mount) {
   );
 }
 
+async function inFlightAppends(page, mount) {
+  const slots = ["example-chat-0", "example-chat-1"];
+  await mount({
+    seen: true,
+    "grid.rail.open.v1": true,
+    "grid.layout.v2.default": JSON.stringify({ version: 2, slots, splits: {} }),
+  });
+  await page.clock.runFor(500);
+  await page.evaluate(() => {
+    const request = orca.plugin.request;
+    const id = "example-chat-0";
+    const parts = ["첫", "가".repeat(160), "나".repeat(180)];
+    const text = (n) => parts.slice(0, n + 1).join("");
+    const snapshot = (n, scope = id) => ({
+      id,
+      scope,
+      live: true,
+      liveRevision: "r" + n,
+      version: "page" + n,
+      state: "working",
+      entries: [
+        { itemId: "prev", kind: "message", role: "assistant", text: "이전 내용\n\n".repeat(45) },
+        { itemId: "question", kind: "message", role: "user", text: "질문" },
+        { itemId: "reply", kind: "message", role: "assistant", text: text(n) },
+      ],
+      truncated: false,
+    });
+    let next = snapshot(0);
+    const changed = (patch) =>
+      testGrid.changed({
+        ids: [id],
+        appends: patch ? [{ id, itemId: "reply", role: "assistant", ...patch }] : [],
+      });
+    orca.plugin.request = async (method, args) => {
+      if (method !== "grid.read" || args.id !== id) return request(method, args);
+      const reply = next;
+      if (++probe.reads === 1) {
+        probe.pending = true;
+        await new Promise((done) => setTimeout(done, 86));
+        probe.pending = false;
+        if (probe.cancel) throw { code: "cancelled" };
+      }
+      return reply;
+    };
+    const probe = (window.inFlight = {
+      reads: 1,
+      start(scene) {
+        this.reads = 0;
+        this.cancel = scene === "cancelled";
+        const scope = scene === "new scope" ? "other" : id;
+        next =
+          scene === "unchanged"
+            ? { id, version: "page0", unchanged: true, liveRevision: "r0" }
+            : snapshot(scene === "partial" ? 1 : scene === "covered" ? 2 : 0, scope);
+        if (scene === "unknown") delete next.liveRevision;
+        changed();
+        changed({ from: "before", to: "r0", text: "첫", offset: 0 });
+      },
+      push(scene) {
+        if (!this.pending) throw Error("missing outstanding read");
+        const scope = scene === "new scope" ? "other" : id;
+        next = snapshot(2, scope);
+        this.expected = scene === "new scope" ? "새 대화" : text(2);
+        next.entries.at(-1).text = this.expected;
+        if (scene === "role") {
+          changed({
+            itemId: "question",
+            role: "user",
+            from: "r0",
+            to: "r1",
+            text: "오염",
+            offset: 2,
+          });
+          return;
+        }
+        if (scene === "size") {
+          changed({ from: "r0", to: "r1", text: "x".repeat(100001), offset: 1 });
+          return;
+        }
+        if (scene === "overflow") {
+          for (let i = 0; i < 9; i++)
+            changed({ from: "r" + i, to: "r" + (i + 1), text: "", offset: 1 });
+          return;
+        }
+        changed({ from: "r0", to: "r1", text: parts[1], offset: 1 });
+        if (scene === "structure") changed();
+        changed({
+          from: scene === "gap" ? "skipped" : "r1",
+          to: "r2",
+          text: parts[2],
+          offset: scene === "offset" ? 2 : text(1).length,
+        });
+      },
+      expected: text(2),
+    });
+    changed();
+  });
+  await page.clock.runFor(50);
+  const panel = page.locator('[data-slot="0"] .transcript');
+  const input = page.locator('[data-slot="0"] .compose textarea');
+  const expectedReads = {
+    unchanged: 1,
+    tail: 1,
+    partial: 1,
+    covered: 1,
+    gap: 2,
+    structure: 2,
+    unknown: 2,
+    overflow: 2,
+    offset: 2,
+    size: 2,
+    cancelled: 2,
+    role: 2,
+    ime: 2,
+    hidden: 2,
+    "new scope": 2,
+  };
+  for (const [scene, expectedCount] of Object.entries(expectedReads)) {
+    if (scene === "ime") {
+      await input.fill("한글 조합");
+      await input.dispatchEvent("compositionstart");
+    }
+    if (scene === "partial")
+      await panel.evaluate((view) => {
+        view.scrollTop = 140;
+        view.dispatchEvent(new Event("scroll"));
+      });
+    await page.evaluate((scene) => window.inFlight.start(scene), scene);
+    await page.clock.runFor(5);
+    await page.evaluate((scene) => {
+      window.inFlight.push(scene);
+      if (scene === "hidden") {
+        Object.defineProperty(document, "hidden", { value: true, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+    }, scene);
+    await page.clock.runFor(95);
+    if (scene === "hidden") {
+      assert.equal(await page.evaluate(() => window.inFlight.reads), 1);
+      await page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.clock.runFor(450);
+    }
+    if (scene === "ime") {
+      assert.equal(await input.inputValue(), "한글 조합");
+      await input.dispatchEvent("compositionend");
+    }
+    const count = await panel.evaluate((view, scene) => {
+      const { expected, reads } = window.inFlight;
+      const reply = view.querySelector('[data-message-id="reply"] .prose');
+      if (reply?.textContent !== expected) throw Error("wrong reply in " + scene);
+      const gap = view.scrollHeight - view.scrollTop - view.clientHeight;
+      if (["unchanged", "tail"].includes(scene) && Math.abs(gap) > 4)
+        throw Error("lost bottom in " + scene);
+      if (scene === "partial" && Math.abs(view.scrollTop - 140) > 1)
+        throw Error("lost reading position");
+      return reads;
+    }, scene);
+    assert.equal(count, expectedCount, scene);
+  }
+  await page.evaluate(() => window.inFlight.start("new scope"));
+  await page.clock.runFor(5);
+  await page.evaluate(() => window.inFlight.push("tail"));
+  await page.locator(".rail-session").filter({ hasText: "Third" }).focus();
+  await page.keyboard.press("Enter");
+  await page.clock.runFor(100);
+  assert.match(await page.locator('[data-slot="0"] .choose').textContent(), /Third/);
+  assert.match(await panel.textContent(), /README/);
+  assert.doesNotMatch(await panel.textContent(), /가{40}|새 대화/);
+  assert.equal(await page.evaluate(() => window.inFlight.reads), 1);
+  console.log(
+    "PASS delayed reads keep contiguous appends, covered text, scroll and session boundaries",
+  );
+}
+
 async function run() {
   const bundle = await build({
     entryPoints: [
@@ -1689,6 +1866,7 @@ async function run() {
     await switchPane(page, mount);
     await quietPanes(page, mount);
     await deliveryRefresh(page, mount);
+    await inFlightAppends(page, mount);
     assert.deepEqual(errors, []);
     console.log("PASS saved layout, remembered connection and recovery without re-pairing");
   } finally {

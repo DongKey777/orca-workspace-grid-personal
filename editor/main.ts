@@ -884,7 +884,7 @@ class Cell {
   stale = "";
   stamp = "";
   lastRead = 0;
-  readPending = false;
+  private readPending?: "queued" | ReplyAppend[];
   again = false;
   loaded = false;
   following = true;
@@ -1251,6 +1251,7 @@ class Cell {
   }
   dispose() {
     this.rememberDraft();
+    this.readPending = undefined;
     void flushChat(this.draft);
     this.slash.dispose();
     this.finder.dispose();
@@ -1479,17 +1480,72 @@ class Cell {
       }
     }
   }
-  appendReply(patch: ReplyAppend) {
+  private acceptsReply(patch: ReplyAppend) {
+    return (
+      !this.disposed &&
+      !this.node.hidden &&
+      !document.hidden &&
+      !this.stale &&
+      online &&
+      this.id === patch.id &&
+      lookup.has(patch.id) &&
+      this.live &&
+      !!this.liveRevision &&
+      !!this.scope &&
+      (patch.role === "assistant" || patch.role === "reasoning") &&
+      typeof patch.itemId === "string" &&
+      !!patch.itemId &&
+      typeof patch.text === "string" &&
+      typeof patch.from === "string" &&
+      !!patch.from &&
+      typeof patch.to === "string" &&
+      !!patch.to &&
+      patch.from !== patch.to
+    );
+  }
+  holdReply(patch: ReplyAppend) {
+    const pending = this.readPending;
+    if (!pending) return false;
+    if (pending === "queued" || this.again) return true;
+    const last = pending.at(-1);
     if (
-      this.disposed ||
-      !this.live ||
-      this.readPending ||
-      this.stale ||
-      this.id !== patch.id ||
-      !this.liveRevision ||
-      this.liveRevision !== patch.from ||
-      !this.scope
+      !this.acceptsReply(patch) ||
+      this.editing ||
+      (last && last.to !== patch.from) ||
+      pending.some((part) => part.from === patch.to) ||
+      pending.length >= 8 ||
+      pending.reduce((n, part) => n + part.text.length, patch.text.length) > 100000
     )
+      this.again = true;
+    else pending.push(patch);
+    return true;
+  }
+  private finishRead(scope?: string, received?: string) {
+    const pending = this.readPending;
+    this.readPending = undefined;
+    if (!pending || pending === "queued" || !pending.length || this.disposed || this.again) return;
+    if (!received || this.scope !== scope || this.editing || !this.live) {
+      this.again = true;
+      return;
+    }
+    if (pending.at(-1)?.to === received) return;
+    const start = pending.findIndex((patch) => patch.from === received);
+    if (start < 0) {
+      this.again = true;
+      return;
+    }
+    const top = this.following ? undefined : this.stream.scrollTop;
+    for (let i = start; i < pending.length; i++) {
+      if (!this.appendReply(pending[i])) {
+        this.again = true;
+        break;
+      }
+    }
+    if (top === undefined) this.end();
+    else this.stream.scrollTop = top;
+  }
+  appendReply(patch: ReplyAppend) {
+    if (this.readPending || !this.acceptsReply(patch) || this.liveRevision !== patch.from)
       return false;
     const index = this.entries.findIndex((entry) => entry.itemId === patch.itemId);
     const item = this.entries[index];
@@ -1500,7 +1556,6 @@ class Cell {
       item.shortened ||
       !item.text ||
       item.text.length !== patch.offset ||
-      typeof patch.text !== "string" ||
       patch.offset + patch.text.length > 100000
     )
       return false;
@@ -1574,7 +1629,9 @@ class Cell {
     )
       return;
     if (!force && this.stale && age < 6500) return;
-    this.readPending = true;
+    this.readPending = "queued";
+    const scope = this.scope;
+    let received: string | undefined;
     let redraw = true;
     const revision = this.queueRevision;
     try {
@@ -1583,6 +1640,7 @@ class Cell {
         if (this.disposed || this.id !== id || !lookup.has(id)) throw { code: "cancelled" };
         // The queued read already covers all stream notifications seen before dispatch.
         this.again = false;
+        this.readPending = [];
         return orca.plugin.request(
           "grid.read",
           { id, limit: 100, ...(this.version ? { ifVersion: this.version } : {}) },
@@ -1600,6 +1658,7 @@ class Cell {
       this.stale = "";
       if (data.unchanged) {
         this.liveRevision = data.liveRevision;
+        if (this.version && this.version === data.version) received = data.liveRevision;
         return;
       }
       if (this.editing && data.scope && this.draft.scope !== data.scope) {
@@ -1698,6 +1757,7 @@ class Cell {
           this.unreadFrom === undefined &&
           this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
       } else this.end();
+      received = data.liveRevision;
     } catch (e) {
       if (this.disposed) return;
       this.lastRead = Date.now();
@@ -1713,7 +1773,7 @@ class Cell {
       this.version = undefined;
       announce();
     } finally {
-      this.readPending = false;
+      this.finishRead(scope, received);
       if (!this.disposed) {
         if (redraw) {
           this.update();
@@ -1721,7 +1781,7 @@ class Cell {
         }
         if (this.again) {
           this.again = false;
-          void this.refresh(true);
+          if (!document.hidden) void this.refresh(true);
         }
       }
     }
@@ -2185,6 +2245,7 @@ orca.plugin.on("grid.changed", ({ ids, appends }) => {
   for (const cell of cells) {
     if (!cell.id || cell.node.hidden || !ids.includes(cell.id)) continue;
     const patch = appends?.find((item) => item.id === cell.id);
+    if (patch && cell.holdReply(patch)) continue;
     if (patch)
       patches.push({ cell, patch, top: cell.following ? undefined : cell.stream.scrollTop });
     else void cell.refresh(true);
