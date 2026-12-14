@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 49df5b45933e6497c188c895b5ab5077506bb0503aa8251ea8a3b27b026c54b4
-// Payload SHA-256 04e12346301bba16105dca499e75341a1a7ee74ec6008f664692eb01be71d381
+// Sources SHA-256 6ae53654c11c41e3a4a77dfa94b4bb267e1a770b6f4735f0d1e7202d4257cf52
+// Payload SHA-256 4f10441b9d864240fe0cc821d38b59edc6d9feca0e1ffd6a9ea3c915fbf6bc03
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -5037,6 +5037,7 @@ function style(extras) {
  .foot{max-width:var(--reader-width);padding:8px 0 10px}
  .compose{--composer-faint:light-dark(var(--muted),color-mix(in srgb,var(--muted) 83%,var(--chat-canvas)));background:light-dark(var(--chat-canvas),color-mix(in srgb,var(--fg) 4%,transparent));border:1px solid light-dark(color-mix(in srgb,var(--fg) 11%,transparent),color-mix(in srgb,var(--fg) 9%,transparent));border-radius:14px;box-shadow:0 1px 2px #0000000d;padding:6px;contain:paint}
  .compose textarea{padding:4px 8px;color:color-mix(in srgb,var(--fg) 98%,var(--chat-canvas));font-family:var(--chat-font);font-size:var(--chat-size);line-height:var(--chat-line);min-height:48px;max-height:min(30cqh,calc(8lh + 8px))}
+ .compose textarea:not(:placeholder-shown){field-sizing:content}
  .compose textarea::placeholder{color:var(--composer-faint)}
  .compose .meta{gap:6px;font-size:12px;min-height:32px;margin-top:2px;color:var(--composer-faint)}
  .where{font-size:min(var(--chat-size),calc(var(--chat-ui-size)*12/14));text-align:right}
@@ -11170,6 +11171,7 @@ var stage2 = element("div", "stage");
 var root = element("main", "grid");
 var frame = element("div", "grid-frame");
 var railButton = button("그리드 세션 목록 열기", "icon grid-toggle", "grid");
+var nativeInputSizing = CSS.supports("field-sizing", "content");
 var compact = matchMedia("(max-width: 759px)");
 var railKey = "grid.rail.open.v1";
 var partial = false;
@@ -11669,9 +11671,11 @@ var Cell = class {
       remember();
       if (this.id) {
         this.draft.text = this.input.value;
-        if (!this.draft.uncertain) this.draft.note = void 0;
+        const clearNote = !!this.draft.note && !this.draft.uncertain;
+        if (clearNote) this.draft.note = void 0;
         this.backup();
-        this.update();
+        if (clearNote) this.update();
+        else this.updateInput();
         this.grow();
       }
     };
@@ -12072,6 +12076,7 @@ var Cell = class {
   lastLabel = "";
   observer;
   grow() {
+    if (nativeInputSizing) return;
     this.input.style.height = "auto";
     this.input.style.height = this.input.scrollHeight + "px";
   }
@@ -12213,15 +12218,11 @@ var Cell = class {
       } : void 0,
       !!this.queueView?.key && online && !!s
     );
-    const hasFiles = this.attachments.items().length > 0;
-    this.refreshSuggestion();
     this.attachments.setDisabled(
       this.input.disabled || !this.queueView?.key || !!this.stale || !online
     );
-    this.send.disabled = this.input.value.length > TEXT_LIMIT || this.changingOption || this.input.disabled || !online || !!this.stale || !this.input.value.trim() && !hasFiles || sendRoute(this.draft, this.queueView?.key) === "blocked" || !!this.draft.uncertain;
-    this.stop.hidden = !working || !this.turnKey || hasFiles || !!this.input.value.trim() || !!this.draft.uncertain;
     this.stop.disabled = this.input.disabled || !online || !!this.stale || this.stopping;
-    this.send.hidden = !this.stop.hidden || !!this.draft.uncertain;
+    this.updateInput();
     if (wantFocus === this && !this.input.disabled) {
       wantFocus = void 0;
       if (this.index === active2 && !menuOpen() && document.activeElement === this.change)
@@ -12242,6 +12243,17 @@ var Cell = class {
       };
       this.note.append(acknowledge);
     }
+  }
+  updateInput() {
+    const working = (this.observedState ?? (this.id && lookup.get(this.id)?.state)) === "working";
+    const hasContent = !!this.input.value.trim() || this.attachments.items().length > 0;
+    this.refreshSuggestion();
+    const disabled = this.input.value.length > TEXT_LIMIT || this.changingOption || this.input.disabled || !online || !!this.stale || !hasContent || sendRoute(this.draft, this.queueView?.key) === "blocked" || !!this.draft.uncertain;
+    if (disabled !== this.send.disabled) this.send.disabled = disabled;
+    const hideStop = !working || !this.turnKey || hasContent || !!this.draft.uncertain;
+    if (hideStop !== this.stop.hidden) this.stop.hidden = hideStop;
+    const hideSend = !hideStop || !!this.draft.uncertain;
+    if (hideSend !== this.send.hidden) this.send.hidden = hideSend;
   }
   async queueAction(action2, card, editId, text, files, move) {
     const id = this.id;

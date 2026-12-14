@@ -100,6 +100,7 @@ const stage = el("div", "stage");
 const root = el("main", "grid");
 const frame = el("div", "grid-frame");
 const railButton = button("그리드 세션 목록 열기", "icon grid-toggle", "grid");
+const nativeInputSizing = CSS.supports("field-sizing", "content");
 const compact = matchMedia("(max-width: 759px)");
 const railKey = "grid.rail.open.v1";
 let partial = false;
@@ -1056,9 +1057,11 @@ class Cell {
       remember();
       if (this.id) {
         this.draft.text = this.input.value;
-        if (!this.draft.uncertain) this.draft.note = undefined;
+        const clearNote = !!this.draft.note && !this.draft.uncertain;
+        if (clearNote) this.draft.note = undefined;
         this.backup();
-        this.update();
+        if (clearNote) this.update();
+        else this.updateInput();
         this.grow();
       }
     };
@@ -1167,6 +1170,7 @@ class Cell {
     this.update();
   }
   grow() {
+    if (nativeInputSizing) return;
     this.input.style.height = "auto";
     this.input.style.height = this.input.scrollHeight + "px";
   }
@@ -1342,24 +1346,11 @@ class Cell {
         : undefined,
       !!this.queueView?.key && online && !!s,
     );
-    const hasFiles = this.attachments.items().length > 0;
-    this.refreshSuggestion();
     this.attachments.setDisabled(
       this.input.disabled || !this.queueView?.key || !!this.stale || !online,
     );
-    this.send.disabled =
-      this.input.value.length > TEXT_LIMIT ||
-      this.changingOption ||
-      this.input.disabled ||
-      !online ||
-      !!this.stale ||
-      (!this.input.value.trim() && !hasFiles) ||
-      sendRoute(this.draft, this.queueView?.key) === "blocked" ||
-      !!this.draft.uncertain;
-    this.stop.hidden =
-      !working || !this.turnKey || hasFiles || !!this.input.value.trim() || !!this.draft.uncertain;
     this.stop.disabled = this.input.disabled || !online || !!this.stale || this.stopping;
-    this.send.hidden = !this.stop.hidden || !!this.draft.uncertain;
+    this.updateInput();
     if (wantFocus === this && !this.input.disabled) {
       wantFocus = undefined;
       if (this.index === active && !menuOpen() && document.activeElement === this.change)
@@ -1392,6 +1383,25 @@ class Cell {
       };
       this.note.append(acknowledge);
     }
+  }
+  private updateInput() {
+    const working = (this.observedState ?? (this.id && lookup.get(this.id)?.state)) === "working";
+    const hasContent = !!this.input.value.trim() || this.attachments.items().length > 0;
+    this.refreshSuggestion();
+    const disabled =
+      this.input.value.length > TEXT_LIMIT ||
+      this.changingOption ||
+      this.input.disabled ||
+      !online ||
+      !!this.stale ||
+      !hasContent ||
+      sendRoute(this.draft, this.queueView?.key) === "blocked" ||
+      !!this.draft.uncertain;
+    if (disabled !== this.send.disabled) this.send.disabled = disabled;
+    const hideStop = !working || !this.turnKey || hasContent || !!this.draft.uncertain;
+    if (hideStop !== this.stop.hidden) this.stop.hidden = hideStop;
+    const hideSend = !hideStop || !!this.draft.uncertain;
+    if (hideSend !== this.send.hidden) this.send.hidden = hideSend;
   }
   async queueAction(
     action: QueueAction,
