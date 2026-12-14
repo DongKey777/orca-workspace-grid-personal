@@ -89,12 +89,31 @@ async function run() {
     });
     await page.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
     await page.waitForFunction(() => window.test);
-    const open = async (name, mimeType, buffer) => {
+    const open = async (name, mimeType, buffer, modifiers = []) => {
       const picker = page.waitForEvent("filechooser");
       await page.locator(".attachment-trigger").click();
       await (await picker).setFiles({ name, mimeType, buffer });
-      await page.locator("button.attachment-file").last().click();
+      await page.locator("button.attachment-file").last().click({ modifiers });
     };
+    const md =
+      "# 첨부 문서\n\n**원본** [경로](./private.md) ![사진](./private.png)\n\n<script>window.injected = true</script>\n";
+    await open("작성 전 문서.md", "text/markdown", Buffer.from(md), ["Alt", "Meta"]);
+    const draft = page.locator("dialog[open] .attachment-content");
+    await draft.locator("pre, h1").first().waitFor();
+    assert.equal(
+      await draft.locator("h1").count(),
+      1,
+      "An unsent Markdown attachment should be formatted",
+    );
+    assert.equal(await draft.locator("strong").innerText(), "원본");
+    assert.equal(await draft.locator("img,script,[data-file-href]").count(), 0);
+    assert.equal(await page.evaluate(() => window.injected), undefined);
+    assert.equal(await page.evaluate(() => window.test.control.items()[0].file.text()), md);
+    await page.locator(".attachment-preview-close").click();
+    await page.evaluate(() => window.test.control.reset([]));
+    console.log(
+      "PASS unsubmitted Markdown preview preserves the file and ignores local paths and raw HTML",
+    );
     await open("예시 보고서 (최종).pdf", "application/pdf", pdf);
     const viewer = page.locator(".grid-pdf");
     await viewer.locator(".page canvas").first().waitFor();
