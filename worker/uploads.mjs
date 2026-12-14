@@ -2,6 +2,7 @@ import { canSteerInput } from "./steer.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, normalize } from "node:path";
 import { fingerprint } from "./queue-model.mjs";
+import { readSelection } from "./picker.mjs";
 
 const SESSION = /^[A-Za-z0-9_-]{8,128}$/;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -93,7 +94,7 @@ function sendBody(text, files) {
   return { kind: "message", role: "user", blocks };
 }
 
-export function createUploads(call, targetFor) {
+export function createUploads(call, targetFor, validateSelection) {
   const tickets = new Map();
   const pending = new Set();
   const sends = new Map();
@@ -242,9 +243,17 @@ export function createUploads(call, targetFor) {
     });
   }
 
-  async function submit({ id, text, nonce, attachments, key, steer }, signal, caller) {
+  async function submit(
+    { id, text, nonce, attachments, key, steer, fromAgent, targetSelection },
+    signal,
+    caller,
+  ) {
     const target = await current(id, signal);
     const { runtimeId, sessionId } = target;
+    if (targetSelection) {
+      if (!validateSelection) refuse("not_permitted");
+      await validateSelection(target, fromAgent, targetSelection, signal);
+    }
     const history = await call(
       runtimeId,
       "agentSession.history",
@@ -262,7 +271,8 @@ export function createUploads(call, targetFor) {
     )
       refuse("conflict");
     const body = sendBody(text, resolve(id, target, caller, attachments));
-    let immediate = steer === true && canSteerInput(page);
+    const switching = targetSelection && targetSelection.agent !== target.agent;
+    let immediate = steer === true && !switching && canSteerInput(page);
     if (immediate && target.agent !== "codex") {
       const options = await call(runtimeId, "agentSession.options", { sessionId }, signal).catch(
         () => null,
@@ -271,6 +281,16 @@ export function createUploads(call, targetFor) {
       immediate = options?.steering === "inject";
     }
     const controls = immediate ? { body } : { body, delivery: "queue-if-active" };
+    if (targetSelection) {
+      const latest = await current(id, signal);
+      if (
+        !sameTarget(target, latest) ||
+        latest.generation !== target.generation ||
+        latest.agent !== fromAgent
+      )
+        refuse("conflict");
+      controls.targetSelection = targetSelection;
+    }
     const envelope = {
       sessionId,
       clientOperationId: Date.now() + "-" + nonce.replaceAll("-", "").toLowerCase(),
@@ -295,7 +315,15 @@ export function createUploads(call, targetFor) {
   }
 
   async function send(input, signal, caller) {
-    validate(input, caller, ["text", "nonce", "attachments", "key", "steer"]);
+    validate(input, caller, [
+      "text",
+      "nonce",
+      "attachments",
+      "key",
+      "steer",
+      "fromAgent",
+      "targetSelection",
+    ]);
     const { id, text, nonce, attachments, key, steer } = input;
     if (
       (steer !== undefined && typeof steer !== "boolean") ||
@@ -310,8 +338,19 @@ export function createUploads(call, targetFor) {
     )
       refuse();
     if (text.length > 16000) refuse("too_large");
-    const digest = hash([id, caller, text, attachments, key, steer === true]);
-    const prior = sends.get(nonce);
+    const targetSelection = readSelection(input);
+    const digest = hash([
+      id,
+      caller,
+      text,
+      attachments,
+      key,
+      steer === true,
+      input.fromAgent,
+      targetSelection,
+    ]);
+    const nonceKey = nonce.toLowerCase();
+    const prior = sends.get(nonceKey);
     if (prior) {
       if (prior.digest !== digest) refuse("conflict");
       return prior.promise;
@@ -324,11 +363,11 @@ export function createUploads(call, targetFor) {
     }
     pending.add(id);
     const sent = { digest };
-    sent.promise = submit(input, signal, caller).finally(() => {
+    sent.promise = submit({ ...input, targetSelection }, signal, caller).finally(() => {
       sent.done = true;
       pending.delete(id);
     });
-    sends.set(nonce, sent);
+    sends.set(nonceKey, sent);
     return sent.promise;
   }
   return { upload, resolve, send };

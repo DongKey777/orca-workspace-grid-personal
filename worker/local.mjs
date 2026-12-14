@@ -6,6 +6,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import { failure } from "./grid.mjs";
 
 const methods = new Set([
+  "status.get",
+  "preflight.installedAgents",
   "pairing.listDevices",
   "agentSession.history",
   "agentSession.item",

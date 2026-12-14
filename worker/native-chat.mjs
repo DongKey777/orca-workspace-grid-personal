@@ -28,11 +28,15 @@ export function localTargets(data) {
   const map = new Map();
   if (typeof data.runtimeId !== "string" || !data.runtimeId) return map;
   for (const row of data.agents) {
-    if (row?.kind !== "chat" || row.hostId !== "local") continue;
+    if (row?.kind !== "chat") continue;
+    const id = row.orcaSessionId;
     const match = /^structured-agent-session-([a-zA-Z0-9_-]{8,128}):([0-9a-f-]{36})$/.exec(
       row.paneKey,
     );
-    if (!match) continue;
+    if (!match || row.hostId !== "local") {
+      map.set(id, null);
+      continue;
+    }
     const sessionId = match[1];
     const h = createHash("sha256").update(sessionId).digest("hex");
     const leaf = [
@@ -42,10 +46,14 @@ export function localTargets(data) {
       "a" + h.slice(17, 20),
       h.slice(20, 32),
     ].join("-");
-    if (leaf !== match[2]) continue;
-    const id = row.orcaSessionId;
     const prior = map.get(id);
-    if (map.has(id) && (prior?.sessionId !== sessionId || prior?.worktreeId !== row.worktreeId))
+    if (
+      leaf !== match[2] ||
+      (map.has(id) &&
+        (prior?.sessionId !== sessionId ||
+          prior.worktreeId !== row.worktreeId ||
+          prior.agent !== row.agent))
+    )
       map.set(id, null);
     else
       map.set(id, {
@@ -204,7 +212,7 @@ function queueView(target, page, imageRef) {
     if (
       card.editable &&
       !blocked &&
-      !origin.targetAgent &&
+      (!origin.targetAgent || origin.targetAgent === target.agent) &&
       (!page.working || target.agent === "codex")
     )
       card.sendable = true;

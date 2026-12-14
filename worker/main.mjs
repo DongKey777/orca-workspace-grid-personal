@@ -51,6 +51,7 @@ export default function activate(orca) {
     "sendFiles",
     "stream",
     "options",
+    "picker",
     "reveal",
     "openFile",
     "saveFile",

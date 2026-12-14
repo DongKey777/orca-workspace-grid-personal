@@ -109,6 +109,12 @@ function project(message, sessionId) {
   return {
     id,
     text: shown.text,
+    ...(state === "waiting" &&
+    !message.paused &&
+    typeof message.targetAgent === "string" &&
+    /^[A-Za-z][\w-]{0,63}$/.test(message.targetAgent)
+      ? { targetAgent: message.targetAgent }
+      : {}),
     ...(shown.files.length ? { files: shown.files.map((f) => f.name) } : {}),
     fingerprint: fingerprint("agentSession.send", sessionId, { body: payload }),
     editable,

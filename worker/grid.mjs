@@ -17,6 +17,7 @@ import { imageService } from "./images.mjs";
 import { createPreviews } from "./attachment-preview.mjs";
 import { createUploads } from "./uploads.mjs";
 import { createOptions } from "./options.mjs";
+import { createPicker } from "./picker.mjs";
 import { createOlder } from "./older.mjs";
 import { createFileSaves } from "./file-save.mjs";
 import { openChatFile } from "./file-open.mjs";
@@ -296,13 +297,11 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
           // Keep a generation only while the same chat stays continuously present.
           const owners = new Map();
           for (const { id } of rows.sessions) {
-            const key = JSON.stringify([
-              data.runtimeId,
-              targets.get(id)?.sessionId,
-              ...bindings.get(id),
-            ]);
+            const target = targets.get(id);
+            const key = JSON.stringify([data.runtimeId, target?.sessionId, ...bindings.get(id)]);
             const previous = cached?.owners.get(id);
             owners.set(id, previous?.key === key ? previous : { key, generation: ++generation });
+            if (target) target.generation = owners.get(id).generation;
           }
           cached = { rows, targets, runtimeId: data.runtimeId, at: Date.now(), owners };
           live?.reconcile(data.runtimeId, cached.targets);
@@ -336,6 +335,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
   const find = createFind(native, targetFor);
   const sessionAction = createSessionActions(native, targetFor);
   const options = createOptions(native, targetFor);
+  const { picker, validateSelection } = createPicker(native, targetFor);
   const details = createHistoryDetails(native, targetFor);
   const slash = createSlash(native, targetFor);
   const questions = createQuestions(native, targetFor, tail, storage, (...args) =>
@@ -433,7 +433,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
       throw failure("action_failed");
     return { opened: true };
   }
-  const uploads = createUploads(native, targetFor);
+  const uploads = createUploads(native, targetFor, validateSelection);
   async function stream(input, signal) {
     if (input?.action === "connect" || input?.action === "auto")
       await list({ fresh: true }, signal);
@@ -674,6 +674,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     sessionAction,
     stream,
     options,
+    picker,
     older,
     reveal,
     openFile,
