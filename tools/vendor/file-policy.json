@@ -2,6 +2,8 @@
   "commit": "6c21a7f1b26fa222553c9dbaffd73342982b6369",
   "sources": {
     "src/main/ipc/shell/launchable-file-type.ts": "b1be30dd9c0916346afb3d7ae9f79aad7ed07a48c676f23c1cce45e494b3a6ec",
+    "src/shared/concurrency/priority-semaphore.ts": "5fbfb296b56ac67cd3a934043716077444c4820b09dc40de276afca36a54e79b",
+    "src/shared/connector-webhook-id-pattern.ts": "e82fc28be95a5abfeff24d433355def0e200b6e1a27b181544987af770faab7c",
     "src/shared/file-access/cross-platform-path.ts": "01eaa5cb09e49a3b274121c66a9e3a041a986c6e968c0d5f77401de5d8b055de",
     "src/shared/file-access/unc-host.ts": "db56237975a5861522793633844eece7b4bd4d4d085223d61cde6b26ae44d69a",
     "src/shared/file-access/wsl-paths.ts": "f00faf0c68409f91b90efd72a9cf7eb3be008d28f8e3797d27f6a5aaec9ca8e3",
@@ -12,8 +14,10 @@
     "src/shared/file-links/file-uri-path.ts": "a9bcb49e544cb13a42705d2a041704f1ccf89b726f0094dd089c1e54d5f0fa92",
     "src/shared/file-preview/binary-file-extensions.ts": "daa18ee55b77856790ddffae4ffc47be2f287187e91cb58fe6ee0cf455809fcb",
     "src/shared/file-preview/file-preview-kind.ts": "ce0bb4e277593da780903384d4d7ecad03ca020b1f91a4409ef8a525ee288901",
+    "src/shared/file-preview/image-data-uri.ts": "d01720aae1f9815a3e8520b4567d885cc5e3f1f5941fb7a7ed7b278967cd2f02",
     "src/shared/file-preview/image-mime-types.ts": "8460080a80e2a09fd64466faee1b87df4d8e4803e33bc2f9dd8b3b031a54d536",
     "src/shared/file-preview/media-mime-types.ts": "518e1cceaa4023a8ed3a40289e46f53db100544a919507170dee8d3b7c47b827",
+    "src/shared/file-preview/raster-image-base64-preview.ts": "3bc0080f27b68bcce15102c5f0becaabff942f3ceb87ccc39addeee8fa2cd203",
     "src/shared/file-preview/raster-image-dimensions.ts": "44d2b5b0c0ad673c13ea6d722ba6e3379e7c14ce72f1a77940b355d4ff398e0b",
     "src/shared/file-preview/raster-image-preview-limits.ts": "ebfa7e760bd6e79af374d18ca2699dde6b5fd3ad643ff1dd55cbab07e5375a5a",
     "src/shared/native-chat/attachments/native-chat-attachment-preview-kind.ts": "2e749e47694f21431a36d58ab741d88c745ba840b600b57eb95eb5a4cc6bbd5a",
@@ -21,6 +25,14 @@
     "src/shared/native-chat/file-access/native-chat-href-routing.ts": "995569ceb39cdcff42ea520118c670b562ce63a37d96d95b1bbe6b2f8877a039",
     "src/shared/native-chat/input/composer/agent-inline-image-types.ts": "31bd0c6df81cf33cbe50579328aa459d3a538ae608c851e5a1be92f2c66eda88",
     "src/shared/native-chat/input/composer/native-chat-clipboard-event.ts": "f0d2bffc4f12b2e2c111bb62c6421c182074e8c7c279de4906334b090514b00f",
+    "src/shared/native-chat/visuals/native-chat-visual-csp.ts": "c0351efbb75944b45718d50bdec60f854e5179d042268964380e73bd794f173f",
+    "src/shared/native-chat/visuals/native-chat-visual-directive.ts": "195b826ef827ed6b5a340b6f367aeeb20ab085e0c0f90b7468534fe3c9364337",
+    "src/shared/native-chat/visuals/native-chat-visual-height-governor.ts": "05f4e194803048eae2acdc206523caa36d455c79872203b516aa3c9e4a50089c",
+    "src/shared/native-chat/visuals/native-chat-visual-image-loading.ts": "5e3acf0498c9a288dd7cb47eb10575319b15b8bdabb3313bbbd2e9308fd4e622",
+    "src/shared/native-chat/visuals/native-chat-visual-images.ts": "8f9afb694c87268ec03358175bfcede97167b8638d521daf5d0bc0bcdb17857c",
+    "src/shared/native-chat/visuals/native-chat-visual-shell.ts": "1726911b1c760dd76fc0580c1f357c2c9781afd4c502bb17d52872f1acb8b4d0",
+    "src/shared/native-chat/visuals/native-chat-visual-theme.ts": "4b7845fe02aaf9c2473b81bcc79303e23466195c2f3875df19e4c29c49a77e2e",
+    "src/shared/plugins/frames/plugin-panel-design-tokens.ts": "afc950e26e6ace80f5780b141662ce6dfc96012c15620070ce5b04c75f4cada5",
     "src/shared/plugins/frames/plugin-save-as-extensions.ts": "e32a1d9aaf87802511c1524ad72bc6cbed340165e86eb390053cf1365fc4e5e4",
     "src/shared/terminal/links/terminal-bare-file-link-detection.ts": "9ed91f3c3c585409eea68a6ad72d99e684d60904a28695cb510e98a8d4e2d13a",
     "src/shared/terminal/links/terminal-file-link-detection-ranges.ts": "538885000a66d42b214c01e64c9b856313c4c02fc089e339a1afe67d551e570d",
@@ -35,8 +47,9 @@
     "src/shared/validation/positive-safe-integer.ts": "224b621cfe237390dcf2f81db66eab5c5c0886320dbde484c038edc9ccfdb871"
   },
   "output": {
-    "tools/vendor/file-policy.mjs": "a9f010973180390631cb0354c110ef01d590e9fd539ddd1a05a04e235914b892",
-    "worker/file-policy.mjs": "e7e5f3f1781156329ff6ef02840033d944a0f60f5c023fed1c8930313b2582f7",
-    "editor/native-file-links.mjs": "206dc02ff7e9c947d50fcac90bf1cefa5af2890cd31e0a1489f2912936141d85"
+    "tools/vendor/file-policy.mjs": "47e0f7236a406ce8ecee392dbac21e1ad47b2929839cfcc1792060e9ee4523d2",
+    "worker/file-policy.mjs": "369fcbd1eb06594bc4e287c036c039633e6eacae5a11c3a4b1fc416de2a0076a",
+    "editor/native-file-links.mjs": "206dc02ff7e9c947d50fcac90bf1cefa5af2890cd31e0a1489f2912936141d85",
+    "editor/native-visual.mjs": "ae09bc6c89647406c4df51dd0766aca5370f2a91fea5bf3df9e75ba37df62a42"
   }
 }
