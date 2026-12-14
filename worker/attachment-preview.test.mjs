@@ -69,6 +69,44 @@ test("only the granted panel can preview a canonical user upload, never a suppli
   assert.deepEqual(state.reads, [{ path, offset: 0, length: 256 * 1024 }]);
 });
 
+test("opening a draft copy needs this session, a committed upload and its panel, and never sends", async () => {
+  const previous = process.env.ORCA_USER_DATA_PATH;
+  const profile = await realpath(await mkdtemp(join(tmpdir(), "grid-draft-open-")));
+  const folder = join(profile, "agent-session-attachments", "2af2b111-1a90-47d1-8623-75040d70c478");
+  const launches = [];
+  const { service, state, page } = fixture(async (args) => launches.push(args));
+  try {
+    process.env.ORCA_USER_DATA_PATH = profile;
+    await mkdir(folder, { recursive: true });
+    const path = join(folder, "draft.docx");
+    await writeFile(path, "PK\x03\x04\0");
+    const input = { id, scope: page.scope, token: "draft-token", destination: "system" };
+    const resolve = (slot, owner, panel, tokens) => {
+      if (slot !== id || owner !== target || panel !== caller || tokens[0] !== input.token)
+        throw Error("not_permitted");
+      return [{ path }];
+    };
+    const run = (fields = {}, panel = caller) =>
+      service.draftAction({ ...input, ...fields }, undefined, panel, resolve);
+    await assert.rejects(run({ path }), { code: "invalid_params" });
+    await assert.rejects(run({ destination: "side" }), { code: "invalid_params" });
+    await assert.rejects(run({ token: "other" }), /not_permitted/);
+    await assert.rejects(run({}, "other"), /not_permitted/);
+    state.epoch = "new";
+    await assert.rejects(run(), { code: "conflict" });
+    state.epoch = "a";
+    assert.equal(launches.length, 0);
+    assert.deepEqual(await run(), { opened: true });
+    await run({ destination: "finder" });
+    assert.deepEqual(launches, [[path], ["-R", path]]);
+    assert.deepEqual(state.reads, []);
+  } finally {
+    if (previous === undefined) delete process.env.ORCA_USER_DATA_PATH;
+    else process.env.ORCA_USER_DATA_PATH = previous;
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
 test("a new target or history epoch invalidates previews, including earlier pages", async () => {
   const { service, state, page, read } = fixture();
   service.grant(caller, { ...page, entries: [] });

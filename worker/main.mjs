@@ -39,6 +39,8 @@ export default function activate(orca) {
     "image",
     "preview",
     "attachmentAction",
+    "draftAction",
+    "fileMedia",
     "send",
     "answer",
     "slash",

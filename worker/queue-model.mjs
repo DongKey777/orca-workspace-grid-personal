@@ -64,7 +64,7 @@ export function fingerprint(method, sessionId, fields) {
   return createHash("sha256").update(canonical({ method, sessionId, fields })).digest("hex");
 }
 
-function project(message, sessionId) {
+function project(message, sessionId, attachments) {
   const { messageId: id, body, state } = message;
   if (body?.kind !== "message" || body.role !== "user" || !Array.isArray(body.blocks))
     refuse("unavailable");
@@ -96,7 +96,8 @@ function project(message, sessionId) {
         ? body.automationRun.automation.name
         : "자동화"
       : words.map((b) => b.text).join("\n");
-  const shown = splitFiles(
+  const projectFiles = (personal && attachments) || splitFiles;
+  const shown = projectFiles(
     images ? stripSentImagePromptMarkers(text, images).trimEnd() : text,
     images,
   );
@@ -116,6 +117,7 @@ function project(message, sessionId) {
       ? { targetAgent: message.targetAgent }
       : {}),
     ...(shown.files.length ? { files: shown.files.map((f) => f.name) } : {}),
+    ...(shown.files.some((f) => f.key) ? { fileKeys: shown.files.map((f) => f.key) } : {}),
     fingerprint: fingerprint("agentSession.send", sessionId, { body: payload }),
     editable,
     removable,
@@ -127,7 +129,7 @@ function project(message, sessionId) {
 export function cardsFor(
   queuedMessages,
   sessionId,
-  { queuePaused = false, submissions = [], agentWorking = false } = {},
+  { queuePaused = false, submissions = [], agentWorking = false, attachments } = {},
 ) {
   checkSession(sessionId);
   // A null publication explicitly clears the queue. An absent publication makes no claim.
@@ -154,7 +156,7 @@ export function cardsFor(
       return !["bot-created", "card-answer", "took-over"].includes(message.body?.origin);
     })
     .sort((a, b) => a.position - b.position)
-    .map((message) => project(message, sessionId));
+    .map((message) => project(message, sessionId, attachments));
 }
 
 // Always pass the fresh worker-side card, never permissions or a method supplied by the editor.

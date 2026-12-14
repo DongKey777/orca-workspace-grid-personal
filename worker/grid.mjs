@@ -20,7 +20,8 @@ import { createOptions } from "./options.mjs";
 import { createPicker } from "./picker.mjs";
 import { createOlder } from "./older.mjs";
 import { createFileSaves } from "./file-save.mjs";
-import { openChatFile } from "./file-open.mjs";
+import { openChatFile, resolveChatFile } from "./file-open.mjs";
+import { createFileMedia } from "./file-media.mjs";
 import { createHash } from "node:crypto";
 
 const SESSION = /^[A-Za-z0-9_-]{8,128}$/;
@@ -346,10 +347,19 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     check(signal);
     return questions.answer(input, signal, caller);
   }
-  const previews = createPreviews(native, targetFor);
+  const previews = createPreviews(native, targetFor, undefined, {
+    gridWorkspace,
+    cli,
+    imageFile: (key, caller) => images.file(key, caller),
+  });
   const pages = createOlder(native, targetFor);
   const checkLive = liveContext(native);
   const changes = createChangedAccess(native);
+  const fileMedia = createFileMedia(async (source, signal, caller) => {
+    if ("key" in source) return previews.storedFile(source.key, signal, caller);
+    const { file } = await resolveChatFile(source, signal, targetFor, native, cli, caller, changes);
+    return { path: file, attachment: false };
+  });
   const save = createFileSaves(targetFor, native, cli, changes);
   async function saveFile(input, signal, caller) {
     validate(input, [
@@ -681,6 +691,11 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     saveFile,
     preview: previews.read,
     attachmentAction: previews.action,
+    draftAction: (input, signal, caller) => {
+      validate(input, ["id", "scope", "token", "destination"]);
+      return previews.draftAction(input, signal, caller, uploads.resolve);
+    },
+    fileMedia,
     stop,
   };
 }

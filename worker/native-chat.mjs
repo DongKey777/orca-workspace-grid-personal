@@ -188,11 +188,12 @@ function projectItem(item, prompts, imageRef, attachments, roster) {
   }
 }
 
-function queueView(target, page, imageRef) {
+function queueView(target, page, imageRef, attachments) {
   const cards = cardsFor(page.queuedMessages, target.sessionId, {
     queuePaused: !!page.queuePause,
     submissions: page.submissions,
     agentWorking: page.working,
+    attachments,
   });
   if (!Number.isSafeInteger(page.fence) || page.fence < 1 || !page.epoch) refuse("unavailable");
   // Discard prior controls on an app restart, conversation replacement or host fence change.
@@ -435,7 +436,7 @@ export async function nativeHistory(
   const command = last?.kind === "tool" && last.state === "running" && last.name === "shell";
   let queue;
   try {
-    queue = queueView(target, page, imageRef);
+    queue = queueView(target, page, imageRef, attachments);
     if (Buffer.byteLength(JSON.stringify(queue)) > 420000) queue = undefined;
   } catch {
     /* Partial history can still show the conversation. */

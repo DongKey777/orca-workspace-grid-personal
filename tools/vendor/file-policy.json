@@ -1,0 +1,42 @@
+{
+  "commit": "6c21a7f1b26fa222553c9dbaffd73342982b6369",
+  "sources": {
+    "src/main/ipc/shell/launchable-file-type.ts": "b1be30dd9c0916346afb3d7ae9f79aad7ed07a48c676f23c1cce45e494b3a6ec",
+    "src/shared/file-access/cross-platform-path.ts": "01eaa5cb09e49a3b274121c66a9e3a041a986c6e968c0d5f77401de5d8b055de",
+    "src/shared/file-access/unc-host.ts": "db56237975a5861522793633844eece7b4bd4d4d085223d61cde6b26ae44d69a",
+    "src/shared/file-access/wsl-paths.ts": "f00faf0c68409f91b90efd72a9cf7eb3be008d28f8e3797d27f6a5aaec9ca8e3",
+    "src/shared/file-links/explicit-file-link-target.ts": "e3b38fcb84471da621043fa3f45dd6d0ed18855cb87245f133139ae90bfda987",
+    "src/shared/file-links/extensionless-filenames.ts": "ff56d687e220b1f77f58f77e19cbbc95fd2aeacc2c8ccd67d3f326f72b2ae76c",
+    "src/shared/file-links/file-link-location.ts": "e337d1e2ae3b050927ac5d604d6b86646b8253d5c771b5f58a2e40bd27bf5266",
+    "src/shared/file-links/file-link-path-normalization.ts": "61cab1ddcccf5ee87c9fe27f18e7923ec0552d745894432da25059a78617bf17",
+    "src/shared/file-links/file-uri-path.ts": "a9bcb49e544cb13a42705d2a041704f1ccf89b726f0094dd089c1e54d5f0fa92",
+    "src/shared/file-preview/binary-file-extensions.ts": "daa18ee55b77856790ddffae4ffc47be2f287187e91cb58fe6ee0cf455809fcb",
+    "src/shared/file-preview/file-preview-kind.ts": "ce0bb4e277593da780903384d4d7ecad03ca020b1f91a4409ef8a525ee288901",
+    "src/shared/file-preview/image-mime-types.ts": "8460080a80e2a09fd64466faee1b87df4d8e4803e33bc2f9dd8b3b031a54d536",
+    "src/shared/file-preview/media-mime-types.ts": "518e1cceaa4023a8ed3a40289e46f53db100544a919507170dee8d3b7c47b827",
+    "src/shared/file-preview/raster-image-dimensions.ts": "44d2b5b0c0ad673c13ea6d722ba6e3379e7c14ce72f1a77940b355d4ff398e0b",
+    "src/shared/file-preview/raster-image-preview-limits.ts": "ebfa7e760bd6e79af374d18ca2699dde6b5fd3ad643ff1dd55cbab07e5375a5a",
+    "src/shared/native-chat/attachments/native-chat-attachment-preview-kind.ts": "2e749e47694f21431a36d58ab741d88c745ba840b600b57eb95eb5a4cc6bbd5a",
+    "src/shared/native-chat/file-access/native-chat-file-link-tree.ts": "a3562d6168b8eebf65db1805a2e4982bf0e67e44b5c61fe7215b6d8052907c5a",
+    "src/shared/native-chat/file-access/native-chat-href-routing.ts": "995569ceb39cdcff42ea520118c670b562ce63a37d96d95b1bbe6b2f8877a039",
+    "src/shared/native-chat/input/composer/agent-inline-image-types.ts": "31bd0c6df81cf33cbe50579328aa459d3a538ae608c851e5a1be92f2c66eda88",
+    "src/shared/native-chat/input/composer/native-chat-clipboard-event.ts": "f0d2bffc4f12b2e2c111bb62c6421c182074e8c7c279de4906334b090514b00f",
+    "src/shared/plugins/frames/plugin-save-as-extensions.ts": "e32a1d9aaf87802511c1524ad72bc6cbed340165e86eb390053cf1365fc4e5e4",
+    "src/shared/terminal/links/terminal-bare-file-link-detection.ts": "9ed91f3c3c585409eea68a6ad72d99e684d60904a28695cb510e98a8d4e2d13a",
+    "src/shared/terminal/links/terminal-file-link-detection-ranges.ts": "538885000a66d42b214c01e64c9b856313c4c02fc089e339a1afe67d551e570d",
+    "src/shared/terminal/links/terminal-file-link-line-suffix.ts": "66b9c25993d6dbb30c98eea256d3f24b4f09fd2d6bdb417cb748da3fe5a5730f",
+    "src/shared/terminal/links/terminal-file-uri-link.ts": "c80e446c11a04f234cea427174f373fcd7834b48cda231c38f70111ded8762a9",
+    "src/shared/terminal/links/terminal-file-url-target.ts": "9e85542f186b32e9569ffbbdf4b137acab136db1b8e1bc266f930f354d93541b",
+    "src/shared/terminal/links/terminal-links.ts": "bfb977fe43f57eae17c5f4a86e27fa0ceab4df1bc7f0a20a778832b233ba9191",
+    "src/shared/terminal/links/terminal-markdown-file-links.ts": "f6200ad39bda9630f4a98ef4fba0fbb2478ad133274bac4c82f6885f93cadf6d",
+    "src/shared/terminal/links/terminal-spaced-path-candidates.ts": "83dd0539450df4b6666a81cc0833e6a99fb72e7892e7b24c365c07c11d1dc2be",
+    "src/shared/text/longest-non-overlapping-matches.ts": "5d00f56102cdee34fd1204b19ccdfd0e05f19d9d9f92282b6cd6452cb68ec0f0",
+    "src/shared/text/well-formed-uri-component.ts": "da692a73cf219c417f80b4719374df107304e46a9ad6246d44f1b6b63e9c3c40",
+    "src/shared/validation/positive-safe-integer.ts": "224b621cfe237390dcf2f81db66eab5c5c0886320dbde484c038edc9ccfdb871"
+  },
+  "output": {
+    "tools/vendor/file-policy.mjs": "dafb979f75b124663d229204631bfc993b2e659cdfa91edfd20f7b6d2814c167",
+    "worker/file-policy.mjs": "2899cf67ec064ce2b58d7143c769035fed7f5038a3a7f794912d810a8a0d0199",
+    "editor/native-file-links.mjs": "206dc02ff7e9c947d50fcac90bf1cefa5af2890cd31e0a1489f2912936141d85"
+  }
+}

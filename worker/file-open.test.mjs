@@ -17,7 +17,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createGrid } from "./grid.mjs";
-import { fileSystemAction, openChatFile, parseFileLink } from "./file-open.mjs";
+import {
+  defaultAppLocationArgs,
+  fileSystemAction,
+  openChatFile,
+  parseFileLink,
+} from "./file-open.mjs";
 import { readSideFile } from "./side-file.mjs";
 
 const id = "visible_chat";
@@ -124,6 +129,44 @@ test("file links retain Korean, spaces, fragments and one-based positions", () =
   assert.deepEqual(parseFileLink("README.md#L12-L15"), { path: "README.md", line: 12 });
   assert.deepEqual(parseFileLink("src/a.ts:3"), { path: "src/a.ts", line: 3 });
 });
+
+test("file locations are carried only to macOS default editors supporting --goto", () =>
+  fixture(async ({ action, root }) => {
+    const path = join(root, "a b.md");
+    const invocations = [];
+    const launch = async (args, _signal, location) => invocations.push([args, location]);
+    await action("system", "a b.md#L9C3-L12C5", undefined, launch);
+    await action("finder", "a b.md#L9C3", undefined, launch);
+    assert.deepEqual(invocations, [
+      [[path], { line: 9, column: 3 }],
+      [["-R", path], undefined],
+    ]);
+    for (const app of [
+      "Cursor.app",
+      "Visual Studio Code.app",
+      "Visual Studio Code - Insiders.app",
+    ]) {
+      const name = "/Applications/" + app;
+      assert.deepEqual(defaultAppLocationArgs(name, path, { line: 9, column: 3 }), [
+        "-n",
+        "-g",
+        "-a",
+        name,
+        "--args",
+        "--goto",
+        path + ":9:3",
+      ]);
+      assert.equal(defaultAppLocationArgs(name, path, { line: 9 }).at(-1), path + ":9");
+    }
+    for (const app of [
+      "/Applications/Word.app",
+      "/Applications/Orca.app",
+      "relative/Cursor.app",
+      "/Applications/Other Cursor.app",
+      "",
+    ])
+      assert.equal(defaultAppLocationArgs(app, path, { line: 9 }), undefined);
+  }));
 
 test("open in the clicked chat's worktree, with focus and a single path argument", () =>
   fixture(async ({ root, open, calls, page }) => {

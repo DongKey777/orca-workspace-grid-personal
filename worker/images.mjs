@@ -192,7 +192,20 @@ export function imageService(call, targetFor) {
         refs.delete(key);
         refBytes -= existing.size;
       }
-      refs.set(key, { target, id, path, url, size, cacheable: !!(path && item?.itemId) });
+      const fileName =
+        path && !url && isAbsolute(path) && /\.(png|jpe?g|gif|webp|bmp)$/i.test(path)
+          ? basename(path)
+          : undefined;
+      refs.set(key, {
+        target,
+        id,
+        path,
+        url,
+        epoch,
+        fileName,
+        size,
+        cacheable: !!(path && item?.itemId),
+      });
       refBytes += size;
       while (refs.size > MAX_REFS || refBytes > 16 * 1024 * 1024) {
         const oldest = refs.keys().next().value;
@@ -208,7 +221,7 @@ export function imageService(call, targetFor) {
           : path
             ? basename(path)
             : "이미지";
-      return { key, alt: alt.slice(0, 180) };
+      return { key, alt: alt.slice(0, 180), ...(fileName ? { fileName } : {}) };
     };
   }
 
@@ -286,5 +299,15 @@ export function imageService(call, targetFor) {
       content: image.content.slice(offset, offset + PART),
     };
   }
-  return { bind, grant, read };
+  function file(key, caller) {
+    const ref = refs.get(key);
+    if (!ref?.fileName || !caller || !ref.epoch) fail("not_permitted");
+    const slot = JSON.stringify([caller, ref.id]);
+    function check() {
+      if (!grants.get(slot)?.keys.has(key) || !refs.has(key)) fail("not_permitted");
+    }
+    check();
+    return { ...ref.target, path: ref.path, id: ref.id, epoch: ref.epoch, check };
+  }
+  return { bind, grant, read, file };
 }

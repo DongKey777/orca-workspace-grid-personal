@@ -1,15 +1,14 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { chatScope } from "./native-chat.mjs";
-import { fileSystemAction } from "./file-open.mjs";
+import { fileSystemAction, openFileBrowser, resolveChatFile } from "./file-open.mjs";
+import { containsPrivateKey, readSideFile, sensitive } from "./side-file.mjs";
+import { nativeChatAttachmentPreviewKind } from "./file-policy.mjs";
 import { dirname, isAbsolute, join } from "node:path";
 import { realpath } from "node:fs/promises";
-import { splitFiles } from "./file-refs.mjs";
+import { formatFile, splitFiles } from "./file-refs.mjs";
 
 // One Orca range fits the panel bridge even after JSON escaping.
 const MAX_BYTES = 256 * 1024;
-const textFile =
-  /^(?:readme|license|makefile|dockerfile)$|\.(?:txt|md|mdx|markdown|rst|log|csv|tsv|jsonl?|jsonc|ya?ml|toml|ini|xml|html?|css|scss|[cm]?[jt]sx?|py|rb|php|go|rs|java|kts?|swift|c|h|cpp|hpp|cs|sql|sh|bash|zsh|diff|patch)$/i;
-
 function fail(code = "not_permitted") {
   throw Object.assign(new Error(code), { code });
 }
@@ -28,11 +27,16 @@ function decode({ size, bytesRead, contentBase64, eof } = {}) {
   const data = Buffer.from(contentBase64, "base64");
   if (data.length !== size || data.toString("base64") !== contentBase64) fail();
   const text = data.toString("utf8");
-  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text) || !Buffer.from(text).equals(data)) fail();
+  if (
+    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text) ||
+    !Buffer.from(text).equals(data) ||
+    containsPrivateKey(text)
+  )
+    fail();
   return { text };
 }
 
-export function createPreviews(call, targetFor) {
+export function createPreviews(call, targetFor, launch, { gridWorkspace, cli, imageFile } = {}) {
   const secret = randomBytes(32);
   const refs = new Map();
   const grants = new Map();
@@ -43,8 +47,9 @@ export function createPreviews(call, targetFor) {
     return (text, imageCount) => {
       const parsed = splitFiles(text, imageCount);
       const files = parsed.files.map(({ name, mention }) => {
-        if (!runtimeId || !sessionId || !id || !epoch || !textFile.test(name))
-          return { name, key: "" };
+        const kind = nativeChatAttachmentPreviewKind(name);
+        const text = kind === "text" || kind === "csv";
+        if (!runtimeId || !sessionId || !id || !epoch || sensitive(name)) return { name, key: "" };
         // splitFiles validated the complete, canonically quoted upload line.
         const path =
           mention[1] === "/" ? mention.slice(1) : mention.slice(2, -1).replaceAll('\\"', '"');
@@ -52,7 +57,7 @@ export function createPreviews(call, targetFor) {
           .update(JSON.stringify([scope, id, path]))
           .digest("hex");
         refs.delete(key);
-        refs.set(key, { runtimeId, sessionId, worktreeId, id, epoch, scope, path });
+        refs.set(key, { runtimeId, sessionId, worktreeId, id, epoch, scope, path, text });
         if (refs.size > 2048) refs.delete(refs.keys().next().value);
         return { name, key };
       });
@@ -77,6 +82,14 @@ export function createPreviews(call, targetFor) {
         }
       }
     }
+    if (!earlier) {
+      for (const card of page.queue?.cards ?? []) {
+        for (const key of card.fileKeys ?? []) {
+          const ref = refs.get(key);
+          if (ref && ref.id === page.id && ref.scope === page.scope) keys.add(key);
+        }
+      }
+    }
     for (const key of older) {
       if (refs.has(key)) keys.add(key);
       else older.delete(key);
@@ -88,11 +101,12 @@ export function createPreviews(call, targetFor) {
 
   async function authorized(key, signal, caller) {
     if (typeof key !== "string") fail("invalid_params");
-    const ref = refs.get(key);
+    const ref = key.startsWith("image:") ? imageFile?.(key.slice(6), caller) : refs.get(key);
     if (!caller || !call || !ref) fail();
     const { runtimeId, id, sessionId, worktreeId, epoch, path } = ref;
     function check() {
       if (signal?.aborted) fail("cancelled");
+      if (ref.check) return ref.check();
       if (!grants.get(JSON.stringify([caller, id]))?.keys.has(key)) fail();
     }
     check();
@@ -103,6 +117,21 @@ export function createPreviews(call, targetFor) {
       target.worktreeId !== worktreeId
     )
       fail("conflict");
+    if (ref.check && !path.includes("/agent-session-attachments/")) {
+      const href = path.split("/").map(encodeURIComponent).join("/");
+      const { file, direct } = await resolveChatFile(
+        { id, scope: chatScope(target, epoch), href },
+        signal,
+        targetFor,
+        call,
+        cli,
+        caller,
+      );
+      if (!direct) fail();
+      check();
+      return { path: file, check, workspaceImage: true };
+    }
+    if (ref.check && splitFiles(formatFile(path)).files.length !== 1) fail();
     const current = await call(
       runtimeId,
       "agentSession.history",
@@ -112,17 +141,10 @@ export function createPreviews(call, targetFor) {
     if (!current?.ok || current.page?.sessionId !== sessionId || current.page.epoch !== epoch)
       fail("conflict");
     check();
-    return { runtimeId, path, check };
+    return { runtimeId, path, check, text: ref.text };
   }
 
-  async function action(input, signal, caller) {
-    if (
-      !input ||
-      Object.keys(input).length !== 2 ||
-      !["info", "system", "finder"].includes(input.destination)
-    )
-      fail("invalid_params");
-    const { path, check } = await authorized(input.key, signal, caller);
+  async function localCopy(path, check) {
     const profile = process.env.ORCA_USER_DATA_PATH;
     if (
       !profile ||
@@ -134,12 +156,90 @@ export function createPreviews(call, targetFor) {
     const file = await realpath(path).catch(() => fail());
     if (file.normalize() !== path.normalize()) fail();
     check();
-    return fileSystemAction(file, input.destination, signal);
+    return { path: file, check, attachment: true };
+  }
+
+  async function storedFile(key, signal, caller) {
+    const { path, check, workspaceImage } = await authorized(key, signal, caller);
+    if (workspaceImage) return { path, check, attachment: false };
+    return localCopy(path, check);
+  }
+
+  async function draftAction(input, signal, caller, resolve) {
+    if (
+      !input ||
+      Object.keys(input).length !== 4 ||
+      ["id", "scope", "token", "destination"].some((field) => typeof input[field] !== "string") ||
+      !["system", "finder", "browser"].includes(input.destination)
+    )
+      fail("invalid_params");
+    if (!caller || !call) fail();
+    const { id, scope, token, destination } = input;
+    const source = destination === "browser" ? await gridWorkspace?.() : undefined;
+    const target = await targetFor(id, signal);
+    const check = () => {
+      if (signal?.aborted) fail("cancelled");
+      return resolve(id, target, caller, [token])[0];
+    };
+    const { path } = check();
+    const current = await call(
+      target.runtimeId,
+      "agentSession.history",
+      { sessionId: target.sessionId, direction: "tail", limit: 1 },
+      signal,
+    );
+    if (
+      !current?.ok ||
+      current.page?.sessionId !== target.sessionId ||
+      !current.page.epoch ||
+      chatScope(target, current.page.epoch) !== scope
+    )
+      fail("conflict");
+    const copy = await localCopy(path, check);
+    return openCopy(copy, destination, signal, source);
+  }
+
+  async function action(input, signal, caller) {
+    if (
+      !input ||
+      Object.keys(input).length !== 2 ||
+      !["info", "system", "finder", "side", "browser"].includes(input.destination)
+    )
+      fail("invalid_params");
+    const { destination } = input;
+    if (
+      typeof input.key === "string" &&
+      input.key.startsWith("image:") &&
+      !["info", "system", "finder"].includes(destination)
+    )
+      fail();
+    const source = destination === "browser" ? await gridWorkspace?.() : undefined;
+    return openCopy(await storedFile(input.key, signal, caller), destination, signal, source);
+  }
+
+  async function openCopy({ path, check, attachment }, destination, signal, source) {
+    if (destination === "side") {
+      const { preview } = await readSideFile({ path }, signal, undefined, { attachment: true });
+      check();
+      return preview;
+    }
+    const result = await fileSystemAction(
+      path,
+      destination === "browser" ? "info" : destination,
+      signal,
+      launch,
+      { attachment, check },
+    );
+    if (destination !== "browser") return result;
+    if (!result.html) fail();
+    check();
+    return openFileBrowser(path, source, gridWorkspace, cli, signal);
   }
 
   async function read(input, signal, caller) {
     if (!input || Object.keys(input).length !== 1) fail("invalid_params");
-    const { runtimeId, path, check } = await authorized(input.key, signal, caller);
+    const { runtimeId, path, check, text } = await authorized(input.key, signal, caller);
+    if (!text) fail();
     // Orca's attachment.read is image-only. The native text viewer uses this range RPC.
     const chunk = await call(
       runtimeId,
@@ -150,5 +250,5 @@ export function createPreviews(call, targetFor) {
     check();
     return decode(chunk);
   }
-  return { bind, grant, read, action };
+  return { bind, grant, read, action, storedFile, draftAction };
 }
