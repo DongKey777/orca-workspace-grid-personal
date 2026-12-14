@@ -7,6 +7,7 @@ import { attachmentCard } from "./attachment-preview";
 import { imageStrip, type ImageRef } from "./images";
 import { parseReply, replyChip } from "./reply";
 import { responseLayout, messageTime, type Controls } from "./responses";
+import { visualBlocks, visualCss, type Visual } from "./visual";
 
 import {
   agentClusters,
@@ -40,6 +41,7 @@ export type Entry = {
   timestamp?: number;
   settled?: { seconds: number; outcome: "done" | "failed" | "stopped" };
   images?: ImageRef[];
+  visuals?: Visual[];
   files?: { name: string; key: string }[];
   file?: string;
   changed?: { path: string; deleted: boolean }[];
@@ -413,7 +415,7 @@ function messageActions(
 }
 
 function renderMessage(entry: Entry, mode: Controls, onReply?: ReplyTo, context?: HistoryContext) {
-  const row = messageContent(entry, mode, onReply);
+  const row = messageContent(entry, mode, onReply, context);
   if (entry.itemId) row.dataset.itemId = row.dataset.messageId = entry.itemId;
   if (entry.embeddedCalls?.length) {
     const tools = renderRun(
@@ -431,7 +433,7 @@ function renderMessage(entry: Entry, mode: Controls, onReply?: ReplyTo, context?
     const button = revealDetail(context, entry, "전체 메시지 표시", (full) => {
       if (full.text === undefined) return;
       const expanded = { ...entry, text: full.text, shortened: full.partial };
-      const fresh = messageContent(expanded, "none");
+      const fresh = messageContent(expanded, "none", undefined, context);
       const before = row.querySelector(".tool-group:not(.embedded)");
       const images = row.querySelector(".tool-images");
       row.replaceChildren(...Array.from(fresh.childNodes), button);
@@ -448,7 +450,7 @@ function renderMessage(entry: Entry, mode: Controls, onReply?: ReplyTo, context?
   return row;
 }
 
-function messageContent(entry: Entry, mode: Controls, onReply?: ReplyTo) {
+function messageContent(entry: Entry, mode: Controls, onReply?: ReplyTo, context?: HistoryContext) {
   const text = entry.text ?? "";
   const row = element("article");
   const user = entry.kind === "message" && entry.role === "user";
@@ -464,7 +466,11 @@ function messageContent(entry: Entry, mode: Controls, onReply?: ReplyTo) {
     const body = element("div", "prose");
     const prose = quote?.rest ?? text;
     if (prose) {
-      markdown(body, prose);
+      const visuals =
+        !user && context && entry.itemId && entry.visuals?.length
+          ? visualBlocks(context, entry.itemId, entry.visuals)
+          : undefined;
+      markdown(body, prose, "chat", visuals);
       surface.append(body);
     }
     if (user && (prose.length > 600 || prose.split("\n").length > 8)) {
@@ -901,6 +907,7 @@ export function renderTranscript(
 }
 
 export const transcriptCss =
+  visualCss +
   transcriptDetailCss +
   `
  .transcript {

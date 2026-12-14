@@ -184,6 +184,7 @@ type BlockStart = {
   fence?: { marker: string; update: (text: string) => void };
 };
 const resumeAt = new WeakMap<HTMLElement, BlockStart>();
+const embedded = new WeakMap<HTMLElement, ReadonlyMap<number, HTMLElement>>();
 
 function canExtendParagraph(previous: string, line: string) {
   return line.length <= maxLineLength && /^\s*\p{L}/u.test(previous) && !/[\r\n|$\\]/.test(line);
@@ -214,7 +215,14 @@ export function appendMarkdown(body: HTMLElement, before: string, after: string)
   renderBlocks(body, after, resumeAt.get(body) ?? { line: 0, children: 0 });
 }
 
-export function markdown(el: HTMLElement, text: string, surface: "chat" | "file" = "chat") {
+export function markdown(
+  el: HTMLElement,
+  text: string,
+  surface: "chat" | "file" = "chat",
+  visuals?: ReadonlyMap<number, HTMLElement>,
+) {
+  if (visuals) embedded.set(el, visuals);
+  else embedded.delete(el);
   renderBlocks(el, text, undefined, surface);
 }
 
@@ -252,6 +260,7 @@ function renderBlocks(
   surface: "chat" | "file" = "chat",
 ) {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const visuals = embedded.get(el);
   const tooLarge =
     surface === "file"
       ? text.length > previewMaxLength || lines.length > previewMaxLines
@@ -261,7 +270,17 @@ function renderBlocks(
   if (tooLarge) {
     resumeAt.delete(el);
     if (start) el.replaceChildren();
-    el.append(element("p", "plain-block", text));
+    if (!visuals) el.append(element("p", "plain-block", text));
+    else {
+      let at = 0;
+      for (const [line, node] of visuals) {
+        if (line >= lines.length) break;
+        if (at < line) el.append(element("p", "plain-block", lines.slice(at, line).join("\n")));
+        el.append(node);
+        at = line + 1;
+      }
+      if (at < lines.length) el.append(element("p", "plain-block", lines.slice(at).join("\n")));
+    }
     return;
   }
   let i = start?.line ?? 0;
@@ -276,6 +295,12 @@ function renderBlocks(
   let openMath = false;
   while (i < lines.length) {
     const line = lines[i++];
+    const visual = visuals?.get(i - 1);
+    if (visual) {
+      el.append(visual);
+      resumeAt.set(el, { line: i, children: el.childNodes.length });
+      continue;
+    }
     if (line.length > maxLineLength) {
       el.append(element("p", "plain-block", line));
       continue;

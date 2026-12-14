@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 808d77ca2617bbc6b183ab484e3265ea7995c50e21465dc9b78cae422570484f
-// Payload SHA-256 75e1c996fe51965d57ddaee7da0d0933e959394eb96724947716acd56ad10dcd
+// Sources SHA-256 396ae5c6135e41d049c2a397a1d120c6afa7c4a5ec48343b7909010f92a7dae0
+// Payload SHA-256 819c6a31362e9b96c0e9482487739c0fffddbb3184b5a7dc7e1ac90e65dbb390
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -526,8 +526,8 @@ function linkLabel(label2, url) {
   };
   return link;
 }
-function element(tag2, className = "", text) {
-  const el = document.createElement(tag2);
+function element(tag3, className = "", text) {
+  const el = document.createElement(tag3);
   if (className) el.className = className;
   if (text !== void 0) el.textContent = text;
   return el;
@@ -554,8 +554,8 @@ function inline(el, text) {
         imageReference(link, link.dataset.fileHref);
       el.append(link);
     } else {
-      const tag2 = code ? "code" : bold ? "strong" : strike ? "s" : "em";
-      const child = element(tag2);
+      const tag3 = code ? "code" : bold ? "strong" : strike ? "s" : "em";
+      const child = element(tag3);
       if (code) {
         const href = fileHref(code, "code");
         child.append(href ? fileButton(code, href) : code);
@@ -609,10 +609,10 @@ function cells(line) {
 function table(lines3, index) {
   const wrap = element("div", "md-table");
   const node = element("table");
-  function add(parent, tag2, line) {
+  function add(parent, tag3, line) {
     const row = element("tr");
     for (const value of cells(line)) {
-      const cell = element(tag2);
+      const cell = element(tag3);
       inline(cell, value);
       row.append(cell);
     }
@@ -632,6 +632,7 @@ var maxLineLength = 1e4;
 var previewMaxLength = 1024 * 1024;
 var previewMaxLines = 16384;
 var resumeAt = /* @__PURE__ */ new WeakMap();
+var embedded = /* @__PURE__ */ new WeakMap();
 function canExtendParagraph(previous, line) {
   return line.length <= maxLineLength && /^\s*\p{L}/u.test(previous) && !/[\r\n|$\\]/.test(line);
 }
@@ -654,7 +655,9 @@ function appendMarkdown(body, before, after) {
   }
   renderBlocks(body, after, resumeAt.get(body) ?? { line: 0, children: 0 });
 }
-function markdown(el, text, surface = "chat") {
+function markdown(el, text, surface = "chat", visuals) {
+  if (visuals) embedded.set(el, visuals);
+  else embedded.delete(el);
   renderBlocks(el, text, void 0, surface);
 }
 function disclosureLine(parent, line) {
@@ -685,11 +688,22 @@ function disclosureLine(parent, line) {
 }
 function renderBlocks(el, text, start2, surface = "chat") {
   const lines3 = text.replace(/\r\n?/g, "\n").split("\n");
+  const visuals = embedded.get(el);
   const tooLarge = surface === "file" ? text.length > previewMaxLength || lines3.length > previewMaxLines : text.length > maxMarkdownLength || lines3.length > 1600 || lines3.some((line) => line.length > maxLineLength);
   if (tooLarge) {
     resumeAt.delete(el);
     if (start2) el.replaceChildren();
-    el.append(element("p", "plain-block", text));
+    if (!visuals) el.append(element("p", "plain-block", text));
+    else {
+      let at = 0;
+      for (const [line, node] of visuals) {
+        if (line >= lines3.length) break;
+        if (at < line) el.append(element("p", "plain-block", lines3.slice(at, line).join("\n")));
+        el.append(node);
+        at = line + 1;
+      }
+      if (at < lines3.length) el.append(element("p", "plain-block", lines3.slice(at).join("\n")));
+    }
     return;
   }
   let i = start2?.line ?? 0;
@@ -704,6 +718,12 @@ function renderBlocks(el, text, start2, surface = "chat") {
   let openMath = false;
   while (i < lines3.length) {
     const line = lines3[i++];
+    const visual = visuals?.get(i - 1);
+    if (visual) {
+      el.append(visual);
+      resumeAt.set(el, { line: i, children: el.childNodes.length });
+      continue;
+    }
     if (line.length > maxLineLength) {
       el.append(element("p", "plain-block", line));
       continue;
@@ -775,11 +795,11 @@ function renderBlocks(el, text, start2, surface = "chat") {
     }
     const list = line.match(/^\s*([-+*]|\d+[.)])\s+(.+)/);
     if (list) {
-      const tag3 = list[1].length === 1 ? "ul" : "ol";
+      const tag4 = list[1].length === 1 ? "ul" : "ol";
       const prev2 = el.lastElementChild;
-      const group = prev2?.localName === tag3 && lines3[i - 2]?.trim() ? prev2 : element(tag3);
+      const group = prev2?.localName === tag4 && lines3[i - 2]?.trim() ? prev2 : element(tag4);
       if (group !== prev2) {
-        if (tag3 === "ol") group.setAttribute("start", String(parseInt(list[1], 10)));
+        if (tag4 === "ol") group.setAttribute("start", String(parseInt(list[1], 10)));
         el.append(group);
       }
       const item = element("li");
@@ -788,15 +808,15 @@ function renderBlocks(el, text, start2, surface = "chat") {
       continue;
     }
     const quote = /^\s*>\s?/.test(line);
-    const tag2 = quote ? "blockquote" : "p";
+    const tag3 = quote ? "blockquote" : "p";
     const body = quote ? line.replace(/^\s*>\s?/, "") : line;
     const prev = el.lastElementChild;
-    if (prev instanceof HTMLElement && prev.localName === tag2 && lines3[i - 2]?.trim()) {
+    if (prev instanceof HTMLElement && prev.localName === tag3 && lines3[i - 2]?.trim()) {
       const content = quote ? prev.querySelector("p") : prev;
       content.append(element("br"));
       inline(content, body);
     } else {
-      const block = element(tag2);
+      const block = element(tag3);
       const content = quote ? element("p") : block;
       if (quote) block.append(content);
       inline(content, body);
@@ -1130,10 +1150,10 @@ async function readWithRetry(run, wait = pause) {
 
 // editor/pdf-viewer.ts
 function fileSurface(className, mount) {
-  const tag2 = "grid-file-surface";
-  if (!customElements.get(tag2)) {
+  const tag3 = "grid-file-surface";
+  if (!customElements.get(tag3)) {
     customElements.define(
-      tag2,
+      tag3,
       class extends HTMLElement {
         controller;
         mount;
@@ -1148,7 +1168,7 @@ function fileSurface(className, mount) {
       }
     );
   }
-  return Object.assign(document.createElement(tag2), { className, mount });
+  return Object.assign(document.createElement(tag3), { className, mount });
 }
 function openPdf(lib, data, signal) {
   const url = URL.createObjectURL(new Blob([lib.gridPdfWorker], { type: "text/javascript" }));
@@ -3676,6 +3696,231 @@ function messageTime(at, now) {
   return { display, full: full.format(value), iso: value.toISOString() };
 }
 
+// editor/visual.ts
+import {
+  buildNativeChatVisualDocument,
+  createNativeChatVisualHeightGovernor,
+  nativeChatVisualPingMessage,
+  nativeChatVisualThemeMessage,
+  newNativeChatVisualChannel,
+  NATIVE_CHAT_VISUAL_PONG_TIMEOUT_MS,
+  NATIVE_CHAT_VISUAL_THEME_TOKENS,
+  readNativeChatVisualFrameMessage,
+  readNativeChatVisualPong
+} from "./native-visual.mjs";
+async function readDocument(owner, signal) {
+  let html = "";
+  let total = 0;
+  let revision2;
+  let isolated = false;
+  do {
+    const offset = html.length;
+    const part = await readWithRetry(async () => {
+      signal.throwIfAborted();
+      await requestSlot();
+      signal.throwIfAborted();
+      return orca.plugin.request(
+        "grid.visual",
+        { ...owner, offset, ...revision2 ? { revision: revision2 } : {} },
+        { signal, timeoutMs: 16e3 }
+      );
+    });
+    signal.throwIfAborted();
+    if (part.offset !== offset || !Number.isSafeInteger(part.total) || part.isolated !== void 0 && part.isolated !== true || part.total > (part.isolated ? 24 * 1024 * 1024 : 512 * 1024) || typeof part.content !== "string" || !part.content || offset + part.content.length > part.total || !/^[a-f0-9]{32}$/.test(part.revision) || offset > 0 && (part.total !== total || part.revision !== revision2 || !!part.isolated !== isolated))
+      throw Error("conflict");
+    total = part.total;
+    isolated = part.isolated === true;
+    revision2 = part.revision;
+    html += part.content;
+  } while (html.length < total);
+  return { html, isolated };
+}
+function theme() {
+  const root2 = document.documentElement;
+  const style2 = getComputedStyle(root2);
+  const colorScheme = root2.classList.contains("dark") || style2.colorScheme === "dark" ? "dark" : "light";
+  const tokens3 = {};
+  const colors = ["#8ec5ff", "#2b7fff", "#155dfc", "#1447e6", "#193cb8"];
+  for (const name2 of NATIVE_CHAT_VISUAL_THEME_TOKENS) {
+    const value = style2.getPropertyValue("--orca-" + name2.slice(2)).trim();
+    if (value) tokens3[name2] = value;
+    else if (name2.startsWith("--chart-")) tokens3[name2] = colors[Number(name2.slice(8)) - 1];
+  }
+  return { colorScheme, tokens: tokens3 };
+}
+var localPolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'"/>`;
+function visualPage({ html, isolated }, channel) {
+  const document2 = buildNativeChatVisualDocument({
+    html,
+    channel,
+    theme: theme(),
+    allowExternalOrigins: !isolated
+  });
+  return document2.replace('<base href="about:srcdoc">', localPolicy);
+}
+function showFrame(host, page, signal, failed) {
+  const frame2 = document.createElement("iframe");
+  frame2.title = host.getAttribute("aria-label");
+  frame2.sandbox.add("allow-scripts");
+  frame2.referrerPolicy = "no-referrer";
+  if (host.style.height === "auto") host.style.height = "";
+  frame2.height = host.style.height.replace("px", "") || "160";
+  const channel = newNativeChatVisualChannel();
+  const governor = createNativeChatVisualHeightGovernor();
+  let deferred;
+  let timeout;
+  let ping = 0;
+  function resize2(height) {
+    window.clearTimeout(deferred);
+    const change = governor.decide(height, performance.now());
+    if (change.kind === "defer")
+      deferred = window.setTimeout(() => resize2(height), change.retryInMs);
+    if (change.kind !== "apply") return;
+    host.style.height = change.height + "px";
+    frame2.height = String(change.height);
+    host.dispatchEvent(new Event("grid-image-size", { bubbles: true }));
+  }
+  window.addEventListener(
+    "message",
+    (event) => {
+      if (event.source !== frame2.contentWindow || event.origin !== "null" || !host.isConnected)
+        return;
+      if (readNativeChatVisualPong(event.data, channel) === ping && ping > 0) {
+        window.clearTimeout(timeout);
+        host.removeAttribute("aria-busy");
+        return;
+      }
+      const message = readNativeChatVisualFrameMessage(event.data, channel);
+      if (message?.kind === "size") resize2(message.height);
+    },
+    { signal }
+  );
+  const update = () => frame2.contentWindow?.postMessage(nativeChatVisualThemeMessage(theme(), channel), "*");
+  const observer = new MutationObserver(update);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["style", "class"]
+  });
+  signal.addEventListener(
+    "abort",
+    () => {
+      observer.disconnect();
+      window.clearTimeout(deferred);
+      window.clearTimeout(timeout);
+      frame2.remove();
+    },
+    { once: true }
+  );
+  frame2.addEventListener(
+    "load",
+    () => {
+      window.clearTimeout(timeout);
+      frame2.contentWindow?.postMessage(nativeChatVisualPingMessage(++ping, channel), "*");
+      timeout = window.setTimeout(failed, NATIVE_CHAT_VISUAL_PONG_TIMEOUT_MS);
+      update();
+    },
+    { signal }
+  );
+  frame2.srcdoc = visualPage(page, channel);
+  host.replaceChildren(frame2);
+}
+var tag2 = "workspace-grid-visual";
+var owners2 = /* @__PURE__ */ new WeakMap();
+var offscreen = /* @__PURE__ */ new Set();
+function connect(host) {
+  let pending;
+  const owner = owners2.get(host);
+  function release2() {
+    offscreen.delete(release2);
+    pending?.abort();
+    pending = void 0;
+  }
+  function start2() {
+    if (pending || !host.isConnected || document.hidden) return;
+    const request2 = new AbortController();
+    pending = request2;
+    host.setAttribute("aria-busy", "true");
+    host.replaceChildren();
+    function failed() {
+      if (request2.signal.aborted || !host.isConnected) return;
+      request2.abort();
+      host.removeAttribute("aria-busy");
+      host.style.height = "auto";
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "시각 자료를 불러오지 못했어요. 다시 시도";
+      retry.onclick = () => {
+        pending = void 0;
+        start2();
+      };
+      host.replaceChildren(retry);
+      host.dispatchEvent(new Event("grid-image-size", { bubbles: true }));
+    }
+    void readDocument(owner, request2.signal).then((page) => {
+      if (!request2.signal.aborted && host.isConnected)
+        showFrame(host, page, request2.signal, failed);
+    }).catch(failed);
+  }
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (!host.isConnected) return;
+      if (entries.at(-1)?.isIntersecting) {
+        offscreen.delete(release2);
+        start2();
+      } else if (pending && !pending.signal.aborted) {
+        offscreen.add(release2);
+        if (offscreen.size > 8) offscreen.values().next().value?.();
+      }
+    },
+    { rootMargin: "420px 0px" }
+  );
+  observer.observe(host);
+  const onVisibility = () => {
+    if (!document.hidden && !pending) {
+      observer.unobserve(host);
+      observer.observe(host);
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    release2();
+    observer.disconnect();
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
+}
+function visualBlocks(context, itemId, visuals) {
+  if (!customElements.get(tag2))
+    customElements.define(
+      tag2,
+      class extends HTMLElement {
+        release;
+        connectedCallback() {
+          this.release = connect(this);
+        }
+        disconnectedCallback() {
+          this.release?.();
+          this.release = void 0;
+        }
+      }
+    );
+  const nodes = /* @__PURE__ */ new Map();
+  for (const { line, file, title: title2 } of visuals.slice(0, 8)) {
+    const node = document.createElement(tag2);
+    owners2.set(node, { ...context, itemId, file });
+    node.setAttribute("aria-label", title2 || file);
+    node.setAttribute("role", "group");
+    nodes.set(line, node);
+  }
+  return nodes;
+}
+var visualCss = `
+.prose workspace-grid-visual{display:block;min-width:0;width:100%;margin:12px 0;height:160px}
+.prose workspace-grid-visual[aria-busy=true]{border-radius:var(--orca-radius,8px);background:color-mix(in srgb,var(--orca-muted,var(--hover)) 30%,transparent)}
+.prose workspace-grid-visual iframe{display:block;width:100%;border:0}
+.prose workspace-grid-visual button{color:var(--muted);cursor:pointer;font-size:12px}
+.prose workspace-grid-visual button:hover{color:var(--fg)}
+`;
+
 // editor/transcript-patch.ts
 var maxChars = 96e3;
 var maxLines = 2e3;
@@ -4485,7 +4730,7 @@ function messageActions(row, body, entry, mode, onReply) {
   if (actions.childElementCount) row.append(actions);
 }
 function renderMessage(entry, mode, onReply, context) {
-  const row = messageContent(entry, mode, onReply);
+  const row = messageContent(entry, mode, onReply, context);
   if (entry.itemId) row.dataset.itemId = row.dataset.messageId = entry.itemId;
   if (entry.embeddedCalls?.length) {
     const tools = renderRun(
@@ -4503,7 +4748,7 @@ function renderMessage(entry, mode, onReply, context) {
     const button2 = revealDetail(context, entry, "전체 메시지 표시", (full2) => {
       if (full2.text === void 0) return;
       const expanded = { ...entry, text: full2.text, shortened: full2.partial };
-      const fresh = messageContent(expanded, "none");
+      const fresh = messageContent(expanded, "none", void 0, context);
       const before = row.querySelector(".tool-group:not(.embedded)");
       const images = row.querySelector(".tool-images");
       row.replaceChildren(...Array.from(fresh.childNodes), button2);
@@ -4519,7 +4764,7 @@ function renderMessage(entry, mode, onReply, context) {
   }
   return row;
 }
-function messageContent(entry, mode, onReply) {
+function messageContent(entry, mode, onReply, context) {
   const text = entry.text ?? "";
   const row = element("article");
   const user = entry.kind === "message" && entry.role === "user";
@@ -4535,7 +4780,8 @@ function messageContent(entry, mode, onReply) {
     const body = element("div", "prose");
     const prose2 = quote?.rest ?? text;
     if (prose2) {
-      markdown(body, prose2);
+      const visuals = !user && context && entry.itemId && entry.visuals?.length ? visualBlocks(context, entry.itemId, entry.visuals) : void 0;
+      markdown(body, prose2, "chat", visuals);
       surface.append(body);
     }
     if (user && (prose2.length > 600 || prose2.split("\n").length > 8)) {
@@ -4882,7 +5128,7 @@ function renderTranscript(container, entries, options) {
   });
   refreshElapsed(container);
 }
-var transcriptCss = transcriptDetailCss + `
+var transcriptCss = visualCss + transcriptDetailCss + `
  .transcript {
   --step: calc(var(--chat-ui-size,14px) / 3.5);
   --message-action-size: calc(var(--step)*6);
