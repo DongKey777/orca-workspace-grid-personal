@@ -339,7 +339,7 @@ async function run() {
       page.evaluate(
         ([name, selector]) => {
           const data = new DataTransfer();
-          data.items.add(new File(["drop"], name));
+          data.items.add(new File(["# " + name], name));
           for (const type of ["dragover", "drop"])
             document
               .querySelector(selector)
@@ -399,8 +399,17 @@ async function run() {
       (await state()).items.map((i) => i.name),
       ["초안.md"],
     );
-    await queued.getByRole("button", { name: /추가.md/ }).click();
-    assert.equal(await dialog.locator("pre").textContent(), "drop");
+    await queued.getByRole("button", { name: /추가.md/ }).click({ modifiers: ["Alt", "Meta"] });
+    assert.equal(await dialog.getByRole("heading", { level: 1 }).textContent(), "추가.md");
+    assert.equal(
+      await page.evaluate(() =>
+        window.fixture.edit
+          .items()
+          .find((item) => item.file?.name === "추가.md")
+          .file.text(),
+      ),
+      "# 추가.md",
+    );
     await page.evaluate(() => window.fixture.edit.dispose());
     assert.equal(await dialog.count(), 0);
     console.log(
