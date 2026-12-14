@@ -30,6 +30,7 @@ jobs:
           node tools/vendor/monaco.mjs
           node tools/vendor/rich.mjs
           node tools/vendor/md-verify.mjs
+          node tools/vendor/picker/build.cjs --check
           node tools/vendor/worker.mjs --check
       - name: Check the release archive
         run: |

@@ -1,0 +1,9 @@
+{
+  "tools/vendor/picker/build.cjs": "ceff6471867b952847ba340bea1094e20ef8ffeab32bb0b3cf320d83fc29fe11",
+  "tools/vendor/picker/host.ts": "288246e267c8e7b4aff9724ff21dd60db514a2ce4c0651dba625fbbc8b83d3f5",
+  "tools/vendor/picker/picker.tsx": "8fa6c7892bd5dfa2054f853b8a329363d1b016e5cddcf9271e61706406e9b69f",
+  "tools/vendor/picker/styles.cjs": "57da1220d6e6e85385ff15ed02d546099d467ddb7916e2611a02af8b60572751",
+  "editor/native-picker.mjs": "08d2c31760b9b5d117dd31953ed2f6fab309320a8e88ed8c0841d20e339f62b5",
+  "editor/native-picker-style.mjs": "a1ab7f16ad5892cac23ec9d7b9faea12efef68607646a48ad9519cdcf2abd4da",
+  "PICKER-NOTICES.txt": "dd0d9e1193a453583b1d3625fb47d73a6cba8a2726aa2d4c52b5cd5cb47ea300"
+}
