@@ -253,16 +253,19 @@ async function run() {
       getSelection().removeAllRanges();
       getSelection().addRange(range);
       pre.scrollLeft = 90;
-      window.extendFence = (delta) => {
+      window.extendFence = (delta, selection = "const") => {
         const next = { ...item, text: item.text + delta };
         if (!appendTranscript(stream, item, next)) throw Error("code append rejected");
         item = next;
-        if (!first.isConnected || getSelection().toString() !== "const" || pre.scrollLeft !== 90)
+        if (!first.isConnected || getSelection().toString() !== selection || pre.scrollLeft !== 90)
           throw Error("code selection or horizontal scroll lost");
       };
-      window.extendFence(" line");
+      range.setStart(comment.firstChild, 3);
+      range.setEnd(comment.firstChild, 7);
+      window.extendFence(" line", "next");
       if (comment.textContent !== "// next line" || !comment.isConnected)
         throw Error("replaced growing comment");
+      range.selectNodeContents(first);
       const delta = "\nconst answer = 42;";
       window.extendFence(delta);
       return initial + " line" + delta;
