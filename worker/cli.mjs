@@ -3,6 +3,7 @@ import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { failure } from "./grid.mjs";
+import { readLocalInventory } from "./local.mjs";
 
 function installedCli(home) {
   if (process.platform !== "darwin") throw failure("unavailable");
@@ -38,11 +39,39 @@ function cliError(error, code) {
 
 // Do not forward routing overrides, credentials or the editor's PATH. Both read and
 // send must reach the same profile as the worker, never a machine-wide fallback.
-export function runCLI(args) {
-  return runLocalOrca(["agent", ...args]);
+export function runCLI(args, signal) {
+  const command = ["agent", ...args];
+  if (args.length === 1 && args[0] === "list") return inventory(command, signal);
+  return execute(command, signal);
 }
 
 export function runLocalOrca(args, signal) {
+  if (
+    args.length === 4 &&
+    args[0] === "worktree" &&
+    args[1] === "show" &&
+    args[2] === "--worktree" &&
+    typeof args[3] === "string" &&
+    /^id:[^\x00-\x1f\x7f]+$/.test(args[3])
+  )
+    return inventory([...args], signal, args[3]);
+  return execute(args, signal);
+}
+
+async function inventory(command, signal, worktree) {
+  try {
+    const result = await readLocalInventory(worktree, signal);
+    if (signal?.aborted) throw failure("cancelled");
+    return result;
+  } catch (error) {
+    if (signal?.aborted) throw failure("cancelled");
+    if (error.code !== "unavailable") throw error;
+    return execute(command, signal);
+  }
+}
+
+function execute(args, signal) {
+  if (signal?.aborted) return Promise.reject(failure("cancelled"));
   const home = homedir();
   const profile = process.env.ORCA_USER_DATA_PATH;
   if (!profile || !isAbsolute(profile) || !isAbsolute(home)) throw failure("unavailable");
@@ -65,6 +94,7 @@ export function runLocalOrca(args, signal) {
   return new Promise((resolve, reject) => {
     // execFile errors include the command line and stderr. Pass only normalized codes.
     execFile(file, [...args, "--json"], options, (error, stdout) => {
+      if (signal?.aborted) return reject(failure("cancelled"));
       let response;
       try {
         response = JSON.parse(stdout);

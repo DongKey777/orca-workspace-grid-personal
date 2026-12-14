@@ -1,0 +1,295 @@
+import { assert, test } from "orca/testing";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import childProcess from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import { runCLI, runLocalOrca } from "./cli.mjs";
+import { callNative } from "./local.mjs";
+
+const profile = "/private/synthetic-orca";
+const endpoint = profile + "/runtime.sock";
+const worktree = { id: "folder:프로젝트", hostId: "local", path: "/work/source" };
+const show = ["worktree", "show", "--worktree", "id:" + worktree.id];
+const listing = {
+  agents: [
+    {
+      orcaSessionId: "session-a",
+      paneKey: "pane-a",
+      kind: "chat",
+      hostId: "local",
+      worktreeId: worktree.id,
+      workspace: "프로젝트",
+      agent: "codex",
+    },
+    { orcaSessionId: "remote-id", kind: "chat", hostId: "ssh:r", paneKey: "pane-b" },
+  ],
+  truncated: true,
+  hostScope: { hostIds: ["local"], omittedHostIds: ["ssh:r"] },
+};
+
+function fixture(t) {
+  const saved = process.env.ORCA_USER_DATA_PATH;
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const state = {
+    runtimeId: "runtime-a",
+    token: "fake-a",
+    requests: [],
+    commands: [],
+    reads: 0,
+    mode: 0o600,
+    socketMode: 0o600,
+    uid: process.getuid(),
+  };
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    if (saved === undefined) delete process.env.ORCA_USER_DATA_PATH;
+    else process.env.ORCA_USER_DATA_PATH = saved;
+    Object.defineProperty(process, "platform", platform);
+  });
+  process.env.ORCA_USER_DATA_PATH = profile;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  t.mock.method(fs, "openSync", (path, flags) => {
+    assert.equal(path, profile + "/orca-runtime.json");
+    assert.ok(flags & fs.constants.O_NOFOLLOW);
+    if (state.fileError) throw Object.assign(Error("private error"), { code: state.fileError });
+    return 91;
+  });
+  t.mock.method(fs, "fstatSync", () => ({
+    isFile: () => true,
+    mode: state.mode,
+    uid: state.uid,
+    size: 128,
+  }));
+  t.mock.method(fs, "readFileSync", (fd) => {
+    assert.equal(fd, 91);
+    state.reads++;
+    return JSON.stringify({
+      runtimeId: state.runtimeId,
+      authToken: state.token,
+      transports: state.transports ?? [{ kind: "unix", endpoint: state.endpoint ?? endpoint }],
+    });
+  });
+  t.mock.method(fs, "closeSync", () => {});
+  t.mock.method(fs, "lstatSync", (path) => ({
+    uid: process.getuid(),
+    mode: path === endpoint ? state.socketMode : 0o700,
+    isDirectory: () => path === profile,
+    isSocket: () => path === endpoint,
+  }));
+  t.mock.method(net, "createConnection", (path) => {
+    assert.equal(path, endpoint);
+    const socket = new EventEmitter();
+    socket.setEncoding = () => {};
+    socket.destroy = () => {
+      socket.destroyed = true;
+    };
+    socket.write = (line) => {
+      const row = JSON.parse(line);
+      assert.equal(row.authToken, state.token);
+      state.requests.push({ method: row.method, params: row.params });
+      if (state.respond) return state.respond(socket, row);
+      const result = row.method === "agent.list" ? listing : { worktree };
+      const reply = {
+        id: row.id,
+        _meta: { runtimeId: state.replyId ?? state.runtimeId },
+        ...(state.refuse ? { ok: false, error: { code: state.refuse } } : { ok: true, result }),
+      };
+      socket.emit("data", JSON.stringify(reply) + "\n");
+    };
+    queueMicrotask(() => {
+      if (!socket.destroyed) socket.emit("connect");
+    });
+    return socket;
+  });
+  t.mock.method(fs, "accessSync", () => {});
+  t.mock.method(childProcess, "execFile", (file, args, options, finish) => {
+    state.commands.push(args);
+    assert.equal(options.shell, false);
+    assert.equal(options.env.ORCA_USER_DATA_PATH, profile);
+    assert.equal(options.env.PATH, "/usr/bin:/bin:/usr/sbin:/sbin");
+    if (state.execute) return state.execute(finish);
+    finish(
+      null,
+      JSON.stringify({ ok: true, result: { cli: true }, _meta: { runtimeId: "legacy" } }),
+    );
+  });
+  syncBuiltinESMExports();
+  return state;
+}
+
+test("the Grid inventory reads only the verified local host and preserves all owner fields", async (t) => {
+  const state = fixture(t);
+  assert.deepEqual(await runCLI(["list"]), { ...listing, runtimeId: "runtime-a" });
+  assert.deepEqual(await runLocalOrca(show), { worktree });
+  assert.deepEqual(state.requests, [
+    { method: "agent.list", params: {} },
+    { method: "worktree.show", params: { worktree: show[3], matchFolderWorkspaces: true } },
+  ]);
+  assert.equal(state.reads, 2);
+  assert.deepEqual(state.commands, []);
+});
+
+test("fresh reads follow a rotated runtime and reject old replies or revoked permissions", async (t) => {
+  const state = fixture(t);
+  assert.equal((await runCLI(["list"])).runtimeId, "runtime-a");
+  state.runtimeId = "runtime-b";
+  state.token = "fake-b";
+  assert.equal((await runCLI(["list"])).runtimeId, "runtime-b");
+  state.replyId = "runtime-a";
+  await assert.rejects(runLocalOrca(show), { code: "conflict" });
+  state.replyId = undefined;
+  state.mode = 0o644;
+  await assert.rejects(runCLI(["list"]), { code: "not_permitted" });
+  state.mode = 0o600;
+  state.socketMode = 0o660;
+  await assert.rejects(runLocalOrca(show), { code: "not_permitted" });
+  state.socketMode = 0o600;
+  state.endpoint = "/outside/other.sock";
+  await assert.rejects(runCLI(["list"]), { code: "not_permitted" });
+  assert.equal(state.requests.length, 3);
+  assert.deepEqual(state.commands, []);
+});
+
+test("unsupported and offline inventory reads fall back once through the original CLI", async (t) => {
+  const state = fixture(t);
+  state.refuse = "method_not_found";
+  assert.deepEqual(await runCLI(["list"]), { cli: true, runtimeId: "legacy" });
+  state.respond = (socket) => socket.emit("error", { code: "ECONNREFUSED" });
+  assert.deepEqual(await runLocalOrca(show), { cli: true });
+  state.fileError = "ENOENT";
+  await runCLI(["list"]);
+  state.fileError = undefined;
+  state.transports = [];
+  await runLocalOrca(show);
+  assert.deepEqual(state.commands, [
+    ["agent", "list", "--json"],
+    [...show, "--json"],
+    ["agent", "list", "--json"],
+    [...show, "--json"],
+  ]);
+});
+
+test("a malformed read response cannot supply inventory or trigger a second route", async (t) => {
+  const state = fixture(t);
+  state.respond = (socket, { id }) =>
+    socket.emit(
+      "data",
+      JSON.stringify({
+        id,
+        _meta: { runtimeId: state.runtimeId },
+        ok: true,
+        result: {},
+      }) + "\n",
+    );
+  await assert.rejects(runCLI(["list"]), { code: "action_failed" });
+  await assert.rejects(runLocalOrca(show), { code: "action_failed" });
+  state.respond = (socket) => socket.emit("data", "not an envelope\n");
+  await assert.rejects(runCLI(["list"]), { code: "action_failed" });
+  assert.deepEqual(state.commands, []);
+});
+
+test("cancellation wins over a pending response and a queued fallback", async (t) => {
+  const state = fixture(t);
+  const first = new AbortController();
+  state.respond = (socket, { id }) => {
+    socket.emit(
+      "data",
+      JSON.stringify({
+        id,
+        _meta: { runtimeId: state.runtimeId },
+        ok: true,
+        result: listing,
+      }) + "\n",
+    );
+    first.abort();
+  };
+  await assert.rejects(runCLI(["list"], first.signal), { code: "cancelled" });
+  const second = new AbortController();
+  state.respond = (socket) => {
+    socket.emit("error", { code: "ECONNREFUSED" });
+    second.abort();
+  };
+  await assert.rejects(runLocalOrca(show, second.signal), { code: "cancelled" });
+  assert.deepEqual(state.commands, []);
+  const third = new AbortController();
+  state.respond = (socket) => socket.emit("error", { code: "ECONNREFUSED" });
+  state.execute = (finish) => {
+    third.abort();
+    finish(Error("aborted"));
+  };
+  await assert.rejects(runLocalOrca(show, third.signal), { code: "cancelled" });
+  assert.deepEqual(state.commands, [[...show, "--json"]]);
+});
+
+test("denials and cancellations cannot replay a request through the CLI", async (t) => {
+  const state = fixture(t);
+  for (const code of ["runtime_access_denied", "unauthorized", "not_permitted"]) {
+    state.refuse = code;
+    await assert.rejects(runCLI(["list"]), { code: "not_permitted" });
+  }
+  state.refuse = "rate_limited";
+  await assert.rejects(runCLI(["list"]), { code: "rate_limited" });
+  state.refuse = "runtime_timeout";
+  await assert.rejects(runLocalOrca(show), { code: "timeout" });
+  state.uid++;
+  await assert.rejects(runCLI(["list"]), { code: "not_permitted" });
+  state.uid--;
+  state.fileError = "EACCES";
+  await assert.rejects(runLocalOrca(show), { code: "not_permitted" });
+  state.fileError = "ELOOP";
+  await assert.rejects(runLocalOrca(show), { code: "not_permitted" });
+  state.fileError = undefined;
+  state.respond = (socket) => socket.emit("error", { code: "EPERM" });
+  await assert.rejects(runCLI(["list"]), { code: "not_permitted" });
+  const controller = new AbortController();
+  state.respond = () => controller.abort();
+  await assert.rejects(runLocalOrca(show, controller.signal), { code: "cancelled" });
+  await assert.rejects(runCLI(["list"], controller.signal), { code: "cancelled" });
+  assert.deepEqual(state.commands, []);
+});
+
+test("a mutation still requires the specified runtime and has no second attempt", async (t) => {
+  const state = fixture(t);
+  await assert.rejects(callNative("retired", "agentSession.send", {}), { code: "unavailable" });
+  assert.deepEqual(state.requests, []);
+  state.refuse = "method_not_found";
+  await assert.rejects(callNative(state.runtimeId, "agentSession.send", {}), {
+    code: "action_failed",
+  });
+  assert.deepEqual(state.requests, [{ method: "agentSession.send", params: {} }]);
+  assert.deepEqual(state.commands, []);
+});
+
+test("flags and writes stay on their original path and are never retried", async (t) => {
+  const state = fixture(t);
+  await runCLI(["list", "--state", "working"]);
+  await runLocalOrca([...show, "--limit", "1"]);
+  await runLocalOrca(["worktree", "show", "--worktree", "current"]);
+  await runLocalOrca(["agent", "list"]);
+  state.execute = (finish) =>
+    finish(
+      Error("private"),
+      JSON.stringify({
+        ok: false,
+        error: { code: "runtime_unavailable" },
+      }),
+    );
+  await assert.rejects(runCLI(["send", "message"]), { code: "unavailable" });
+  assert.deepEqual(state.commands, [
+    ["agent", "list", "--state", "working", "--json"],
+    [...show, "--limit", "1", "--json"],
+    ["worktree", "show", "--worktree", "current", "--json"],
+    ["agent", "list", "--json"],
+    ["agent", "send", "message", "--json"],
+  ]);
+  assert.deepEqual(state.requests, []);
+  assert.equal(state.reads, 0);
+  await assert.rejects(callNative("runtime-a", "agent.list", { extra: true }), {
+    code: "not_permitted",
+  });
+  await assert.rejects(callNative("runtime-a", "worktree.show", { worktree: "other" }), {
+    code: "not_permitted",
+  });
+});

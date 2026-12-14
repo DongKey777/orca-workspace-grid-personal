@@ -1,4 +1,3 @@
-// Only the local host selected by the worker's own CLI inventory is eligible.
 import { createHash, randomUUID } from "node:crypto";
 import { constants, lstatSync, openSync, fstatSync, closeSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -45,16 +44,10 @@ const methods = new Set([
   "agentSession.queuedMessagesSendAll",
 ]);
 
-function connection(runtimeId) {
+function profileConnection() {
   const directory = process.env.ORCA_USER_DATA_PATH;
   const uid = process.getuid?.();
-  if (
-    process.platform !== "darwin" ||
-    uid === undefined ||
-    !directory ||
-    !isAbsolute(directory) ||
-    !runtimeId
-  )
+  if (process.platform !== "darwin" || uid === undefined || !directory || !isAbsolute(directory))
     throw failure("unavailable");
   const privateDir = (path) => {
     const dir = lstatSync(path);
@@ -68,30 +61,40 @@ function connection(runtimeId) {
   try {
     const file = fstatSync(fd);
     if (!file.isFile() || file.uid !== uid || file.mode & 0o077 || file.size > 65536)
-      throw failure("unavailable");
+      throw failure("not_permitted");
     metadata = JSON.parse(readFileSync(fd, "utf8"));
   } finally {
     closeSync(fd);
   }
-  const endpoint = metadata.transports?.find((t) => t.kind === "unix")?.endpoint;
   if (
-    metadata.runtimeId !== runtimeId ||
+    typeof metadata.runtimeId !== "string" ||
+    !metadata.runtimeId ||
     typeof metadata.authToken !== "string" ||
-    !metadata.authToken ||
-    typeof endpoint !== "string" ||
-    !isAbsolute(endpoint)
+    !metadata.authToken
   )
-    throw failure("unavailable");
+    throw failure("not_permitted");
+  const unix = metadata.transports?.find((t) => t.kind === "unix");
+  if (!unix) throw failure("unavailable");
+  const { endpoint } = unix;
+  if (typeof endpoint !== "string" || !isAbsolute(endpoint)) throw failure("not_permitted");
   const socketDir = dirname(endpoint);
   const short = "/tmp/.orca-daemon-" + uid;
   const relocated = join(short, createHash("sha256").update(directory).digest("hex").slice(0, 12));
   if (socketDir !== directory && !(socketDir === relocated && privateDir(short)))
-    throw failure("unavailable");
+    throw failure("not_permitted");
+  if (!privateDir(socketDir)) throw failure("not_permitted");
   const sock = lstatSync(endpoint);
-  if (!privateDir(socketDir) || !sock.isSocket() || sock.uid !== uid || sock.mode & 0o077)
-    throw failure("unavailable");
+  if (!sock.isSocket() || sock.uid !== uid || sock.mode & 0o077) throw failure("not_permitted");
   const webSocket = metadata.transports?.find((t) => t.kind === "websocket")?.endpoint;
-  return { endpoint, authToken: metadata.authToken, webSocket, pid: metadata.pid };
+  const { runtimeId, authToken, pid } = metadata;
+  return { endpoint, authToken, runtimeId, webSocket, pid };
+}
+
+function connection(runtimeId) {
+  if (!runtimeId) throw failure("unavailable");
+  const target = profileConnection();
+  if (target.runtimeId !== runtimeId) throw failure("unavailable");
+  return target;
 }
 function localPort(url) {
   const m = /^ws:\/\/(?:127\.0\.0\.1|0\.0\.0\.0|localhost):([1-9][0-9]{0,4})\/?$/.exec(url);
@@ -108,7 +111,30 @@ export function localDesktop(runtimeId) {
   return { pid, port: localPort(webSocket), shared: webSocket.startsWith("ws://0.0.0.0:") };
 }
 
-// One request per local connection. A broken response never replays a mutation.
+export async function readLocalInventory(worktree, signal) {
+  if (signal?.aborted) throw failure("cancelled");
+  let target;
+  try {
+    target = profileConnection();
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "unavailable") throw failure("unavailable");
+    throw failure("not_permitted");
+  }
+  if (worktree === undefined) {
+    const result = await request(target, "agent.list", {}, signal);
+    if (!Array.isArray(result?.agents)) throw failure("action_failed");
+    return { ...result, runtimeId: target.runtimeId };
+  }
+  const result = await request(
+    target,
+    "worktree.show",
+    { worktree, matchFolderWorkspaces: true },
+    signal,
+  );
+  if (!result?.worktree?.id) throw failure("action_failed");
+  return result;
+}
+
 export async function callNative(runtimeId, method, params, signal) {
   if (!methods.has(method)) throw failure("not_permitted");
   if (signal?.aborted) throw failure("cancelled");
@@ -118,6 +144,22 @@ export async function callNative(runtimeId, method, params, signal) {
   } catch {
     throw failure("unavailable");
   }
+  return request(target, method, params, signal);
+}
+
+function inventoryError(code) {
+  if (["method_not_found", "incompatible_runtime", "runtime_unavailable"].includes(code))
+    return "unavailable";
+  if (["runtime_access_denied", "unauthorized", "not_permitted"].includes(code))
+    return "not_permitted";
+  if (code === "rate_limited") return "rate_limited";
+  if (code === "runtime_timeout") return "timeout";
+  return "action_failed";
+}
+
+// One request per local connection. A broken response never replays a mutation.
+function request(target, method, params, signal) {
+  const inventory = method === "agent.list" || method === "worktree.show";
   return new Promise((resolve, reject) => {
     const id = randomUUID();
     const sizeLimit =
@@ -145,7 +187,10 @@ export async function callNative(runtimeId, method, params, signal) {
     socket.once("connect", () => {
       socket.write(JSON.stringify({ id, authToken: target.authToken, method, params }) + "\n");
     });
-    socket.once("error", () => stop("unavailable"));
+    socket.once("error", (error) => {
+      const denied = inventory && ["EPERM", "EACCES"].includes(error?.code);
+      stop(denied ? "not_permitted" : "unavailable");
+    });
     socket.once("end", () => stop("unavailable"));
     socket.setEncoding("utf8");
     socket.on("data", (str) => {
@@ -162,10 +207,11 @@ export async function callNative(runtimeId, method, params, signal) {
         try {
           row = JSON.parse(raw);
         } catch {
-          return stop("unavailable");
+          return stop(inventory ? "action_failed" : "unavailable");
         }
-        if (row?.id !== id || row._meta?.runtimeId !== runtimeId) return stop("conflict");
-        if (row.ok !== true || !row.result) return stop("action_failed");
+        if (row?.id !== id || row._meta?.runtimeId !== target.runtimeId) return stop("conflict");
+        if (row.ok !== true || !row.result)
+          return stop(inventory ? inventoryError(row.error?.code) : "action_failed");
         return stop(null, row.result);
       }
     });
