@@ -73,7 +73,8 @@ export function createSlash(
   reveal: () => Promise<void>,
   showModel: () => void | HTMLButtonElement,
   refresh: () => void,
-  settings: () => SessionOptions | undefined = () => undefined,
+  settings: (signal: AbortSignal, requireChoices: boolean) => Promise<SessionOptions | undefined>,
+  change: (key: "model" | "effort", value: string, version: string) => Promise<void>,
 ) {
   const life = new AbortController();
   const { signal } = life;
@@ -254,7 +255,8 @@ export function createSlash(
     pending = true;
     try {
       if (name === "model" || name === "effort") {
-        const data = settings();
+        const data = await settings(signal, !!argument);
+        if (signal.aborted || !canRun()) return { accepted: false };
         if (!data) return await original(name, canRun);
         if (!argument) {
           const button = showModel();
@@ -264,6 +266,8 @@ export function createSlash(
           }
           return { accepted: true };
         }
+        if (!data.models.length)
+          return refused("모델 목록을 불러오지 못했어요. /model로 다시 시도하세요.");
         const model = data.models.find((m) => m.id === data.model);
         const query = argument.toLowerCase();
         const value =
@@ -275,14 +279,7 @@ export function createSlash(
                 (e) => e.value.toLowerCase() === query || e.label.toLowerCase() === query,
               )?.value;
         if (!value) return refused("지원하지 않는 값이에요. /" + name + "으로 목록을 확인하세요.");
-        await orca.plugin.request("grid.options", {
-          id,
-          action: "set",
-          key: name,
-          value,
-          version: data.version,
-        });
-        refresh();
+        await change(name, value, data.version);
         return { accepted: true };
       }
       if (
@@ -317,6 +314,9 @@ export function createSlash(
       return { accepted: true, note: result.queued ? "대기열에 추가했어요." : undefined };
     } catch (err) {
       const code = (err as { code?: string })?.code;
+      if (signal.aborted || !canRun()) return { accepted: false };
+      if (name === "model" || name === "effort")
+        return refused("모델 설정을 확인할 수 없어요. /model로 다시 확인하세요.");
       if (code === "not_permitted") return await original(name, canRun);
       if (code === "conflict")
         return refused("채팅 상태가 바뀌었거나 작업 중이에요. 원본 채팅을 확인하세요.");

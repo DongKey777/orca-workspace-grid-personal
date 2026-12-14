@@ -64,7 +64,7 @@ declare module "orca" {
     };
     "grid.options": {
       input:
-        | { id: string; action: "get" }
+        | { id: string; action: "get" | "catalog" }
         | {
             id: string;
             action: "set";

@@ -19,7 +19,7 @@ import { createAttachments, attachmentsCss, type Attachment } from "./attachment
 import { withUploads } from "./upload";
 import { connectionCss, connectionDialog } from "./connection";
 import { offerStreamWelcome } from "./welcome";
-import { createOptions, optionsCss, type SessionOptions } from "./options";
+import { createOptions, optionsCss, type OptionKey, type SessionOptions } from "./options";
 import { suggestionField, suggestionCss } from "./suggestion";
 import { registerGridShortcut } from "./grid-shortcut";
 import {
@@ -515,7 +515,11 @@ class Cell {
       this.optionsRead = 0;
       void this.refresh(true);
     },
-    () => this.settings,
+    async (signal, requireChoices) =>
+      !this.settings || (requireChoices && !this.settings.models.length)
+        ? this.loadModels(signal)
+        : this.settings,
+    (key, value, version) => this.changeOption(key, value, version),
   );
   submittedSuggestion?: string;
   head = el("div", "pane-head");
@@ -542,38 +546,80 @@ class Cell {
   optionRevision = 0;
   changingOption = false;
   options = createOptions(
-    async (key, value, version) => {
-      if (
-        !this.id ||
-        this.disposed ||
-        doc.readOnly ||
-        !online ||
-        !valid ||
-        this.changingOption ||
-        this.settings?.version !== version ||
-        sending.has(this.id)
-      )
-        throw Error("conflict");
-      this.changingOption = true;
-      ++this.optionRevision;
-      this.update();
-      try {
-        const result = await orca.plugin.request("grid.options", {
-          id: this.id,
-          action: "set",
-          key,
-          value,
-          version,
-        });
-        if (!this.disposed) this.settings = result;
-      } finally {
-        this.changingOption = false;
-        this.optionsRead = 0;
-        if (!this.disposed) this.update();
-      }
-    },
+    (key, value, version) => this.changeOption(key, value, version),
     () => this.openOriginal(),
+    (signal) => this.loadModels(signal),
   );
+  async loadModels(life: AbortSignal): Promise<SessionOptions> {
+    const { id, scope } = this;
+    if (!id || this.changingOption) throw { code: "conflict" };
+    const revision = ++this.optionRevision;
+    const signal = AbortSignal.any([life, AbortSignal.timeout(6500)]);
+    const check = () => {
+      signal.throwIfAborted();
+      if (
+        this.disposed ||
+        this.node.hidden ||
+        !online ||
+        this.stale ||
+        !lookup.has(id) ||
+        this.id !== id ||
+        this.scope !== scope ||
+        revision !== this.optionRevision
+      )
+        throw { code: "conflict" };
+    };
+    // Native waitForListing can outlive the local socket. Only poll an active listing.
+    for (const delay of [0, 350, 800, 1600]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      check();
+      await requestSlot();
+      check();
+      const result = await orca.plugin.request("grid.options", { id, action: "catalog" }, { signal });
+      check();
+      if (result.listingInProgress) continue;
+      this.settings = result;
+      this.optionsRead = Date.now();
+      this.update();
+      return result;
+    }
+    throw { code: "unavailable" };
+  }
+  async changeOption(key: OptionKey, value: string, version: string) {
+    const id = this.id;
+    if (
+      !id ||
+      this.disposed ||
+      doc.readOnly ||
+      !online ||
+      !valid ||
+      this.stale ||
+      !lookup.has(id) ||
+      this.changingOption ||
+      this.settings?.version !== version ||
+      sending.has(id)
+    )
+      throw { code: "conflict" };
+    this.changingOption = true;
+    const revision = ++this.optionRevision;
+    this.optionsRead = 0;
+    this.update();
+    try {
+      const result = await orca.plugin.request("grid.options", {
+        id,
+        action: "set",
+        key,
+        value,
+        version,
+      });
+      if (this.disposed || revision !== this.optionRevision) throw { code: "conflict" };
+      this.settings = result;
+      this.optionsRead = Date.now();
+    } finally {
+      this.changingOption = false;
+      if (!this.disposed) this.update();
+    }
+  }
   async openOriginal() {
     if (!this.id || !this.queueView?.key || this.disposed || !online) throw Error("unavailable");
     await orca.plugin.request("grid.reveal", { id: this.id, key: this.queueView.key });
@@ -1334,7 +1380,12 @@ class Cell {
     const id = this.id;
     const s = id && lookup.get(id);
     if (!id || !s || this.disposed || !online || this.node.hidden) return;
-    if (!this.changingOption && Date.now() - this.optionsRead > 8000) {
+    if (
+      !this.changingOption &&
+      !this.options.picking() &&
+      !this.slash.busy() &&
+      Date.now() - this.optionsRead > 8000
+    ) {
       this.optionsRead = Date.now();
       const generation = ++this.optionRevision;
       void requestSlot()
@@ -1425,6 +1476,11 @@ class Cell {
         }
       }
       if (this.scope !== data.scope) {
+        if (this.loaded) {
+          ++this.optionRevision;
+          this.settings = undefined;
+          this.optionsRead = 0;
+        }
         this.fileNotice = "";
         this.expandedHistory = false;
         this.cancelOlder();
@@ -1803,6 +1859,9 @@ class Cell {
         owner === this.draft &&
         key === this.queueView?.key &&
         this.input.value === draft &&
+        !this.changingOption &&
+        !this.stale &&
+        lookup.has(id) &&
         online &&
         valid &&
         !doc.readOnly &&

@@ -214,6 +214,81 @@ function mockOrca({ saved, remembered, backups }) {
   };
 }
 
+async function modelPicker(page) {
+  await page.evaluate(() => {
+    const request = orca.plugin.request;
+    const models = [
+      { id: "alpha", label: "Alpha", efforts: [] },
+      { id: "beta", label: "Beta", efforts: [] },
+    ];
+    const picks = (testGrid.picks = []);
+    const current = new Map();
+    let attempts = 0;
+    orca.plugin.request = async (method, input, options) => {
+      if (method !== "grid.options") return request(method, input, options);
+      const { id, action, key, value, version } = input;
+      const model = current.get(id) ?? "alpha";
+      const view = { agent: "codex", version: id + model, model };
+      if (action === "get") return { ...view, version: view.version + "-pending", models: [] };
+      if (action === "catalog") {
+        attempts++;
+        if (attempts === 1) throw Error("offline");
+        if (attempts === 2) return { ...view, models: [], listingInProgress: true };
+        await new Promise((resolve) => {
+          testGrid.showModels = resolve;
+        });
+        return { ...view, models };
+      }
+      if (action !== "set" || version !== view.version) throw Error("conflict");
+      picks.push({ id, key, value });
+      await new Promise((resolve) => {
+        testGrid.applyModel = resolve;
+      });
+      current.set(id, value);
+      return { ...view, version: id + value, model: value, models };
+    };
+  });
+  await page.locator(".recent:visible").first().click();
+  const first = page.locator('[data-slot="0"]');
+  const second = page.locator('[data-slot="1"]');
+  const compose = first.locator(".compose textarea");
+  await second.locator(".compose textarea").fill("Another draft");
+  await compose.fill("My draft");
+  await first.locator(".model-trigger").click();
+  const menu = page.locator(".model-options");
+  await menu.getByRole("button", { name: "다시 시도" }).click();
+  const search = menu.getByRole("combobox");
+  await search.fill("bet");
+  await page.waitForFunction(() => !!testGrid.showModels);
+  await page.evaluate(() => testGrid.showModels());
+  await menu.getByRole("option", { name: "Beta" }).waitFor();
+  assert.equal(await search.inputValue(), "bet");
+  assert.ok(await search.evaluate((el) => el === document.activeElement));
+  assert.equal(await menu.getByRole("option").count(), 1);
+  await search.press("Enter");
+  await page.waitForFunction(() => !!testGrid.applyModel);
+  assert.ok(await first.locator(".send").isDisabled());
+  await page.evaluate(() => testGrid.applyModel());
+  await menu.waitFor({ state: "hidden" });
+  assert.equal(await first.locator(".model-name").textContent(), "Beta");
+  assert.equal(await second.locator(".model-name").textContent(), "alpha");
+  assert.equal(await second.locator(".compose textarea").inputValue(), "Another draft");
+  assert.equal(await compose.inputValue(), "My draft");
+  assert.deepEqual(await page.evaluate(() => testGrid.picks), [
+    { id: "example-chat-0", key: "model", value: "beta" },
+  ]);
+  assert.equal(await page.evaluate(() => testGrid.sends.length), 0);
+  await compose.press("Enter");
+  await page.waitForFunction(() => !!testGrid.finish);
+  assert.deepEqual(
+    await page.evaluate(() => testGrid.sends.map(({ id, text }) => ({ id, text }))),
+    [{ id: "example-chat-0", text: "My draft" }],
+  );
+  await page.evaluate(() => testGrid.finish());
+  await page.waitForFunction(() => !document.querySelector('[data-slot="0"] textarea').value);
+  console.log("PASS model list retry, search focus, per-chat selection and draft preservation");
+}
+
 async function olderHistory(page) {
   await page.evaluate(() => {
     const grid = window.testGrid;
@@ -911,6 +986,8 @@ async function run() {
     assert.deepEqual(await opened(), []);
     console.log("PASS optional live setup, no automatic pairing or chat reads, skip remembered");
 
+    await modelPicker(page);
+    await mount({ seen: true });
     await olderHistory(page);
     await mount();
     await page.keyboard.press("Escape");

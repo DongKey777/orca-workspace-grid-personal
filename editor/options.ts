@@ -2,12 +2,13 @@ import { glyph } from "./glyph";
 import { element as el } from "./markdown";
 import { button, icon } from "./view";
 
-type OptionKey = "model" | "effort" | "serviceTier" | "fastMode";
+export type OptionKey = "model" | "effort" | "serviceTier" | "fastMode";
 type SpeedChoice = { value: string; label: string };
 
 export type SessionOptions = {
   version: string;
   agent: string;
+  listingInProgress?: true;
   model?: string;
   effort?: string;
   permission?: string;
@@ -165,6 +166,7 @@ function speedControl(
 export function createOptions(
   change: (key: OptionKey, value: string, version: string) => Promise<void>,
   reveal: () => Promise<void>,
+  loadModels: (signal: AbortSignal) => Promise<SessionOptions>,
 ) {
   const permission = button("권한", "permission-trigger");
   const model = button("모델 및 추론 수준", "model-trigger");
@@ -173,7 +175,9 @@ export function createOptions(
     revealable = false,
     pending = false,
     disposed = false;
-  let menu: { anchor: HTMLButtonElement; close: (restore?: boolean) => void } | undefined;
+  let menu:
+    | { anchor: HTMLButtonElement; close: (restore?: boolean) => void; loading: boolean }
+    | undefined;
 
   function display() {
     for (const b of [permission, model]) {
@@ -232,6 +236,8 @@ export function createOptions(
     pop.setAttribute("aria-label", kind === "model" ? "세션 옵션" : "권한");
     const notice = el("div", "option-notice");
     notice.setAttribute("role", "status");
+    const header = el("div", "option-query");
+    const search = el("input");
     const close = (restore = true) => {
       if (signal.aborted) return;
       events.abort();
@@ -248,7 +254,7 @@ export function createOptions(
       pop.style.top = Math.max(6, r.top - 4 - pop.offsetHeight) + "px";
     };
     async function run(fn: () => Promise<void>) {
-      if (disposed || pending || signal.aborted) return;
+      if (disposed || pending || menu?.loading || signal.aborted) return;
       pending = true;
       pop.setAttribute("aria-busy", "true");
       notice.textContent = "";
@@ -257,11 +263,10 @@ export function createOptions(
         await fn();
         if (!signal.aborted) close(pop.contains(document.activeElement));
       } catch {
-        if (!signal.aborted) {
-          notice.textContent =
-            fn !== reveal
-              ? "모델 설정을 변경하지 못했어요. 다시 확인해 주세요."
-              : "원본 채팅을 열 수 없어요.";
+        if (signal.aborted) return;
+        if (fn !== reveal) await requestModels(true);
+        else {
+          notice.textContent = "원본 채팅을 열 수 없어요.";
           refresh();
         }
       } finally {
@@ -270,13 +275,25 @@ export function createOptions(
         pop.removeAttribute("aria-busy");
       }
     }
-    function refresh() {
+    async function requestModels(recheck = false) {
+      if (signal.aborted || !menu || menu.loading || (pending && !recheck)) return;
+      menu.loading = true;
+      refresh(true);
+      const fresh = await loadModels(signal).catch(() => undefined);
+      if (signal.aborted || !menu) return;
+      menu.loading = false;
+      notice.textContent =
+        recheck && fresh?.models.length ? "설정을 다시 불러왔어요. 선택한 모델을 확인하세요." : "";
+      refresh(!fresh);
+    }
+    function refresh(hideChoices = false) {
       const current = data;
       if (!current) return close(false);
       const version = current.version;
+      const choices = hideChoices ? [] : current.models;
       const active =
-        current.models.find((m) => m.id === current.fallbackModel) ??
-        current.models.find((m) => m.id === current.model);
+        choices.find((m) => m.id === current.fallbackModel) ??
+        choices.find((m) => m.id === current.model);
       const apply = (key: OptionKey, value: string) => {
         if (!writable || pending || disposed || data?.version !== version) return;
         if (
@@ -313,23 +330,25 @@ export function createOptions(
         }
         return;
       }
-      const header = el("div", "option-query");
-      const search = el("input");
-      search.placeholder = "모델 검색…";
-      search.setAttribute("aria-label", "모델 검색");
-      search.setAttribute("role", "combobox");
-      search.setAttribute("aria-expanded", "true");
-      search.setAttribute("aria-autocomplete", "list");
-      search.spellcheck = false;
-      search.autocomplete = "off";
+      const first = !header.isConnected;
+      if (first) {
+        search.placeholder = "모델 검색…";
+        search.setAttribute("aria-label", "모델 검색");
+        search.setAttribute("role", "combobox");
+        search.setAttribute("aria-expanded", "true");
+        search.setAttribute("aria-autocomplete", "list");
+        search.spellcheck = false;
+        search.autocomplete = "off";
+        header.append(icon("search"), search);
+        pop.append(header);
+      }
+      while (header.nextSibling) header.nextSibling.remove();
       const list = el("div", "option-models");
       list.setAttribute("role", "listbox");
       list.setAttribute("aria-label", "모델");
       list.id = "grid-model-choices";
       search.setAttribute("aria-controls", list.id);
-      header.append(icon("search"), search);
-      pop.replaceChildren(header, list);
-      const choices = current.models;
+      pop.append(list);
       const rows = choices.map((choice, i) => {
         const row = button(choice.label, "option-model");
         row.id = list.id + "-" + i;
@@ -351,9 +370,23 @@ export function createOptions(
       const empty = el(
         "div",
         "option-description",
-        rows.length ? "일치하는 모델이 없습니다." : "사용 가능한 모델이 없습니다.",
+        rows.length
+          ? "일치하는 모델이 없습니다."
+          : menu?.loading
+            ? "모델 목록을 불러오는 중…"
+            : "모델 목록을 불러오지 못했어요.",
       );
+      empty.setAttribute("role", "status");
       list.append(empty);
+      if (!rows.length && !menu?.loading) {
+        const retry = button("다시 시도", "option-reveal");
+        retry.onclick = (e) => {
+          if (!e.isTrusted) return;
+          search.focus({ preventScroll: true });
+          void requestModels();
+        };
+        pop.append(retry);
+      }
       let index = -1;
       function highlight(i: number, scroll = false) {
         if (rows[index]) rows[index].setAttribute("aria-selected", "false");
@@ -364,7 +397,7 @@ export function createOptions(
         search.setAttribute("aria-activedescendant", row.id);
         if (scroll) row.scrollIntoView({ block: "nearest" });
       }
-      search.oninput = () => {
+      function filter() {
         const q = search.value.toLowerCase().trim();
         choices.forEach((choice, i) => {
           rows[i].hidden = ![choice.label, choice.id].some((s) => s.toLowerCase().includes(q));
@@ -373,7 +406,8 @@ export function createOptions(
         empty.hidden = i >= 0;
         place();
         highlight(i, true);
-      };
+      }
+      search.oninput = filter;
       search.onkeydown = (e) => {
         if (e.isComposing || e.keyCode === 229 || pending) return;
         if (e.key === "Enter") {
@@ -398,7 +432,7 @@ export function createOptions(
         return i < 0 ? order.length : i;
       };
       stops.sort((a, b) => rank(a.value) - rank(b.value));
-      if (stops.length || current.speed) {
+      if (rows.length && (stops.length || current.speed)) {
         const line = el("div", "option-level");
         if (stops.length) {
           const output = el("span");
@@ -436,7 +470,7 @@ export function createOptions(
       }
       if (!writable)
         pop.append(el("div", "option-description", "현재 모델 설정을 변경할 수 없습니다."));
-      if (current.accountControls || !rows.length) {
+      if (!menu?.loading && (current.accountControls || !rows.length)) {
         pop.append(
           revealButton(
             current.accountControls
@@ -446,12 +480,15 @@ export function createOptions(
         );
       }
       pop.append(notice);
-      empty.hidden = rows.length > 0;
-      place();
-      highlight(active ? choices.indexOf(active) : rows.length ? 0 : -1, true);
-      search.focus({ preventScroll: true });
+      if (search.value) filter();
+      else {
+        empty.hidden = rows.length > 0;
+        place();
+        highlight(active ? choices.indexOf(active) : rows.length ? 0 : -1, true);
+      }
+      if (first) search.focus({ preventScroll: true });
     }
-    menu = { anchor, close };
+    menu = { anchor, close, loading: false };
     anchor.setAttribute("aria-expanded", "true");
     const outside = (e: Event) => {
       if (!pop.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(false);
@@ -471,7 +508,8 @@ export function createOptions(
       }
     };
     document.body.append(pop);
-    refresh();
+    if (kind === "model" && !data.models.length) void requestModels();
+    else refresh();
   }
 
   for (const trigger of [model, permission]) {
@@ -498,13 +536,20 @@ export function createOptions(
     writable = canChange;
     revealable = canReveal;
     display();
-    if (!pending) menu?.close(false);
+    if (!options || (!pending && !menu?.loading)) menu?.close(false);
   }
   function dispose() {
     disposed = true;
     menu?.close(false);
   }
-  return { permission, model, update, dispose, openModel: () => open(model) };
+  return {
+    permission,
+    model,
+    update,
+    dispose,
+    openModel: () => open(model),
+    picking: () => menu?.anchor === model,
+  };
 }
 
 export const optionsCss = `
