@@ -10,6 +10,8 @@ const methods = new Set([
   "pairing.listDevices",
   "agentSession.history",
   "agentSession.item",
+  "agentSession.readVisual",
+  "agentSession.readVisualImage",
   "agentSession.find",
   "agentSession.createSupport",
   "agentSession.create",

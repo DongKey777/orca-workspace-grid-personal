@@ -14,6 +14,7 @@ import { cardsFor, queueParams, fingerprint } from "./queue-model.mjs";
 import { toolImages } from "./images.mjs";
 import { stripSentImagePromptMarkers } from "./image-markers.mjs";
 import { splitFiles, formatFile } from "./file-refs.mjs";
+import { visualLines, withoutPendingVisual } from "./visual-lines.mjs";
 
 const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export function chatScope({ runtimeId, sessionId, worktreeId }, epoch) {
@@ -104,29 +105,35 @@ function toolFile(body) {
     return { changed: changedFiles([file]) };
 }
 
-function projectItem(item, prompts, imageRef, attachments, roster) {
+function projectItem(item, prompts, imageRef, attachments, roster, streaming) {
   if (item.agentId != null) return agentRow(item, roster);
   const b = item.body;
   if (isAgentNotice(b)) return { kind: "subagent" };
   if (b.kind === "message") {
     if (!["user", "assistant", "system", "reasoning"].includes(b.role)) return;
     const images = b.blocks.filter((block) => block.type === "image-ref").map(imageRef);
-    const text = b.blocks
+    const raw = b.blocks
       .filter((block) => block.type === "text")
       .map((block) =>
         b.role === "user" && images.length
           ? stripSentImagePromptMarkers(block.text, images.length)
           : block.text,
       )
-      .join("\n")
-      .trim();
+      .join("\n");
+    const source = streaming && b.role === "assistant" && b.completedAt == null
+      ? withoutPendingVisual(raw)
+      : raw;
+    const text = source.trim();
     if (text || images.length) {
       const body = b.role === "user" && attachments ? attachments(text, images.length) : { text };
+      const visuals =
+        b.role === "assistant" && item.itemId && !item.shortened && visualLines(source);
       return {
         kind: "message",
         role: b.role,
         text: body.text,
         images,
+        ...(visuals ? { visuals } : {}),
         ...(body.files?.length ? { files: body.files } : {}),
       };
     }
@@ -404,6 +411,7 @@ export async function nativeHistory(
         (block) => imageRef(block, item),
         attachments,
         roster,
+        page.working && item.itemId === page.items.at(-1)?.itemId,
       );
       if (entry) {
         historyItem(entry, item, roster);

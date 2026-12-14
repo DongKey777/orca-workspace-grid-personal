@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { touchesVisual } from "./visual-lines.mjs";
 
 const frameFields = new Set([
   "fence",
@@ -86,6 +87,7 @@ export function replyAppend(before, after, event) {
     !prev ||
     !next ||
     !next.startsWith(prev) ||
+    (item.body.role === "assistant" && touchesVisual(prev, next)) ||
     !after.items.includes(item) ||
     !isDeepStrictEqual({ ...prior, body: { ...prior.body, blocks: item.body.blocks } }, item)
   )

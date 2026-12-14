@@ -45,6 +45,7 @@ export default function activate(orca) {
     "answer",
     "slash",
     "historyDetail",
+    "visual",
     "find",
     "sessionAction",
     "wait",

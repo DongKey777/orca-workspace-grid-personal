@@ -23,6 +23,7 @@ import { createOlder } from "./older.mjs";
 import { createFileSaves } from "./file-save.mjs";
 import { openChatFile, resolveChatFile } from "./file-open.mjs";
 import { createFileMedia } from "./file-media.mjs";
+import { createVisuals } from "./visuals.mjs";
 import { createHash } from "node:crypto";
 
 const SESSION = /^[A-Za-z0-9_-]{8,128}$/;
@@ -203,6 +204,13 @@ function project(entry) {
     if (kind === "message") body.role = label(entry.role, 48);
     if (kind === "approval" || kind === "question") body.pending = entry.pending === true;
     body.text = label(entry.text, 100000);
+    if (
+      body.role === "assistant" &&
+      entry.visuals?.length &&
+      body.itemId === entry.itemId &&
+      body.text.length === entry.text.length
+    )
+      body.visuals = entry.visuals;
     if (body.text.length !== entry.text?.length) body.shortened = true;
   } else return null;
   if (entry.shortened) body.shortened = true;
@@ -339,6 +347,12 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
   const options = createOptions(native, targetFor);
   const { picker, validateSelection } = createPicker(native, targetFor);
   const details = createHistoryDetails(native, targetFor);
+  const visuals = createVisuals(native, targetFor);
+  async function visual(input, signal, caller) {
+    validate(input, ["id", "scope", "itemId", "file", "offset", "revision"]);
+    check(signal);
+    return visuals.read(input, signal, caller);
+  }
   const slash = createSlash(native, targetFor);
   const questions = createQuestions(native, targetFor, tail, storage, (...args) =>
     uploads.resolve(...args),
@@ -492,6 +506,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
         : undefined;
     images.grant(caller, data, earlier);
     details.grant(caller, data, earlier);
+    visuals.grant(caller, data, target, earlier);
     if (target) {
       changes.grant(caller, data);
       changes.messages.grant(caller, data, earlier);
@@ -688,6 +703,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     answer,
     slash,
     historyDetail: details.read,
+    visual,
     find,
     sessionAction,
     stream,
