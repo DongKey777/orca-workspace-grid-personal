@@ -11,13 +11,14 @@ async function run() {
       resolveDir: join(__dirname, "../editor"),
       contents: `
         import {pdfViewer,renderSideFile,sidePreviewCss} from "./side-file";
+        import {markdown} from "./markdown";
         import {createAttachments,attachmentsCss} from "./attachments";
         const input=document.querySelector("textarea");
         const compose=input.parentElement;
         const control=createAttachments(input,compose,()=>{});
         compose.append(control.node,control.button);
         document.querySelector("style").append(attachmentsCss,sidePreviewCss);
-        window.test={pdfViewer,control,renderSideFile};
+        window.test={pdfViewer,control,renderSideFile,markdown};
       `,
     },
     bundle: true,
@@ -89,6 +90,41 @@ async function run() {
     });
     await page.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
     await page.waitForFunction(() => window.test);
+    await page.evaluate(() => {
+      for (const body of [
+        "본문\n".repeat(1650),
+        ("paragraph ".repeat(500) + "\n\n").repeat(22),
+        "긴".repeat(10001),
+        "~~~ts\n" + "const value = 1;\n".repeat(1720) + "~~~",
+      ]) {
+        const text = "# 문서\n\n" + body + "\n\n## 결론\n\n**끝**";
+        const doc = { kind: "text", relative: "guide.md", path: "guide.md", text };
+        const rendered = test.renderSideFile(
+          doc,
+          true,
+          { key: "stored", name: doc.relative },
+          false,
+          () => {},
+        );
+        if (
+          rendered.querySelector("h1")?.textContent !== "문서" ||
+          rendered.querySelector("strong")?.textContent !== "끝"
+        )
+          throw Error("File preview fell back to raw Markdown");
+        if (
+          body.startsWith("~~~") &&
+          !rendered.querySelector("pre code")?.textContent.endsWith("const value = 1;")
+        )
+          throw Error("Lost a line of fenced code");
+        const chat = document.createElement("div");
+        test.markdown(chat, text);
+        if (chat.querySelector(".plain-block")?.textContent !== text)
+          throw Error("Chat bounds changed");
+      }
+    });
+    console.log(
+      "PASS long Markdown files keep headings and fenced code while chat limits stay in effect",
+    );
     const open = async (name, mimeType, buffer, modifiers = []) => {
       const picker = page.waitForEvent("filechooser");
       await page.locator(".attachment-trigger").click();
