@@ -1,8 +1,17 @@
 name: Verify Orca Workspace Grid
+run-name: ${{ inputs.release_tag && format('Verify {0}', inputs.release_tag) || '' }}
 on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to verify (leave blank for the selected ref)
+        type: string
+      apple_silicon:
+        description: Run on Apple Silicon
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -10,12 +19,15 @@ permissions:
 jobs:
   verify:
     # The automatic pairing and first-run tests exercise macOS-specific branches.
-    runs-on: macos-latest
+    runs-on: ${{ inputs.apple_silicon && 'macos-latest' || 'macos-26-intel' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
           persist-credentials: false
+      - name: Record the checked-out commit
+        run: echo "Checking $(git rev-parse HEAD) on $RUNNER_OS $RUNNER_ARCH" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
