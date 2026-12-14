@@ -15,6 +15,9 @@ function refuse(code) {
 function check(signal) {
   if (signal?.aborted) refuse("cancelled");
 }
+function ownerKey(id, { runtimeId, sessionId, agent, worktreeId }) {
+  return hash([runtimeId, id, sessionId, agent, worktreeId]);
+}
 
 function choices(rows, key) {
   const unique = new Map();
@@ -85,12 +88,12 @@ function project(target, raw) {
     !current ||
     typeof current !== "object" ||
     Array.isArray(current) ||
-    !Array.isArray(raw.models)
+    (raw.models !== undefined && !Array.isArray(raw.models))
   )
     refuse("unavailable");
   const view = {
     agent: target.agent,
-    models: raw.modelsKnown === false ? [] : choices(raw.models, "id"),
+    models: raw.modelsKnown === false ? [] : choices(raw.models ?? [], "id"),
   };
   for (const name of ["model", "effort", "fallbackModel", "reportedEffort"]) {
     if (valid(current[name])) view[name] = current[name];
@@ -119,10 +122,11 @@ function project(target, raw) {
 export function createOptions(call, targetFor) {
   const cache = new Map();
   const reads = new Map();
+  const catalogs = new Map();
   const writes = new Set();
 
-  async function read(target, owner, signal) {
-    const { runtimeId, sessionId } = target;
+  async function read({ id, target, owner, action }, signal) {
+    const { runtimeId, sessionId, agent } = target;
     const [raw, history] = await Promise.all([
       call(runtimeId, "agentSession.options", { sessionId }, signal),
       call(runtimeId, "agentSession.history", { sessionId, direction: "tail", limit: 1 }, signal),
@@ -136,9 +140,29 @@ export function createOptions(call, targetFor) {
       page.fence <= 0
     )
       refuse("conflict");
-    const view = project(target, raw);
+    let view = project(target, raw);
+    if (action !== "get" && !view.models.length) {
+      check(signal);
+      const catalog = await call(
+        runtimeId,
+        "agentSession.modelCatalog",
+        { agent, sessionId },
+        signal,
+      );
+      const latest = await targetFor(id, signal, false);
+      if (!latest || ownerKey(id, latest) !== owner) refuse("conflict");
+      if (catalog?.listingInProgress === true) view.listingInProgress = true;
+      else if (
+        (catalog?.origin === "probe" || catalog?.origin === "live-session") &&
+        !catalog.listingInProgress &&
+        !catalog.unavailable &&
+        !catalog.waitExpired &&
+        Array.isArray(catalog.models)
+      )
+        view = project(target, { ...raw, modelsKnown: true, models: catalog.models });
+    }
     const version = hash([owner, page.epoch, page.fence, view]);
-    return { view: { ...view, version }, fence: page.fence };
+    return { view: { ...view, version }, fence: page.fence, epoch: page.epoch };
   }
 
   return async function options(input, signal) {
@@ -146,7 +170,7 @@ export function createOptions(call, targetFor) {
     const set = action === "set";
     const allowed = set ? ["id", "action", "key", "value", "version"] : ["id", "action"];
     if (
-      (!set && action !== "get") ||
+      (!set && action !== "get" && action !== "catalog") ||
       typeof id !== "string" ||
       !SESSION.test(id) ||
       id.startsWith("term_") ||
@@ -159,7 +183,7 @@ export function createOptions(call, targetFor) {
     )
       refuse("invalid_params");
     check(signal);
-    const target = await targetFor(id, signal, set);
+    const target = await targetFor(id, signal, action !== "get");
     check(signal);
     if (
       !target ||
@@ -171,35 +195,40 @@ export function createOptions(call, targetFor) {
       !target.worktreeId
     )
       refuse("not_permitted");
-    const { runtimeId, sessionId, agent, worktreeId } = target;
-    const owner = hash([runtimeId, id, sessionId, agent, worktreeId]);
+    const { runtimeId, sessionId } = target;
+    const owner = ownerKey(id, target);
+    const context = { id, target, owner, action };
     if (writes.has(owner)) refuse("conflict");
     if (!set) {
-      const old = cache.get(owner);
+      const old = action === "get" && cache.get(owner);
       if (old && Date.now() < old.expires) return old.view;
-      if (!reads.has(owner)) {
+      const active = action === "catalog" ? catalogs : reads;
+      if (!active.has(owner)) {
         // A single reader closing must not cancel another pane's pending read.
-        const pending = read(target, owner)
+        const pending = read(context)
           .then(({ view }) => {
-            if (reads.get(owner) !== pending) refuse("conflict");
-            if (cache.size >= 24) cache.delete(cache.keys().next().value);
-            cache.set(owner, { view, expires: Date.now() + 3000 });
+            if (active.get(owner) !== pending) refuse("conflict");
+            if (action === "get") {
+              if (cache.size >= 24) cache.delete(cache.keys().next().value);
+              cache.set(owner, { view, expires: Date.now() + 3000 });
+            }
             return view;
           })
           .finally(() => {
-            if (reads.get(owner) === pending) reads.delete(owner);
+            if (active.get(owner) === pending) active.delete(owner);
           });
-        reads.set(owner, pending);
+        active.set(owner, pending);
       }
-      const view = await reads.get(owner);
+      const view = await active.get(owner);
       check(signal);
       return view;
     }
     writes.add(owner);
     reads.delete(owner);
+    catalogs.delete(owner);
     cache.delete(owner);
     try {
-      const before = await read(target, owner, signal);
+      const before = await read(context, signal);
       check(signal);
       const { view } = before;
       if (view.version !== version) refuse("conflict");
@@ -224,8 +253,14 @@ export function createOptions(call, targetFor) {
       if (result?.ok !== true || result.value?.key !== key || result.value?.value !== value)
         refuse("action_failed");
       check(signal);
-      const after = await read(target, owner, signal);
-      if (after.fence !== before.fence || selected(after.view, key) !== value) refuse("conflict");
+      const after = await read(context, signal);
+      if (
+        after.fence !== before.fence ||
+        after.epoch !== before.epoch ||
+        !after.view.models.length ||
+        selected(after.view, key) !== value
+      )
+        refuse("conflict");
       return after.view;
     } finally {
       writes.delete(owner);

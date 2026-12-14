@@ -16,6 +16,7 @@ const methods = new Set([
   "agentSession.conversationCommand",
   "agentSession.threadGoal",
   "agentSession.options",
+  "agentSession.modelCatalog",
   "agentSession.setOption",
   "session.tabs.list",
   "session.tabs.activate",
