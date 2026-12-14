@@ -81,11 +81,16 @@ test("pastes over the combined byte budget never need a file read", () =>
     backUpChat(draft, (m) => warnings.push(m));
     await flushChat(draft);
     assert.equal(first.reads + second.reads, 0);
-    assert.ok(warnings.includes("붙여넣은 파일이 커서 초안에는 본문만 저장돼요."));
+    assert.equal(warnings.at(-1), "붙여넣은 파일이 커서 초안에는 본문만 저장돼요.");
     const reopened = await restored();
     assert.equal(reopened.text, draft.text);
     assert.equal(reopened.files.length, 0);
     assert.equal(reopened.note, "초안을 복원했어요. 첨부 파일을 다시 선택하세요.");
+    draft.files = [];
+    backUpChat(draft, (m) => warnings.push(m));
+    await flushChat(draft);
+    assert.equal(warnings.at(-1), "");
+    assert.equal((await restored()).note, undefined);
   }));
 
 test("one pending backup keeps the latest keystroke and skips discarded pasted files", () =>
@@ -135,10 +140,15 @@ test("escaped JSON and Unicode count toward the 512 KiB limit including the last
     backUpChat(draft, (m) => warnings.push(m));
     await flushChat(draft);
     assert.equal(file.reads, 1);
-    assert.ok(warnings.includes("붙여넣은 파일이 커서 초안에는 본문만 저장돼요."));
+    assert.equal(warnings.at(-1), "붙여넣은 파일이 커서 초안에는 본문만 저장돼요.");
     const reopened = await restored();
     assert.equal(reopened.text, draft.text);
     assert.equal(reopened.files.length, 0);
+    draft.text = "입력";
+    backUpChat(draft, (m) => warnings.push(m));
+    await flushChat(draft);
+    assert.equal(warnings.at(-1), "");
+    assert.equal((await restored()).files.length, 1);
   }));
 
 test("a clear follows an in-flight paste and an older window cannot overwrite a newer revision", () =>

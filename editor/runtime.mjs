@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 91732809a4481c38790d5ffbf2dad61ca7ae0ba294bb6f97c896ef5f0e862af5
-// Payload SHA-256 1e1b7531d42acb7e9f33956e6a7b5ec5b663f19161dcf5765b589a78d2062f49
+// Sources SHA-256 f535b6b3d759873f22573058b3c432ef8e1e536d0dff40f0c5037d455142d982
+// Payload SHA-256 ab6ace9eeb0d818fedfeb592ef4e1f7c20aafc26da3ed25f5208b76f69a54321
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -5732,10 +5732,11 @@ function backUpChat(draft, warning) {
   const issue = (error) => notify(
     error?.code === "conflict" ? "다른 창에서 초안이 바뀌어 이 창의 내용을 저장하지 못했어요." : "초안을 백업하지 못했어요. 닫기 전에 내용을 복사하세요."
   );
+  let backupNote = "";
   const store2 = (value) => {
     state.writing = state.box.write(value).then(() => {
       notify(
-        value && !state.box.persistent ? "암호화 저장소를 사용할 수 없어 초안은 현재 실행 중에만 유지돼요." : ""
+        value && !state.box.persistent ? "암호화 저장소를 사용할 수 없어 초안은 현재 실행 중에만 유지돼요." : backupNote
       );
     }).catch(issue);
   };
@@ -5765,7 +5766,7 @@ function backUpChat(draft, warning) {
       if (packed.length * 3 <= maxBackupBytes || packed.length <= maxBackupBytes && new TextEncoder().encode(packed).length <= maxBackupBytes)
         return packed;
     }
-    notify("붙여넣은 파일이 커서 초안에는 본문만 저장돼요.");
+    backupNote = "붙여넣은 파일이 커서 초안에는 본문만 저장돼요.";
     return JSON.stringify({ ...data, reattach: true });
   });
 }

@@ -81,6 +81,7 @@ export function backUpChat(draft: Draft, warning: (text: string) => void) {
         ? "다른 창에서 초안이 바뀌어 이 창의 내용을 저장하지 못했어요."
         : "초안을 백업하지 못했어요. 닫기 전에 내용을 복사하세요.",
     );
+  let backupNote = "";
   const store = (value?: string | (() => Promise<string>)) => {
     state.writing = state.box
       .write(value)
@@ -88,7 +89,7 @@ export function backUpChat(draft: Draft, warning: (text: string) => void) {
         notify(
           value && !state.box.persistent
             ? "암호화 저장소를 사용할 수 없어 초안은 현재 실행 중에만 유지돼요."
-            : "",
+            : backupNote,
         );
       })
       .catch(issue);
@@ -123,7 +124,7 @@ export function backUpChat(draft: Draft, warning: (text: string) => void) {
       )
         return packed;
     }
-    notify("붙여넣은 파일이 커서 초안에는 본문만 저장돼요.");
+    backupNote = "붙여넣은 파일이 커서 초안에는 본문만 저장돼요.";
     return JSON.stringify({ ...data, reattach: true });
   });
 }
