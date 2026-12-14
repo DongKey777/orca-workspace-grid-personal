@@ -66,7 +66,7 @@ async function test() {
       ],
     };
     const html =
-      '<!doctype html><html><style>main{height:180px}</style><main><button>0</button></main>' +
+      "<!doctype html><html><style>main{height:180px}</style><main><button>0</button></main>" +
       '<script>const b=document.querySelector("button");b.onclick=()=>{b.textContent++;' +
       'document.querySelector("main").style.height="260px"}</script></html>';
     const revision = "ab".repeat(16);
@@ -81,23 +81,41 @@ async function test() {
       }
       if (input.file === "inconsistent.html" && failNext) {
         if (!input.offset)
-          return { revision, offset: 0, total: html.length, content: html.slice(0, 40), isolated: true };
+          return {
+            revision,
+            offset: 0,
+            total: html.length,
+            content: html.slice(0, 40),
+            isolated: true,
+          };
         failNext = false;
         return { revision, offset: 40, total: html.length, content: html.slice(40) };
       }
       const end = input.file === "two.html" && !input.offset ? 90 : html.length;
-      return { revision, offset: input.offset, total: html.length, content: html.slice(input.offset, end) };
+      return {
+        revision,
+        offset: input.offset,
+        total: html.length,
+        content: html.slice(input.offset, end),
+      };
     });
     await page.evaluate((entry) => {
       window.orca = { plugin: { request: window.readVisual } };
       const stream = document.querySelector("main");
-      const options = { context: { id: "chat", scope: "workspace" }, state: "done", truncated: false };
+      const options = {
+        context: { id: "chat", scope: "workspace" },
+        state: "done",
+        truncated: false,
+      };
       window.draw = (item, scope = "workspace") =>
         transcript.renderTranscript(stream, [item], { ...options, context: { id: "chat", scope } });
       window.draw(entry);
     }, reply);
     const frames = page.locator(".reply iframe");
-    await frames.nth(1).waitFor({ state: "attached", timeout: 3000 }).catch(() => {});
+    await frames
+      .nth(1)
+      .waitFor({ state: "attached", timeout: 3000 })
+      .catch(() => {});
     assert.equal(await frames.count(), 2, "Expected both inline visuals in the assistant reply");
     assert.doesNotMatch(await page.locator(".reply").innerText(), /::orca-visual/);
     const first = frames.first().contentFrame();
@@ -140,15 +158,19 @@ async function test() {
     assert.match(await page.locator(".reply").innerText(), /::orca-visual/);
     assert.equal(calls.length, 3);
     async function single(file) {
-      await page.evaluate(({reply, file}) => window.draw({
-        ...reply,
-        text: '::orca-visual{file="' + file + '"}',
-        visuals: [{line: 0, file, title: null}],
-      }), {reply, file});
+      await page.evaluate(
+        ({ reply, file }) =>
+          window.draw({
+            ...reply,
+            text: '::orca-visual{file="' + file + '"}',
+            visuals: [{ line: 0, file, title: null }],
+          }),
+        { reply, file },
+      );
     }
     await single("local.html");
     const local = frames.first().contentFrame();
-    await local.locator("img").waitFor({timeout: 2000});
+    await local.locator("img").waitFor({ timeout: 2000 });
     assert.equal(await local.locator("img").evaluate((img) => img.naturalWidth), 1);
     assert.equal(await local.locator("body").getAttribute("data-executed"), null);
     await single("inconsistent.html");
@@ -156,9 +178,11 @@ async function test() {
     await retry.waitFor({ timeout: 2500 });
     assert.equal(await frames.count(), 0);
     await retry.click();
-    await frames.first().contentFrame().locator("button").waitFor({timeout: 2000});
+    await frames.first().contentFrame().locator("button").waitFor({ timeout: 2000 });
     assert.deepEqual(errors, []);
-    console.log("PASS two interactive visuals, chunked read, isolation, theme, local images and retry");
+    console.log(
+      "PASS two interactive visuals, chunked read, isolation, theme, local images and retry",
+    );
   } finally {
     await browser.close();
   }

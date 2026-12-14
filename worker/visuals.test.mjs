@@ -12,31 +12,46 @@ const itemId = "reply";
 const file = "chart.html";
 const directive = '::orca-visual{file="chart.html" title=" 사용량 "}';
 const row = (text, role = "assistant", key = itemId, sequence = 10) => ({
-  itemId: key, sequence, revision: 1,
+  itemId: key,
+  sequence,
+  revision: 1,
   body: { kind: "message", role, blocks: [{ type: "text", text }] },
 });
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 function document(html, bom = "") {
   return {
-    ok: true, path: "/private/host-only/chart.html", html,
-    sizeBytes: Buffer.byteLength(bom + html), revision: digest(bom + html).slice(0, 32),
+    ok: true,
+    path: "/private/host-only/chart.html",
+    html,
+    sizeBytes: Buffer.byteLength(bom + html),
+    revision: digest(bom + html).slice(0, 32),
   };
 }
 
 function fixture(items = [row(directive)]) {
   const h = digest(sessionId);
-  const leaf = [h.slice(0, 8), h.slice(8, 12), "4" + h.slice(13, 16),
-    "a" + h.slice(17, 20), h.slice(20, 32)].join("-");
+  const leaf = [
+    h.slice(0, 8),
+    h.slice(8, 12),
+    "4" + h.slice(13, 16),
+    "a" + h.slice(17, 20),
+    h.slice(20, 32),
+  ].join("-");
   const state = {
     agent: {
-      kind: "chat", hostId: "local", agent: "codex", orcaSessionId: id,
-      worktreeId: "work-a", paneKey: "structured-agent-session-" + sessionId + ":" + leaf,
+      kind: "chat",
+      hostId: "local",
+      agent: "codex",
+      orcaSessionId: id,
+      worktreeId: "work-a",
+      paneKey: "structured-agent-session-" + sessionId + ":" + leaf,
     },
     page: { sessionId, epoch: "epoch-a", fence: 2, working: false, items, actionablePromptIds: [] },
     html: document("<h1>차트</h1>"),
     calls: [],
   };
-  const grid = createGrid(async () => ({ agents: [state.agent], runtimeId: "runtime-a" }),
+  const grid = createGrid(
+    async () => ({ agents: [state.agent], runtimeId: "runtime-a" }),
     async (runtime, method, params) => {
       assert.equal(runtime, "runtime-a");
       assert.equal(params.sessionId, sessionId);
@@ -70,19 +85,32 @@ test("two top-level visual directives retain source text and normalized line num
 
 test("indentation before trimming, nested Markdown, unsafe names and non-assistant roles stay literal", async () => {
   const cases = [
-    "    " + directive, "\t" + directive, "prefix " + directive, directive + " suffix",
-    "> " + directive, "- " + directive, "- item\n\n  " + directive,
-    "1. list\n   " + directive, "\x60\x60\x60html\n" + directive + "\n\x60\x60\x60",
+    "    " + directive,
+    "\t" + directive,
+    "prefix " + directive,
+    directive + " suffix",
+    "> " + directive,
+    "- " + directive,
+    "- item\n\n  " + directive,
+    "1. list\n   " + directive,
+    "\x60\x60\x60html\n" + directive + "\n\x60\x60\x60",
     "~~~~\n" + directive + "\n~~~\n" + directive,
-    '::orca-visual{file="../chart.html"}', '::orca-visual{file="nul.html"}',
-    '::orca-visual{file="chart.html" file="other.html"}', '::orca-visual{file="a.HTML"}',
+    '::orca-visual{file="../chart.html"}',
+    '::orca-visual{file="nul.html"}',
+    '::orca-visual{file="chart.html" file="other.html"}',
+    '::orca-visual{file="a.HTML"}',
     '::orca-visual{file="chart.html" title="' + "a".repeat(121) + '"}',
-    '::orca-visual{file="chart.html" extra="x\\y"}', '::orca-webhook{hook="wh_fake"}',
+    '::orca-visual{file="chart.html" extra="x\\y"}',
+    '::orca-webhook{hook="wh_fake"}',
     directive + " ".repeat(512),
   ];
   const entries = cases.map((text, i) => row(text, "assistant", "row-" + i, i + 1));
-  entries.push(row(directive, "user", "user"), row(directive, "system", "notice"),
-    row(directive, "reasoning", "thought"), { ...row(directive, "assistant", "child"), agentId: "child" });
+  entries.push(
+    row(directive, "user", "user"),
+    row(directive, "system", "notice"),
+    row(directive, "reasoning", "thought"),
+    { ...row(directive, "assistant", "child"), agentId: "child" },
+  );
   const { read, visual, state } = fixture(entries);
   const page = await read();
   assert.equal(page.entries.length, entries.length);
@@ -94,7 +122,10 @@ test("indentation before trimming, nested Markdown, unsafe names and non-assista
 });
 
 test("only the first eight visible directives can authorize a visual read", async () => {
-  const text = Array.from({ length: 9 }, (_, n) => '::orca-visual{file="chart-' + n + '.html"}').join("\n");
+  const text = Array.from(
+    { length: 9 },
+    (_, n) => '::orca-visual{file="chart-' + n + '.html"}',
+  ).join("\n");
   const { read, visual } = fixture([row(text)]);
   const page = await read();
   assert.equal(page.entries[0].visuals.length, 8);
@@ -107,14 +138,23 @@ test("only the delivered panel, chat, item, scope and bare filename reach the vi
   const { state, read, visual } = fixture();
   const { scope } = await read();
   for (const patch of [
-    { id: "other_chat" }, { scope: "b".repeat(64) }, { itemId: "other" },
-    { file: "other.html" }, { file: "../chart.html" }, { path: "/work/test" }, { offset: -1 },
-  ]) await assert.rejects(visual(scope, patch));
+    { id: "other_chat" },
+    { scope: "b".repeat(64) },
+    { itemId: "other" },
+    { file: "other.html" },
+    { file: "../chart.html" },
+    { path: "/work/test" },
+    { offset: -1 },
+  ])
+    await assert.rejects(visual(scope, patch));
   await assert.rejects(visual(scope, {}, "other-panel"), { code: "not_permitted" });
   await assert.rejects(visual(scope, {}, panel, AbortSignal.abort()), { code: "cancelled" });
   assert.deepEqual(state.calls, []);
   assert.deepEqual(await visual(scope), {
-    offset: 0, total: state.html.html.length, content: state.html.html, revision: state.html.revision,
+    offset: 0,
+    total: state.html.html.length,
+    content: state.html.html,
+    revision: state.html.revision,
   });
   assert.deepEqual(state.calls, [{ sessionId, file }]);
   state.page.items = [];
@@ -134,7 +174,9 @@ test("owner changes, clear and revocation during a pending host read cannot rele
       continue;
     }
     let finish;
-    state.html = new Promise((resolve) => { finish = resolve; });
+    state.html = new Promise((resolve) => {
+      finish = resolve;
+    });
     const pending = visual(scope);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(state.calls.length, 1);
@@ -148,7 +190,12 @@ test("owner changes, clear and revocation during a pending host read cannot rele
 test("earlier pages survive a tail refresh only within their original scope", async () => {
   const { grid, state, read, visual } = fixture([row("새 답변", "assistant", "new")]);
   state.page.hasOlder = true;
-  state.before = { ...state.page, direction: "before", hasOlder: false, items: [row(directive, "assistant", itemId, 2)] };
+  state.before = {
+    ...state.page,
+    direction: "before",
+    hasOlder: false,
+    items: [row(directive, "assistant", itemId, 2)],
+  };
   const { scope, older } = await read();
   const page = await grid.older({ id, token: older }, undefined, panel);
   assert.equal(page.entries[0].visuals[0].file, file);
@@ -180,7 +227,9 @@ test("UTF-16 pages preserve surrogate pairs, verify the host digest, and enforce
   await assert.rejects(visual(scope, { offset: 120000, revision: first.revision }));
   await assert.rejects(visual(scope, { offset: 1 }));
   state.html = document("new content");
-  await assert.rejects(visual(scope, { offset: 1, revision: first.revision }), { code: "conflict" });
+  await assert.rejects(visual(scope, { offset: 1, revision: first.revision }), {
+    code: "conflict",
+  });
   state.html = { ...document("html"), revision: "a".repeat(32) };
   await assert.rejects(visual(scope));
   state.html = document("문서", "\uFEFF");
@@ -193,14 +242,31 @@ test("streamed directives require fresh projection while ordinary text still app
   function patch(before, delta) {
     const decode = createAgentSessionTextAppendReader({});
     const cursor = { epoch: "a", sequence: 10 };
-    const first = mergeEvent(null, decode({ type: "snapshot", sessionId, page: {
-      sessionId, epoch: "a", working: true, liveCursor: cursor, items: [row(before)],
-    } }));
+    const first = mergeEvent(
+      null,
+      decode({
+        type: "snapshot",
+        sessionId,
+        page: {
+          sessionId,
+          epoch: "a",
+          working: true,
+          liveCursor: cursor,
+          items: [row(before)],
+        },
+      }),
+    );
     first.liveRevision = "a";
-    const event = decode({ type: "batch", sessionId, batch: {
-      cursor, submissions: [], removedItemIds: [],
-      items: [{ ...row(""), textAppend: { from: before.length, text: delta } }],
-    } });
+    const event = decode({
+      type: "batch",
+      sessionId,
+      batch: {
+        cursor,
+        submissions: [],
+        removedItemIds: [],
+        items: [{ ...row(""), textAppend: { from: before.length, text: delta } }],
+      },
+    });
     const last = mergeEvent(first, event);
     last.liveRevision = "b";
     return replyAppend(first, last, event);
@@ -210,11 +276,15 @@ test("streamed directives require fresh projection while ordinary text still app
   assert.equal(patch("도표:\n::orca-vis", 'ual{file="chart.html"}'), undefined);
   assert.equal(patch("도표:\n" + directive, "\n"), undefined);
   assert.equal(patch("도표:\n" + directive, " trailing text"), undefined);
-  assert.equal(patch("일반 문장", "\n::orca-webhook{hook=\"wh_x\"}").text.startsWith("\n"), true);
+  assert.equal(patch("일반 문장", '\n::orca-webhook{hook="wh_x"}').text.startsWith("\n"), true);
 });
 
 test("a streaming tail becomes a visual only at a line boundary or when the reply finishes", async () => {
-  for (const [suffix, ready] of [["::orca-vis", false], [directive, false], [directive + "\n", true]]) {
+  for (const [suffix, ready] of [
+    ["::orca-vis", false],
+    [directive, false],
+    [directive + "\n", true],
+  ]) {
     const { state, read } = fixture([row("Intro\n\n" + suffix)]);
     state.page.working = true;
     const { entries } = await read();
