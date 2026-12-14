@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 01f5523f3d5dab3285b3e756fbaa78abba9eb109dc0b243ba6b38017a6fc02e1
-// Payload SHA-256 9e7088b51dbc8904e8b3a0cb374fa97a7c679eba81404ff8783daa7abcf40984
+// Sources SHA-256 808d77ca2617bbc6b183ab484e3265ea7995c50e21465dc9b78cae422570484f
+// Payload SHA-256 75e1c996fe51965d57ddaee7da0d0933e959394eb96724947716acd56ad10dcd
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -657,6 +657,32 @@ function appendMarkdown(body, before, after) {
 function markdown(el, text, surface = "chat") {
   renderBlocks(el, text, void 0, surface);
 }
+function disclosureLine(parent, line) {
+  const open = /^<details(\s+open)?\s*>(?:\s*<summary>(.*?)<\/summary>)?$/i.exec(line);
+  if (open) {
+    const section = element("details");
+    section.open = !!open[1];
+    parent.append(section);
+    if (open[2] !== void 0) {
+      const heading = element("summary");
+      inline(heading, open[2]);
+      section.append(heading);
+    }
+    return section;
+  }
+  if (parent instanceof HTMLDetailsElement) {
+    if (/^<\/details>$/i.test(line)) return parent.parentElement;
+    const summary2 = /^<summary>(.*?)<\/summary>$/i.exec(line);
+    if (summary2) {
+      const heading = element("summary");
+      inline(heading, summary2[1]);
+      parent.append(heading);
+      return parent;
+    }
+  }
+  if (line.startsWith("<!--") && line.endsWith("-->") && line.indexOf("-->") === line.length - 3)
+    return parent;
+}
 function renderBlocks(el, text, start2, surface = "chat") {
   const lines3 = text.replace(/\r\n?/g, "\n").split("\n");
   const tooLarge = surface === "file" ? text.length > previewMaxLength || lines3.length > previewMaxLines : text.length > maxMarkdownLength || lines3.length > 1600 || lines3.some((line) => line.length > maxLineLength);
@@ -681,6 +707,13 @@ function renderBlocks(el, text, start2, surface = "chat") {
     if (line.length > maxLineLength) {
       el.append(element("p", "plain-block", line));
       continue;
+    }
+    if (surface === "file" && line.trimStart().startsWith("<")) {
+      const parent = disclosureLine(el, line.trim());
+      if (parent) {
+        el = parent;
+        continue;
+      }
     }
     if (!line.trim()) {
       if (!openMath && i < lines3.length)
@@ -2111,6 +2144,10 @@ function bindDocumentLink(button2, child, follow) {
     button2.addEventListener(type, open);
 }
 var sidePreviewCss = pdfViewerCss + `
+.side-markdown details{margin-block:12px}
+.side-markdown details>summary{display:list-item;cursor:pointer;font-weight:550}
+.side-markdown details>summary::-webkit-details-marker{display:inline}
+.side-markdown details>summary::marker{color:var(--muted)}
 .file-pane .side-notebook{padding:14px}
 .file-pane .notebook-cell+.notebook-cell{margin-top:16px}
 .file-pane .notebook-cell pre{padding:10px 12px;background:var(--code-bg);border:1px solid var(--code-line);border-radius:8px;white-space:pre;overflow:auto;max-height:42vh}

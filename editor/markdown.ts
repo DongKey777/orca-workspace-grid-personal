@@ -218,6 +218,33 @@ export function markdown(el: HTMLElement, text: string, surface: "chat" | "file"
   renderBlocks(el, text, undefined, surface);
 }
 
+function disclosureLine(parent: HTMLElement, line: string) {
+  const open = /^<details(\s+open)?\s*>(?:\s*<summary>(.*?)<\/summary>)?$/i.exec(line);
+  if (open) {
+    const section = element("details");
+    section.open = !!open[1];
+    parent.append(section);
+    if (open[2] !== undefined) {
+      const heading = element("summary");
+      inline(heading, open[2]);
+      section.append(heading);
+    }
+    return section;
+  }
+  if (parent instanceof HTMLDetailsElement) {
+    if (/^<\/details>$/i.test(line)) return parent.parentElement;
+    const summary = /^<summary>(.*?)<\/summary>$/i.exec(line);
+    if (summary) {
+      const heading = element("summary");
+      inline(heading, summary[1]);
+      parent.append(heading);
+      return parent;
+    }
+  }
+  if (line.startsWith("<!--") && line.endsWith("-->") && line.indexOf("-->") === line.length - 3)
+    return parent;
+}
+
 function renderBlocks(
   el: HTMLElement,
   text: string,
@@ -252,6 +279,13 @@ function renderBlocks(
     if (line.length > maxLineLength) {
       el.append(element("p", "plain-block", line));
       continue;
+    }
+    if (surface === "file" && line.trimStart().startsWith("<")) {
+      const parent = disclosureLine(el, line.trim());
+      if (parent) {
+        el = parent;
+        continue;
+      }
     }
     if (!line.trim()) {
       if (!openMath && i < lines.length)

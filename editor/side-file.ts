@@ -465,6 +465,10 @@ function bindDocumentLink(button: HTMLButtonElement, child: FileSource, follow: 
 export const sidePreviewCss =
   pdfViewerCss +
   `
+.side-markdown details{margin-block:12px}
+.side-markdown details>summary{display:list-item;cursor:pointer;font-weight:550}
+.side-markdown details>summary::-webkit-details-marker{display:inline}
+.side-markdown details>summary::marker{color:var(--muted)}
 .file-pane .side-notebook{padding:14px}
 .file-pane .notebook-cell+.notebook-cell{margin-top:16px}
 .file-pane .notebook-cell pre{padding:10px 12px;background:var(--code-bg);border:1px solid var(--code-line);border-radius:8px;white-space:pre;overflow:auto;max-height:42vh}
