@@ -465,6 +465,24 @@ test("stored text attachment cards do not expose raw upload paths or read conten
   await assert.rejects(grid.preview({ key: entries[0].files[0].key }, undefined, "panel-two"));
 });
 
+test("queued uploads are scoped to the panel and revoked when the queue clears", async () => {
+  const { grid, page, received } = fixture();
+  const path = "/example/agent-session-attachments/" + randomUUID() + "/report.docx";
+  page.queuedMessages[0].body.blocks[0].text = "검토\n@" + path;
+  const panel = "queue-panel";
+  const { queue } = await grid.read({ id }, undefined, panel);
+  const [card] = queue.cards;
+  assert.deepEqual(card.files, ["report.docx"]);
+  const [key] = card.fileKeys;
+  assert.match(key, /^[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(queue).includes(path), false);
+  assert.equal(received.length, 0);
+  await assert.rejects(grid.preview({ key }, undefined, "another"), { code: "not_permitted" });
+  page.queuedMessages = [];
+  await grid.read({ id }, undefined, panel);
+  await assert.rejects(grid.preview({ key }, undefined, panel), { code: "not_permitted" });
+});
+
 test("an empty history page with only a nextCursor keeps the previous conversation reachable", async () => {
   const { grid, page } = fixture();
   const panel = "older-panel";

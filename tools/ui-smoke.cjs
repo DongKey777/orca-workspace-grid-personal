@@ -627,6 +627,7 @@ async function changedFileOrigins(page) {
   await markdown.click();
   await page.locator(".file-pane .side-markdown h1").waitFor();
   await pane.locator(".changed-files button.file-row").filter({ hasText: "데모.html" }).click();
+  await markdown.click({ modifiers: ["Meta", "Shift"] });
   await markdown.click({ button: "right" });
   await page.locator('[data-link-action-popover] [data-destination="finder"]').click();
   await pane.getByText("일반 링크", { exact: true }).click({ modifiers: ["Meta"] });
@@ -636,6 +637,7 @@ async function changedFileOrigins(page) {
     [
       ["side", path, true],
       ["browser", demo, true],
+      ["system", path, true],
       ["info", path, true],
       ["finder", path, true],
       ["browser", "/other/demo.html", undefined],

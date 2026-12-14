@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createGrid } from "./grid.mjs";
 import { fileSystemAction, openChatFile, parseFileLink } from "./file-open.mjs";
+import { readSideFile } from "./side-file.mjs";
 
 const id = "visible_chat";
 const sessionId = "native_chat";
@@ -277,7 +278,87 @@ test("information, default app and Finder use the canonical file without line su
     await assert.rejects(action("browser", "a b.md"), /file_unsupported/);
   }));
 
-test("system actions deny scripts, unknown types, executable bits, bundles and disguised targets", () =>
+test("a Korean DOCX link opens in the default app and Finder with a canonical path", () =>
+  fixture(async ({ root, action, calls }) => {
+    const path = join(root, "자료 (최종) #2.DOCX");
+    await writeFile(path, "PK\x03\x04\0");
+    const file = await realpath(path);
+    const href = pathToFileURL(path).href;
+    assert.deepEqual(await action("system", href), { opened: true });
+    assert.deepEqual(calls.at(-1), ["launch", file]);
+    assert.deepEqual(await action("info", href), { path: file, system: true, html: false });
+    assert.deepEqual(await action("finder", href), { opened: true });
+    assert.deepEqual(calls.at(-1), ["launch", "-R", file]);
+  }));
+
+test("unknown, media, Office, and extensionless files use the default app", () =>
+  fixture(async ({ root, action, calls }) => {
+    for (const name of [
+      "의견.hwpx",
+      "report.xlsx",
+      "deck.pptx",
+      "draft.odt",
+      "notes.rtf",
+      "track.flac",
+      "media.mp4",
+      "design.psd",
+      "photo.heic",
+      "large.bin",
+      "typed.xxx",
+      "unknown",
+    ]) {
+      const path = join(root, name);
+      await writeFile(path, Buffer.alloc(name === "large.bin" ? 600000 : 8));
+      const file = await realpath(path);
+      assert.deepEqual(await action("info", name), { path: file, system: true, html: false });
+      await action("system", name);
+      assert.deepEqual(calls.at(-1), ["launch", file]);
+    }
+  }));
+
+test("binary files never receive a side-edit revision, even with a text-shaped header", () =>
+  fixture(async ({ root, grid, scope }) => {
+    for (const href of ["문서.docx", "a.mp4", "a.bin", "a.jpg", "file.bin2"]) {
+      const path = join(root, href);
+      await writeFile(path, href.endsWith(".bin2") ? "PK\x03\x04\0" : "sample");
+      const preview = await grid.openFile(
+        { id, scope, href, destination: "side" },
+        undefined,
+        "panel",
+      );
+      assert.deepEqual(preview, {
+        path: await realpath(path),
+        relative: href,
+        kind: "unsupported",
+        reason: "binary",
+      });
+    }
+  }));
+
+test("OS actions reject private paths, private content, aliases through secrets and hardlinks", () =>
+  fixture(async ({ root, action, calls }) => {
+    await writeFile(join(root, "auth.json"), "{}");
+    await writeFile(join(root, "private.key"), "secret");
+    await writeFile(join(root, "credentials.xlsx"), "private");
+    await link(join(root, "a b.md"), join(root, "hard.docx"));
+    await writeFile(join(root, "hidden.rtf"), "-----BEGIN " + "OPENSSH PRIVATE KEY-----");
+    await symlink("auth.json", join(root, "alias.docx"));
+    for (const name of [
+      "auth.json",
+      "private.key",
+      "alias.docx",
+      "credentials.xlsx",
+      "hard.docx",
+      "hidden.rtf",
+    ]) {
+      for (const destination of ["system", "info", "finder"])
+        await assert.rejects(action(destination, name), { code: "not_permitted" });
+    }
+    await assert.rejects(action("system", "missing.docx"), /file_missing/);
+    assert.ok(calls.every(([command]) => command === "worktree"));
+  }));
+
+test("native script, bundle, shortcut and archive results reveal in Finder without executing", () =>
   fixture(async ({ root, action, calls }) => {
     await mkdir(join(root, "example.APP"));
     await mkdir(join(root, "example.command"));
@@ -287,25 +368,70 @@ test("system actions deny scripts, unknown types, executable bits, bundles and d
       "run.py",
       "run.scpt",
       "run.js",
+      "run.mts",
+      "run.ts",
       "payload.webloc",
       "unsafe.url",
-      "unknown",
-      "odd.xxx",
+      "archive.zip",
+      "extension.vsix",
+      "installer.dmg",
       "example.APP/readme.txt",
       "example.command/page.html",
     ]) {
-      await writeFile(join(root, name), "");
-      assert.equal((await action("info", name)).system, false);
-      await assert.rejects(action("system", name), /file_unsupported/);
+      const path = join(root, name);
+      await writeFile(path, "");
+      assert.deepEqual(await action("info", name), {
+        path,
+        system: true,
+        html: false,
+        reveal: true,
+      });
+      assert.deepEqual(await action("system", name), { opened: true });
+      assert.deepEqual(calls.at(-1), ["launch", "-R", path]);
     }
-    await symlink("run.command", join(root, "fine.txt"));
-    await assert.rejects(action("system", "fine.txt"), /file_unsupported/);
-    assert.equal((await action("info", "a b.md")).system, true);
-    await chmod(join(root, "a b.md"), 0o700);
-    await assert.rejects(action("system", "a b.md"), /file_unsupported/);
-    assert.ok(calls.every(([command]) => command === "worktree"));
-    await action("finder", "run.command");
-    assert.deepEqual(calls.at(-1), ["launch", "-R", join(root, "run.command")]);
+  }));
+
+test("safe aliases open only the canonical file and every risky alias hop forces Finder", () =>
+  fixture(async ({ root, action, calls }) => {
+    const path = join(root, "paper.docx");
+    await writeFile(path, "PK\x03\x04\0");
+    await symlink("paper.docx", join(root, "clean.docx"));
+    await symlink("clean.docx", join(root, "run.command"));
+    await symlink("run.command", join(root, "outer.txt"));
+    await action("system", "clean.docx");
+    assert.deepEqual(calls.at(-1), ["launch", path]);
+    for (const alias of ["run.command", "outer.txt"]) {
+      assert.equal((await action("info", alias)).reveal, true);
+      await action("system", alias);
+      assert.deepEqual(calls.at(-1), ["launch", "-R", path]);
+    }
+    await writeFile(join(root, "run.sh"), "exit");
+    await symlink("run.sh", join(root, "safe.txt"));
+    await action("system", "safe.txt");
+    assert.deepEqual(calls.at(-1), ["launch", "-R", join(root, "run.sh")]);
+  }));
+
+test("typed documents with execute bits still open, but scripts and binaries only reveal", () =>
+  fixture(async ({ root, action, calls }) => {
+    const name = "example.docx";
+    const path = join(root, name);
+    await writeFile(path, "PK\x03\x04\0", { mode: 0o700 });
+    await action("system", name);
+    assert.deepEqual(calls.at(-1), ["launch", path]);
+    for (const bytes of [
+      "#!/bin/sh",
+      "MZ",
+      Buffer.from([127, 69, 76, 70]),
+      Buffer.from([207, 250, 237, 254]),
+    ]) {
+      await writeFile(path, bytes);
+      await action("system", name);
+      assert.deepEqual(calls.at(-1), ["launch", "-R", path]);
+    }
+    const bare = join(root, "run");
+    await writeFile(bare, "test", { mode: 0o700 });
+    await action("system", "run");
+    assert.deepEqual(calls.at(-1), ["launch", "-R", bare]);
   }));
 
 test("an info result cannot authorize a later action after a file or chat changes", () =>
@@ -370,8 +496,37 @@ test("attachment actions require a canonical path and never expose launch errors
     };
     await assert.rejects(fileSystemAction(path, "system", undefined, fail), {
       code: "action_failed",
+      message: "file_open_failed",
+    });
+    await assert.rejects(fileSystemAction(path, "finder", undefined, fail), {
+      code: "action_failed",
       message: "file_unavailable",
     });
+  }));
+
+test("authorized upload previews keep the basename and never issue an edit grant", () =>
+  fixture(async ({ root }) => {
+    const folder = join(root, "agent-session-attachments", "example");
+    await mkdir(folder, { recursive: true });
+    const name = "메모.txt";
+    const path = join(folder, name);
+    await writeFile(path, "data");
+    const target = { path: await realpath(path), relative: path };
+    const options = { attachment: true };
+    assert.equal((await readSideFile(target)).preview.reason, "private");
+    const snapshot = await readSideFile(target, undefined, ["panel"], options);
+    assert.deepEqual(snapshot.preview, { path: name, relative: name, kind: "text", text: "data" });
+    assert.equal(snapshot.disk, undefined);
+    await link(path, join(folder, "hard.txt"));
+    assert.equal(
+      (await readSideFile(target, undefined, undefined, options)).preview.reason,
+      "private",
+    );
+    const auth = { path: join(folder, "auth.json") };
+    await writeFile(auth.path, "{}");
+    const result = await readSideFile(auth, undefined, undefined, options);
+    assert.equal(result.preview.reason, "private");
+    assert.equal(result.preview.path, "auth.json");
   }));
 
 test("side previews return UTF-8 text, relative path and position without opening a tab", () =>
@@ -913,6 +1068,42 @@ test("a confirmed edit chooses the closest local workspace, preserves the Grid a
     assert.equal(await readFile(doc, "utf8"), "새 내용");
     await assert.rejects(save(data.revision), /conflict/);
     assert.equal(writes.length, 1);
+  }));
+
+test("a confirmed DOCX change in another local workspace offers a system action", () =>
+  outsideChange(async ({ folder, open, opens, read, change }) => {
+    const file = join(folder, "기획 문서.docx");
+    await writeFile(file, "PK\x03\x04\0");
+    change(file);
+    await read();
+    assert.deepEqual(await open(file, "info"), {
+      path: await realpath(file),
+      system: true,
+      html: false,
+    });
+    await assert.rejects(open(file, "info", { fromChange: undefined }), /file_outside/);
+    await assert.rejects(open(file, "info", {}, "another-panel"), /file_outside/);
+    await assert.rejects(open(file, "editor"), /file_unsupported/);
+    await assert.rejects(open(file, "browser"), /file_unsupported/);
+    await writeFile(file, Buffer.alloc(512 * 1024 + 1));
+    assert.equal((await open(file, "info")).system, true);
+    for (const name of ["unknown.ext", "track.mp3", "script.sh", "src.zip"]) {
+      const item = join(folder, name);
+      await writeFile(item, "sample");
+      change(item);
+      await read();
+      const info = await open(item, "info");
+      assert.equal(info.system, true);
+      assert.equal(!!info.reveal, /\.(sh|zip)$/.test(name));
+      const preview = await open(item);
+      assert.equal(preview.revision, undefined);
+      if (name === "unknown.ext") {
+        assert.equal(preview.text, "sample");
+        assert.deepEqual(await open(item, "head"), { head: "unavailable" });
+      }
+      await assert.rejects(open(item, "editor"), /file_unsupported/);
+    }
+    assert.deepEqual(opens, []);
   }));
 
 test("an external path requires this panel's native diff, the correct epoch and a direct click", () =>
