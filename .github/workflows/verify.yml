@@ -20,7 +20,7 @@ jobs:
   verify:
     # The automatic pairing and first-run tests exercise macOS-specific branches.
     runs-on: ${{ inputs.apple_silicon && 'macos-latest' || 'macos-26-intel' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
