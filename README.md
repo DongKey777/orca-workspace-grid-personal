@@ -30,6 +30,8 @@ Review the requested permissions and run the approval command Orca prints. Both 
 
 Click **⊞ Grid** in the status bar or press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>G</kbd>. Choose a chat in each pane or open your recent chats. Press the shortcut again to return to your previous workspace.
 
+To switch models, click the model name next to the send button. Search for a model and press Enter to select it. The change applies to the next message in that chat. Your draft stays in the composer.
+
 The controls are in Korean. On first launch, choose **실시간 연결** to set up streaming or **나중에** to skip it. You can change this later under **분할 및 배치 → 실시간 응답 연결**.
 
 To turn off streaming, disconnect in Grid and revoke the paired device in **Orca Settings → Remote Orca Servers → This computer → Manage**. Uninstalling the plugin alone leaves the device authorized.
