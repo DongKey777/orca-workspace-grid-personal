@@ -1,14 +1,41 @@
 import { element as el } from "./markdown";
-import { imageStrip, type ImageRef } from "./images";
-import { button, icon } from "./view";
+import { imageStrip, preview, type ImageRef } from "./images";
+import { button } from "./view";
+import { fileIcon, glyph } from "./glyph";
+import { pdfViewer, tablePreview } from "./side-file";
+import { highlight } from "./syntax";
+import { openFileError } from "./file-links";
+import {
+  assertRasterImagePreviewWithinLimits,
+  filePreviewForPath,
+  nativeChatAttachmentPreviewKind,
+  playableBrowserMediaMimeType,
+  RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES,
+  textOnlyLabelsCopiedFiles,
+} from "./native-file-links.mjs";
 import { shouldAttachText, TEXT_LIMIT } from "./composer-input";
 
 export type Attachment =
-  | { kind: "stored"; index: number; name: string }
+  | { kind: "stored"; index: number; name: string; key?: string }
   | { kind: "existing"; index: number; ref: ImageRef }
   | { kind: "new"; file: File; pastedText?: true };
 
+const composers = new WeakMap<
+  HTMLTextAreaElement,
+  {
+    queued: boolean;
+    unavailable: () => boolean;
+    paste: (event: ClipboardEvent) => void;
+    drop: (data: DataTransfer) => void;
+  }
+>();
+
 const MiB = 1024 * 1024;
+type OpenCopy = () => Promise<unknown>;
+export const draftFiles = new WeakMap<
+  HTMLButtonElement,
+  { file: File; show: (open?: OpenCopy) => void }
+>();
 const inlineTypes = new Map([
   ["png", "image/png"],
   ["jpg", "image/jpeg"],
@@ -19,6 +46,144 @@ const inlineTypes = new Map([
 
 function imageType(file: File) {
   return inlineTypes.get(file.name.match(/\.([a-z]+)$/i)?.[1].toLowerCase() ?? "");
+}
+
+const checkedImages = new WeakMap<File, Promise<boolean>>();
+function canPreviewImage(file: File, type: string) {
+  const checked = checkedImages.get(file);
+  if (checked) return checked;
+  const result = file
+    .slice(0, RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES)
+    .arrayBuffer()
+    .then((bytes) => {
+      assertRasterImagePreviewWithinLimits(new Uint8Array(bytes), type);
+      return true;
+    })
+    .catch(() => false);
+  checkedImages.set(file, result);
+  return result;
+}
+
+function fileChip(name: string) {
+  const chip = button("파일 열기 · " + name, "attachment-file");
+  chip.setAttribute("aria-haspopup", "dialog");
+  chip.replaceChildren(glyph(fileIcon), el("span", "clip", name));
+  return chip;
+}
+
+function storedAttachment({ name, key }: Extract<Attachment, { kind: "stored" }>) {
+  if (!key) return el("span", "attachment-file clip", name);
+  const chip = fileChip(name);
+  chip.dataset.attachmentKey = key;
+  chip.dataset.attachmentName = name;
+  return chip;
+}
+
+function draftPreview(file: File, openCopy?: OpenCopy) {
+  const view = el("dialog", "attachment-preview");
+  view.setAttribute("aria-label", file.name);
+  const panel = el("div", "attachment-panel");
+  const head = el("header");
+  const close = button("닫기", "attachment-preview-close", "close");
+  close.autofocus = true;
+  close.onclick = () => view.close();
+  head.append(glyph(fileIcon), el("span", "clip", file.name), close);
+  const body = el("div", "attachment-content");
+  panel.append(head, body);
+  view.append(panel);
+  view.onclick = (e) => {
+    if (e.target === view) view.close();
+  };
+  view.onkeydown = (e) => e.stopPropagation();
+  view.onclose = () => view.remove();
+  document.body.append(view);
+  view.showModal();
+  const unavailable = () => {
+    const label = el("p", "", "이 파일은 여기서 미리 볼 수 없어요.");
+    body.replaceChildren(label);
+    if (!openCopy) {
+      label.append(" Finder에서 원본을 기본 앱으로 여세요.");
+      return;
+    }
+    const open = button("기본 앱으로 열기", "attachment-open");
+    open.textContent = "기본 앱으로 열기";
+    const notice = el("span", "", "이 Mac에 저장한 첨부 사본을 엽니다.");
+    open.onclick = async (event) => {
+      if (!event.isTrusted || !view.open || open.disabled) return;
+      open.disabled = true;
+      try {
+        await openCopy();
+        view.close();
+      } catch (error) {
+        notice.textContent = openFileError(error);
+        notice.setAttribute("role", "alert");
+      } finally {
+        open.disabled = false;
+      }
+    };
+    label.append(open, notice);
+  };
+  const kind = nativeChatAttachmentPreviewKind(file.name);
+  const media = filePreviewForPath(file.name);
+  if (media?.kind === "pdf") {
+    const viewer = pdfViewer(file, file.name);
+    body.append(viewer);
+    viewer.focus({ preventScroll: true });
+  } else if (media) {
+    const mime = playableBrowserMediaMimeType(media.mimeType);
+    const url = URL.createObjectURL(file.slice(0, file.size, mime));
+    const player = media.kind === "image" ? el("img") : el(media.kind);
+    if (player instanceof HTMLImageElement) {
+      player.alt = file.name;
+      player.draggable = false;
+      void canPreviewImage(file, mime).then((allowed) => {
+        if (!view.open) return;
+        if (allowed) player.src = url;
+        else unavailable();
+      });
+    } else {
+      player.controls = true;
+      player.preload = "metadata";
+      player.src = url;
+    }
+    player.onerror = unavailable;
+    body.append(player);
+    view.addEventListener(
+      "close",
+      () => {
+        player.onerror = null;
+        if (player instanceof HTMLMediaElement) {
+          player.pause();
+          player.removeAttribute("src");
+          player.load();
+        }
+        URL.revokeObjectURL(url);
+      },
+      { once: true },
+    );
+  } else if (kind === "text" || kind === "csv") {
+    body.setAttribute("aria-busy", "true");
+    void file
+      .slice(0, MiB)
+      .arrayBuffer()
+      .then((bytes) => {
+        if (!view.open) return;
+        const clipped = file.size > MiB;
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: clipped });
+        if (/(?![\t\r\n])\p{Cc}/u.test(text)) return unavailable();
+        if (clipped) body.append(el("p", "", "파일의 처음 1MiB만 표시합니다."));
+        if (kind === "csv" && !clipped) {
+          body.append(tablePreview(text, /\.tsv$/i.test(file.name) ? "\t" : ","));
+        } else {
+          const source = el("pre");
+          highlight(source, text, file.name.split(".").at(-1) ?? "");
+          body.append(source);
+        }
+      })
+      .catch(unavailable)
+      .finally(() => body.removeAttribute("aria-busy"));
+  } else unavailable();
+  return view;
 }
 
 function attachmentError(items: Attachment[], imagesOnly: boolean) {
@@ -74,7 +239,8 @@ export function createAttachments(
     return signal.aborted || attach.disabled || input.disabled || input.readOnly;
   }
 
-  const limit = dropZone.classList.contains("queue-compose") ? Infinity : TEXT_LIMIT;
+  const queued = dropZone.classList.contains("queue-compose");
+  const limit = queued ? Infinity : TEXT_LIMIT;
   function report(text = "") {
     if (input.value.length > limit)
       text += (text ? " " : "") + "메시지가 16,000자를 넘어요. 줄이거나 파일로 첨부하세요.";
@@ -86,59 +252,61 @@ export function createAttachments(
 
   function clear() {
     dialog?.close();
+    dialog?.remove();
     dialog = undefined;
     tiles.replaceChildren();
     for (const url of urls) URL.revokeObjectURL(url);
     urls.clear();
   }
 
-  function newAttachment(file: File) {
+  function show(view: HTMLDialogElement | undefined) {
+    if (!view) return;
+    dialog = view;
+    view.addEventListener(
+      "close",
+      () => {
+        if (dialog === view) dialog = undefined;
+      },
+      { once: true },
+    );
+  }
+
+  function newAttachment({ file, pastedText }: Extract<Attachment, { kind: "new" }>) {
     const type = imageType(file);
-    const chip = el("div", "attachment-file");
-    chip.title = file.name;
-    const glyph = icon("grid");
-    glyph
-      .querySelector("path")!
-      .setAttribute(
-        "d",
-        "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h5",
-      );
-    chip.append(glyph, el("span", "clip", file.name));
+    const chip = fileChip(file.name);
+    const bind = (button: HTMLButtonElement, open: (openCopy?: OpenCopy) => void) => {
+      const display = (openCopy?: OpenCopy) => {
+        if (!dialog?.open && button.isConnected) open(openCopy);
+      };
+      if (!pastedText) draftFiles.set(button, { file, show: display });
+      button.onclick = (event) => {
+        if (event.isTrusted && !event.defaultPrevented) display();
+      };
+    };
+    bind(chip, (openCopy) => show(draftPreview(file, openCopy)));
     if (!type) return chip;
-    const url = URL.createObjectURL(file.slice(0, file.size, type));
-    urls.add(url);
     const thumb = button("이미지 보기 · " + file.name, "attachment-thumb");
+    thumb.setAttribute("aria-haspopup", "dialog");
+    thumb.setAttribute("aria-busy", "true");
+    thumb.disabled = true;
     const image = el("img");
     image.alt = file.name;
     image.draggable = false;
-    image.onerror = () => thumb.replaceWith(chip);
-    image.src = url;
-    thumb.replaceChildren(image);
-    thumb.onclick = () => {
-      const view = el("dialog", "attachment-preview");
-      dialog = view;
-      view.setAttribute("aria-label", file.name);
-      const close = button("닫기", "attachment-preview-close", "close");
-      close.autofocus = true;
-      close.onclick = () => view.close();
-      view.append(image.cloneNode(), close);
-      view.onclick = (e) => {
-        if (e.target === view) view.close();
-      };
-      view.onkeydown = (e) => {
-        e.stopPropagation();
-        if (e.key === "Escape") {
-          e.preventDefault();
-          view.close();
-        }
-      };
-      view.onclose = () => {
-        if (dialog === view) dialog = undefined;
-        view.remove();
-      };
-      document.body.append(view);
-      view.showModal();
+    image.onload = () => {
+      thumb.classList.add("image-tile");
+      thumb.removeAttribute("aria-busy");
+      thumb.disabled = false;
     };
+    image.onerror = () => thumb.replaceWith(chip);
+    void canPreviewImage(file, type).then((allowed) => {
+      if (!tiles.contains(thumb)) return;
+      if (!allowed) return thumb.replaceWith(chip);
+      const url = URL.createObjectURL(file.slice(0, file.size, type));
+      urls.add(url);
+      image.src = url;
+    });
+    thumb.replaceChildren(image);
+    bind(thumb, () => show(preview(thumb)));
     return thumb;
   }
 
@@ -151,8 +319,8 @@ export function createAttachments(
         item.kind === "existing"
           ? imageStrip([item.ref])
           : item.kind === "stored"
-            ? el("span", "attachment-file clip", item.name)
-            : newAttachment(item.file);
+            ? storedAttachment(item)
+            : newAttachment(item);
       const remove = button("첨부파일 삭제", "attachment-remove", "close");
       remove.disabled = attach.disabled;
       remove.onclick = () => {
@@ -216,6 +384,12 @@ export function createAttachments(
   };
 
   let serial = 0;
+  function insert(text: string, inputType: "insertFromPaste" | "insertFromDrop") {
+    input.focus({ preventScroll: true });
+    input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data: text }));
+  }
+
   function stageText(event: Event, text: string, files: File[] = []) {
     if (!text || event.defaultPrevented || !event.cancelable || input.readOnly || input.disabled)
       return false;
@@ -243,19 +417,46 @@ export function createAttachments(
     return true;
   }
 
-  input.addEventListener(
-    "paste",
-    (event) => {
-      const data = event.clipboardData;
-      if (!data || event.defaultPrevented) return;
-      const files = Array.from(data.files);
-      if (stageText(event, data.getData("text/plain"), files) || !files.length) return;
-      event.preventDefault();
-      event.stopPropagation();
-      add(files);
-    },
-    { signal },
-  );
+  function paste(event: ClipboardEvent) {
+    const data = event.clipboardData;
+    if (!data || event.defaultPrevented || input.readOnly || input.disabled) return;
+    const files = Array.from(data.files);
+    const raw = data.getData("text/plain");
+    const names = files.map((file) => file.name);
+    const text = textOnlyLabelsCopiedFiles(raw, names) ? "" : raw;
+    if (stageText(event, text, files) || (!files.length && (event.target === input || !text)))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (text) insert(text, "insertFromPaste");
+    add(files);
+  }
+
+  function drop(data: DataTransfer) {
+    if (unavailable()) return;
+    if (Array.from(data.items).some((item) => item.webkitGetAsEntry?.()?.isDirectory))
+      return report("폴더 대신 파일을 선택하세요.");
+    add(Array.from(data.files));
+  }
+
+  const own = { queued, unavailable, paste, drop };
+  composers.set(input, own);
+  function destination(target: EventTarget | null) {
+    if (!(target instanceof Element)) return;
+    if (target === input) return own;
+    if (target.closest("input,textarea,[contenteditable=true]")) return;
+    const current = document.activeElement;
+    if (
+      !target.closest(".compose,.queue-compose") &&
+      current instanceof HTMLTextAreaElement &&
+      dropZone.contains(current)
+    )
+      return composers.get(current);
+    return own;
+  }
+  dropZone.addEventListener("paste", (event) => destination(event.target)?.paste(event), {
+    signal,
+  });
   input.addEventListener(
     "beforeinput",
     (event) => {
@@ -274,15 +475,27 @@ export function createAttachments(
   );
   input.addEventListener("input", () => report(), { signal });
 
+  const overlay = el("div", "attachment-drop");
+  overlay.dataset.nativeChatDropOverlay = "true";
+  const banner = el("div");
+  const label = el("span");
+  banner.append(
+    glyph("m21 11-9 9a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5"),
+    label,
+    el("small", "", "메시지에 파일이 추가됩니다."),
+  );
+  overlay.append(banner);
+  const leave = () => overlay.remove();
   const drag = (event: DragEvent) => {
     const data = event.dataTransfer;
     if (!data) return;
     if (!data.types.includes("Files")) {
       if (
+        event.target !== input &&
+        destination(event.target) === own &&
         data.types.includes("text/plain") &&
         !input.disabled &&
-        !input.readOnly &&
-        event.target !== input
+        !input.readOnly
       ) {
         event.preventDefault();
         data.dropEffect = "copy";
@@ -291,10 +504,22 @@ export function createAttachments(
     }
     event.preventDefault();
     event.stopPropagation();
-    data.dropEffect = unavailable() ? "none" : "copy";
-    dropZone.classList.toggle("attachment-drag", !unavailable());
+    const receiver = destination(event.target);
+    if (!receiver || receiver.unavailable()) {
+      data.dropEffect = "none";
+      return leave();
+    }
+    data.dropEffect = "copy";
+    if (!overlay.isConnected) {
+      const pane = dropZone.closest(".pane") ?? dropZone;
+      pane.querySelector(":scope > .attachment-drop")?.remove();
+      pane.append(overlay);
+    }
+    const title = receiver.queued ? "이 메시지에 파일 첨부" : "이 채팅에 파일 첨부";
+    if (label.textContent !== title) label.textContent = title;
   };
-  const leave = () => dropZone.classList.remove("attachment-drag");
+  document.addEventListener("drop", leave, { capture: true, signal });
+  document.addEventListener("dragend", leave, { capture: true, signal });
   dropZone.addEventListener("dragenter", drag, { signal });
   dropZone.addEventListener("dragover", drag, { signal });
   dropZone.addEventListener(
@@ -307,10 +532,11 @@ export function createAttachments(
   dropZone.addEventListener(
     "drop",
     (event) => {
-      leave();
       const data = event.dataTransfer;
       if (!data || event.defaultPrevented) return;
+      const receiver = destination(event.target);
       if (!data.types.includes("Files")) {
+        if (receiver !== own) return;
         const text = data.getData("text/plain");
         if (
           stageText(event, text) ||
@@ -322,19 +548,12 @@ export function createAttachments(
           return;
         event.preventDefault();
         event.stopPropagation();
-        input.focus({ preventScroll: true });
-        input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
-        input.dispatchEvent(
-          new InputEvent("input", { bubbles: true, inputType: "insertFromDrop" }),
-        );
+        insert(text, "insertFromDrop");
         return;
       }
       event.preventDefault();
       event.stopPropagation();
-      if (unavailable()) return;
-      if (Array.from(data.items).some((item) => item.webkitGetAsEntry?.()?.isDirectory))
-        return report("폴더 대신 파일을 선택하세요.");
-      add(Array.from(data.files));
+      receiver?.drop(data);
     },
     { signal },
   );
@@ -362,6 +581,7 @@ export function createAttachments(
       draw();
     },
     dispose() {
+      composers.delete(input);
       events.abort();
       attach.disabled = true;
       cancelPicker();
@@ -376,24 +596,36 @@ export function createAttachments(
 export const attachmentsCss = `
 .attachment-trigger{flex:none;width:32px;height:32px;color:var(--muted);padding:0;border-radius:8px}
 .attachment-trigger svg{width:16px;height:16px;stroke-width:2}
-.attachment-drag{outline:2px dashed var(--accent);outline-offset:-2px}
+.attachment-drop{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:color-mix(in srgb,var(--chat-canvas) 80%,transparent);pointer-events:none}
+.attachment-drop>div{display:flex;flex-direction:column;align-items:center;gap:4px;padding:20px min(32px,6%);border:1px dashed color-mix(in srgb,var(--fg) 30%,transparent);border-radius:12px;background:var(--bg);box-shadow:0 6px 20px #0001;font:500 14px/20px var(--app-font)}
+.attachment-drop svg{background:var(--hover);width:36px;height:36px;padding:9px;border-radius:50%;margin-bottom:4px}
+.attachment-drop small{color:var(--muted);font:400 12px/16px var(--app-font)}
 .attachment-list{min-width:0;overflow-wrap:anywhere}
-.attachment-tiles{display:flex;flex-wrap:wrap;gap:8px;padding:6px 7px 8px 4px;max-height:min(198px,max(72px,30cqh));overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.attachment-tiles{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:6px 7px 8px 4px;max-height:min(198px,max(72px,30cqh));overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .attachment-item{position:relative;flex:none;max-width:100%}
-.attachment-thumb,.attachment-file,.attachment-item .image-tile{display:flex;flex:none;align-items:center;height:56px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--chat-canvas);overflow:hidden}
+.attachment-thumb,.attachment-item .image-tile{display:flex;flex:none;align-items:center;height:56px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--chat-canvas);overflow:hidden}
 .attachment-list .attachment-item .image-strip{margin:0}
 .attachment-thumb,.attachment-item .image-strip .image-tile{width:56px;height:56px;cursor:zoom-in}
 .attachment-thumb:enabled:hover{border-color:var(--accent)}
 .attachment-thumb img{width:100%;height:100%;object-fit:cover}
-.attachment-file{max-width:min(160px,100%);gap:8px;padding:0 8px;color:var(--fg);font-size:12px}
-.attachment-file svg{color:var(--muted);width:20px;height:20px}
+.attachment-file{max-width:min(100%,18rem);gap:4px;padding:0 10px 0 6px;border:1px solid var(--line);border-radius:999px;font:500 12px/16px var(--app-font);background:var(--orca-secondary,var(--hover));color:var(--muted)}
+.attachment-file svg{width:12px;height:12px}
 .attachment-item .attachment-remove{display:flex;position:absolute;top:-6px;right:-6px;width:16px;height:16px;min-width:0;min-height:0;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--chat-canvas);color:var(--muted);box-shadow:0 1px 2px #0000000d}
 .attachment-remove svg{width:12px;height:12px;stroke-width:2}
 .attachment-warning{color:var(--danger);font-size:12px;padding:4px 6px}
 .attachment-preview{background:transparent;border:none;width:100%;height:100%;max-width:none;max-height:none;padding:0;margin:0}
-.attachment-preview[open]{display:grid;place-items:center}
-.attachment-preview::backdrop{background:rgb(0 0 0 / 80%)}
-.attachment-preview img{max-width:100%;max-height:100%;object-fit:contain}
-.attachment-preview-close{position:absolute;top:12px;right:12px;padding:8px;background:var(--bg)}
+.attachment-preview[open]{display:grid;place-items:center;color:var(--fg)}
+.attachment-preview::backdrop{background:rgb(0 0 0 / 55%)}
+.attachment-panel{display:flex;flex-direction:column;height:min(88vh,100vh - 32px);width:min(72rem,100vw - 32px);background:var(--bg);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 10px 40px #0002}
+.attachment-panel header{display:flex;align-items:center;flex:none;gap:8px;padding:0 12px 0 14px;height:44px;font-weight:500;border-bottom:1px solid var(--line)}
+.attachment-panel header svg{width:16px;height:16px;color:var(--muted)}
+.attachment-preview-close{margin-left:auto;padding:6px}
+.attachment-content{display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;overscroll-behavior:contain}
+.attachment-content>p{margin:auto;padding:24px;font-size:14px;text-align:center;color:var(--muted)}
+.attachment-content .attachment-open{margin:12px auto 6px;padding:5px 12px;border:1px solid var(--line);font-size:13px}
+.attachment-content .attachment-open+span{display:block;font-size:12px}
+.attachment-content>pre{margin:0;padding:12px 16px;font:13px/1.55 var(--code-font);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+.attachment-content :is(img,audio,video){margin:auto;max-width:100%;max-height:100%;object-fit:contain}
+.attachment-content audio{width:min(90%,32rem)}
 @container(max-width:340px){.attachment-trigger{width:26px;height:26px}}
 `;

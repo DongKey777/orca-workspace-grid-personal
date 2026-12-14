@@ -1,6 +1,14 @@
-import { readWithRetry } from "./requests";
+import { pdfViewer, pdfViewerCss, fileSurface } from "./pdf-viewer";
+export { pdfViewer };
+import { readWithRetry, requestSlot } from "./requests";
 import { element as el, fileButton, markdown } from "./markdown";
-import { fileHref } from "./file-links";
+import { fileHref, openFileError } from "./file-links";
+import { activateFile, fileRequest, fileShortcut } from "./file-menu";
+import {
+  filePreviewForPath,
+  nativeChatAttachmentPreviewKind,
+  playableBrowserMediaMimeType,
+} from "./native-file-links.mjs";
 import { highlight } from "./syntax";
 
 export type FileSource =
@@ -20,10 +28,23 @@ export type SideFile = {
 
 export async function loadSideFile(source: FileSource): Promise<SideFile> {
   if ("key" in source) {
-    const { text } = await readWithRetry(() =>
-      orca.plugin.request("grid.preview", { key: source.key }),
+    const kind = nativeChatAttachmentPreviewKind(source.name);
+    if (kind === "text" || kind === "csv") {
+      try {
+        const { text } = await readWithRetry(() =>
+          orca.plugin.request("grid.preview", { key: source.key }),
+        );
+        return { kind: "text", path: source.name, relative: source.name, text };
+      } catch (error) {
+        if (!["too_large", "not_permitted"].includes((error as { code?: string })?.code ?? ""))
+          throw error;
+      }
+    }
+    const page = await readWithRetry(() =>
+      orca.plugin.request("grid.attachmentAction", { key: source.key, destination: "side" }),
     );
-    return { kind: "text", path: source.name, relative: source.name, text };
+    if (!("kind" in page)) throw Error("unavailable");
+    return page;
   }
   const page = await readWithRetry(() =>
     orca.plugin.request("grid.openFile", { ...source, destination: "side" }),
@@ -171,7 +192,7 @@ export function delimitedRows(source: string, separator: "," | "\t") {
   return { rows, clipped };
 }
 
-function tablePreview(text: string, separator: "," | "\t") {
+export function tablePreview(text: string, separator: "," | "\t") {
   const parsed = delimitedRows(text, separator);
   if (!parsed) return el("div", "side-info", "따옴표를 확인하세요. 소스에서 원문을 볼 수 있어요.");
   const wrap = el("div", "side-table");
@@ -276,10 +297,7 @@ function notebookPreview(
           button.replaceWith(button.textContent ?? "");
           continue;
         }
-        button.removeAttribute("aria-haspopup");
-        button.onclick = (event) => {
-          if (event.isTrusted) follow(child);
-        };
+        bindDocumentLink(button, child, follow);
       }
       row.append(copy);
     } else {
@@ -300,36 +318,179 @@ function notebookPreview(
   return documentView;
 }
 
-function openPdf(source: Extract<FileSource, { href: string }>) {
-  const wrap = el("div", "side-info");
-  const button = el("button", "side-pdf", "Orca 브라우저에서 PDF 열기");
-  button.type = "button";
-  button.onclick = async (event) => {
-    if (!event.isTrusted || button.disabled) return;
-    button.disabled = true;
-    try {
-      await orca.plugin.request("grid.openFile", { ...source, destination: "browser" });
-    } catch {
-      button.textContent = "PDF 열기 다시 시도";
-    } finally {
-      button.disabled = false;
-    }
+export async function loadFileMedia(source: FileSource, mime: string, signal?: AbortSignal) {
+  const target = "key" in source ? { key: source.key } : source;
+  let ticket: string | undefined;
+  let offset = 0;
+  let size = 0;
+  const parts: Blob[] = [];
+  try {
+    do {
+      signal?.throwIfAborted();
+      await requestSlot();
+      signal?.throwIfAborted();
+      const chunk = await orca.plugin.request(
+        "grid.fileMedia",
+        ticket ? { ticket, offset } : { source: target },
+      );
+      if ("cancelled" in chunk) throw Error("cancelled");
+      if (
+        !/^[a-f0-9]{64}$/.test(chunk.ticket) ||
+        chunk.offset !== offset ||
+        !Number.isSafeInteger(chunk.size) ||
+        chunk.size <= 0 ||
+        chunk.size > 50 * 1024 * 1024 ||
+        (ticket && (chunk.ticket !== ticket || chunk.size !== size)) ||
+        !chunk.content ||
+        chunk.content.length > 699052
+      )
+        throw Error("file_changed");
+      ticket = chunk.ticket;
+      size = chunk.size;
+      signal?.throwIfAborted();
+      const raw = atob(chunk.content);
+      if (raw.length !== Math.min(512 * 1024, size - offset)) throw Error("file_changed");
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      parts.push(new Blob([bytes]));
+      offset += bytes.length;
+    } while (offset < size);
+    return new Blob(parts, { type: playableBrowserMediaMimeType(mime) });
+  } finally {
+    if (ticket && offset < size)
+      void orca.plugin.request("grid.fileMedia", { ticket, cancel: true }).catch(() => {});
+  }
+}
+
+function fileFallback(source: FileSource, message: string, browser = false) {
+  const wrap = el("div", "side-info file-fallback");
+  const issue = el("div", "file-open-issue");
+  issue.setAttribute("role", "alert");
+  const add = (caption: string, destination: "system" | "browser" | "finder") => {
+    const button = el("button", "side-pdf", caption);
+    button.type = "button";
+    button.onclick = async (event) => {
+      if (!event.isTrusted || button.disabled || !wrap.isConnected) return;
+      button.disabled = true;
+      issue.textContent = "";
+      try {
+        await fileRequest(source, destination);
+      } catch (error) {
+        issue.textContent = openFileError(error);
+      } finally {
+        button.disabled = false;
+      }
+    };
+    wrap.append(button);
   };
-  wrap.append(button);
+  wrap.append(el("span", "", message));
+  add("기본 앱으로 열기", "system");
+  if (browser && "href" in source) add("Orca 브라우저에서 PDF 열기", "browser");
+  add("Finder에서 보기", "finder");
+  wrap.append(issue);
   return wrap;
 }
 
-export const sidePreviewCss = `
+function filePreview(file: Extract<SideFile, { kind: "unsupported" }>, source: FileSource) {
+  if (file.reason === "private") return el("div", "side-info", messages.private);
+  const media = filePreviewForPath(file.relative);
+  if (!media || media.mimeType === "image/svg+xml")
+    return fileFallback(source, messages[file.reason]);
+  return fileSurface("file-media", (root, signal) => {
+    root.append(el("div", "side-info", "불러오는 중…"));
+    const fail = (error?: unknown) => {
+      if (signal.aborted) return;
+      const large = (error as { code?: string })?.code === "too_large";
+      root.replaceChildren(
+        fileFallback(source, large ? messages.large : "파일을 미리 볼 수 없어요.", !!file.pdf),
+      );
+    };
+    void loadFileMedia(source, media.mimeType, signal)
+      .then((blob) => {
+        if (signal.aborted) return;
+        if (media.kind === "pdf") {
+          root.addEventListener("grid-preview-failed", () => fail(), { signal, once: true });
+          root.replaceChildren(pdfViewer(blob, file.relative));
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const view = media.kind === "image" ? el("img", "side-image") : el(media.kind);
+        if (view instanceof HTMLImageElement) view.alt = file.relative;
+        else {
+          view.controls = true;
+          view.preload = "metadata";
+          view.setAttribute("aria-label", file.relative);
+          if (view instanceof HTMLVideoElement) view.playsInline = true;
+        }
+        const release = () => {
+          view.onerror = null;
+          if (view instanceof HTMLMediaElement) view.pause();
+          view.removeAttribute("src");
+          if (view instanceof HTMLMediaElement) view.load();
+          URL.revokeObjectURL(url);
+        };
+        signal.addEventListener("abort", release, { once: true });
+        view.onerror = () => {
+          signal.removeEventListener("abort", release);
+          release();
+          fail();
+        };
+        view.src = url;
+        root.replaceChildren(view);
+      })
+      .catch(fail);
+  });
+}
+
+function bindDocumentLink(
+  button: HTMLButtonElement,
+  child: FileSource,
+  follow: (child: FileSource) => void,
+) {
+  const showError = (error: unknown) => {
+    button.title = openFileError(error);
+    const line = el("span", "file-link-error", button.title);
+    line.setAttribute("role", "alert");
+    button.after(line);
+    setTimeout(() => line.remove(), 5000);
+  };
+  button.addEventListener("keydown", (event) => {
+    if (fileShortcut(event))
+      activateFile(event, button, child, {
+        direct: true,
+        editor: () => follow(child),
+        fail: showError,
+      });
+  });
+  for (const type of ["click", "auxclick", "contextmenu"] as const)
+    button.addEventListener(type, (event) =>
+      activateFile(event, button, child, {
+        direct: true,
+        editor: () => follow(child),
+        fail: showError,
+      }),
+    );
+}
+
+export const sidePreviewCss =
+  pdfViewerCss +
+  `
 .file-pane .side-notebook{padding:14px}
 .file-pane .notebook-cell+.notebook-cell{margin-top:16px}
 .file-pane .notebook-cell pre{padding:10px 12px;background:var(--code-bg);border:1px solid var(--code-line);border-radius:8px;white-space:pre;overflow:auto;max-height:42vh}
 .file-pane .notebook-cell pre.cell-result{border:0;background:none;white-space:pre-wrap;overflow-wrap:anywhere;max-height:28vh}
 .file-pane .cell-caption{padding:0 0 5px;color:var(--muted);font:12px var(--code-font);white-space:pre-wrap}
-.file-pane .side-table table{font:12px/1.5 var(--code-font);min-width:100%;width:max-content;text-align:left;white-space:pre-wrap}
-.file-pane .side-table :is(th,td){max-width:36ch;overflow-wrap:anywhere;vertical-align:top;border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:5px 10px}
-.file-pane .side-table :is(th,td):first-child{position:sticky;left:0;text-align:right;color:var(--muted);min-width:4ch}
-.file-pane .side-table th{background:var(--hover);font-weight:500}
-.file-pane .side-table thead{position:sticky;top:0;z-index:2}
+:is(.file-pane,.attachment-preview) .side-table table{font:12px/1.5 var(--code-font);min-width:100%;width:max-content;text-align:left;white-space:pre-wrap}
+:is(.file-pane,.attachment-preview) .side-table :is(th,td){max-width:36ch;overflow-wrap:anywhere;vertical-align:top;border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:5px 10px}
+:is(.file-pane,.attachment-preview) .side-table :is(th,td):first-child{position:sticky;left:0;text-align:right;color:var(--muted);min-width:4ch}
+:is(.file-pane,.attachment-preview) .side-table th{background:var(--hover);font-weight:500}
+:is(.file-pane,.attachment-preview) .side-table thead{position:sticky;top:0;z-index:2}
+.file-pane .file-fallback{display:flex;flex-direction:column;align-items:center;gap:8px;min-height:100%;justify-content:center;font-size:13px}
+.file-pane .file-open-issue{font-size:12px}
+.file-pane .file-link-error{color:var(--danger);font-size:12px;margin-inline-start:6px}
+.file-media{display:flex;align-items:center;justify-content:center;width:100%;height:100%;min-height:0}
+.file-media :is(audio,video){width:100%;max-height:100%;object-fit:contain}
+.file-media audio{max-width:480px}
 .file-pane .side-pdf{border:1px solid var(--line);white-space:normal;padding:6px 10px}
 `;
 
@@ -346,8 +507,7 @@ export function renderSideFile(
   jump: boolean,
   follow: (child: FileSource) => void,
 ) {
-  if (file.kind === "unsupported" && file.pdf && "href" in source) return openPdf(source);
-  if (file.kind === "unsupported") return el("div", "side-info", messages[file.reason]);
+  if (file.kind === "unsupported") return filePreview(file, source);
   if (file.kind === "image") {
     const image = el("img", "side-image");
     image.alt = file.relative;
@@ -384,10 +544,8 @@ export function renderSideFile(
     ) {
       if (pictures.length < 4) pictures.push({ button, ref: child });
     }
-    button.removeAttribute("aria-haspopup");
-    button.onclick = (e) => {
-      if (e.isTrusted) follow(child);
-    };
+    button.onclick = null;
+    bindDocumentLink(button, child, follow);
   }
   if (pictures.length)
     queueMicrotask(async () => {

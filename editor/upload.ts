@@ -10,7 +10,79 @@ export function base64(chunk: ArrayBuffer) {
   return btoa(data);
 }
 
-// Only a direct send or Save action calls this. Keep draft files in memory until then.
+function release(id: string, token: string) {
+  void orca.plugin.request("grid.upload", { id, action: "abort", token }).catch(() => {});
+}
+
+async function stage(id: string, file: File, check: () => Promise<void>) {
+  await check();
+  const { token } = await orca.plugin.request("grid.upload", {
+    id,
+    action: "start",
+    size: file.size,
+    name: file.name,
+  });
+  if (!token) throw Error("upload unavailable");
+  try {
+    for (let offset = 0; offset < file.size; offset += chunkSize) {
+      await check();
+      const chunk = await file.slice(offset, offset + chunkSize).arrayBuffer();
+      await requestSlot();
+      await check();
+      const reply = await orca.plugin.request("grid.upload", {
+        id,
+        action: "append",
+        token,
+        offset,
+        content: base64(chunk),
+      });
+      if (reply.received !== offset + chunk.byteLength) throw Error("upload incomplete");
+    }
+    await check();
+    const done = await orca.plugin.request("grid.upload", { id, action: "commit", token });
+    if (done.token !== token) throw Error("wrong upload");
+    return token;
+  } catch (error) {
+    release(id, token);
+    throw error;
+  }
+}
+
+const draftOpenLifetime = 4 * 60_000;
+const draftOpenCopies = new WeakMap<
+  File,
+  { id: string; scope: string; token: string; expires: number }
+>();
+export async function openDraftCopy(
+  { id, scope, draft }: { id: string; scope: string; draft: File },
+  destination: "system" | "finder" | "browser",
+  check: () => Promise<void>,
+) {
+  await check();
+  let saved = draftOpenCopies.get(draft);
+  if (!saved || saved.id !== id || saved.scope !== scope || saved.expires <= Date.now()) {
+    const token = await stage(id, draft, check);
+    saved = { id, scope, token, expires: Date.now() + draftOpenLifetime };
+    draftOpenCopies.set(draft, saved);
+  }
+  await check();
+  try {
+    return await orca.plugin.request("grid.draftAction", {
+      id,
+      scope,
+      token: saved.token,
+      destination,
+    });
+  } catch (error) {
+    if (
+      draftOpenCopies.get(draft) === saved &&
+      ["not_permitted", "conflict"].includes((error as { code: string })?.code)
+    )
+      draftOpenCopies.delete(draft);
+    throw error;
+  }
+}
+
 export async function withUploads<T>(
   id: string,
   files: Attachment[],
@@ -30,38 +102,13 @@ export async function withUploads<T>(
         continue;
       }
       const { file } = item;
-      await check();
-      const { token } = await orca.plugin.request("grid.upload", {
-        id,
-        action: "start",
-        size: file.size,
-        name: file.name,
-      });
-      if (!token) throw Error("upload unavailable");
+      const token = await stage(id, file, check);
       tickets.push(token);
-      for (let offset = 0; offset < file.size; offset += chunkSize) {
-        await check();
-        const chunk = await file.slice(offset, offset + chunkSize).arrayBuffer();
-        await requestSlot();
-        await check();
-        const reply = await orca.plugin.request("grid.upload", {
-          id,
-          action: "append",
-          token,
-          offset,
-          content: base64(chunk),
-        });
-        if (reply.received !== offset + chunk.byteLength) throw Error("upload incomplete");
-      }
-      await check();
-      const done = await orca.plugin.request("grid.upload", { id, action: "commit", token });
-      if (done.token !== token) throw Error("wrong upload");
       parts.push(token);
     }
     await check();
     return await submit(parts);
   } finally {
-    for (const token of tickets)
-      void orca.plugin.request("grid.upload", { id, action: "abort", token }).catch(() => {});
+    for (const token of tickets) release(id, token);
   }
 }

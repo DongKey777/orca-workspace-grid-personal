@@ -7,6 +7,7 @@ import { element as el } from "./markdown";
 import { glyph, fileIcon } from "./glyph";
 import { copyText } from "./clipboard";
 import { openFileError } from "./file-links";
+import { fileRequest } from "./file-menu";
 import {
   loadSideFile,
   renderSideFile,
@@ -444,13 +445,15 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     const refresh = tool("새로고침", "M20 11a8 8 0 1 0-2 6 M20 4v7h-7", () => void reload(tab));
     refresh.classList.add("pane-reload");
     if (!tab.draft) actions.append(refresh);
-    const openInOrca = async () => {
-      if (!("href" in tab.source) || busy(tab) || tab.draft) return;
-      if (dirty(tab)) {
+    const handoff = async (destination: "editor" | "system" | "finder") => {
+      if (busy(tab) || tab.draft || selected !== tab) return;
+      if (destination !== "finder" && dirty(tab)) {
         if (
           (await confirmFile(
             "변경사항을 저장할까요?",
-            "저장한 다음 원본 편집기로 이동합니다.",
+            destination === "editor"
+              ? "저장한 다음 원본 편집기로 이동합니다."
+              : "저장한 다음 기본 앱에서 엽니다.",
             "저장 후 열기",
           )) !== "ok" ||
           !(await saveTab(tab))
@@ -459,7 +462,9 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       }
       if (selected !== tab) return;
       try {
-        await orca.plugin.request("grid.openFile", { ...tab.source, destination: "editor" });
+        if (destination !== "editor") await fileRequest(tab.source, destination);
+        else if ("href" in tab.source)
+          await orca.plugin.request("grid.openFile", { ...tab.source, destination });
       } catch (e) {
         if (tab === selected) report(openFileError(e));
       }
@@ -468,7 +473,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       const external = tool(
         "원본 편집기에서 열기 · 작업 공간으로 이동",
         "M14 3h7v7m0-7L10 14m0-9H4v16h15v-7",
-        () => void openInOrca(),
+        () => void handoff("editor"),
       );
       external.classList.add("pane-external");
       actions.append(external);
@@ -483,8 +488,14 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
             ]
           : []),
         ...(!tab.draft ? [{ name: "새로고침", run: () => void reload(tab) }] : []),
+        ...(!tab.draft && !(file.kind === "unsupported" && file.reason === "private")
+          ? [
+              { name: "기본 앱으로 열기", run: () => void handoff("system") },
+              { name: "Finder에서 보기", run: () => void handoff("finder") },
+            ]
+          : []),
         ...("href" in source && !tab.draft
-          ? [{ name: "원본 편집기에서 열기", run: () => void openInOrca() }]
+          ? [{ name: "원본 편집기에서 열기", run: () => void handoff("editor") }]
           : []),
         ...(copy
           ? [

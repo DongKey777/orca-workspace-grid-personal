@@ -2,7 +2,7 @@ import { imageReference, diagram, formula } from "./md-media";
 export { setMarkdownContext, markdownCss } from "./md-media";
 import { copyText } from "./clipboard";
 import { highlight } from "./syntax";
-import { fileHref } from "./file-links";
+import { detectedFiles, fileHref } from "./file-links";
 
 export function webLink(raw: string) {
   if (!/^https?:\/\//i.test(raw) || /[\s\u0000-\u001f\u007f\\]/.test(raw)) return null;
@@ -61,22 +61,8 @@ export function element<K extends keyof HTMLElementTagNameMap>(
 }
 
 function prose(el: HTMLElement, text: string) {
-  if (!/[./]/.test(text)) {
-    el.append(text);
-    return;
-  }
-  const tokens = /(?:^|[\s([{"'“‘])([^\s\x60<>"'“”‘’()[\]{}]+)/gu;
-  let cursor = 0;
-  for (const match of text.matchAll(tokens)) {
-    const word = match[1].replace(/[.,;!?。！？，、；：]+$/u, "");
-    if (!word || !/[./]/.test(word)) continue;
-    const href = fileHref(word, "prose");
-    if (!href) continue;
-    const start = match.index! + match[0].length - match[1].length;
-    el.append(text.slice(cursor, start), fileButton(word, href));
-    cursor = start + word.length;
-  }
-  el.append(text.slice(cursor));
+  for (const part of detectedFiles(text))
+    el.append(part.href ? fileButton(part.text, part.href) : part.text);
 }
 
 function inline(el: HTMLElement, text: string) {

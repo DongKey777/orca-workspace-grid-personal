@@ -1,3 +1,5 @@
+import { activateFile } from "./file-menu";
+import { openFileError } from "./file-links";
 import type { editor } from "./monaco-local.mjs";
 import type { RichCommand } from "./rich-local.mjs";
 import { element as el, webLink } from "./markdown";
@@ -223,7 +225,14 @@ async function richSurface(
       return;
     }
     const target = documentLink(copy.source, relative, href);
-    if (target && "href" in target) follow(target);
+    if (target && "href" in target && link)
+      activateFile(e, link, target, {
+        direct: true,
+        editor: () => follow(target),
+        fail: (error) => {
+          link.title = openFileError(error);
+        },
+      });
   };
   // Inert placeholders keep local image bytes out of the Markdown document.
   void (async () => {

@@ -8,14 +8,20 @@ import { layoutGrid, validSplits } from "./layout";
 import { element as el, markdownCss } from "./markdown";
 import { openFileError } from "./file-links";
 import { readWithRetry, requestSlot, errorCode } from "./requests";
-import { fileMenu, fileMenuCss, loadFilePreference, type FileDestination } from "./file-menu";
+import {
+  activateFile,
+  fileMenuCss,
+  loadFilePreference,
+  fileShortcut,
+  type FileGesture,
+} from "./file-menu";
 import { previewStyles } from "./attachment-preview";
 import { createFilePane, filePaneCss } from "./file-pane";
 import { renderTranscript, refreshElapsed, type Entry } from "./transcript";
-import { imagesCss, setImageLoader } from "./images";
+import { imagesCss, preview, setImageLoader } from "./images";
 import { loadChatImage } from "./image-loader";
 import { createQueue, queueCss, type QueueCard, type QueueAction, type QueueMove } from "./queue";
-import { createAttachments, attachmentsCss, type Attachment } from "./attachments";
+import { createAttachments, attachmentsCss, draftFiles, type Attachment } from "./attachments";
 import { withUploads } from "./upload";
 import { connectionCss, connectionDialog } from "./connection";
 import { offerStreamWelcome } from "./welcome";
@@ -687,19 +693,56 @@ class Cell {
     await orca.plugin.request("grid.reveal", { id: this.id, key: this.queueView.key });
   }
   fileNotice = "";
-  openingFile = false;
-  openFile(event: MouseEvent) {
-    if (!event.isTrusted || this.disposed || this.openingFile || !(event.target instanceof Element))
+  openDraft(event: FileGesture) {
+    if (!event.isTrusted || this.disposed || !(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>(
+      "button.attachment-file,button.attachment-thumb",
+    );
+    const draft = button && draftFiles.get(button);
+    const { id, scope } = this;
+    if (!button || !draft || !id || !scope || button.disabled) return;
+    if (button.classList.contains("attachment-thumb") && !event.shiftKey && event.type === "click")
       return;
-    if (event.type === "auxclick" && event.button !== 1) return;
+    const currentLink = () =>
+      !this.disposed && this.id === id && this.scope === scope && this.node.contains(button)
+        ? button
+        : undefined;
+    activateFile(
+      event,
+      button,
+      { id, scope, draft: draft.file },
+      {
+        currentLink,
+        editor: (_anchor, openCopy) => draft.show(openCopy),
+        fail: (error) => {
+          if (currentLink()) this.showFileNotice(openFileError(error));
+        },
+      },
+    );
+  }
+  showFileNotice(message: string) {
+    this.fileNotice = message;
+    this.update();
+    setTimeout(() => {
+      if (!this.disposed && this.fileNotice === message) {
+        this.fileNotice = "";
+        this.update();
+      }
+    }, 5000);
+  }
+  openFile(event: FileGesture) {
+    if (!event.isTrusted || this.disposed || !(event.target instanceof Element)) return;
+    if ("button" in event && event.type === "auxclick" && event.button !== 1) return;
     const selector = "button[data-file-href],button[data-attachment-key]";
     const button = event.target.closest<HTMLButtonElement>(selector);
     const { id, scope } = this;
-    if (!button || !id || !(this.stream.contains(button) || this.questions.node.contains(button)))
-      return;
+    if (!button || !id) return;
+    const container = [this.stream, this.questions.node, this.queue.node].find((node) =>
+      node.contains(button),
+    );
+    if (!container) return;
     event.preventDefault();
     const { fileHref: href, attachmentKey: key, attachmentName: name } = button.dataset;
-    const container = this.stream.contains(button) ? this.stream : this.questions.node;
     const changedRow = ".changed-files .file-row";
     const fromChange =
       container === this.stream && href?.startsWith("/") && button.matches(changedRow);
@@ -720,62 +763,22 @@ class Cell {
     const fail = (error: unknown) => {
       if (!currentLink()) return;
       const message = scope ? openFileError(error) : "로컬 채팅에 연결된 뒤 파일을 열 수 있어요.";
-      this.fileNotice = message;
-      this.update();
-      setTimeout(() => {
-        if (!this.disposed && this.fileNotice === message) {
-          this.fileNotice = "";
-          this.update();
-        }
-      }, 5000);
-    };
-    const request = async (destination: FileDestination | "info") => {
-      if (!scope || !currentLink()) throw Error("unavailable");
-      if (source) return orca.plugin.request("grid.openFile", { ...source, destination });
-      if (key && destination !== "editor" && destination !== "browser")
-        return orca.plugin.request("grid.attachmentAction", { key, destination });
-      throw Error("unavailable");
-    };
-    const open = async (destination: FileDestination) => {
-      const anchor = currentLink();
-      if (this.openingFile || !anchor) return;
-      if (destination === "editor") {
-        if (!scope) return fail(Error("unavailable"));
-        if (key && name) return filesPane.open({ key, name }, anchor);
-        if (source) return filesPane.open(source, anchor);
-        return;
-      }
-      this.openingFile = true;
-      anchor.setAttribute("aria-busy", "true");
-      try {
-        await request(destination);
-      } catch (error) {
-        fail(error);
-      } finally {
-        this.openingFile = false;
-        anchor.removeAttribute("aria-busy");
-      }
+      this.showFileNotice(message);
     };
     if (this.fileNotice) {
       this.fileNotice = "";
       this.update();
     }
-    const html = !!href && /\.html?(?:#|:|$)/i.test(href);
-    if (button.classList.contains("file-row") && event.type !== "contextmenu") {
-      void open(html ? "browser" : "editor");
-      return;
-    }
-    fileMenu(event, button, {
-      html,
+    const target = source ?? (key && name ? { key, name } : undefined);
+    if (!scope || !target) return fail(Error("unavailable"));
+    activateFile(event, button, target, {
+      direct: button.classList.contains("file-row"),
       currentLink,
-      attachment: !!key,
-      open,
-      fail,
-      info: async () => {
-        const result = await readWithRetry(() => request("info"));
-        if (!("system" in result) || !currentLink()) throw Error("unavailable");
-        return result;
+      editor: (anchor) => {
+        if (key?.startsWith("image:") && anchor instanceof HTMLButtonElement) preview(anchor);
+        else void filesPane.open(target, anchor);
       },
+      fail,
     });
   }
   recalled?: { items: string[]; index: number };
@@ -895,8 +898,19 @@ class Cell {
       this.historyStatus,
     );
     this.stream.tabIndex = 0;
-    for (const type of ["click", "auxclick", "contextmenu"] as const)
-      this.stream.addEventListener(type, (event) => this.openFile(event));
+    this.node.addEventListener(
+      "keydown",
+      (event) => {
+        if (!fileShortcut(event)) return;
+        this.openDraft(event);
+        if (!event.defaultPrevented) this.openFile(event);
+      },
+      true,
+    );
+    for (const type of ["click", "auxclick", "contextmenu"] as const) {
+      this.node.addEventListener(type, (event) => this.openDraft(event), true);
+      this.node.addEventListener(type, (event) => this.openFile(event));
+    }
     this.stream.addEventListener("grid-image-size", () => this.end());
     this.stream.setAttribute("aria-label", "대화 기록");
     // At the upper edge (including a pane too short to scroll), an upward
@@ -979,12 +993,10 @@ class Cell {
     this.observer = new ResizeObserver(() => this.end());
     this.observer.observe(this.stream);
     this.node.addEventListener("keydown", this.questions.keydown);
-    for (const type of ["click", "auxclick", "contextmenu"] as const)
-      this.questions.node.addEventListener(type, (event) => this.openFile(event));
     const compose = this.compose;
     const meta = el("div", "meta");
     this.note.setAttribute("role", "status");
-    this.attachments = createAttachments(this.input, compose, () => {
+    this.attachments = createAttachments(this.input, this.node, () => {
       if (!this.id) return;
       this.draft.files = this.attachments.items();
       this.backup();

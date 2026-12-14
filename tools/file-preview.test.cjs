@@ -1,0 +1,189 @@
+"use strict";
+const assert = require("node:assert/strict");
+const { existsSync } = require("node:fs");
+const { join } = require("node:path");
+const { chromium } = require("playwright");
+const { build } = require("esbuild");
+
+async function run() {
+  const bundle = await build({
+    stdin: {
+      resolveDir: join(__dirname, "../editor"),
+      contents: `
+        import {pdfViewer,renderSideFile,sidePreviewCss} from "./side-file";
+        import {createAttachments,attachmentsCss} from "./attachments";
+        const input=document.querySelector("textarea");
+        const compose=input.parentElement;
+        const control=createAttachments(input,compose,()=>{});
+        compose.append(control.node,control.button);
+        document.querySelector("style").append(attachmentsCss,sidePreviewCss);
+        window.test={pdfViewer,control,renderSideFile};
+      `,
+    },
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "browser",
+  });
+  const executablePath = [
+    process.env.CHROME_PATH,
+    chromium.executablePath(),
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].find((f) => f && existsSync(f));
+  const browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
+      "--disable-background-networking",
+      "--disable-extensions",
+      "--no-first-run",
+    ],
+  });
+  try {
+    const context = await browser.newContext({ offline: true, serviceWorkers: "block" });
+    const unexpected = [];
+    await context.route("**/*", (route) => {
+      if (process.env.DEBUG_FILE_PREVIEW)
+        console.log("request", route.request().url().slice(0, 120));
+      unexpected.push(route.request().url());
+      return route.abort();
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("worker", (w) => {
+      if (process.env.DEBUG_FILE_PREVIEW) console.log("worker", w.url().slice(0, 90));
+    });
+    page.on("pageerror", (error) => errors.push(error.message));
+    if (process.env.DEBUG_FILE_PREVIEW)
+      page.on("console", (m) => console.log(m.type(), m.text().slice(0, 240)));
+    page.setDefaultTimeout(8000);
+    await page.setContent(
+      "<style>@page { size:A4; margin:20mm } article{break-before:page}body{font:18px sans-serif}</style><h1>Workspace report</h1><p>한글 본문</p><article>Second page</article>",
+    );
+    const pdf = await page.pdf({ preferCSSPageSize: true });
+    await page.setContent(`<style>
+      :root{--bg:white;--fg:#222;--hover:#eee;--muted:#777;--line:#ddd;--app-font:sans-serif}
+      .file-pane{height:540px;width:560px}button{display:flex;align-items:center;justify-content:center;border:0;background:transparent;color:inherit}button:hover{background:#eee}
+    </style>
+    <div class="compose"><textarea></textarea></div><div class="file-pane"></div>`);
+    await page.evaluate(() => {
+      const NativeWorker = window.Worker;
+      window.created = 0;
+      window.alive = new Set();
+      window.Worker = class extends NativeWorker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("error", (e) =>
+            console.log("Worker error", e.message, e.filename, e.lineno, e.colno),
+          );
+          window.created++;
+          window.alive.add(this);
+        }
+        terminate() {
+          window.alive.delete(this);
+          return super.terminate();
+        }
+      };
+    });
+    await page.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
+    await page.waitForFunction(() => window.test);
+    const open = async (name, mimeType, buffer) => {
+      const picker = page.waitForEvent("filechooser");
+      await page.locator(".attachment-trigger").click();
+      await (await picker).setFiles({ name, mimeType, buffer });
+      await page.locator("button.attachment-file").last().click();
+    };
+    await open("예시 보고서 (최종).pdf", "application/pdf", pdf);
+    const viewer = page.locator(".grid-pdf");
+    await viewer.locator(".page canvas").first().waitFor();
+    for (const word of ["한글", "본문"]) await viewer.getByText(word).first().waitFor();
+    assert.equal(await viewer.locator(".pdfViewer .page").count(), 2);
+    const scale = viewer.locator(".pdf-scale");
+    const initial = await scale.innerText();
+    await viewer.getByTitle("확대", { exact: true }).click();
+    assert.notEqual(await scale.innerText(), initial);
+    await viewer.getByTitle("너비에 맞춤", { exact: true }).click();
+    assert.equal(await scale.innerText(), initial);
+    await viewer.press("Meta+f");
+    await viewer.locator("input").fill("Second");
+    await viewer.locator(".pdf-count").filter({ hasText: "1 / 1" }).waitFor();
+    await viewer.locator("input").press("Escape");
+    await viewer.locator("input").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+    await page.locator(".attachment-preview-close").click();
+    await page.waitForFunction(() => !window.alive.size);
+    console.log("PASS local two-page PDF, Korean text, zoom and find, worker released on close");
+    await page.evaluate(
+      (base64) => {
+        const bytes = atob(base64);
+        window.requests = [];
+        window.orca = {
+          plugin: {
+            request: async (method, input) => {
+              if (method !== "grid.fileMedia") throw Error(method);
+              window.requests.push(input);
+              const offset = input.offset || 0;
+              return {
+                ticket: "a".repeat(64),
+                offset,
+                size: bytes.length,
+                content: btoa(bytes.slice(offset, offset + 524288)),
+              };
+            },
+          },
+        };
+        const pane = document.querySelector(".file-pane");
+        const file = {
+          kind: "unsupported",
+          reason: "binary",
+          pdf: true,
+          relative: "manual.pdf",
+          path: "manual.pdf",
+        };
+        pane.replaceChildren(
+          window.test.renderSideFile(
+            file,
+            true,
+            { key: "stored", name: "manual.pdf" },
+            false,
+            () => {},
+          ),
+        );
+      },
+      Buffer.concat([pdf, Buffer.alloc(580000, 32)]).toString("base64"),
+    );
+    await viewer.locator(".page canvas").first().waitFor();
+    for (const word of ["한글", "본문"]) await viewer.getByText(word).first().waitFor();
+    assert.deepEqual(await page.evaluate(() => window.requests), [
+      { source: { key: "stored" } },
+      { ticket: "a".repeat(64), offset: 524288 },
+    ]);
+    await page.evaluate(() => {
+      document.querySelector(".file-pane").style.width = "288px";
+    });
+    await page.waitForFunction(() => document.querySelector(".page").offsetWidth <= 290);
+    await page.evaluate(() => document.querySelector(".file-pane").replaceChildren());
+    await page.waitForFunction(() => !window.alive.size);
+    assert.equal(await page.evaluate(() => window.created), 2);
+    console.log(
+      "PASS authenticated attachment ranges, side PDF preview, fit on resize and tab disposal",
+    );
+    await open("bad.pdf", "application/pdf", Buffer.from("%PDF-1.2 broken"));
+    await viewer.getByRole("alert").waitFor();
+    await page.waitForFunction(() => !window.alive.size);
+    await page.locator(".attachment-preview-close").click();
+    assert.deepEqual(unexpected, []);
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS invalid PDF stops the worker, shows a local error and makes no network requests",
+    );
+  } finally {
+    await browser.close();
+  }
+}
+run().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

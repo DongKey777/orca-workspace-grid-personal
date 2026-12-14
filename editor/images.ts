@@ -1,7 +1,13 @@
 import { glyph } from "./glyph";
 import { element as el } from "./markdown";
 
-export type ImageRef = { key: string; alt?: string; width?: number; height?: number };
+export type ImageRef = {
+  key: string;
+  alt?: string;
+  width?: number;
+  height?: number;
+  fileName?: string;
+};
 type ImageLoader = (ref: ImageRef, signal: AbortSignal) => Promise<string>;
 let load: ImageLoader | undefined;
 
@@ -32,8 +38,8 @@ function raster(source: string) {
   return false;
 }
 
-function preview(opener: HTMLButtonElement) {
-  const parent = opener.closest(".transcript") ?? opener.parentElement!;
+export function preview(opener: HTMLButtonElement) {
+  const parent = opener.closest(".transcript,.attachment-tiles") ?? opener.parentElement!;
   const images = Array.from(parent.querySelectorAll<HTMLImageElement>(".image-tile img"));
   let index = images.findIndex((img) => opener.contains(img));
   if (index < 0) return;
@@ -189,6 +195,8 @@ function attach(strip: HTMLElement) {
     const b = tile.button;
     b.disabled = true;
     b.onclick = null;
+    delete b.dataset.attachmentKey;
+    delete b.dataset.attachmentName;
     b.replaceChildren();
     b.removeAttribute("aria-busy");
     b.removeAttribute("title");
@@ -241,7 +249,13 @@ function attach(strip: HTMLElement) {
       b.replaceChildren(img);
       b.title = label;
       b.setAttribute("aria-label", "이미지 보기 · " + label);
-      b.onclick = () => {
+      if (ref.fileName) {
+        b.dataset.attachmentKey = "image:" + ref.key;
+        b.dataset.attachmentName = ref.fileName;
+      }
+      b.onclick = (event) => {
+        if (!event.isTrusted || (ref.fileName && event.shiftKey)) return;
+        event.stopPropagation();
         const current = (dialog = preview(b));
         current?.addEventListener(
           "close",

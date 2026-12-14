@@ -1,5 +1,63 @@
 import { test, assert } from "orca/testing";
-import { fileHref, openFileError } from "./file-links";
+import { detectedFiles, fileHref, openFileError } from "./file-links";
+
+test("native detection keeps every Korean character, space, bracket and extension in a file reference", () => {
+  const citation = "/work/자료/한글 초안 (검토용).docx";
+  for (const path of [
+    citation,
+    citation.normalize("NFD"),
+    "/work/README",
+    "/work/lesson.capture",
+    "docs/recording.webm",
+  ]) {
+    const text = ':codex-file-citation{path="' + path + '" purpose="output"}';
+    const parts = detectedFiles(text);
+    assert.equal(parts.map((p) => p.text).join(""), text);
+    assert.deepEqual(
+      parts.flatMap((p) => (p.href ? [p.href] : [])),
+      [path],
+    );
+  }
+  for (const path of [
+    "report.docx",
+    "photo.AVIF",
+    "audio.m4a",
+    "video.mp4",
+    "paper.pptx",
+    "archive.zip",
+    "folder/report.odp",
+    "draft.hwpx",
+  ])
+    assert.equal(fileHref(path, "code"), path);
+  for (const path of ["invoices/file.user-defined", "/projects/notes", "./samples/data.7z"]) {
+    const parts = detectedFiles("참조 " + path + " 확인 부탁해");
+    assert.deepEqual(
+      parts.flatMap((p) => (p.href ? [p.href] : [])),
+      [path],
+    );
+  }
+});
+
+test("native inline links keep line numbers without promoting an unsafe path", () => {
+  const path = "file:///work/notes%20(2).md#L8C2";
+  assert.deepEqual(
+    detectedFiles('"' + path + '"').filter((p) => p.href),
+    [{ text: path, href: path }],
+  );
+  assert.equal(fileHref("<./docs/a file.docx>", "link"), "./docs/a file.docx");
+  for (const raw of [
+    '"../x.docx"',
+    '"file://host/1.docx"',
+    '"https://example.org/docs/file.docx"',
+    '"/work/%2e%2e/path.docx"',
+    '"/work/a%2Fb.docx"',
+  ])
+    assert.deepEqual(
+      detectedFiles(raw).filter((p) => p.href),
+      [],
+      raw,
+    );
+});
 
 test("markdown, code and prose keep local references with line positions", () => {
   for (const raw of [
@@ -13,6 +71,7 @@ test("markdown, code and prose keep local references with line positions", () =>
     "Dockerfile:7",
     "LICENSE",
     "docs/a.md#L1-L2",
+    "docs/a.md#L2C3-L7C9",
   ]) {
     for (const kind of ["code", "link", "prose"] as const) assert.equal(fileHref(raw, kind), raw);
   }

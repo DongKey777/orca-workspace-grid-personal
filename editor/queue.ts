@@ -21,6 +21,7 @@ export type QueueCard = {
   images?: number;
   imageRefs?: ImageRef[];
   files?: string[];
+  fileKeys?: string[];
   status?: string;
 };
 export type QueueMove = {
@@ -442,7 +443,12 @@ export function createQueue(act: Act, focus: () => void) {
       current.attachments = attachments;
       attachments.reset([
         ...refs.map((ref, index) => ({ kind: "existing" as const, index, ref })),
-        ...(card.files ?? []).map((name, index) => ({ kind: "stored" as const, index, name })),
+        ...(card.files ?? []).map((name, index) => ({
+          kind: "stored" as const,
+          index,
+          name,
+          key: card.fileKeys?.[index],
+        })),
       ]);
       body.prepend(attachments.node);
       actions.prepend(attachments.button);
@@ -730,6 +736,23 @@ export function createQueue(act: Act, focus: () => void) {
       .filter(Boolean)
       .join(" · ");
     const text = el("div", "queue-text", line);
+    if (card.fileKeys?.length && card.files) {
+      const label =
+        (quote?.rest ?? card.text).trim() ||
+        (!count ? "" : (count === 1 && imageNames?.[0]) || countLabel);
+      text.replaceChildren(label);
+      card.files.forEach((name, index) => {
+        if (index || label) text.append(" · ");
+        const key = card.fileKeys?.[index];
+        if (!key) return text.append(name);
+        const link = el("button", "md-link md-file", name);
+        link.type = "button";
+        link.setAttribute("aria-haspopup", "dialog");
+        link.dataset.attachmentKey = key;
+        link.dataset.attachmentName = name;
+        text.append(link);
+      });
+    }
     text.title = line;
     body.append(text);
     if (quote) {
@@ -849,6 +872,10 @@ export function createQueue(act: Act, focus: () => void) {
           c.batchKey !== old.batchKey ||
           c.pauseKey !== old.pauseKey ||
           c.batchReady !== old.batchReady ||
+          c.files?.length !== old.files?.length ||
+          c.files?.some(
+            (name, j) => name !== old.files?.[j] || c.fileKeys?.[j] !== old.fileKeys?.[j],
+          ) ||
           c.images !== old.images ||
           c.imageRefs?.length !== old.imageRefs?.length ||
           c.imageRefs?.some(

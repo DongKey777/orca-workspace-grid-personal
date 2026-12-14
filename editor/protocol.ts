@@ -1,7 +1,7 @@
 import type { WorkerItem } from "./worker-dock";
 import type { QuestionPrompt, Answer } from "./questions";
 import type { Entry } from "./transcript";
-import type { SideFile } from "./side-file";
+import type { FileSource, SideFile } from "./side-file";
 import type { FileInfo, FileDestination } from "./file-menu";
 import type { SessionOptions } from "./options";
 import type { PickerAgents, PickerModels } from "./picker-data";
@@ -123,10 +123,28 @@ declare module "orca" {
         | { head: "unavailable" };
     };
     "grid.attachmentAction": {
-      input: { key: string; destination: "system" | "finder" | "info" };
-      output: FileInfo | { opened: true };
+      input: { key: string; destination: "system" | "finder" | "info" | "browser" | "side" };
+      output: FileInfo | SideFile | { opened: true };
     };
     "grid.preview": { input: { key: string }; output: { text: string } };
+    "grid.draftAction": {
+      input: {
+        id: string;
+        scope: string;
+        token: string;
+        destination: "browser" | "system" | "finder";
+      };
+      output: { opened: true };
+    };
+    "grid.fileMedia": {
+      input:
+        | { source: Extract<FileSource, { href: string }> | { key: string } }
+        | { ticket: string; offset: number }
+        | { ticket: string; cancel: true };
+      output:
+        | { ticket: string; offset: number; size: number; content: string }
+        | { cancelled: true };
+    };
     "grid.visible": { input: { ids: string[] }; output: {} };
     "grid.welcome": {
       input: { action: "claim" | "shown" | "release" };

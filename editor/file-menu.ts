@@ -1,9 +1,23 @@
 import { element as el } from "./markdown";
 import { glyph } from "./glyph";
 import { copyText } from "./clipboard";
+import { readWithRetry } from "./requests";
+import { fileName, type FileSource } from "./side-file";
+import { openDraftCopy } from "./upload";
 
-export type FileInfo = { path: string; system: boolean; html: boolean };
+export type FileInfo = { path: string; system: boolean; html: boolean; reveal?: boolean };
+export type FileGesture = MouseEvent | KeyboardEvent;
+export function fileShortcut(event: KeyboardEvent) {
+  return (
+    event.isTrusted &&
+    !event.repeat &&
+    !event.isComposing &&
+    event.key === "Enter" &&
+    (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)
+  );
+}
 export type FileDestination = "editor" | "finder" | "system" | "browser";
+type DraftSource = { id: string; scope: string; draft: File };
 const key = "grid.fileClick.v1";
 const copy = "M9 9h12v12H9zM15 6V3H3v12h3";
 const settings =
@@ -29,15 +43,95 @@ function action(label: string, run: () => void, path?: string) {
   return button;
 }
 
+export function fileRequest(
+  source: FileSource,
+  destination: Exclude<FileDestination, "editor"> | "info",
+) {
+  return "key" in source
+    ? orca.plugin.request("grid.attachmentAction", { key: source.key, destination })
+    : orca.plugin.request("grid.openFile", { ...source, destination });
+}
+
+export function activateFile(
+  event: FileGesture,
+  anchor: HTMLElement,
+  source: FileSource | DraftSource,
+  {
+    editor,
+    fail,
+    direct = false,
+    currentLink = () => (anchor.isConnected ? anchor : undefined),
+  }: {
+    editor: (anchor: HTMLElement, openCopy?: () => Promise<unknown>) => void;
+    fail: (error: unknown) => void;
+    direct?: boolean;
+    currentLink?: () => HTMLElement | undefined;
+  },
+) {
+  if (!event.isTrusted || ("button" in event && event.type === "auxclick" && event.button !== 1))
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  const name = "draft" in source ? source.draft.name : fileName(source);
+  const html = /\.html?$/i.test(name);
+  const externalAction = (destination: Exclude<FileDestination, "editor">) => {
+    if (!("draft" in source)) return fileRequest(source, destination);
+    return openDraftCopy(source, destination, async () => {
+      if (!currentLink()) throw Error("conflict");
+    });
+  };
+  const open = async (destination: FileDestination): Promise<void> => {
+    const link = currentLink();
+    if (!link || link.hasAttribute("data-opening-file")) return;
+    if (destination === "editor")
+      return editor(link, "draft" in source ? () => externalAction("system") : undefined);
+    link.dataset.openingFile = "";
+    link.setAttribute("aria-busy", "true");
+    try {
+      await externalAction(destination);
+    } catch (error) {
+      if (!currentLink()) return;
+      if (destination === "system" && (error as Error)?.message === "file_open_failed") {
+        fail(error);
+        const current = currentLink();
+        if (current && (!html || "draft" in source)) editor(current);
+        else if (current) await externalAction("browser").catch(fail);
+        return;
+      }
+      fail(error);
+    } finally {
+      delete link.dataset.openingFile;
+      link.removeAttribute("aria-busy");
+    }
+  };
+  fileMenu(event, anchor, {
+    html,
+    currentLink,
+    direct,
+    attachment: "key" in source || "draft" in source,
+    draft: "draft" in source,
+    open,
+    fail,
+    info: async () => {
+      if ("draft" in source) return { path: name, system: true, html };
+      const result = await readWithRetry(() => fileRequest(source, "info"));
+      if (!("system" in result) || !currentLink()) throw Error("unavailable");
+      return result;
+    },
+  });
+}
+
 // An Orca link opens its action menu above the pointer. A keyboard
 // activation has no coordinates, so use the link's bottom-left edge.
-export function fileMenu(
-  event: MouseEvent,
-  anchor: HTMLButtonElement,
+function fileMenu(
+  event: FileGesture,
+  anchor: HTMLElement,
   options: {
     html: boolean;
     attachment: boolean;
-    currentLink: () => HTMLButtonElement | undefined;
+    direct: boolean;
+    draft: boolean;
+    currentLink: () => HTMLElement | undefined;
     info: () => Promise<FileInfo>;
     open: (target: FileDestination) => void;
     fail: (error: unknown) => void;
@@ -46,7 +140,12 @@ export function fileMenu(
   closeCurrent?.();
   const forced = event.type === "contextmenu";
   const direct =
-    event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1;
+    options.direct ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    ("button" in event && event.button === 1);
   const primary = options.html ? "browser" : "editor";
   const alternate = "system";
   if (!forced && !direct && clickMode === "none") {
@@ -58,7 +157,7 @@ export function fileMenu(
     return;
   }
   const rect = anchor.getBoundingClientRect();
-  const keyboard = event.detail === 0 && !forced;
+  const keyboard = !("clientX" in event) || (event.detail === 0 && !forced);
   const x = keyboard ? rect.left : event.clientX;
   const y = keyboard ? rect.bottom : event.clientY;
   const menu = el("div", "file-menu");
@@ -131,15 +230,16 @@ export function fileMenu(
       const label = el("span", "", info.path);
       label.title = info.path;
       label.dataset.terminalLinkDestination = "";
+      const copyLabel = options.draft ? "파일 이름 복사" : "파일 경로 복사";
       const copyBtn = action(
-        "파일 경로 복사",
+        copyLabel,
         () => {
           if (copyText(info.path)) {
             copyBtn.replaceChildren(glyph(check));
             copyBtn.setAttribute("aria-label", "복사됨");
             setTimeout(() => {
               copyBtn.replaceChildren(glyph(copy));
-              copyBtn.setAttribute("aria-label", "파일 경로 복사");
+              copyBtn.setAttribute("aria-label", copyLabel);
             }, 1600);
           } else window.getSelection()?.selectAllChildren(label);
         },
@@ -198,6 +298,8 @@ export function fileMenu(
       if (info.system)
         add(options.html ? "시스템 브라우저" : "기본 앱으로 열기", alternate, ["⇧", "⌘", "Click"]);
       add("Finder에서 보기", "finder", []);
+      if (options.draft)
+        menu.append(el("small", "", "외부 앱과 Finder에서는 Orca에 저장한 첨부 사본을 열어요."));
       document.body.append(menu);
       place();
       if (keyboard)
