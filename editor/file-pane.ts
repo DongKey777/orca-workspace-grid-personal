@@ -17,6 +17,8 @@ import {
   sidePreviewCss,
   type SideFile,
   type FileSource,
+  type FileOpenHint,
+  type FollowFile,
 } from "./side-file";
 
 const widthKey = "grid.side.width.v1";
@@ -398,7 +400,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       )) !== "ok"
     )
       return;
-    if (selected === tab) void open(tab.source, undefined, tab);
+    if (selected === tab) void open(tab.source, undefined, { refresh: tab });
   }
   function switchMode(tab: Tab, mode: Tab["mode"]) {
     if (tab !== selected || mode === tab.mode) return;
@@ -528,23 +530,32 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     actions.append(more);
     status(tab);
   }
-  async function mount(tab: Tab, jump: boolean, takeFocus: boolean, seq: number) {
+  const follow: FollowFile = (child, hint) => void open(child, undefined, hint);
+  async function mount(tab: Tab, jump: boolean, takeFocus: boolean, seq: number): Promise<void> {
     const { copy, mode, file, source } = tab;
     const editing = copy && mode !== "preview";
     body.classList.toggle("transcript", !editing);
     body.classList.toggle("editing-file", !!editing);
     if (copy && mode !== "preview") {
       const before = document.activeElement;
+      const canFocus = () =>
+        takeFocus &&
+        (before === document.activeElement || document.activeElement === document.body);
       // Comparing should not discard the editor's selection or undo stack.
-      if (tab.surface && mode !== "changes" && tab.surface.mode !== mode) dispose(tab);
-      let activeSurface = mode === "changes" ? undefined : tab.surface;
+      let activeSurface = tab.surface?.mode === mode ? tab.surface : undefined;
       if (!activeSurface) {
         body.replaceChildren(el("div", "side-info", "편집기 여는 중…"));
         try {
-          const surface = await fileEditor(copy, file.relative, mode, (child) => void open(child));
+          const surface = await fileEditor(copy, file.relative, mode, follow);
           if (seq !== ticket || selected !== tab) {
-            surface.dispose();
+            surface?.dispose();
             return;
+          }
+          if (!surface) {
+            tab.noRich = true;
+            tab.mode = "preview";
+            toolbar(tab);
+            return mount(tab, false, canFocus(), seq);
           }
           if (mode !== surface.mode) {
             tab.noRich = true;
@@ -554,7 +565,10 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
           tab.transient = surface.notice ?? tab.transient;
           status(tab);
           if (mode === "changes") tab.comparison = surface;
-          else tab.surface = surface;
+          else {
+            dispose(tab);
+            tab.surface = surface;
+          }
           activeSurface = surface;
         } catch {
           if (seq !== ticket) return;
@@ -570,6 +584,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
             return;
           }
           report("편집기를 열 수 없어 텍스트로 표시합니다.");
+          dispose(tab);
           const plain = el("textarea", "file-plain");
           plain.setAttribute("aria-label", title(tab) + " 편집");
           plain.value = copy.text;
@@ -585,16 +600,10 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       }
       body.replaceChildren(activeSurface.node);
       if (jump) activeSurface.jump?.(file);
-      if (
-        takeFocus &&
-        (before === document.activeElement || document.activeElement === document.body)
-      )
-        activeSurface.focus();
+      if (canFocus()) activeSurface.focus();
     } else {
       const content = copy && file.kind === "text" ? { ...file, text: copy.text } : file;
-      body.replaceChildren(
-        renderSideFile(content, mode === "preview", source, jump, (child) => void open(child)),
-      );
+      body.replaceChildren(renderSideFile(content, mode === "preview", source, jump, follow));
       body.scrollTo(tab.left, tab.top);
       if (takeFocus) body.focus({ preventScroll: true });
     }
@@ -620,7 +629,11 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     toolbar(tab);
     void mount(tab, jump, takeFocus, seq);
   }
-  async function open(source: FileSource, anchor?: HTMLElement, refresh?: Tab) {
+  async function open(
+    source: FileSource,
+    anchor?: HTMLElement,
+    { refresh, previewMarkdown }: FileOpenHint & { refresh?: Tab } = {},
+  ) {
     if (closing) return;
     const turn = ++ticket;
     const focusBefore = document.activeElement;
@@ -649,15 +662,17 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       const takeFocus =
         document.activeElement === focusBefore && !(focusBefore instanceof HTMLTextAreaElement);
       const editable = !!snapshot(file) && "href" in source && writable();
-      const mode: Tab["mode"] =
-        isMarkdown(file.relative) && !file.line
-          ? editable
-            ? "rich"
-            : "preview"
-          : !file.line && !editable && isPreviewable(file.relative)
-            ? "preview"
-            : "source";
+      const markdown = isMarkdown(file.relative) && !file.line;
+      const preview = previewMarkdown && markdown && file.kind === "text";
+      const mode: Tab["mode"] = markdown
+        ? editable && !preview
+          ? "rich"
+          : "preview"
+        : !file.line && !editable && isPreviewable(file.relative)
+          ? "preview"
+          : "source";
       if (existing) {
+        if (preview && editable && existing.copy) existing.mode = "preview";
         if (busy(existing)) {
           activate(existing, false, takeFocus);
           return;

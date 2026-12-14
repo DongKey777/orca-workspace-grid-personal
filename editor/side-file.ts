@@ -14,6 +14,8 @@ import { highlight } from "./syntax";
 export type FileSource =
   | { id: string; scope: string; href: string; fromChange?: true; fromMessage?: string }
   | { key: string; name: string };
+export type FileOpenHint = { previewMarkdown?: true };
+export type FollowFile = (child: FileSource, hint?: FileOpenHint) => void;
 
 export type SideFile = {
   path: string;
@@ -277,12 +279,7 @@ export function notebookCells(text: string) {
   }
 }
 
-function notebookPreview(
-  text: string,
-  source: FileSource,
-  relative: string,
-  follow: (child: FileSource) => void,
-) {
+function notebookPreview(text: string, source: FileSource, relative: string, follow: FollowFile) {
   const notebook = notebookCells(text);
   if (!notebook)
     return el("div", "side-info", "노트북 형식을 읽을 수 없어요. 소스에서 내용을 확인하세요.");
@@ -444,11 +441,7 @@ function filePreview(file: Extract<SideFile, { kind: "unsupported" }>, source: F
   });
 }
 
-function bindDocumentLink(
-  button: HTMLButtonElement,
-  child: FileSource,
-  follow: (child: FileSource) => void,
-) {
+function bindDocumentLink(button: HTMLButtonElement, child: FileSource, follow: FollowFile) {
   const showError = (error: unknown) => {
     button.title = openFileError(error);
     const line = el("span", "file-link-error", button.title);
@@ -456,22 +449,17 @@ function bindDocumentLink(
     button.after(line);
     setTimeout(() => line.remove(), 5000);
   };
+  const open = (event: MouseEvent | KeyboardEvent) =>
+    activateFile(event, button, child, {
+      direct: true,
+      editor: (_, hint) => follow(child, hint),
+      fail: showError,
+    });
   button.addEventListener("keydown", (event) => {
-    if (fileShortcut(event))
-      activateFile(event, button, child, {
-        direct: true,
-        editor: () => follow(child),
-        fail: showError,
-      });
+    if (fileShortcut(event)) open(event);
   });
   for (const type of ["click", "auxclick", "contextmenu"] as const)
-    button.addEventListener(type, (event) =>
-      activateFile(event, button, child, {
-        direct: true,
-        editor: () => follow(child),
-        fail: showError,
-      }),
-    );
+    button.addEventListener(type, open);
 }
 
 export const sidePreviewCss =
@@ -507,7 +495,7 @@ export function renderSideFile(
   formatted: boolean,
   source: FileSource,
   jump: boolean,
-  follow: (child: FileSource) => void,
+  follow: FollowFile,
 ) {
   if (file.kind === "unsupported") return filePreview(file, source);
   if (file.kind === "image") {

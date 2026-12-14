@@ -2,11 +2,19 @@ import { element as el } from "./markdown";
 import { glyph } from "./glyph";
 import { copyText } from "./clipboard";
 import { readWithRetry } from "./requests";
-import { fileName, type FileSource } from "./side-file";
+import { fileName, type FileOpenHint, type FileSource } from "./side-file";
 import { openDraftCopy } from "./upload";
 
 export type FileInfo = { path: string; system: boolean; html: boolean; reveal?: boolean };
 export type FileGesture = MouseEvent | KeyboardEvent;
+export function markdownPreviewGesture(event: FileGesture) {
+  return (
+    (event.type === "click" || event.type === "keydown") &&
+    event.altKey &&
+    event.metaKey &&
+    !event.shiftKey
+  );
+}
 export function fileShortcut(event: KeyboardEvent) {
   return (
     event.isTrusted &&
@@ -62,7 +70,10 @@ export function activateFile(
     direct = false,
     currentLink = () => (anchor.isConnected ? anchor : undefined),
   }: {
-    editor: (anchor: HTMLElement, openCopy?: () => Promise<unknown>) => void;
+    editor: (
+      anchor: HTMLElement,
+      hint: FileOpenHint & { openCopy?: () => Promise<unknown> },
+    ) => void;
     fail: (error: unknown) => void;
     direct?: boolean;
     currentLink?: () => HTMLElement | undefined;
@@ -83,8 +94,10 @@ export function activateFile(
   const open = async (destination: FileDestination): Promise<void> => {
     const link = currentLink();
     if (!link || link.hasAttribute("data-opening-file")) return;
-    if (destination === "editor")
-      return editor(link, "draft" in source ? () => externalAction("system") : undefined);
+    if (destination === "editor") {
+      if ("draft" in source) return editor(link, { openCopy: () => externalAction("system") });
+      return editor(link, markdownPreviewGesture(event) ? { previewMarkdown: true } : {});
+    }
     link.dataset.openingFile = "";
     link.setAttribute("aria-busy", "true");
     try {
@@ -94,7 +107,7 @@ export function activateFile(
       if (destination === "system" && (error as Error)?.message === "file_open_failed") {
         fail(error);
         const current = currentLink();
-        if (current && (!html || "draft" in source)) editor(current);
+        if (current && (!html || "draft" in source)) editor(current, {});
         else if (current) await externalAction("browser").catch(fail);
         return;
       }

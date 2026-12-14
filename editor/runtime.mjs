@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 fa09095508788941cd4831f42e9d68b6f4169f00f12b42c49a872e85b5c53880
-// Payload SHA-256 925e0db9661b5670cf34a2288648c5f6aeba4c0107546aa7e21f24aef7d08ff3
+// Sources SHA-256 d90c1de88dc4097e71aa4e5461364ce8f7fc3f9681ee374cf23da563ba97dbd9
+// Payload SHA-256 2c84452be25ce4d7f2ac992fbe46e27f95f3fb5e7de10af294c4b5ec6b09a967
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1456,6 +1456,9 @@ async function withUploads(id, files, submit, check4) {
 }
 
 // editor/file-menu.ts
+function markdownPreviewGesture(event) {
+  return (event.type === "click" || event.type === "keydown") && event.altKey && event.metaKey && !event.shiftKey;
+}
 function fileShortcut(event) {
   return event.isTrusted && !event.repeat && !event.isComposing && event.key === "Enter" && (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey);
 }
@@ -1505,8 +1508,10 @@ function activateFile(event, anchor, source, {
   const open = async (destination) => {
     const link = currentLink();
     if (!link || link.hasAttribute("data-opening-file")) return;
-    if (destination === "editor")
-      return editor(link, "draft" in source ? () => externalAction("system") : void 0);
+    if (destination === "editor") {
+      if ("draft" in source) return editor(link, { openCopy: () => externalAction("system") });
+      return editor(link, markdownPreviewGesture(event) ? { previewMarkdown: true } : {});
+    }
     link.dataset.openingFile = "";
     link.setAttribute("aria-busy", "true");
     try {
@@ -1516,7 +1521,7 @@ function activateFile(event, anchor, source, {
       if (destination === "system" && error?.message === "file_open_failed") {
         fail2(error);
         const current = currentLink();
-        if (current && (!html || "draft" in source)) editor(current);
+        if (current && (!html || "draft" in source)) editor(current, {});
         else if (current) await externalAction("browser").catch(fail2);
         return;
       }
@@ -2087,23 +2092,16 @@ function bindDocumentLink(button2, child, follow) {
     button2.after(line);
     setTimeout(() => line.remove(), 5e3);
   };
+  const open = (event) => activateFile(event, button2, child, {
+    direct: true,
+    editor: (_, hint) => follow(child, hint),
+    fail: showError
+  });
   button2.addEventListener("keydown", (event) => {
-    if (fileShortcut(event))
-      activateFile(event, button2, child, {
-        direct: true,
-        editor: () => follow(child),
-        fail: showError
-      });
+    if (fileShortcut(event)) open(event);
   });
   for (const type of ["click", "auxclick", "contextmenu"])
-    button2.addEventListener(
-      type,
-      (event) => activateFile(event, button2, child, {
-        direct: true,
-        editor: () => follow(child),
-        fail: showError
-      })
-    );
+    button2.addEventListener(type, open);
 }
 var sidePreviewCss = pdfViewerCss + `
 .file-pane .side-notebook{padding:14px}
@@ -7474,28 +7472,47 @@ async function richSurface(copy2, relative, follow) {
       button2.setAttribute("aria-pressed", String(rich.active(command)));
   };
   document.addEventListener("selectionchange", update);
-  host.onclick = (e) => {
+  const openLink = (e) => {
     if (!e.isTrusted || !(e.target instanceof Element) || !(e.metaKey || e.ctrlKey)) return;
-    const link = e.target.closest("[data-local-link],[data-local-image]");
-    const href = link?.dataset.localLink ?? link?.dataset.localImage;
+    const selector = "[data-local-link],[data-local-image]";
+    let link = e.target.closest(selector);
+    if (e instanceof KeyboardEvent && !link) {
+      const selection = document.getSelection();
+      const cursor = selection?.anchorNode;
+      if (!selection?.isCollapsed || !cursor || !host.contains(cursor)) return;
+      const element2 = cursor instanceof Element ? cursor : cursor.parentElement;
+      link = element2?.closest(selector) ?? null;
+    }
+    if (!link || !host.contains(link)) return;
+    const href = link.dataset.localLink ?? link.dataset.localImage;
     if (!href) return;
-    e.preventDefault();
     const web = webLink(href);
     if (web) {
+      if (e instanceof KeyboardEvent) return;
+      e.preventDefault();
       void orca.shell?.openExternal(web).catch(() => {
       });
       return;
     }
     const target = documentLink(copy2.source, relative, href);
-    if (target && "href" in target && link)
+    if (target && (!(e instanceof KeyboardEvent) || isMarkdown(fileName(target))))
       activateFile(e, link, target, {
         direct: true,
-        editor: () => follow(target),
+        editor: (_, hint) => follow(target, hint),
         fail: (error) => {
           link.title = openFileError(error);
         }
       });
   };
+  host.onclick = openLink;
+  host.addEventListener(
+    "keydown",
+    (event) => {
+      if (fileShortcut(event) && event.keyCode !== 229 && markdownPreviewGesture(event))
+        openLink(event);
+    },
+    true
+  );
   void (async () => {
     for (const item of [...host.querySelectorAll("[data-local-image]")].slice(0, 4)) {
       const href = item.dataset.localImage;
@@ -7530,10 +7547,10 @@ async function richSurface(copy2, relative, follow) {
 }
 async function fileEditor(copy2, relative, mode, follow) {
   if (mode === "rich") {
-    const rich = await richSurface(copy2, relative, follow).catch(() => null);
-    if (rich) return rich;
+    if (copy2.text.length <= 128 * 1024)
+      return richSurface(copy2, relative, follow).catch(() => null);
     const raw = await codeSurface(copy2, relative.split("/").at(-1), "source");
-    raw.notice = copy2.text.length > 128 * 1024 ? "긴 문서라 소스 편집기로 열었어요." : "원래 Markdown 서식을 그대로 유지하기 위해 소스로 열었어요.";
+    raw.notice = "긴 문서라 소스 편집기로 열었어요.";
     return raw;
   }
   return codeSurface(copy2, relative.split("/").at(-1), mode);
@@ -7887,7 +7904,7 @@ function createFilePane(frame2, reveal, writable) {
       "다시 로드"
     ) !== "ok")
       return;
-    if (selected === tab) void open(tab.source, void 0, tab);
+    if (selected === tab) void open(tab.source, void 0, { refresh: tab });
   }
   function switchMode(tab, mode) {
     if (tab !== selected || mode === tab.mode) return;
@@ -8004,6 +8021,7 @@ function createFilePane(frame2, reveal, writable) {
     actions.append(more);
     status2(tab);
   }
+  const follow = (child, hint) => void open(child, void 0, hint);
   async function mount(tab, jump, takeFocus, seq) {
     const { copy: copy2, mode, file, source } = tab;
     const editing = copy2 && mode !== "preview";
@@ -8011,15 +8029,21 @@ function createFilePane(frame2, reveal, writable) {
     body.classList.toggle("editing-file", !!editing);
     if (copy2 && mode !== "preview") {
       const before = document.activeElement;
-      if (tab.surface && mode !== "changes" && tab.surface.mode !== mode) dispose(tab);
-      let activeSurface = mode === "changes" ? void 0 : tab.surface;
+      const canFocus = () => takeFocus && (before === document.activeElement || document.activeElement === document.body);
+      let activeSurface = tab.surface?.mode === mode ? tab.surface : void 0;
       if (!activeSurface) {
         body.replaceChildren(element("div", "side-info", "편집기 여는 중…"));
         try {
-          const surface = await fileEditor(copy2, file.relative, mode, (child) => void open(child));
+          const surface = await fileEditor(copy2, file.relative, mode, follow);
           if (seq !== ticket || selected !== tab) {
-            surface.dispose();
+            surface?.dispose();
             return;
+          }
+          if (!surface) {
+            tab.noRich = true;
+            tab.mode = "preview";
+            toolbar(tab);
+            return mount(tab, false, canFocus(), seq);
           }
           if (mode !== surface.mode) {
             tab.noRich = true;
@@ -8029,7 +8053,10 @@ function createFilePane(frame2, reveal, writable) {
           tab.transient = surface.notice ?? tab.transient;
           status2(tab);
           if (mode === "changes") tab.comparison = surface;
-          else tab.surface = surface;
+          else {
+            dispose(tab);
+            tab.surface = surface;
+          }
           activeSurface = surface;
         } catch {
           if (seq !== ticket) return;
@@ -8045,6 +8072,7 @@ function createFilePane(frame2, reveal, writable) {
             return;
           }
           report("편집기를 열 수 없어 텍스트로 표시합니다.");
+          dispose(tab);
           const plain = element("textarea", "file-plain");
           plain.setAttribute("aria-label", title2(tab) + " 편집");
           plain.value = copy2.text;
@@ -8060,13 +8088,10 @@ function createFilePane(frame2, reveal, writable) {
       }
       body.replaceChildren(activeSurface.node);
       if (jump) activeSurface.jump?.(file);
-      if (takeFocus && (before === document.activeElement || document.activeElement === document.body))
-        activeSurface.focus();
+      if (canFocus()) activeSurface.focus();
     } else {
       const content = copy2 && file.kind === "text" ? { ...file, text: copy2.text } : file;
-      body.replaceChildren(
-        renderSideFile(content, mode === "preview", source, jump, (child) => void open(child))
-      );
+      body.replaceChildren(renderSideFile(content, mode === "preview", source, jump, follow));
       body.scrollTo(tab.left, tab.top);
       if (takeFocus) body.focus({ preventScroll: true });
     }
@@ -8090,7 +8115,7 @@ function createFilePane(frame2, reveal, writable) {
     toolbar(tab);
     void mount(tab, jump, takeFocus, seq);
   }
-  async function open(source, anchor, refresh) {
+  async function open(source, anchor, { refresh, previewMarkdown } = {}) {
     if (closing) return;
     const turn = ++ticket;
     const focusBefore = document.activeElement;
@@ -8118,8 +8143,11 @@ function createFilePane(frame2, reveal, writable) {
       }
       const takeFocus = document.activeElement === focusBefore && !(focusBefore instanceof HTMLTextAreaElement);
       const editable = !!snapshot2(file) && "href" in source && writable();
-      const mode = isMarkdown(file.relative) && !file.line ? editable ? "rich" : "preview" : !file.line && !editable && isPreviewable(file.relative) ? "preview" : "source";
+      const markdown2 = isMarkdown(file.relative) && !file.line;
+      const preview2 = previewMarkdown && markdown2 && file.kind === "text";
+      const mode = markdown2 ? editable && !preview2 ? "rich" : "preview" : !file.line && !editable && isPreviewable(file.relative) ? "preview" : "source";
       if (existing) {
+        if (preview2 && editable && existing.copy) existing.mode = "preview";
         if (busy(existing)) {
           activate(existing, false, takeFocus);
           return;
@@ -12016,7 +12044,7 @@ var Cell = class {
       { id, scope, draft: draft.file },
       {
         currentLink,
-        editor: (_anchor, openCopy) => draft.show(openCopy),
+        editor: (_anchor, { openCopy }) => draft.show(openCopy),
         fail: (error) => {
           if (currentLink()) this.showFileNotice(openFileError(error));
         }
@@ -12078,9 +12106,9 @@ var Cell = class {
     activateFile(event, button2, target, {
       direct: button2.classList.contains("file-row"),
       currentLink,
-      editor: (anchor) => {
+      editor: (anchor, hint) => {
         if (key2?.startsWith("image:") && anchor instanceof HTMLButtonElement) preview(anchor);
-        else void filesPane.open(target, anchor);
+        else void filesPane.open(target, anchor, hint);
       },
       fail: fail2
     });

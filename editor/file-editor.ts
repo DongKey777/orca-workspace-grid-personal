@@ -1,10 +1,10 @@
-import { activateFile } from "./file-menu";
+import { activateFile, fileShortcut, markdownPreviewGesture, type FileGesture } from "./file-menu";
 import { openFileError } from "./file-links";
 import type { editor } from "./monaco-local.mjs";
 import type { RichCommand } from "./rich-local.mjs";
 import { element as el, webLink } from "./markdown";
-import { documentLink, loadSideFile } from "./side-file";
-import type { WorkingCopy, WorkspaceSource } from "./file-edit";
+import { documentLink, fileName, isMarkdown, loadSideFile, type FollowFile } from "./side-file";
+import type { WorkingCopy } from "./file-edit";
 
 export type EditorMode = "source" | "rich" | "changes" | "git";
 type Position = { line?: number; column?: number };
@@ -183,7 +183,7 @@ const richActions: [RichCommand, string, string][] = [
 async function richSurface(
   copy: WorkingCopy,
   relative: string,
-  follow: (src: WorkspaceSource) => void,
+  follow: FollowFile,
 ): Promise<Surface | null> {
   const { createRich } = await import("./rich-local.mjs");
   const node = el("div", "file-rich-editor");
@@ -213,27 +213,46 @@ async function richSurface(
       button.setAttribute("aria-pressed", String(rich.active(command)));
   };
   document.addEventListener("selectionchange", update);
-  host.onclick = (e) => {
+  const openLink = (e: FileGesture) => {
     if (!e.isTrusted || !(e.target instanceof Element) || !(e.metaKey || e.ctrlKey)) return;
-    const link = e.target.closest<HTMLElement>("[data-local-link],[data-local-image]");
-    const href = link?.dataset.localLink ?? link?.dataset.localImage;
+    const selector = "[data-local-link],[data-local-image]";
+    let link = e.target.closest<HTMLElement>(selector);
+    if (e instanceof KeyboardEvent && !link) {
+      const selection = document.getSelection();
+      const cursor = selection?.anchorNode;
+      if (!selection?.isCollapsed || !cursor || !host.contains(cursor)) return;
+      const element = cursor instanceof Element ? cursor : cursor.parentElement;
+      link = element?.closest<HTMLElement>(selector) ?? null;
+    }
+    if (!link || !host.contains(link)) return;
+    const href = link.dataset.localLink ?? link.dataset.localImage;
     if (!href) return;
-    e.preventDefault();
     const web = webLink(href);
     if (web) {
+      if (e instanceof KeyboardEvent) return;
+      e.preventDefault();
       void orca.shell?.openExternal(web).catch(() => {});
       return;
     }
     const target = documentLink(copy.source, relative, href);
-    if (target && "href" in target && link)
+    if (target && (!(e instanceof KeyboardEvent) || isMarkdown(fileName(target))))
       activateFile(e, link, target, {
         direct: true,
-        editor: () => follow(target),
+        editor: (_, hint) => follow(target, hint),
         fail: (error) => {
           link.title = openFileError(error);
         },
       });
   };
+  host.onclick = openLink;
+  host.addEventListener(
+    "keydown",
+    (event) => {
+      if (fileShortcut(event) && event.keyCode !== 229 && markdownPreviewGesture(event))
+        openLink(event);
+    },
+    true,
+  );
   // Inert placeholders keep local image bytes out of the Markdown document.
   void (async () => {
     for (const item of [...host.querySelectorAll<HTMLElement>("[data-local-image]")].slice(0, 4)) {
@@ -271,16 +290,13 @@ export async function fileEditor(
   copy: WorkingCopy,
   relative: string,
   mode: EditorMode,
-  follow: (src: WorkspaceSource) => void,
-): Promise<Surface> {
+  follow: FollowFile,
+): Promise<Surface | null> {
   if (mode === "rich") {
-    const rich = await richSurface(copy, relative, follow).catch(() => null);
-    if (rich) return rich;
+    if (copy.text.length <= 128 * 1024)
+      return richSurface(copy, relative, follow).catch(() => null);
     const raw = await codeSurface(copy, relative.split("/").at(-1)!, "source");
-    raw.notice =
-      copy.text.length > 128 * 1024
-        ? "긴 문서라 소스 편집기로 열었어요."
-        : "원래 Markdown 서식을 그대로 유지하기 위해 소스로 열었어요.";
+    raw.notice = "긴 문서라 소스 편집기로 열었어요.";
     return raw;
   }
   return codeSurface(copy, relative.split("/").at(-1)!, mode);

@@ -728,7 +728,7 @@ class Cell {
       { id, scope, draft: draft.file },
       {
         currentLink,
-        editor: (_anchor, openCopy) => draft.show(openCopy),
+        editor: (_anchor, { openCopy }) => draft.show(openCopy),
         fail: (error) => {
           if (currentLink()) this.showFileNotice(openFileError(error));
         },
@@ -805,9 +805,9 @@ class Cell {
     activateFile(event, button, target, {
       direct: button.classList.contains("file-row"),
       currentLink,
-      editor: (anchor) => {
+      editor: (anchor, hint) => {
         if (key?.startsWith("image:") && anchor instanceof HTMLButtonElement) preview(anchor);
-        else void filesPane.open(target, anchor);
+        else void filesPane.open(target, anchor, hint);
       },
       fail,
     });
