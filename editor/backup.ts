@@ -62,6 +62,7 @@ export async function listBackups(kind: Kind): Promise<string[]> {
 }
 
 type Draft = { value: string | undefined; metadata?: string };
+type Queued = Draft | { build: () => Promise<string>; metadata?: string };
 type Stored = Draft & { revision: string };
 type Batch = {
   promise: Promise<void>;
@@ -77,12 +78,13 @@ function batch(): Batch {
   return { resolve, reject, promise };
 }
 
+export const maxBackupBytes = 512 * 1024;
 const chunkBytes = 30 * 1024;
 async function store(location: Location, before: Stored, draft: Draft) {
   const { revision } = before;
   if (draft.value === undefined) return request({ ...location, action: "clear", revision });
   const bytes = new TextEncoder().encode(draft.value);
-  if (bytes.byteLength > 512 * 1024) fail("too_large");
+  if (bytes.byteLength > maxBackupBytes) fail("too_large");
   if (new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) !== draft.value) fail();
   // An ordinary keystroke in a large document should consume one frame request.
   // Count bytes, not JS characters: a splice boundary can fall inside a codepoint.
@@ -144,7 +146,7 @@ export function backupFor(kind: Kind, identity: string) {
   let disk: Stored | undefined;
   let durable = false;
   let reading: Promise<Stored> | undefined;
-  let latest: Draft | undefined;
+  let latest: Queued | undefined;
   let pending: Batch | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> | undefined;
@@ -168,8 +170,11 @@ export function backupFor(kind: Kind, identity: string) {
       reading = undefined;
     }));
   }
-  async function commit(draft: Draft) {
+  async function commit(queued: Queued) {
     const before = disk ?? (await initial());
+    const draft =
+      "build" in queued ? { value: await queued.build(), metadata: queued.metadata } : queued;
+    if (latest === queued) latest = draft;
     if (before.value === draft.value && before.metadata === draft.metadata) return;
     const result = await store(location, before, draft);
     if (!result.revision) fail();
@@ -192,9 +197,12 @@ export function backupFor(kind: Kind, identity: string) {
     });
     return last;
   }
-  function write(value: string | undefined, metadata?: string) {
+  function write(value: string | undefined | (() => Promise<string>), metadata?: string) {
     if (value === undefined && !latest && !disk && !reading) return Promise.resolve();
-    latest = { value, metadata: value === undefined ? undefined : metadata };
+    if (typeof value === "function") {
+      let result: Promise<string> | undefined;
+      latest = { build: () => (result ??= Promise.resolve().then(value)), metadata };
+    } else latest = { value, metadata: value === undefined ? undefined : metadata };
     if (!pending) {
       pending = batch();
       dirty.add(flush);
@@ -213,7 +221,8 @@ export function backupFor(kind: Kind, identity: string) {
     },
     async read() {
       const original = disk ?? (await initial());
-      return (latest ?? original).value;
+      const current = latest ?? original;
+      return "build" in current ? current.build() : current.value;
     },
     write,
     flush,

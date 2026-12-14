@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 27125ccc7693f527985276877047eef8f28cb8895d5e5cce9f0230d5e689face
-// Payload SHA-256 3cfd6c6807dfb2de292bc20262ea10a35693224e103a55d2c84db5ea6effb0ce
+// Sources SHA-256 741799f86beb57dfed0a899d3e7fb3d1658c51ef576bd50ad14f5a0f66fb8c26
+// Payload SHA-256 6c1ce76144fb8aa446c680a754c93b17c230b65e93c094f6fcb085f357147d80
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -5476,12 +5476,13 @@ function batch() {
   });
   return { resolve, reject, promise };
 }
+var maxBackupBytes = 512 * 1024;
 var chunkBytes = 30 * 1024;
 async function store(location2, before, draft) {
   const { revision: revision2 } = before;
   if (draft.value === void 0) return request({ ...location2, action: "clear", revision: revision2 });
   const bytes = new TextEncoder().encode(draft.value);
-  if (bytes.byteLength > 512 * 1024) fail("too_large");
+  if (bytes.byteLength > maxBackupBytes) fail("too_large");
   if (new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) !== draft.value) fail();
   if (bytes.length > chunkBytes && before.value !== void 0) {
     const old = new TextEncoder().encode(before.value);
@@ -5557,8 +5558,10 @@ function backupFor(kind, identity) {
       reading = void 0;
     });
   }
-  async function commit(draft) {
+  async function commit(queued) {
     const before = disk ?? await initial();
+    const draft = "build" in queued ? { value: await queued.build(), metadata: queued.metadata } : queued;
+    if (latest === queued) latest = draft;
     if (before.value === draft.value && before.metadata === draft.metadata) return;
     const result = await store(location2, before, draft);
     if (!result.revision) fail();
@@ -5582,7 +5585,10 @@ function backupFor(kind, identity) {
   }
   function write2(value, metadata) {
     if (value === void 0 && !latest && !disk && !reading) return Promise.resolve();
-    latest = { value, metadata: value === void 0 ? void 0 : metadata };
+    if (typeof value === "function") {
+      let result;
+      latest = { build: () => result ??= Promise.resolve().then(value), metadata };
+    } else latest = { value, metadata: value === void 0 ? void 0 : metadata };
     if (!pending) {
       pending = batch();
       dirty.add(flush);
@@ -5601,7 +5607,8 @@ function backupFor(kind, identity) {
     },
     async read() {
       const original = disk ?? await initial();
-      return (latest ?? original).value;
+      const current = latest ?? original;
+      return "build" in current ? current.build() : current.value;
     },
     write: write2,
     flush
@@ -5716,14 +5723,13 @@ function backUpChat(draft, warning) {
   const issue = (error) => notify(
     error?.code === "conflict" ? "다른 창에서 초안이 바뀌어 이 창의 내용을 저장하지 못했어요." : "초안을 백업하지 못했어요. 닫기 전에 내용을 복사하세요."
   );
-  function store2(value) {
-    if (!state || version !== state.version) return;
+  const store2 = (value) => {
     state.writing = state.box.write(value).then(() => {
       notify(
         value && !state.box.persistent ? "암호화 저장소를 사용할 수 없어 초안은 현재 실행 중에만 유지돼요." : ""
       );
     }).catch(issue);
-  }
+  };
   if (!hasDraft(draft)) {
     store2();
     return;
@@ -5743,21 +5749,20 @@ function backUpChat(draft, warning) {
     store2(JSON.stringify(data));
     return;
   }
-  state.encoding = Promise.all(files.map(pastedBody)).then((texts) => {
-    if (version !== state.version) return;
-    const packed = JSON.stringify({ ...data, pasted: texts });
-    if (new TextEncoder().encode(packed).length > 512 * 1024) {
-      store2(JSON.stringify({ ...data, reattach: true }));
-      notify("붙여넣은 파일이 커서 초안에는 본문만 저장돼요.");
-      return;
+  store2(async () => {
+    if (files.reduce((size, item) => size + item.file.size, 0) <= maxBackupBytes) {
+      const texts = await Promise.all(files.map(pastedBody));
+      const packed = JSON.stringify({ ...data, pasted: texts });
+      if (packed.length * 3 <= maxBackupBytes || packed.length <= maxBackupBytes && new TextEncoder().encode(packed).length <= maxBackupBytes)
+        return packed;
     }
-    store2(packed);
-  }).catch(issue);
+    notify("붙여넣은 파일이 커서 초안에는 본문만 저장돼요.");
+    return JSON.stringify({ ...data, reattach: true });
+  });
 }
 async function flushChat(draft) {
   const state = states.get(draft);
   if (!state) return;
-  if (state.encoding) await state.encoding;
   await state.box.flush().catch(() => {
   });
   await state.writing;

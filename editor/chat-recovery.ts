@@ -1,4 +1,4 @@
-import { backupFor } from "./backup";
+import { backupFor, maxBackupBytes } from "./backup";
 import { hasDraft, restorePick, type Draft } from "./drafts";
 import type { Attachment } from "./attachments";
 
@@ -7,7 +7,6 @@ type RecordState = {
   version: number;
   ready: Promise<void>;
   writing?: Promise<void>;
-  encoding?: Promise<void>;
 };
 const states = new WeakMap<Draft, RecordState>();
 const pasted = new WeakMap<File, Promise<string>>();
@@ -82,8 +81,7 @@ export function backUpChat(draft: Draft, warning: (text: string) => void) {
         ? "다른 창에서 초안이 바뀌어 이 창의 내용을 저장하지 못했어요."
         : "초안을 백업하지 못했어요. 닫기 전에 내용을 복사하세요.",
     );
-  function store(value?: string) {
-    if (!state || version !== state.version) return;
+  const store = (value?: string | (() => Promise<string>)) => {
     state.writing = state.box
       .write(value)
       .then(() => {
@@ -94,7 +92,7 @@ export function backUpChat(draft: Draft, warning: (text: string) => void) {
         );
       })
       .catch(issue);
-  }
+  };
   if (!hasDraft(draft)) {
     store();
     return;
@@ -114,23 +112,24 @@ export function backUpChat(draft: Draft, warning: (text: string) => void) {
     store(JSON.stringify(data));
     return;
   }
-  state.encoding = Promise.all(files.map(pastedBody))
-    .then((texts) => {
-      if (version !== state.version) return;
+  store(async () => {
+    if (files.reduce((size, item) => size + item.file.size, 0) <= maxBackupBytes) {
+      const texts = await Promise.all(files.map(pastedBody));
       const packed = JSON.stringify({ ...data, pasted: texts });
-      if (new TextEncoder().encode(packed).length > 512 * 1024) {
-        store(JSON.stringify({ ...data, reattach: true }));
-        notify("붙여넣은 파일이 커서 초안에는 본문만 저장돼요.");
-        return;
-      }
-      store(packed);
-    })
-    .catch(issue);
+      if (
+        packed.length * 3 <= maxBackupBytes ||
+        (packed.length <= maxBackupBytes &&
+          new TextEncoder().encode(packed).length <= maxBackupBytes)
+      )
+        return packed;
+    }
+    notify("붙여넣은 파일이 커서 초안에는 본문만 저장돼요.");
+    return JSON.stringify({ ...data, reattach: true });
+  });
 }
 export async function flushChat(draft: Draft) {
   const state = states.get(draft);
   if (!state) return;
-  if (state.encoding) await state.encoding;
   await state.box.flush().catch(() => {});
   await state.writing;
 }
