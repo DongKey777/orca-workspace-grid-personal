@@ -55,6 +55,12 @@ GRID_RESULTS=test-results/mixed GRID_COUNTS=1,2,6 node tools/browser/benchmark.c
 
 `GRID_MIXED=0`은 일반 문장만 추가합니다. CPU 프로파일과 DOM 변경 횟수는 `GRID_TRACE=1`로 별도 폴더에 기록하세요. 추적 중에는 측정값이 달라집니다. CI에서는 답변 누락과 순서, 스크롤, 초안 복원을 확인하며 시간에 따른 합격 기준은 두지 않습니다.
 
+### 실시간 응답에서 지연 구간 찾기
+
+위 벤치마크는 편집기에 `grid.changed`를 직접 보냅니다. 실제 답변은 그 전에 Orca의 구독과 Grid 워커를 거칩니다. 워커는 여러 칸에 함께 들어온 변경을 12ms 동안 모읍니다. [Orca의 게시 한도](https://github.com/stablyai/orca/blob/6c21a7f1b26fa222553c9dbaffd73342982b6369/src/shared/plugins/workers/plugin-panel-bridge-protocol.ts#L19-L22)를 지키기 위해 알림 사이에 최소 56ms를 둡니다. 같은 대화에서 기록을 다시 읽어야 하는 변경이 반복되면 134ms 안에 들어온 변경을 합칩니다.
+
+`worker/stream-delivery.test.mjs`는 모의 시계로 게시 간격과 마지막 알림을 검사합니다. `worker/live-append.test.mjs`는 새 내용이 없는 이벤트가 답변을 끊는지 확인합니다. `tools/ui-smoke.cjs`의 `inFlightAppends`는 기록 조회를 86ms 늦추고 그사이에 도착한 글자가 누락되거나 두 번 표시되는지 확인합니다.
+
 ## 설치용 압축 파일
 
 ```sh
