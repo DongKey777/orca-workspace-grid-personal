@@ -512,17 +512,30 @@ export function renderSideFile(
   if (/\.svg$/i.test(file.relative)) return svgPreview(file);
   if (/\.[ct]sv$/i.test(file.relative))
     return tablePreview(file.text, /\.tsv$/i.test(file.relative) ? "\t" : ",");
+  return markdownPreview(file.text, { source, relative: file.relative, follow });
+}
+
+export function markdownPreview(
+  text: string,
+  context?: { source: FileSource; relative: string; follow: FollowFile },
+) {
   const prose = el("div", "prose side-markdown");
-  markdown(prose, file.text);
+  markdown(prose, text);
+  if (!context || "key" in context.source) {
+    for (const button of prose.querySelectorAll("button[data-file-href]"))
+      button.replaceWith(button.textContent ?? "");
+    return prose;
+  }
+  const { source, relative, follow } = context;
   // A document provides a base directory for parent links. Chat itself does not.
   for (const link of prose.querySelectorAll<HTMLSpanElement>('span[title^="../"]')) {
-    if (documentLink(source, file.relative, link.title))
+    if (documentLink(source, relative, link.title))
       link.replaceWith(fileButton(link.textContent ?? link.title, link.title));
   }
   const pictures: { button: HTMLButtonElement; ref: FileSource }[] = [];
   for (const button of prose.querySelectorAll<HTMLButtonElement>("button[data-file-href]")) {
     const href = button.dataset.fileHref!;
-    const child = documentLink(source, file.relative, href);
+    const child = documentLink(source, relative, href);
     if (!child) {
       button.replaceWith(button.textContent ?? "");
       continue;

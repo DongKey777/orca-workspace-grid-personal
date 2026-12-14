@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 d90c1de88dc4097e71aa4e5461364ce8f7fc3f9681ee374cf23da563ba97dbd9
-// Payload SHA-256 2c84452be25ce4d7f2ac992fbe46e27f95f3fb5e7de10af294c4b5ec6b09a967
+// Sources SHA-256 74179208fa3d96b53a9ab2ddcb6e6c42b77a420195f501963c8a004a9469f4df
+// Payload SHA-256 a0f638867d821e9e10e4bd51f541e947eddb3a188b0371a1ff47bc8656e59bdf
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -2143,16 +2143,25 @@ function renderSideFile(file, formatted, source, jump, follow) {
   if (/\.svg$/i.test(file.relative)) return svgPreview(file);
   if (/\.[ct]sv$/i.test(file.relative))
     return tablePreview(file.text, /\.tsv$/i.test(file.relative) ? "	" : ",");
+  return markdownPreview(file.text, { source, relative: file.relative, follow });
+}
+function markdownPreview(text, context) {
   const prose2 = element("div", "prose side-markdown");
-  markdown(prose2, file.text);
+  markdown(prose2, text);
+  if (!context || "key" in context.source) {
+    for (const button2 of prose2.querySelectorAll("button[data-file-href]"))
+      button2.replaceWith(button2.textContent ?? "");
+    return prose2;
+  }
+  const { source, relative, follow } = context;
   for (const link of prose2.querySelectorAll('span[title^="../"]')) {
-    if (documentLink(source, file.relative, link.title))
+    if (documentLink(source, relative, link.title))
       link.replaceWith(fileButton(link.textContent ?? link.title, link.title));
   }
   const pictures = [];
   for (const button2 of prose2.querySelectorAll("button[data-file-href]")) {
     const href = button2.dataset.fileHref;
-    const child = documentLink(source, file.relative, href);
+    const child = documentLink(source, relative, href);
     if (!child) {
       button2.replaceWith(button2.textContent ?? "");
       continue;
@@ -6054,7 +6063,10 @@ function draftPreview(file, openCopy) {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: clipped });
       if (/(?![\t\r\n])\p{Cc}/u.test(text)) return unavailable();
       if (clipped) body.append(element("p", "", "파일의 처음 1MiB만 표시합니다."));
-      if (kind === "csv" && !clipped) {
+      if (isMarkdown(file.name) && !clipped) {
+        body.classList.add("transcript");
+        body.append(markdownPreview(text));
+      } else if (kind === "csv" && !clipped) {
         body.append(tablePreview(text, /\.tsv$/i.test(file.name) ? "	" : ","));
       } else {
         const source = element("pre");
@@ -6441,6 +6453,8 @@ var attachmentsCss = `
 .attachment-panel header svg{width:16px;height:16px;color:var(--muted)}
 .attachment-preview-close{margin-left:auto;padding:6px}
 .attachment-content{display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;overscroll-behavior:contain}
+.attachment-content.transcript{max-width:none;margin:0;padding:18px clamp(16px,5%,42px) 42px}
+.attachment-content .side-markdown{width:100%;max-width:52rem;margin-inline:auto}
 .attachment-content>p{margin:auto;padding:24px;font-size:14px;text-align:center;color:var(--muted)}
 .attachment-content .attachment-open{margin:12px auto 6px;padding:5px 12px;border:1px solid var(--line);font-size:13px}
 .attachment-content .attachment-open+span{display:block;font-size:12px}

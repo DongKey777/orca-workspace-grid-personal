@@ -2,7 +2,7 @@ import { element as el } from "./markdown";
 import { imageStrip, preview, type ImageRef } from "./images";
 import { button } from "./view";
 import { fileIcon, glyph } from "./glyph";
-import { pdfViewer, tablePreview } from "./side-file";
+import { isMarkdown, markdownPreview, pdfViewer, tablePreview } from "./side-file";
 import { highlight } from "./syntax";
 import { openFileError } from "./file-links";
 import {
@@ -172,7 +172,10 @@ function draftPreview(file: File, openCopy?: OpenCopy) {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: clipped });
         if (/(?![\t\r\n])\p{Cc}/u.test(text)) return unavailable();
         if (clipped) body.append(el("p", "", "파일의 처음 1MiB만 표시합니다."));
-        if (kind === "csv" && !clipped) {
+        if (isMarkdown(file.name) && !clipped) {
+          body.classList.add("transcript");
+          body.append(markdownPreview(text));
+        } else if (kind === "csv" && !clipped) {
           body.append(tablePreview(text, /\.tsv$/i.test(file.name) ? "\t" : ","));
         } else {
           const source = el("pre");
@@ -621,6 +624,8 @@ export const attachmentsCss = `
 .attachment-panel header svg{width:16px;height:16px;color:var(--muted)}
 .attachment-preview-close{margin-left:auto;padding:6px}
 .attachment-content{display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;overscroll-behavior:contain}
+.attachment-content.transcript{max-width:none;margin:0;padding:18px clamp(16px,5%,42px) 42px}
+.attachment-content .side-markdown{width:100%;max-width:52rem;margin-inline:auto}
 .attachment-content>p{margin:auto;padding:24px;font-size:14px;text-align:center;color:var(--muted)}
 .attachment-content .attachment-open{margin:12px auto 6px;padding:5px 12px;border:1px solid var(--line);font-size:13px}
 .attachment-content .attachment-open+span{display:block;font-size:12px}
