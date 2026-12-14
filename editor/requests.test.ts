@@ -16,31 +16,69 @@ test("six busy chats leave room for file and send actions in every 10-second win
     await take();
     calls.push(now);
   }
-  assert.equal(calls.filter((at) => at === 0).length, 18);
+  assert.equal(calls.filter((at) => at === 0).length, 24);
   for (const time of calls)
     assert.ok(calls.filter((t) => t > time - 10000 && t <= time).length <= 92);
 });
 
+test("six history, model and draft reads allow an immediate switch within the host budget", async () => {
+  let now = 20;
+  const times: number[] = [];
+  const take = createPacer(
+    () => now,
+    async (delay) => {
+      now += delay;
+    },
+  );
+  const burst = async (count: number) => {
+    for (let i = 0; i < count; i++) {
+      await take();
+      times.push(now);
+    }
+  };
+  await burst(2 + 6 * 3);
+  await burst(4);
+  assert.equal(times[23], 20);
+  await burst(68);
+  assert.ok(times[91] < 10_020);
+  await burst(1);
+  assert.equal(times[92], 10_020);
+  for (let i = 0; i < 80; i++) {
+    now += i % 9 === 1 ? 341 : 17;
+    await burst((i % 7) + 1);
+  }
+  for (let i = 92; i < times.length; i++) assert.ok(times[i] - times[i - 92] >= 10_000);
+});
 test("suspended readers resume in order without dispatching their full backlog", async () => {
   let now = 20;
   const order: number[] = [];
+  const admissions: number[] = [];
+  let suspended = false;
   const take = createPacer(
     () => now,
     async (ms) => {
-      now += ms;
+      if (!suspended) {
+        now += 60_000;
+        suspended = true;
+      } else now += ms;
     },
   );
   await Promise.all(
-    Array.from({ length: 64 }, async (_, i) => {
+    Array.from({ length: 128 }, async (_, i) => {
       await take();
       order.push(i);
+      admissions.push(now);
     }),
   );
   assert.deepEqual(
     order,
-    Array.from({ length: 64 }, (_, i) => i),
+    Array.from({ length: 128 }, (_, i) => i),
   );
-  assert.ok(now > 6000);
+  const wake = admissions.filter((at) => at >= 60_000);
+  assert.equal(wake.filter((at) => at === wake[0]).length, 24);
+  assert.ok(wake[63] - wake[0] >= 40 * 134);
+  assert.ok(wake[92] - wake[0] >= 10_000);
+  assert.ok(now - 60_000 > 6000);
 });
 test("a transient read respects Orca's retry time and returns the newest data", async () => {
   const delays: number[] = [];

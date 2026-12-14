@@ -1,20 +1,24 @@
-// Orca admits 120 frame messages in a sliding 10 s window. Share at most
-// 18 + floor(10000 / 134) = 92 between the readers and chunked transfers,
-// leaving room for interactive actions, storage and the host heartbeat.
+// Orca allows 120 frame messages per sliding 10 s window. Reserve 28 for
+// interactive actions, storage and the host heartbeat.
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 export function createPacer(now = () => performance.now(), sleep = pause) {
   const interval = 134;
-  const burst = 18;
+  const burst = 24;
+  const admissions = new Float64Array(92).fill(-Infinity);
+  let oldest = 0;
   let next = -Infinity;
   let pending = Promise.resolve();
   const acquire = async () => {
+    const earliest = Math.max(next, admissions[oldest] + 10_000);
     let time = now();
     // Check the time again after sleep. A suspended tab must not flush its
     // entire backlog when macOS wakes up.
-    while (time < next) {
-      await sleep(next - time);
+    while (time < earliest) {
+      await sleep(earliest - time);
       time = now();
     }
+    admissions[oldest] = time;
+    oldest = (oldest + 1) % admissions.length;
     next = Math.max(next, time - (burst - 1) * interval) + interval;
   };
   // Serialize admission only. A slow session never holds up other responses.

@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 9ebca605f4c3be3b926dad45930d6fd57f0cd68c18df5fb2cdf6ece6cebf5a2d
-// Payload SHA-256 18fbf818d169d51df93eb349942f10423759f6e57e3762e62cb3de5c2f8d8fc4
+// Sources SHA-256 1e47a0f91fefdd7fdc191194ee520fdafbd3aec73ce8c2d9c99b6229d1d4fabb
+// Payload SHA-256 07a992c28e9ecb115b858b64f96049a74923dea574f2784cc3d78b4b979e60fb
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -990,15 +990,20 @@ var workerDockCss = `
 var pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function createPacer(now = () => performance.now(), sleep = pause) {
   const interval = 134;
-  const burst = 18;
+  const burst = 24;
+  const admissions = new Float64Array(92).fill(-Infinity);
+  let oldest = 0;
   let next = -Infinity;
   let pending = Promise.resolve();
   const acquire = async () => {
+    const earliest = Math.max(next, admissions[oldest] + 1e4);
     let time2 = now();
-    while (time2 < next) {
-      await sleep(next - time2);
+    while (time2 < earliest) {
+      await sleep(earliest - time2);
       time2 = now();
     }
+    admissions[oldest] = time2;
+    oldest = (oldest + 1) % admissions.length;
     next = Math.max(next, time2 - (burst - 1) * interval) + interval;
   };
   return () => pending = pending.then(acquire);
