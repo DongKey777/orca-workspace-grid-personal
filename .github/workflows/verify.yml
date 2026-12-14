@@ -49,4 +49,7 @@ jobs:
           node tools/file-actions.test.cjs
           node tools/file-preview.test.cjs
           node tools/composer-input.test.cjs
+          node tools/transcript.test.cjs
+          node tools/rail.test.cjs
           node tools/ui-smoke.cjs
+          GRID_RESULTS="$RUNNER_TEMP/grid" GRID_COUNTS=6 GRID_SAMPLES=9 node tools/browser/benchmark.cjs .
