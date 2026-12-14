@@ -1,7 +1,7 @@
 import { glyph, replyIcon, fileIcon } from "./glyph";
 import { copyText } from "./clipboard";
 import { commandPreview } from "./command-preview";
-import { element, fileButton, markdown, setMarkdownContext } from "./markdown";
+import { appendMarkdown, element, fileButton, markdown, setMarkdownContext } from "./markdown";
 import { fileHref } from "./file-links";
 import { attachmentCard } from "./attachment-preview";
 import { imageStrip, type ImageRef } from "./images";
@@ -335,6 +335,7 @@ function requestRow(entry: Entry) {
 }
 
 type ReplyTo = (author: "user" | "assistant", text: string, source: HTMLElement) => void;
+const actionSources = new WeakMap<HTMLElement, { text: string }>();
 function messageActions(
   row: HTMLElement,
   body: HTMLElement,
@@ -347,6 +348,8 @@ function messageActions(
   const actions = element("div", "message-actions");
   if (mode === "hover") actions.classList.add("hover-strip");
   if (text) {
+    const source = { text };
+    actionSources.set(row, source);
     const copy = element("button");
     copy.type = "button";
     const normal = glyph(
@@ -362,7 +365,7 @@ function messageActions(
     copy.onmousedown = (e) => e.preventDefault();
     copy.onclick = (e) => {
       if (!e.isTrusted) return;
-      if (copyText(text)) {
+      if (copyText(source.text)) {
         setCopy("복사됨", glyph(check));
       } else {
         window.getSelection()?.selectAllChildren(body);
@@ -379,7 +382,7 @@ function messageActions(
       reply.setAttribute("aria-label", reply.title);
       reply.append(glyph(replyIcon));
       reply.onclick = (e) => {
-        if (e.isTrusted) onReply(user ? "user" : "assistant", text, row);
+        if (e.isTrusted) onReply(user ? "user" : "assistant", source.text, row);
       };
       actions.append(reply);
     }
@@ -522,9 +525,44 @@ function messageContent(entry: Entry, mode: Controls, onReply?: ReplyTo) {
   return row;
 }
 
-type Item = { node: HTMLElement; signature: string; source: Entry[] };
+type Item = { node: HTMLElement; signature?: string; source: Entry[]; messageKey?: string };
 const mounted = new WeakMap<HTMLElement, Item[]>();
 const sessions = new WeakMap<HTMLElement, string | undefined>();
+
+export function appendTranscript(container: HTMLElement, before: Entry, after: Entry): boolean {
+  if (
+    !before.itemId ||
+    before.kind !== "message" ||
+    (before.role !== "assistant" && before.role !== "reasoning") ||
+    before.shortened ||
+    before.settled ||
+    before.agentKey ||
+    before.roster?.length ||
+    before.changed?.length ||
+    before.embeddedCalls?.length ||
+    !before.text?.trim() ||
+    !after.text ||
+    after.text.length <= before.text.length ||
+    !after.text.startsWith(before.text)
+  )
+    return false;
+  const keys = Object.keys(before) as (keyof Entry)[];
+  if (
+    keys.length !== Object.keys(after).length ||
+    keys.some((key) => key !== "text" && before[key] !== after[key])
+  )
+    return false;
+  const item = mounted.get(container)?.find((row) => row.messageKey && row.source[0] === before);
+  if (!item || item.node.parentElement !== container || item.node.hidden) return false;
+  const body = item.node.querySelector<HTMLElement>(":scope > .prose");
+  if (!body) return false;
+  appendMarkdown(body, before.text, after.text);
+  const actions = actionSources.get(item.node);
+  if (actions) actions.text = after.text;
+  item.source[0] = after;
+  item.signature = undefined;
+  return true;
+}
 
 export function turnDuration(seconds: number) {
   const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
@@ -558,6 +596,7 @@ export function renderTranscript(
   entries: Entry[],
   options: {
     state: string;
+    observer?: ResizeObserver;
     activeTurn?: string;
     context?: HistoryContext;
     onReply?: ReplyTo;
@@ -589,8 +628,10 @@ export function renderTranscript(
   );
   const cache = new Map<string, HTMLElement[]>();
   const expanded = new Map<string, Disclosure>();
-  for (const { signature, node, source } of previous) {
+  for (const item of previous) {
+    const { node, source } = item;
     if (node.parentElement !== container) continue;
+    const signature = item.signature ?? item.messageKey + JSON.stringify(source[0]);
     if (node.matches("details[open], .reply:has(> .tool-group[open])")) {
       // The first entry can slide out of the history window while the group is open.
       const lines = node.querySelectorAll<HTMLDetailsElement>(
@@ -679,7 +720,7 @@ export function renderTranscript(
     )
       unreadFrom--;
   }
-  for (let i = 0; i < entries.length; ) {
+  for (let i = 0; i < entries.length;) {
     if (i === unreadFrom)
       add("unread", () => {
         const line = element("div", "unread", "새 메시지");
@@ -776,8 +817,9 @@ export function renderTranscript(
         turns[index] === turns[i] &&
         (entry.role === "assistant" || entry.role === "reasoning") &&
         (next?.kind === "tool" || next?.role === "assistant" || next?.role === "reasoning");
+      const messageKey = modeKey(index);
       add(
-        modeKey(index) + JSON.stringify(entry),
+        messageKey + JSON.stringify(entry),
         () => {
           const message = renderMessage(entry, controls[index], options.onReply, context);
           if (message instanceof HTMLDetailsElement && entry.itemId && expanded.has(entry.itemId))
@@ -786,7 +828,9 @@ export function renderTranscript(
         },
         [entry],
       );
-      rows[rows.length - 1].node.classList.toggle("continues", continues);
+      const row = rows[rows.length - 1];
+      if (!fold) row.messageKey = messageKey;
+      row.node.classList.toggle("continues", continues);
     }
     const details = turn && fold?.has(index) ? detailsByTurn.get(turn) : undefined;
     if (controls[index] !== "none")
@@ -833,6 +877,7 @@ export function renderTranscript(
   } else if (!entries.length && !options.truncated) {
     add("empty", () => element("div", "notice history-note", "아직 대화가 없습니다."));
   }
+  mounted.set(container, rows);
   // Reuse untouched nodes to keep text selections, expanded tools and copied snippets intact.
   if (
     rows.length === container.childElementCount &&
@@ -841,13 +886,17 @@ export function renderTranscript(
     return refreshElapsed(container);
   const keep = new Set(rows.map((row) => row.node));
   for (const child of Array.from(container.childNodes)) {
-    if (!(child instanceof HTMLElement) || !keep.has(child)) child.remove();
+    if (child instanceof HTMLElement && keep.has(child)) continue;
+    if (child instanceof HTMLElement) options.observer?.unobserve(child);
+    child.remove();
   }
   rows.forEach(({ node }, i) => {
     const position = container.childNodes[i];
-    if (node !== position) container.insertBefore(node, position ?? null);
+    if (node === position) return;
+    const inserted = node.parentElement !== container;
+    container.insertBefore(node, position ?? null);
+    if (inserted) options.observer?.observe(node);
   });
-  mounted.set(container, rows);
   refreshElapsed(container);
 }
 

@@ -167,16 +167,66 @@ function table(lines: string[], index: number) {
   return { wrap, index };
 }
 
+const maxMarkdownLength = 100000;
+const maxLineLength = 10000;
+type BlockStart = { line: number; children: number };
+const resumeAt = new WeakMap<HTMLElement, BlockStart>();
+
+function canExtendParagraph(previous: string, line: string) {
+  return line.length <= maxLineLength && /^\s*\p{L}/u.test(previous) && !/[\r\n|$\\]/.test(line);
+}
+
+export function appendMarkdown(body: HTMLElement, before: string, after: string) {
+  const start = before.lastIndexOf("\n") + 1;
+  const previous = before.slice(start);
+  const line = after.slice(start);
+  const tail = body.lastElementChild;
+  if (
+    after.length <= maxMarkdownLength &&
+    canExtendParagraph(previous, line) &&
+    tail instanceof HTMLParagraphElement &&
+    !tail.className
+  ) {
+    const text = tail.lastChild;
+    if (text instanceof Text && text.data === previous && !/[*/\x60~\[]/.test(line)) {
+      text.appendData(after.slice(before.length));
+      return;
+    }
+    if (!tail.querySelector("br")) {
+      tail.replaceChildren();
+      inline(tail, line);
+      return;
+    }
+  }
+  renderBlocks(body, after, resumeAt.get(body) ?? { line: 0, children: 0 });
+}
+
 export function markdown(el: HTMLElement, text: string) {
+  renderBlocks(el, text);
+}
+
+function renderBlocks(el: HTMLElement, text: string, start?: BlockStart) {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  if (text.length > 100000 || lines.length > 1600 || lines.some((line) => line.length > 10000)) {
+  if (
+    text.length > maxMarkdownLength ||
+    lines.length > 1600 ||
+    lines.some((line) => line.length > maxLineLength)
+  ) {
+    resumeAt.delete(el);
+    if (start) el.replaceChildren();
     el.append(element("p", "plain-block", text));
     return;
   }
-  let i = 0;
+  let i = start?.line ?? 0;
+  if (start) while (el.childNodes.length > start.children) el.lastChild!.remove();
+  let openMath = false;
   while (i < lines.length) {
     const line = lines[i++];
-    if (!line.trim()) continue;
+    if (!line.trim()) {
+      if (!openMath && i < lines.length)
+        resumeAt.set(el, { line: i, children: el.childNodes.length });
+      continue;
+    }
     const fence = line.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s]*)/);
     if (fence) {
       const start = i;
@@ -206,6 +256,7 @@ export function markdown(el: HTMLElement, text: string) {
           continue;
         }
       }
+      openMath = true;
     }
     const heading = line.match(/^ {0,3}(#{1,6})\s+(.+)/);
     if (heading) {

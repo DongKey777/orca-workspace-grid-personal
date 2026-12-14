@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 8f2d4eae39eb9f84f51b5ce9e586f1737a9e7200b77917c2a0d027c1d0401779
-// Payload SHA-256 ef445483e9cd92ea915988d376732b8184859e232174b0fe83a4dcce58839224
+// Sources SHA-256 27125ccc7693f527985276877047eef8f28cb8895d5e5cce9f0230d5e689face
+// Payload SHA-256 3cfd6c6807dfb2de292bc20262ea10a35693224e103a55d2c84db5ea6effb0ce
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -584,21 +584,57 @@ function table(lines3, index) {
   wrap.append(node);
   return { wrap, index };
 }
+var maxMarkdownLength = 1e5;
+var maxLineLength = 1e4;
+var resumeAt = /* @__PURE__ */ new WeakMap();
+function canExtendParagraph(previous, line) {
+  return line.length <= maxLineLength && /^\s*\p{L}/u.test(previous) && !/[\r\n|$\\]/.test(line);
+}
+function appendMarkdown(body, before, after) {
+  const start2 = before.lastIndexOf("\n") + 1;
+  const previous = before.slice(start2);
+  const line = after.slice(start2);
+  const tail = body.lastElementChild;
+  if (after.length <= maxMarkdownLength && canExtendParagraph(previous, line) && tail instanceof HTMLParagraphElement && !tail.className) {
+    const text = tail.lastChild;
+    if (text instanceof Text && text.data === previous && !/[*/\x60~\[]/.test(line)) {
+      text.appendData(after.slice(before.length));
+      return;
+    }
+    if (!tail.querySelector("br")) {
+      tail.replaceChildren();
+      inline(tail, line);
+      return;
+    }
+  }
+  renderBlocks(body, after, resumeAt.get(body) ?? { line: 0, children: 0 });
+}
 function markdown(el, text) {
+  renderBlocks(el, text);
+}
+function renderBlocks(el, text, start2) {
   const lines3 = text.replace(/\r\n?/g, "\n").split("\n");
-  if (text.length > 1e5 || lines3.length > 1600 || lines3.some((line) => line.length > 1e4)) {
+  if (text.length > maxMarkdownLength || lines3.length > 1600 || lines3.some((line) => line.length > maxLineLength)) {
+    resumeAt.delete(el);
+    if (start2) el.replaceChildren();
     el.append(element("p", "plain-block", text));
     return;
   }
-  let i = 0;
+  let i = start2?.line ?? 0;
+  if (start2) while (el.childNodes.length > start2.children) el.lastChild.remove();
+  let openMath = false;
   while (i < lines3.length) {
     const line = lines3[i++];
-    if (!line.trim()) continue;
+    if (!line.trim()) {
+      if (!openMath && i < lines3.length)
+        resumeAt.set(el, { line: i, children: el.childNodes.length });
+      continue;
+    }
     const fence = line.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s]*)/);
     if (fence) {
-      const start2 = i;
+      const start3 = i;
       while (i < lines3.length && !lines3[i].trimStart().startsWith(fence[1])) i++;
-      el.append(codeBlock(lines3.slice(start2, i).join("\n"), fence[2], i < lines3.length));
+      el.append(codeBlock(lines3.slice(start3, i).join("\n"), fence[2], i < lines3.length));
       i++;
       continue;
     }
@@ -620,6 +656,7 @@ function markdown(el, text) {
           continue;
         }
       }
+      openMath = true;
     }
     const heading = line.match(/^ {0,3}(#{1,6})\s+(.+)/);
     if (heading) {
@@ -4249,12 +4286,15 @@ function requestRow(entry) {
   row.append(summary2, body);
   return row;
 }
+var actionSources = /* @__PURE__ */ new WeakMap();
 function messageActions(row, body, entry, mode, onReply) {
   const text = entry.text ?? "";
   const user = entry.role === "user";
   const actions = element("div", "message-actions");
   if (mode === "hover") actions.classList.add("hover-strip");
   if (text) {
+    const source = { text };
+    actionSources.set(row, source);
     const copy2 = element("button");
     copy2.type = "button";
     const normal = glyph(
@@ -4270,7 +4310,7 @@ function messageActions(row, body, entry, mode, onReply) {
     copy2.onmousedown = (e) => e.preventDefault();
     copy2.onclick = (e) => {
       if (!e.isTrusted) return;
-      if (copyText(text)) {
+      if (copyText(source.text)) {
         setCopy("복사됨", glyph(check2));
       } else {
         window.getSelection()?.selectAllChildren(body);
@@ -4287,7 +4327,7 @@ function messageActions(row, body, entry, mode, onReply) {
       reply.setAttribute("aria-label", reply.title);
       reply.append(glyph(replyIcon));
       reply.onclick = (e) => {
-        if (e.isTrusted) onReply(user ? "user" : "assistant", text, row);
+        if (e.isTrusted) onReply(user ? "user" : "assistant", source.text, row);
       };
       actions.append(reply);
     }
@@ -4424,6 +4464,23 @@ function messageContent(entry, mode, onReply) {
 }
 var mounted = /* @__PURE__ */ new WeakMap();
 var sessions = /* @__PURE__ */ new WeakMap();
+function appendTranscript(container, before, after) {
+  if (!before.itemId || before.kind !== "message" || before.role !== "assistant" && before.role !== "reasoning" || before.shortened || before.settled || before.agentKey || before.roster?.length || before.changed?.length || before.embeddedCalls?.length || !before.text?.trim() || !after.text || after.text.length <= before.text.length || !after.text.startsWith(before.text))
+    return false;
+  const keys = Object.keys(before);
+  if (keys.length !== Object.keys(after).length || keys.some((key2) => key2 !== "text" && before[key2] !== after[key2]))
+    return false;
+  const item = mounted.get(container)?.find((row) => row.messageKey && row.source[0] === before);
+  if (!item || item.node.parentElement !== container || item.node.hidden) return false;
+  const body = item.node.querySelector(":scope > .prose");
+  if (!body) return false;
+  appendMarkdown(body, before.text, after.text);
+  const actions = actionSources.get(item.node);
+  if (actions) actions.text = after.text;
+  item.source[0] = after;
+  item.signature = void 0;
+  return true;
+}
 function turnDuration(seconds) {
   const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   const minutes = Math.floor(value / 60);
@@ -4467,8 +4524,10 @@ function renderTranscript(container, entries, options) {
   );
   const cache = /* @__PURE__ */ new Map();
   const expanded = /* @__PURE__ */ new Map();
-  for (const { signature, node, source } of previous) {
+  for (const item of previous) {
+    const { node, source } = item;
     if (node.parentElement !== container) continue;
+    const signature = item.signature ?? item.messageKey + JSON.stringify(source[0]);
     if (node.matches("details[open], .reply:has(> .tool-group[open])")) {
       const lines3 = node.querySelectorAll(
         ".tool-group:not(.embedded) > .tool-log > *"
@@ -4618,8 +4677,9 @@ function renderTranscript(container, entries, options) {
     } else if (entry.kind !== "subagent") {
       const next = entries[i];
       const continues = controls3[index] === "none" && turns[index] !== void 0 && turns[index] === turns[i] && (entry.role === "assistant" || entry.role === "reasoning") && (next?.kind === "tool" || next?.role === "assistant" || next?.role === "reasoning");
+      const messageKey = modeKey(index);
       add(
-        modeKey(index) + JSON.stringify(entry),
+        messageKey + JSON.stringify(entry),
         () => {
           const message = renderMessage(entry, controls3[index], options.onReply, context);
           if (message instanceof HTMLDetailsElement && entry.itemId && expanded.has(entry.itemId))
@@ -4628,7 +4688,9 @@ function renderTranscript(container, entries, options) {
         },
         [entry]
       );
-      rows[rows.length - 1].node.classList.toggle("continues", continues);
+      const row = rows[rows.length - 1];
+      if (!fold2) row.messageKey = messageKey;
+      row.node.classList.toggle("continues", continues);
     }
     const details = turn && fold2?.has(index) ? detailsByTurn.get(turn) : void 0;
     if (controls3[index] !== "none")
@@ -4674,17 +4736,22 @@ function renderTranscript(container, entries, options) {
   } else if (!entries.length && !options.truncated) {
     add("empty", () => element("div", "notice history-note", "아직 대화가 없습니다."));
   }
+  mounted.set(container, rows);
   if (rows.length === container.childElementCount && rows.every((row, i) => row.node === container.children[i]))
     return refreshElapsed(container);
   const keep = new Set(rows.map((row) => row.node));
   for (const child of Array.from(container.childNodes)) {
-    if (!(child instanceof HTMLElement) || !keep.has(child)) child.remove();
+    if (child instanceof HTMLElement && keep.has(child)) continue;
+    if (child instanceof HTMLElement) options.observer?.unobserve(child);
+    child.remove();
   }
   rows.forEach(({ node }, i) => {
     const position2 = container.childNodes[i];
-    if (node !== position2) container.insertBefore(node, position2 ?? null);
+    if (node === position2) return;
+    const inserted = node.parentElement !== container;
+    container.insertBefore(node, position2 ?? null);
+    if (inserted) options.observer?.observe(node);
   });
-  mounted.set(container, rows);
   refreshElapsed(container);
 }
 var transcriptCss = transcriptDetailCss + `
@@ -11906,7 +11973,11 @@ var Cell = class {
     this.node.removeAttribute("data-unread");
     this.bottom.classList.remove("has-unread");
     this.bottom.replaceChildren(icon("down"));
-    this.stream.querySelector(".unread")?.remove();
+    const divider = this.stream.querySelector(".unread");
+    if (divider) {
+      this.observer.unobserve(divider);
+      divider.remove();
+    }
   }
   rememberDraft() {
     if (!this.loaded) return;
@@ -12109,11 +12180,10 @@ var Cell = class {
     this.liveRevision = patch.to;
     if (!patch.text) return true;
     this.version = void 0;
-    this.entries[index] = { ...item, text: item.text + patch.text };
-    const scroll = this.stream.scrollTop;
-    this.renderHistory();
-    if (this.following) this.end();
-    else this.stream.scrollTop = scroll;
+    const next = { ...item, text: item.text + patch.text };
+    this.entries[index] = next;
+    if (appendTranscript(this.stream, item, next)) this.finder.update();
+    else this.renderHistory();
     return true;
   }
   async refresh(force = false) {
@@ -12294,6 +12364,7 @@ var Cell = class {
   renderHistory() {
     renderTranscript(this.stream, this.entries, {
       ...this.renderState,
+      observer: this.observer,
       context: this.id && this.scope ? { id: this.id, scope: this.scope } : void 0,
       onReply: doc.readOnly || !this.queueView?.key || !this.scope ? void 0 : (author, text, row) => {
         if (this.disposed || this.input.disabled || !this.id || !online || this.stale || !valid2)
@@ -12305,9 +12376,6 @@ var Cell = class {
       older: !!this.older
     });
     this.finder.update();
-    this.observer.disconnect();
-    this.observer.observe(this.stream);
-    for (const row of Array.from(this.stream.children)) this.observer.observe(row);
   }
   cancelOlder() {
     this.olderRequest?.abort();
@@ -12613,10 +12681,22 @@ function reportVisible() {
 }
 orca.plugin.on("grid.changed", ({ ids: ids2, appends }) => {
   if (muted || document.hidden || !Array.isArray(ids2)) return;
-  for (const c of cells2) {
-    if (!c.id || !ids2.includes(c.id) || c.node.hidden) continue;
-    const patch = appends?.find((item) => item.id === c.id);
-    if (!patch || !c.appendReply(patch)) void c.refresh(true);
+  const patches = [];
+  for (const cell of cells2) {
+    if (!cell.id || cell.node.hidden || !ids2.includes(cell.id)) continue;
+    const patch = appends?.find((item) => item.id === cell.id);
+    if (patch)
+      patches.push({ cell, patch, top: cell.following ? void 0 : cell.stream.scrollTop });
+    else void cell.refresh(true);
+  }
+  const scroll = [];
+  for (const { cell, patch, top } of patches) {
+    if (!cell.appendReply(patch)) void cell.refresh(true);
+    else if (patch.text) scroll.push({ cell, top });
+  }
+  for (const { cell, top } of scroll) {
+    if (top === void 0) cell.end();
+    else cell.stream.scrollTop = top;
   }
 });
 function position() {

@@ -17,7 +17,7 @@ import {
 } from "./file-menu";
 import { previewStyles } from "./attachment-preview";
 import { createFilePane, filePaneCss } from "./file-pane";
-import { renderTranscript, refreshElapsed, type Entry } from "./transcript";
+import { appendTranscript, renderTranscript, refreshElapsed, type Entry } from "./transcript";
 import { imagesCss, preview, setImageLoader } from "./images";
 import { loadChatImage } from "./image-loader";
 import { createQueue, queueCss, type QueueCard, type QueueAction, type QueueMove } from "./queue";
@@ -1202,7 +1202,11 @@ class Cell {
     this.node.removeAttribute("data-unread");
     this.bottom.classList.remove("has-unread");
     this.bottom.replaceChildren(icon("down"));
-    this.stream.querySelector(".unread")?.remove();
+    const divider = this.stream.querySelector(".unread");
+    if (divider) {
+      this.observer.unobserve(divider);
+      divider.remove();
+    }
   }
   rememberDraft() {
     if (!this.loaded) return;
@@ -1480,11 +1484,10 @@ class Cell {
     if (!patch.text) return true;
     // A normal poll still verifies the complete page, even if an event was lost.
     this.version = undefined;
-    this.entries[index] = { ...item, text: item.text + patch.text };
-    const scroll = this.stream.scrollTop;
-    this.renderHistory();
-    if (this.following) this.end();
-    else this.stream.scrollTop = scroll;
+    const next = { ...item, text: item.text + patch.text };
+    this.entries[index] = next;
+    if (appendTranscript(this.stream, item, next)) this.finder.update();
+    else this.renderHistory();
     return true;
   }
   async refresh(force = false) {
@@ -1697,6 +1700,7 @@ class Cell {
   renderHistory() {
     renderTranscript(this.stream, this.entries, {
       ...this.renderState,
+      observer: this.observer,
       context: this.id && this.scope ? { id: this.id, scope: this.scope } : undefined,
       onReply:
         doc.readOnly || !this.queueView?.key || !this.scope
@@ -1718,9 +1722,6 @@ class Cell {
       older: !!this.older,
     });
     this.finder.update();
-    this.observer.disconnect();
-    this.observer.observe(this.stream);
-    for (const row of Array.from(this.stream.children)) this.observer.observe(row);
   }
   private cancelOlder() {
     this.olderRequest?.abort();
@@ -2144,10 +2145,22 @@ function reportVisible() {
 }
 orca.plugin.on("grid.changed", ({ ids, appends }) => {
   if (muted || document.hidden || !Array.isArray(ids)) return;
-  for (const c of cells) {
-    if (!c.id || !ids.includes(c.id) || c.node.hidden) continue;
-    const patch = appends?.find((item) => item.id === c.id);
-    if (!patch || !c.appendReply(patch)) void c.refresh(true);
+  const patches = [];
+  for (const cell of cells) {
+    if (!cell.id || cell.node.hidden || !ids.includes(cell.id)) continue;
+    const patch = appends?.find((item) => item.id === cell.id);
+    if (patch)
+      patches.push({ cell, patch, top: cell.following ? undefined : cell.stream.scrollTop });
+    else void cell.refresh(true);
+  }
+  const scroll = [];
+  for (const { cell, patch, top } of patches) {
+    if (!cell.appendReply(patch)) void cell.refresh(true);
+    else if (patch.text) scroll.push({ cell, top });
+  }
+  for (const { cell, top } of scroll) {
+    if (top === undefined) cell.end();
+    else cell.stream.scrollTop = top;
   }
 });
 function position() {
