@@ -137,6 +137,19 @@ export async function readLocalInventory(worktree, signal) {
   return result;
 }
 
+// The profile's own UI state, whichever runtime currently serves it: the mute map and window focus.
+const profileMethods = new Set(["ui.get", "ui.setWorkspaceNotificationMuted", "window.list"]);
+export async function callProfile(method, params) {
+  if (!profileMethods.has(method)) throw failure("not_permitted");
+  let target;
+  try {
+    target = profileConnection();
+  } catch {
+    throw failure("unavailable");
+  }
+  return request(target, method, params);
+}
+
 export async function callNative(runtimeId, method, params, signal) {
   if (!methods.has(method)) throw failure("not_permitted");
   if (signal?.aborted) throw failure("cancelled");

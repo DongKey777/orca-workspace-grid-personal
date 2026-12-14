@@ -34,6 +34,7 @@ node tools/file-preview.test.cjs
 node tools/composer-input.test.cjs
 node tools/transcript.test.cjs
 node tools/rail.test.cjs
+node tools/visible-workspaces.test.cjs
 node tools/ui-smoke.cjs
 ```
 

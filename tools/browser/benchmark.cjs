@@ -180,6 +180,8 @@ function seed({ count, turns, tail, trace, mixed }) {
     }
     if (method === "grid.visible") return {};
     if (method === "grid.welcome") return { show: false };
+    // On by default, so the visible-pane sampling is part of what this measures.
+    if (method === "grid.quiet") return { enabled: true };
     if (method === "grid.backup") return old(method, args);
     if (method === "grid.stream")
       return { connected: true, configured: true, saved: true, canSave: true };

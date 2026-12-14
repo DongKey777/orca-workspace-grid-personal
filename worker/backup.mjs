@@ -65,11 +65,11 @@ async function checkedDirectory(root) {
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o022) fail();
 }
 
-async function directory(profile, root) {
+export async function directory(profile, root, leaf = "grid-backups-v1") {
   if (!profile || !isAbsolute(profile) || !isAbsolute(root)) fail();
   let folder = await realpath(profile);
   await checkedDirectory(folder);
-  for (const segment of ["plugins-data", ownKey(root, profile), "grid-backups-v1"]) {
+  for (const segment of ["plugins-data", ownKey(root, profile), leaf]) {
     folder = join(folder, segment);
     try {
       await mkdir(folder, { mode: 0o700 });
@@ -82,7 +82,7 @@ async function directory(profile, root) {
   return folder;
 }
 
-async function readRecord(file) {
+export async function readRecord(file) {
   let handle;
   try {
     handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
@@ -106,7 +106,7 @@ async function readRecord(file) {
   }
 }
 
-async function replaceRecord(path, bytes) {
+export async function replaceRecord(path, bytes) {
   const tmp = path + "." + id();
   const handle = await open(tmp, "wx", 0o600);
   try {

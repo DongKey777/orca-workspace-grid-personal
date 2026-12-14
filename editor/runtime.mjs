@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 396ae5c6135e41d049c2a397a1d120c6afa7c4a5ec48343b7909010f92a7dae0
-// Payload SHA-256 819c6a31362e9b96c0e9482487739c0fffddbb3184b5a7dc7e1ac90e65dbb390
+// Sources SHA-256 d3c54d3dcc90454e392cde3bf1e82cb9bd0c14b5a4cf1ea547a1bb1b69bc211b
+// Payload SHA-256 54d8e8b6a39e54b9df5ec50e815b37f6178bda4e45f2df5867d5ee1a8cc605f5
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -10384,6 +10384,209 @@ function registerGridShortcut(onError) {
   });
 }
 
+// editor/visible-workspaces.ts
+var RETRY_MS = [2e3, 5e3, 15e3, 3e4];
+function pageHidden() {
+  return document.hidden || document.webkitVisibilityState === "hidden";
+}
+function visible(stream, stage3) {
+  if (!stream.isConnected || !stream.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+  const box = stream.getBoundingClientRect();
+  const left = Math.max(0, stage3.left, box.left), right = Math.min(innerWidth, stage3.right, box.right);
+  const top = Math.max(0, stage3.top, box.top), bottom = Math.min(innerHeight, stage3.bottom, box.bottom);
+  if (right - left < 1 || bottom - top < 1) return false;
+  const exposed = (x, y) => stream.contains(document.elementFromPoint(x, y));
+  return exposed((left + right) / 2, (top + bottom) / 2) || exposed(left + 1, top + 1) || exposed(right - 1, top + 1) || exposed(left + 1, bottom - 1) || exposed(right - 1, bottom - 1);
+}
+function visibleWorkspaces(stage3, panes) {
+  const frame2 = newId();
+  const life = new AbortController();
+  const { signal } = life;
+  let status2;
+  let listener;
+  let saving2 = false;
+  let resync = false;
+  let revision2 = 0;
+  let seq = 0;
+  let last = "";
+  let scheduled = 0;
+  let renewing = false;
+  let heartbeat;
+  let retry;
+  let attempt = 0;
+  const observed = /* @__PURE__ */ new Map();
+  const intersections = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const stream = entry.target;
+      if (observed.has(stream)) observed.set(stream, entry.isIntersecting);
+    }
+    update();
+  });
+  const sizes = new ResizeObserver(update);
+  const overlays = new MutationObserver(update);
+  function active3() {
+    return !signal.aborted && !!status2?.enabled && !pageHidden();
+  }
+  function update() {
+    if (active3() && !scheduled) scheduled = requestAnimationFrame(() => {
+      scheduled = 0;
+      const renew = renewing;
+      renewing = false;
+      sample(renew);
+    });
+  }
+  function sample(renew = false) {
+    if (!active3()) return;
+    const current = panes();
+    for (const stream of observed.keys()) {
+      if (current.some((pane) => pane.stream === stream)) continue;
+      observed.delete(stream);
+      intersections.unobserve(stream);
+      sizes.unobserve(stream);
+    }
+    const bounds = stage3.getBoundingClientRect();
+    const chats = [];
+    for (const { id, scope, stream } of current) {
+      if (!observed.has(stream)) {
+        observed.set(stream, false);
+        intersections.observe(stream);
+        sizes.observe(stream);
+      }
+      if (observed.get(stream) && visible(stream, bounds)) chats.push({ id, scope });
+    }
+    report(chats, renew);
+  }
+  function report(chats, renew = false) {
+    const focused = document.hasFocus();
+    const key2 = chats.length ? JSON.stringify({ focused, chats }) : "";
+    if (key2 === last && (!renew || !key2)) return;
+    last = key2;
+    const turn = ++seq, generation = revision2;
+    const current = () => !signal.aborted && turn === seq && generation === revision2 && !saving2 && status2?.enabled;
+    void orca.plugin.request("grid.quiet", { action: "report", frame: frame2, seq: turn, focused, chats }).then(
+      (value) => {
+        if (current()) accept(value);
+      },
+      () => {
+        if (current()) accept({ enabled: true, issue: key2 ? "unavailable" : "restore" });
+      }
+    );
+  }
+  function reconcile() {
+    if (active3()) {
+      if (heartbeat === void 0) {
+        sizes.observe(stage3);
+        overlays.observe(document.body, { childList: true });
+        heartbeat = window.setInterval(() => {
+          if (pageHidden()) return reconcile();
+          renewing = true;
+          update();
+        }, 3e3);
+      }
+      update();
+      return;
+    }
+    cancelAnimationFrame(scheduled);
+    scheduled = 0;
+    renewing = false;
+    clearInterval(heartbeat);
+    heartbeat = void 0;
+    intersections.disconnect();
+    sizes.disconnect();
+    overlays.disconnect();
+    observed.clear();
+    report([]);
+  }
+  function accept(next) {
+    if (typeof next?.enabled !== "boolean") return;
+    const changed = status2?.enabled !== next.enabled;
+    if (!changed && status2?.issue === next.issue) return;
+    status2 = next;
+    listener?.(status2, saving2);
+    if (changed) reconcile();
+    plan();
+  }
+  function plan() {
+    clearTimeout(retry);
+    retry = void 0;
+    if (signal.aborted || saving2) return;
+    if (status2 && (!status2.issue || active3() && last)) {
+      attempt = 0;
+      return;
+    }
+    retry = window.setTimeout(() => {
+      attempt++;
+      void refresh();
+    }, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
+  }
+  async function refresh() {
+    if (saving2) {
+      resync = true;
+      return;
+    }
+    const generation = ++revision2;
+    try {
+      const next = await orca.plugin.request("grid.quiet", { action: "status" });
+      if (!signal.aborted && generation === revision2) accept(next);
+    } catch {
+      if (!signal.aborted && generation === revision2 && status2)
+        accept({ ...status2, issue: "unavailable" });
+    }
+    if (generation === revision2) plan();
+  }
+  async function toggle(event) {
+    if (!event.isTrusted || signal.aborted || !status2 || saving2) return;
+    saving2 = true;
+    revision2++;
+    listener?.(status2, true);
+    try {
+      const next = await orca.plugin.request("grid.quiet", { action: "set", enabled: !status2.enabled });
+      if (!signal.aborted) accept(next);
+    } catch {
+      if (!signal.aborted) accept({ ...status2, issue: status2.enabled ? "restore" : "unavailable" });
+    } finally {
+      saving2 = false;
+      if (!signal.aborted) {
+        listener?.(status2, false);
+        if (resync) {
+          resync = false;
+          void refresh();
+        } else plan();
+      }
+    }
+  }
+  function listen(menu, draw2) {
+    listener = draw2;
+    menu.addEventListener("abort", () => {
+      if (listener === draw2) listener = void 0;
+    }, { once: true });
+    draw2(status2, saving2);
+    if (!saving2) void refresh();
+  }
+  function input() {
+    if (heartbeat === void 0 && active3()) reconcile();
+  }
+  const subscription = orca.storage.onDidChange(({ key: key2 }) => {
+    if (key2 === "grid.quiet.enabled.v1") void refresh();
+  });
+  for (const type of ["pointerdown", "keydown"])
+    window.addEventListener(type, input, { signal, capture: true, passive: true });
+  window.addEventListener("focus", reconcile, { signal });
+  window.addEventListener("blur", () => setTimeout(update), { signal });
+  document.addEventListener("visibilitychange", reconcile, { signal });
+  stage3.addEventListener("scroll", update, { signal, passive: true });
+  window.addEventListener("resize", update, { signal });
+  window.addEventListener("pagehide", () => {
+    life.abort();
+    clearTimeout(retry);
+    listener = void 0;
+    subscription.dispose();
+    reconcile();
+  }, { once: true });
+  void refresh();
+  return { update, listen, toggle };
+}
+
 // editor/session-actions.ts
 function workspaceGroup(s) {
   return JSON.stringify([s.projectId || s.project || "", s.workspaceId || s.workspace || ""]);
@@ -10840,7 +11043,7 @@ function createRail(pick, close2, refresh) {
   let writable = false;
   let rows = /* @__PURE__ */ new Map();
   let groups = /* @__PURE__ */ new Map();
-  const visible = [];
+  const visible2 = [];
   const empty = element("div", "picker-empty");
   empty.setAttribute("role", "status");
   let sending2 = /* @__PURE__ */ new Set();
@@ -10920,7 +11123,7 @@ function createRail(pick, close2, refresh) {
     const next = new Set(sending2);
     for (const id of slots) if (id) next.add(id);
     const nextMode = !writable ? "readonly" : blocked ? "busy" : "ready";
-    if (redraw || mode !== nextMode) visible.forEach(markRow);
+    if (redraw || mode !== nextMode) visible2.forEach(markRow);
     else {
       for (const id of next) marked.add(id);
       for (const id of marked) {
@@ -11059,10 +11262,10 @@ function createRail(pick, close2, refresh) {
     if (dirty2) indexSessions();
     const terms = search.value.trim().toLowerCase().split(/\s+/);
     const sections = /* @__PURE__ */ new Map();
-    visible.length = 0;
+    visible2.length = 0;
     for (const item of rows.values()) {
       if (!terms.every((term) => item.text.includes(term))) continue;
-      visible.push(item);
+      visible2.push(item);
       const group = groups.get(item.key);
       let children = sections.get(group);
       if (!children) {
@@ -11080,11 +11283,11 @@ function createRail(pick, close2, refresh) {
     for (const group of groups.values()) {
       reconcile(group, sections.get(group) ?? [group.firstElementChild]);
     }
-    if (!visible.length) {
+    if (!visible2.length) {
       const message = sessions3.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
       if (empty.textContent !== message) empty.textContent = message;
     }
-    reconcile(list, visible.length ? [...sections.keys()] : [empty]);
+    reconcile(list, visible2.length ? [...sections.keys()] : [empty]);
     markSlots(true);
     list.scrollTop = top;
     if (focused && document.activeElement !== focused)
@@ -11104,9 +11307,9 @@ function createRail(pick, close2, refresh) {
       search.focus();
       return;
     }
-    if (!writable || !visible.length || e.target === collapse) return;
+    if (!writable || !visible2.length || e.target === collapse) return;
     if (e.key !== "Enter" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = visible.map(({ row }) => row).filter((row) => !row.disabled);
+    const items = visible2.map(({ row }) => row).filter((row) => !row.disabled);
     if (!items.length || !(e.target === search || items.includes(e.target)))
       return;
     if (e.key === "Enter" && e.target === search) {
@@ -11368,12 +11571,35 @@ function openLayout(anchor, options) {
     close2();
     connectionDialog();
   };
+  const quiet2 = element("div", "quiet-settings");
+  const toggle = button("보이는 워크트리 알림 끄기", "menu-action quiet-switch");
+  toggle.setAttribute("role", "switch");
+  toggle.append(element("span", "quiet-track"));
+  const help = element("div", "quiet-help", "기본으로 켜져 있어요. Orca에서 Grid를 보는 동안 칸에 보이는 채팅의 워크트리 알림을 잠시 꺼요. 같은 워크트리의 다른 채팅·터미널·승인 요청과 휴대폰 알림도 꺼져요. 다른 앱으로 가거나 Mac을 3분 동안 쓰지 않으면 다시 켜지고, 돌아와서 Grid가 보이면 다시 꺼져요.");
+  help.id = "grid-quiet-help";
+  const warning = element("div", "quiet-help error");
+  warning.id = "grid-quiet-warning";
+  warning.setAttribute("role", "status");
+  toggle.setAttribute("aria-describedby", help.id + " " + warning.id);
+  toggle.onclick = options.quiet.toggle;
+  quiet2.append(toggle, help, warning);
+  options.quiet.listen(signal, (status2, saving3) => {
+    quiet2.hidden = !status2;
+    if (!status2) return;
+    if (saving3) toggle.setAttribute("aria-disabled", "true");
+    else toggle.removeAttribute("aria-disabled");
+    toggle.setAttribute("aria-checked", String(status2.enabled));
+    const text2 = status2.issue === "restore" ? "Grid가 끈 알림을 아직 되돌리지 못했어요. 자동으로 다시 시도해요. 계속 보이면 Orca 사이드바에서 워크트리 이름 옆의 음소거 아이콘을 확인하세요." : status2.issue ? "보이는 채팅의 알림을 끄지 못해 알림이 올 수 있어요. 자동으로 다시 시도해요." : "";
+    if (warning.textContent !== text2) warning.textContent = text2;
+    if (pop.isConnected) place();
+  });
   pop.append(
     element("div", "section-title", "분할"),
     list,
     fill,
     reset,
     connection,
+    quiet2,
     text,
     element("div", "section-title", "저장한 배치"),
     presets,
@@ -11435,6 +11661,14 @@ var menuCss = `
 .count svg{width:23px;height:23px;stroke-width:1.5}
 .count[aria-pressed=true]{color:var(--fg);background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
 .layout-menu .menu-action,.apply-preset{width:100%;justify-content:flex-start;padding:6px 8px;gap:9px}
+.layout-menu .quiet-switch{white-space:normal;text-align:left}
+.quiet-track{margin-left:auto;display:flex;flex:none;width:26px;height:16px;padding:2px;border-radius:999px;background:var(--muted)}
+.quiet-track::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--bg)}
+.quiet-switch[aria-checked=true] .quiet-track{background:var(--accent);justify-content:flex-end}
+.quiet-switch[aria-disabled=true]{opacity:.46;cursor:default}
+.quiet-help{padding:0 8px 4px;line-height:16px;font-size:11px;color:var(--muted);text-wrap:pretty}
+.quiet-help.error{color:var(--danger)}
+.quiet-help.error:empty{padding:0}
 .preset-row,.preset-edit,.text-settings{display:flex;gap:4px;align-items:center}
 .text-settings{border-block:1px solid var(--line);margin:4px 0;padding:4px 8px}
 .text-settings span{flex:1}
@@ -11666,6 +11900,12 @@ var lastList = 0;
 var online = false;
 var listFlight;
 var cells2 = [];
+var quiet = visibleWorkspaces(
+  stage2,
+  () => valid2 && online && !muted ? cells2.flatMap(
+    ({ id, scope, loaded, stale, node, body, stream, disposed }) => id && scope && loaded && !stale && !disposed && !node.hidden && !body.hidden && lookup.has(id) ? [{ id, scope, stream }] : []
+  ) : []
+);
 var draftFor = createDraftStore();
 var sending = /* @__PURE__ */ new Set();
 var ids = () => board.slots;
@@ -11886,6 +12126,7 @@ function layoutMenu(cell) {
   menuClose = openLayout(trigger, {
     board,
     active: active2,
+    quiet,
     writable: writeable(),
     recent: writeable() && online && !!sessions2.length && board.slots.includes(null),
     resize: changeCount,
@@ -12812,6 +13053,7 @@ var Cell = class {
     if (!force && this.stale && age < 6500) return;
     this.readPending = "queued";
     const scope = this.scope;
+    const wasReady = this.loaded && !this.stale;
     let received2;
     let redraw = true;
     const revision2 = this.queueRevision;
@@ -12949,6 +13191,7 @@ var Cell = class {
     } finally {
       this.finishRead(scope, received2);
       if (!this.disposed) {
+        if (scope !== this.scope || wasReady !== (this.loaded && !this.stale)) quiet.update();
         if (redraw) {
           this.update();
           if (!this.stale) announce();
@@ -13323,6 +13566,7 @@ function position() {
     cell.zoom.replaceChildren(icon(zoomed ? "shrink" : "zoom"));
   });
   const shown = cells2.filter((c) => !c.node.hidden);
+  quiet.update();
   reportVisible();
   const n = shown.length;
   if (!n) return disposeLayout();
@@ -13391,6 +13635,7 @@ async function load4(text) {
   disposeLayout();
   cells2.forEach((c) => c.dispose());
   cells2 = [];
+  quiet.update();
   saveError2 = "";
   operationError = "";
   const seed = parseBoard(text);
@@ -13456,6 +13701,7 @@ function poll(force = false, changedAgent) {
     } finally {
       listFlight = void 0;
       controls2(previous);
+      quiet.update();
     }
     if (changedAgent) void changedAgent.refresh();
     else for (const c of cells2) void c.refresh(force);

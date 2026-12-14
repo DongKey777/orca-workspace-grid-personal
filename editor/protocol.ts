@@ -9,6 +9,8 @@ import type { TargetSelection } from "./drafts";
 import type { QueueAction, QueueCard } from "./queue";
 export type QueueView = { key: string; cards: QueueCard[]; pause?: string };
 export type PromptSuggestion = { id: string; text: string };
+export type QuietChat = { id: string; scope: string };
+export type QuietStatus = { enabled: boolean; issue?: "unavailable" | "restore" };
 export type StreamWelcome = { show: true; auto: boolean; canSave: boolean };
 export type Session = {
   id: string;
@@ -148,6 +150,13 @@ declare module "orca" {
         | { cancelled: true };
     };
     "grid.visible": { input: { ids: string[] }; output: {} };
+    "grid.quiet": {
+      input:
+        | { action: "status" }
+        | { action: "set"; enabled: boolean }
+        | { action: "report"; frame: string; seq: number; focused: boolean; chats: QuietChat[] };
+      output: QuietStatus;
+    };
     "grid.welcome": {
       input: { action: "claim" | "shown" | "release" };
       output: StreamWelcome | { show: false };

@@ -240,3 +240,183 @@ test("failed or malformed recovery never exposes host details or overwrites an u
   assert.deepEqual(await apply(wanted(b)), unavailable);
   assert.deepEqual(state.writes, []);
 });
+
+test("a user mute made while the reservation is being saved never becomes ours", async () => {
+  const { apply, state, needsRestore } = fixture();
+  state.onSave = (list) => {
+    state.journal = list;
+    if (list.length) state.muted.add(a);
+  };
+  assert.deepEqual(await apply(wanted(a)), {});
+  assert.deepEqual(state.writes, []);
+  assert.deepEqual(state.journal, []);
+  assert.equal(needsRestore(), false);
+  await apply(wanted());
+  assert.deepEqual(state.muted, wanted(a));
+});
+
+test("a write response reporting a manual unmute relinquishes that workspace immediately", async () => {
+  const { apply, state } = fixture();
+  await apply(wanted(a));
+  state.onWrite = (id) => {
+    state.muted.delete(a);
+    state.muted.add(id);
+    return new Set(state.muted);
+  };
+  assert.deepEqual(await apply(wanted(a, b)), {});
+  assert.deepEqual(state.journal, [hash(b)]);
+  state.onWrite = undefined;
+  state.muted.add(a);
+  await apply(wanted());
+  assert.deepEqual(state.muted, wanted(a));
+});
+
+test("user mutes at the first observation remain exempt across other host writes", async () => {
+  const { apply, state } = fixture([b]);
+  state.onWrite = (id) => {
+    state.muted.delete(b);
+    state.muted.add(id);
+    return new Set(state.muted);
+  };
+  await apply(wanted(a, b));
+  assert.deepEqual(state.muted, wanted(a));
+  assert.deepEqual(state.journal, [hash(a)]);
+});
+
+test("one unavailable restore leaves only its own record and blocks new mutes", async () => {
+  const { apply, state } = fixture([a, b], [hash(a), hash(b)]);
+  state.onWrite = (id) => {
+    if (id === b) state.muted.delete(id);
+    return new Set(state.muted);
+  };
+  assert.deepEqual(await apply(wanted(c)), restore);
+  assert.deepEqual(state.journal, [hash(a)]);
+  assert.deepEqual(state.muted, wanted(a));
+  state.onWrite = undefined;
+  assert.deepEqual(await apply(wanted(c)), {});
+  assert.deepEqual(state.muted, wanted(c));
+});
+
+test("overlapping startup claims are restored before a new visibility period is acquired", async () => {
+  const { apply, state } = fixture([a], [hash(a)]);
+  assert.deepEqual(await apply(wanted(a)), {});
+  assert.deepEqual(state.writes.map(([id, enabled]) => [id, enabled]), [[a, false], [a, true]]);
+  assert.deepEqual(state.journal, [hash(a)]);
+});
+
+test("an invalidated intent or failed read after saving cannot adopt an unrelated user mute", async () => {
+  for (const failure of ["intent", "read"]) {
+    const { apply, state } = fixture();
+    let reserved = false;
+    state.onSave = (list) => {
+      state.journal = list;
+      reserved = list.length > 0;
+    };
+    const current = () => {
+      if (failure === "intent" && reserved) throw Error(a);
+      return true;
+    };
+    state.onRead = () => {
+      if (failure === "read" && reserved) throw Error(a);
+      return new Set(state.muted);
+    };
+    await apply(wanted(a), current);
+    assert.deepEqual(state.writes, []);
+    assert.deepEqual(state.journal, []);
+    state.onRead = undefined;
+    state.muted.add(a);
+    await apply(wanted());
+    assert.deepEqual(state.muted, wanted(a));
+    assert.deepEqual(state.journal, []);
+  }
+});
+
+test("a reservation recheck respects simultaneous manual changes to both worktrees", async () => {
+  const { apply, state } = fixture();
+  await apply(wanted(a));
+  state.onSave = (list) => {
+    state.journal = list;
+    if (list.includes(hash(b))) {
+      state.muted.delete(a);
+      state.muted.add(b);
+    }
+  };
+  assert.deepEqual(await apply(wanted(a, b)), {});
+  assert.deepEqual(state.journal, []);
+  assert.deepEqual(state.muted, wanted(b));
+  state.muted.add(a);
+  await apply(wanted());
+  assert.deepEqual(state.muted, wanted(a, b));
+});
+
+test("a mute whose reply and fallback read were both lost is retried, not taken for a manual unmute", async () => {
+  const { apply, state } = fixture();
+  state.onWrite = () => {
+    state.onRead = () => {
+      throw Error();
+    };
+    throw Error();
+  };
+  assert.deepEqual(await apply(wanted(a)), unavailable);
+  assert.deepEqual(state.journal, [hash(a)]);
+  delete state.onWrite;
+  delete state.onRead;
+  assert.deepEqual(await apply(wanted(a)), {});
+  assert.deepEqual(state.muted, wanted(a));
+  assert.deepEqual(state.journal, [hash(a)]);
+  assert.deepEqual(state.writes.map(([id, enabled]) => [id, enabled]), [[a, true], [a, true]]);
+  assert.deepEqual(await apply(wanted()), {});
+  assert.deepEqual(state.muted, wanted());
+  assert.deepEqual(state.journal, []);
+});
+
+test("a mute that landed while both replies were lost stays Grid's to undo", async () => {
+  const { apply, state } = fixture();
+  state.onWrite = (id) => {
+    state.muted.add(id);
+    state.onRead = () => {
+      throw Error();
+    };
+    throw Error();
+  };
+  assert.deepEqual(await apply(wanted(a)), unavailable);
+  delete state.onWrite;
+  delete state.onRead;
+  assert.deepEqual(await apply(wanted(a)), {});
+  assert.equal(state.writes.length, 1);
+  assert.deepEqual(await apply(wanted()), {});
+  assert.deepEqual(state.muted, wanted());
+  assert.deepEqual(state.journal, []);
+});
+
+test("an unmute whose replies were lost does not exempt the worktree when it shows again", async () => {
+  const { apply, state } = fixture();
+  await apply(wanted(a));
+  state.onWrite = (id) => {
+    state.muted.delete(id);
+    state.onRead = () => {
+      throw Error();
+    };
+    throw Error();
+  };
+  assert.deepEqual(await apply(wanted()), restore);
+  delete state.onWrite;
+  delete state.onRead;
+  assert.deepEqual(await apply(wanted(a)), {});
+  assert.deepEqual(state.muted, wanted(a));
+  assert.deepEqual(state.journal, [hash(a)]);
+});
+
+test("a restore Grid could not finish and the person completed is not taken for an unmute of the next view", async () => {
+  const { apply, state } = fixture();
+  await apply(wanted(a));
+  state.onRead = () => {
+    throw Error();
+  };
+  assert.deepEqual(await apply(wanted()), restore);
+  delete state.onRead;
+  state.muted.delete(a);
+  assert.deepEqual(await apply(wanted(a)), {});
+  assert.deepEqual(state.muted, wanted(a));
+  assert.deepEqual(state.journal, [hash(a)]);
+});

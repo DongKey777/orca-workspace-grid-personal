@@ -3,6 +3,7 @@ import { button, icon } from "./view";
 import { connectionDialog } from "./connection";
 import { readSnapshot, snapshot, type Board } from "./sync";
 import { updateTypography } from "./file-editor";
+import type { VisibleWorkspaces } from "./visible-workspaces";
 
 type Preset = { name: string; layout: string; active: number };
 type MenuOptions = {
@@ -10,6 +11,7 @@ type MenuOptions = {
   active: number;
   writable: boolean;
   recent: boolean;
+  quiet: VisibleWorkspaces;
   resize: (count: number) => void;
   fill: () => void;
   reset: () => void;
@@ -217,12 +219,38 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     close();
     connectionDialog();
   };
+  const quiet = el("div", "quiet-settings");
+  const toggle = button("보이는 워크트리 알림 끄기", "menu-action quiet-switch");
+  toggle.setAttribute("role", "switch");
+  toggle.append(el("span", "quiet-track"));
+  const help = el("div", "quiet-help", "기본으로 켜져 있어요. Orca에서 Grid를 보는 동안 칸에 보이는 채팅의 워크트리 알림을 잠시 꺼요. 같은 워크트리의 다른 채팅·터미널·승인 요청과 휴대폰 알림도 꺼져요. 다른 앱으로 가거나 Mac을 3분 동안 쓰지 않으면 다시 켜지고, 돌아와서 Grid가 보이면 다시 꺼져요.");
+  help.id = "grid-quiet-help";
+  const warning = el("div", "quiet-help error");
+  warning.id = "grid-quiet-warning";
+  warning.setAttribute("role","status");
+  toggle.setAttribute("aria-describedby",help.id+" "+warning.id);
+  toggle.onclick = options.quiet.toggle;
+  quiet.append(toggle,help,warning);
+  options.quiet.listen(signal,(status,saving)=>{
+    quiet.hidden = !status;
+    if(!status)return;
+    if(saving)toggle.setAttribute("aria-disabled","true");
+    else toggle.removeAttribute("aria-disabled");
+    toggle.setAttribute("aria-checked",String(status.enabled));
+    // The live region stays rendered so screen readers announce text that appears in it.
+    const text = status.issue === "restore"
+      ? "Grid가 끈 알림을 아직 되돌리지 못했어요. 자동으로 다시 시도해요. 계속 보이면 Orca 사이드바에서 워크트리 이름 옆의 음소거 아이콘을 확인하세요."
+      : status.issue ? "보이는 채팅의 알림을 끄지 못해 알림이 올 수 있어요. 자동으로 다시 시도해요." : "";
+    if (warning.textContent !== text) warning.textContent = text;
+    if(pop.isConnected) place();
+  });
   pop.append(
     el("div", "section-title", "분할"),
     list,
     fill,
     reset,
     connection,
+    quiet,
     text,
     el("div", "section-title", "저장한 배치"),
     presets,
@@ -292,6 +320,14 @@ export const menuCss = `
 .count svg{width:23px;height:23px;stroke-width:1.5}
 .count[aria-pressed=true]{color:var(--fg);background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
 .layout-menu .menu-action,.apply-preset{width:100%;justify-content:flex-start;padding:6px 8px;gap:9px}
+.layout-menu .quiet-switch{white-space:normal;text-align:left}
+.quiet-track{margin-left:auto;display:flex;flex:none;width:26px;height:16px;padding:2px;border-radius:999px;background:var(--muted)}
+.quiet-track::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--bg)}
+.quiet-switch[aria-checked=true] .quiet-track{background:var(--accent);justify-content:flex-end}
+.quiet-switch[aria-disabled=true]{opacity:.46;cursor:default}
+.quiet-help{padding:0 8px 4px;line-height:16px;font-size:11px;color:var(--muted);text-wrap:pretty}
+.quiet-help.error{color:var(--danger)}
+.quiet-help.error:empty{padding:0}
 .preset-row,.preset-edit,.text-settings{display:flex;gap:4px;align-items:center}
 .text-settings{border-block:1px solid var(--line);margin:4px 0;padding:4px 8px}
 .text-settings span{flex:1}

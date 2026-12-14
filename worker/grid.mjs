@@ -498,8 +498,30 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     check(signal);
     return images.read(input, signal, caller);
   }
+  // Scopes this worker gave to panes. A pane names a chat's worktree only through one of them.
+  const delivered = new Map();
+  function remember(data, target) {
+    if (!target || !data.scope) return;
+    delivered.delete(data.scope);
+    delivered.set(data.scope, { id: data.id, target });
+    if (delivered.size > 64) delivered.delete(delivered.keys().next().value);
+  }
+  function worktreeFor(id, scope) {
+    const shown = delivered.get(scope)?.id === id && delivered.get(scope).target;
+    const target = cached?.targets.get(id);
+    if (
+      !shown ||
+      !target ||
+      target.runtimeId !== shown.runtimeId ||
+      target.sessionId !== shown.sessionId ||
+      target.worktreeId !== shown.worktreeId
+    )
+      return;
+    return target.worktreeId;
+  }
   function deliver(result, target, caller, ifVersion, earlier = false) {
     const { edge, ...data } = result;
+    remember(data, target);
     const older =
       edge && target
         ? pages.register(data.id, target, { ...edge, sessionId: target.sessionId }, caller)
@@ -721,5 +743,6 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     },
     fileMedia,
     stop,
+    worktreeFor,
   };
 }

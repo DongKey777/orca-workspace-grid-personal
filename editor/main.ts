@@ -28,6 +28,7 @@ import { offerStreamWelcome } from "./welcome";
 import { createOptions, optionsCss, type SessionOptions } from "./options";
 import { suggestionField, suggestionCss } from "./suggestion";
 import { registerGridShortcut } from "./grid-shortcut";
+import { visibleWorkspaces } from "./visible-workspaces";
 import {
   type Session,
   type QueueView,
@@ -190,6 +191,15 @@ let lastList = 0;
 let online = false;
 let listFlight: Promise<void> | undefined;
 let cells: Cell[] = [];
+const quiet = visibleWorkspaces(stage, () =>
+  valid && online && !muted
+    ? cells.flatMap(({id, scope, loaded, stale, node, body, stream, disposed}) =>
+        id && scope && loaded && !stale && !disposed && !node.hidden && !body.hidden && lookup.has(id)
+          ? [{id,scope,stream}]
+          : [],
+      )
+    : [],
+);
 const draftFor = createDraftStore();
 const sending = new Set<string>();
 const ids = () => board.slots;
@@ -419,6 +429,7 @@ function layoutMenu(cell: Cell) {
   menuClose = openLayout(trigger, {
     board,
     active,
+    quiet,
     writable: writeable(),
     recent: writeable() && online && !!sessions.length && board.slots.includes(null),
     resize: changeCount,
@@ -1631,6 +1642,7 @@ class Cell {
     if (!force && this.stale && age < 6500) return;
     this.readPending = "queued";
     const scope = this.scope;
+    const wasReady = this.loaded && !this.stale;
     let received: string | undefined;
     let redraw = true;
     const revision = this.queueRevision;
@@ -1775,6 +1787,7 @@ class Cell {
     } finally {
       this.finishRead(scope, received);
       if (!this.disposed) {
+        if (scope !== this.scope || wasReady !== (this.loaded && !this.stale)) quiet.update();
         if (redraw) {
           this.update();
           if (!this.stale) announce();
@@ -2277,6 +2290,7 @@ function position() {
     cell.zoom.replaceChildren(icon(zoomed ? "shrink" : "zoom"));
   });
   const shown = cells.filter((c) => !c.node.hidden);
+  quiet.update();
   reportVisible();
   const n = shown.length;
   if (!n) return disposeLayout();
@@ -2358,6 +2372,7 @@ async function load(text: string) {
   disposeLayout();
   cells.forEach((c) => c.dispose());
   cells = [];
+  quiet.update();
   saveError = "";
   operationError = "";
   const seed = parseBoard(text);
@@ -2435,6 +2450,7 @@ function poll(force = false, changedAgent?: Cell): Promise<void> {
     } finally {
       listFlight = undefined;
       controls(previous);
+      quiet.update();
     }
     if (changedAgent) void changedAgent.refresh();
     else for (const c of cells) void c.refresh(force);

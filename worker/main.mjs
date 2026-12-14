@@ -1,16 +1,22 @@
 import { createBackup } from "./backup.mjs";
 import { createGrid } from "./grid.mjs";
-import { callNative } from "./local.mjs";
+import { callNative, callProfile } from "./local.mjs";
+import { createQuiet, quietJournal } from "./quiet.mjs";
 import { runCLI, runLocalOrca } from "./cli.mjs";
 import { createLive } from "./stream.mjs";
 import { createNavigation } from "./navigation.mjs";
 let live;
 let navigation;
-export function deactivate() {
+let quiet;
+export async function deactivate() {
   navigation?.dispose();
   navigation = undefined;
   live?.dispose();
   live = undefined;
+  // On quit Orca closes the runtime socket in the same tick, so this restore can fail.
+  // The journal lets the next start finish it.
+  await quiet?.dispose();
+  quiet = undefined;
 }
 
 export default function activate(orca) {
@@ -30,6 +36,15 @@ export default function activate(orca) {
     orca.storage,
     async (workspaceId) => orca.host.call("workspace.open", { workspaceId }),
   );
+  const visibleMutes = createQuiet({
+    storage: orca.storage,
+    journal: quietJournal(),
+    call: callProfile,
+    worktreeFor: grid.worktreeFor,
+  });
+  quiet = visibleMutes;
+  void visibleMutes.recover();
+  orca.panels.handle("grid.quiet", (input, { panel }) => visibleMutes.request(input, panel.id));
   orca.panels.handle("grid.visible", (input, { panel }) => live.show(input, panel.id));
   orca.panels.handle("grid.welcome", (input, { panel }) => live.welcome(input, panel.id));
   for (const name of [

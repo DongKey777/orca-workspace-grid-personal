@@ -64,5 +64,6 @@ jobs:
           node tools/transcript.test.cjs
           node tools/visual.test.cjs
           node tools/rail.test.cjs
+          node tools/visible-workspaces.test.cjs
           node tools/ui-smoke.cjs
           GRID_RESULTS="$RUNNER_TEMP/grid" GRID_COUNTS=6 GRID_SAMPLES=9 node tools/browser/benchmark.cjs .
