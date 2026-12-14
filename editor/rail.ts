@@ -11,7 +11,7 @@ import { glyph } from "./glyph";
 import { element as el } from "./markdown";
 import { label } from "./picker";
 import { statusLabel, type Session } from "./protocol";
-import { button, dot, icon, subtitle, title } from "./view";
+import { button, icon, subtitle, title } from "./view";
 
 export function createRail(
   pick: (s: Session) => void,
@@ -23,6 +23,8 @@ export function createRail(
   const header = el("div", "rail-head");
   const target = el("span", "rail-target");
   target.setAttribute("aria-live", "polite");
+  const targetText = document.createTextNode("");
+  target.append(targetText);
   const collapse = button("세션 목록 접기", "icon", "close");
   collapse.onclick = close;
   const reopenButton = button("최근에 뺀 채팅 다시 열기 (⌘⇧T)", "icon rail-reopen");
@@ -59,12 +61,14 @@ export function createRail(
   let slots: (string | null)[] = [];
   let active = 0;
   let writable = false;
-  const rows = new Map<
-    string,
-    { row: HTMLButtonElement; mark: HTMLElement; more: HTMLButtonElement }
-  >();
+  type Row = ReturnType<typeof makeRow>;
+  let rows = new Map<string, Row>();
+  let groups = new Map<string, HTMLElement>();
+  const visible: Row[] = [];
+  const empty = el("div", "picker-empty");
+  empty.setAttribute("role", "status");
   let sending: ReadonlySet<string> = new Set();
-  let dirty = false;
+  let dirty = true;
   let loadingPins = true;
   let pinning = Promise.resolve();
   const removed: string[] = [];
@@ -118,122 +122,218 @@ export function createRail(
     refreshPins(data);
   }
 
-  function markSlots() {
+  let marked = new Set<string>();
+  let mode: "readonly" | "busy" | "ready" = "readonly";
+  function markSlots(redraw = false) {
     const text = active + 1 + "번 칸";
-    if (target.textContent !== text) target.textContent = text;
-    reopenButton.hidden = !recoverable();
-    reopenButton.disabled = !writable || busy();
-    for (const [id, { row, mark, more }] of rows) {
+    if (targetText.data !== text) targetText.data = text;
+    const unavailable = !recoverable();
+    const blocked = busy();
+    if (reopenButton.hidden !== unavailable) reopenButton.hidden = unavailable;
+    const locked = !writable || blocked;
+    if (reopenButton.disabled !== locked) reopenButton.disabled = locked;
+    function markRow({ id, row, mark, markText, more }: Row) {
       const index = slots.indexOf(id);
-      const current = index === active;
-      row.setAttribute("aria-current", String(current));
-      row.disabled = !writable || (busy() && index === -1);
-      more.disabled = !writable || sending.has(id);
-      mark.hidden = index < 0;
-      mark.textContent = index < 0 ? "" : current ? "현재" : index + 1 + "번 칸";
+      const unassigned = index < 0;
+      const current = !unassigned && index === active;
+      const disabled = !writable || (blocked && unassigned);
+      const menuDisabled = !writable || sending.has(id);
+      const marker = unassigned ? "" : current ? "현재" : index + 1 + "번 칸";
+      if (row.ariaCurrent !== String(current)) row.ariaCurrent = String(current);
+      if (row.disabled !== disabled) row.disabled = disabled;
+      if (more.disabled !== menuDisabled) more.disabled = menuDisabled;
+      if (mark.hidden !== unassigned) mark.hidden = unassigned;
+      if (markText.data !== marker) markText.data = marker;
+    }
+
+    const next = new Set(sending);
+    for (const id of slots) if (id) next.add(id);
+    const nextMode = !writable ? "readonly" : blocked ? "busy" : "ready";
+    if (redraw || mode !== nextMode) visible.forEach(markRow);
+    else {
+      for (const id of next) marked.add(id);
+      for (const id of marked) {
+        const item = rows.get(id);
+        if (item) markRow(item);
+      }
+    }
+    marked = next;
+    mode = nextMode;
+  }
+
+  function makeRow(id: string) {
+    const wrap = el("div", "rail-row");
+    const row = el("button", "rail-session");
+    row.type = "button";
+    const mark = el("span", "rail-mark");
+    const markText = document.createTextNode("");
+    mark.append(markText);
+    const indicator = el("span", "dot");
+    indicator.setAttribute("role", "img");
+    const caption = el("span", "clip");
+    row.replaceChildren(indicator, caption, mark);
+    const more = button("", "icon rail-more");
+    more.replaceChildren(glyph("M5 12h.01M12 12h.01M19 12h.01"));
+    more.setAttribute("aria-haspopup", "dialog");
+    wrap.append(row, more);
+    row.onclick = () => {
+      const s = sessions.find((item) => item.id === id);
+      if (s && writable && !row.disabled) pick(s);
+    };
+    function menu() {
+      const s = sessions.find((item) => item.id === id);
+      if (!s || !writable || sending.has(id)) return;
+      const key = workspaceGroup(s);
+      const index = active,
+        prior = slots[active];
+      const canRun = () =>
+        writable &&
+        !sending.has(id) &&
+        sessions.some(
+          (next) =>
+            next.id === id &&
+            workspaceGroup(next) === key &&
+            next.agent === s.agent &&
+            next.title === s.title,
+        );
+      sessionMenu(more, s, {
+        canRun,
+        pin: () => {
+          const write = pinning.then(() => togglePin(id));
+          pinning = write.catch(() => {});
+          return write;
+        },
+        notify,
+        refresh: async (created) => {
+          const replace = created && index === active && slots[active] === prior && !busy();
+          await refresh(replace ? created : undefined);
+          if (created && !slots.includes(created))
+            notify("새 채팅을 만들었어요. 세션 목록에서 선택하세요.");
+        },
+      });
+    }
+    more.onclick = (e) => {
+      if (e.isTrusted) menu();
+    };
+    row.oncontextmenu = (e) => {
+      if (e.isTrusted) {
+        e.preventDefault();
+        menu();
+      }
+    };
+    return { id, wrap, row, mark, markText, more, indicator, caption, key: "", name: "", text: "" };
+  }
+
+  function updateStatus({ indicator, row, name }: Row, session: Session) {
+    const state = statusLabel(session.state);
+    if (indicator.dataset.state !== session.state) indicator.dataset.state = session.state;
+    if (indicator.ariaLabel !== state) {
+      indicator.title = state;
+      indicator.ariaLabel = state;
+    }
+    const tooltip = [
+      title(session),
+      name,
+      session.agent,
+      state,
+      pinned.has(session.id) && "Grid에 고정",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (row.title !== tooltip) row.title = tooltip;
+  }
+
+  function indexSessions() {
+    const nextRows = new Map<string, Row>();
+    const nextGroups = new Map<string, HTMLElement>();
+    for (const s of byPin(sessions, pinned)) {
+      const item = rows.get(s.id) ?? makeRow(s.id);
+      const { row, more, caption, mark } = item;
+      const name = title(s);
+      const fixed = pinned.has(s.id);
+      item.name = label(s);
+      item.key = workspaceGroup(s);
+      item.text = [name, subtitle(s), item.name, s.id].join(" ").toLowerCase();
+      if (caption.textContent !== name) caption.textContent = name;
+      const menuName = name + " 세션 메뉴";
+      if (more.title !== menuName) {
+        more.title = menuName;
+        more.setAttribute("aria-label", menuName);
+      }
+      updateStatus(item, s);
+      const pin = row.querySelector(".rail-pin");
+      if (fixed && !pin)
+        row.insertBefore(glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z", "rail-pin"), mark);
+      else if (!fixed) pin?.remove();
+      if (!nextGroups.has(item.key)) {
+        let group = groups.get(item.key);
+        if (!group) {
+          group = el("section", "rail-group");
+          group.append(el("div", "rail-heading clip"));
+        }
+        nextGroups.set(item.key, group);
+      }
+      nextRows.set(s.id, item);
+    }
+    rows = nextRows;
+    groups = nextGroups;
+    dirty = false;
+  }
+
+  function reconcile(parent: HTMLElement, children: HTMLElement[]) {
+    const keep = new Set<Element>(children);
+    let child = parent.firstElementChild;
+    while (child) {
+      const next = child.nextElementSibling;
+      if (!keep.has(child)) child.remove();
+      child = next;
+    }
+    child = parent.firstElementChild;
+    for (const item of children) {
+      if (item === child) child = child.nextElementSibling;
+      else parent.insertBefore(item, child);
     }
   }
 
   function draw(reset = false) {
-    dirty = false;
     const focus = document.activeElement;
-    const focused = [...rows].find(([, item]) => item.row === focus)?.[0];
+    const focused = focus instanceof HTMLButtonElement && list.contains(focus) ? focus : null;
     const top = reset ? 0 : list.scrollTop;
+    if (dirty) indexSessions();
     const terms = search.value.trim().toLowerCase().split(/\s+/);
-    const groups = new Map<string, HTMLElement>();
-    rows.clear();
-    for (const s of byPin(sessions, pinned)) {
-      const text = [title(s), subtitle(s), label(s), s.id].join(" ").toLowerCase();
-      if (!terms.every((term) => text.includes(term))) continue;
-      const name = label(s);
-      const key = workspaceGroup(s);
-      let group = groups.get(key);
-      if (!group) {
-        group = el("section", "rail-group");
-        group.setAttribute("aria-label", name);
-        const heading = el("div", "rail-heading clip", name);
-        heading.title = name;
-        group.append(heading);
-        groups.set(key, group);
-      }
-      const row = button(title(s), "rail-session");
-      const state = statusLabel(s.state);
-      row.title = [title(s), name, s.agent, state].filter(Boolean).join(" · ");
-      row.removeAttribute("aria-label");
-      const mark = el("span", "rail-mark");
-      const indicator = dot(s.state);
-      indicator.setAttribute("role", "img");
-      indicator.setAttribute("aria-label", state);
-      row.replaceChildren(indicator, el("span", "clip", title(s)), mark);
-      if (pinned.has(s.id)) {
-        const pin = glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z");
-        pin.classList.add("rail-pin");
-        row.insertBefore(pin, mark);
-        row.title += " · Grid에 고정";
-      }
-      row.onclick = () => {
-        if (writable && !row.disabled) pick(s);
-      };
-      const more = button(title(s) + " 세션 메뉴", "icon rail-more");
-      more.replaceChildren(glyph("M5 12h.01M12 12h.01M19 12h.01"));
-      more.setAttribute("aria-haspopup", "dialog");
-      function menu() {
-        if (!writable || sending.has(s.id)) return;
-        const index = active,
-          prior = slots[active];
-        const canRun = () =>
-          writable &&
-          !sending.has(s.id) &&
-          sessions.some(
-            (next) =>
-              next.id === s.id &&
-              workspaceGroup(next) === key &&
-              next.agent === s.agent &&
-              next.title === s.title,
-          );
-        sessionMenu(more, s, {
-          canRun,
-          pin: () => {
-            const write = pinning.then(() => togglePin(s.id));
-            pinning = write.catch(() => {});
-            return write;
-          },
-          notify,
-          refresh: async (id) => {
-            const replace = id && index === active && slots[active] === prior && !busy();
-            await refresh(replace ? id : undefined);
-            if (id && !slots.includes(id))
-              notify("새 채팅을 만들었어요. 세션 목록에서 선택하세요.");
-          },
-        });
-      }
-      more.onclick = (e) => {
-        if (e.isTrusted) menu();
-      };
-      row.oncontextmenu = (e) => {
-        if (e.isTrusted) {
-          e.preventDefault();
-          menu();
+    const sections = new Map<HTMLElement, HTMLElement[]>();
+    visible.length = 0;
+    for (const item of rows.values()) {
+      if (!terms.every((term) => item.text.includes(term))) continue;
+      visible.push(item);
+      const group = groups.get(item.key)!;
+      let children = sections.get(group);
+      if (!children) {
+        const heading = group.firstElementChild as HTMLElement;
+        if (heading.title !== item.name) {
+          group.ariaLabel = item.name;
+          heading.title = item.name;
+          heading.textContent = item.name;
         }
-      };
-      const wrap = el("div", "rail-row");
-      wrap.append(row, more);
-      group.append(wrap);
-      rows.set(s.id, { row, mark, more });
+        children = [heading];
+        sections.set(group, children);
+      }
+      children.push(item.wrap);
     }
-    list.replaceChildren(...groups.values());
-    if (!rows.size) {
-      const empty = el(
-        "div",
-        "picker-empty",
-        sessions.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.",
-      );
-      empty.setAttribute("role", "status");
-      list.append(empty);
+    for (const group of groups.values()) {
+      reconcile(group, sections.get(group) ?? [group.firstElementChild as HTMLElement]);
     }
-    markSlots();
+    if (!visible.length) {
+      const message = sessions.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
+      if (empty.textContent !== message) empty.textContent = message;
+    }
+    reconcile(list, visible.length ? [...sections.keys()] : [empty]);
+    markSlots(true);
     list.scrollTop = top;
-    if (focused) (rows.get(focused)?.row ?? search).focus({ preventScroll: true });
+    if (focused && document.activeElement !== focused)
+      (list.contains(focused) && !focused.disabled ? focused : search).focus({
+        preventScroll: true,
+      });
   }
 
   search.oninput = () => draw(true);
@@ -248,8 +348,9 @@ export function createRail(
       search.focus();
       return;
     }
-    if (!writable || !rows.size || e.target === collapse) return;
-    const items = [...rows.values()].map(({ row }) => row).filter((row) => !row.disabled);
+    if (!writable || !visible.length || e.target === collapse) return;
+    if (e.key !== "Enter" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items = visible.map(({ row }) => row).filter((row) => !row.disabled);
     if (!items.length || !(e.target === search || items.includes(e.target as HTMLButtonElement)))
       return;
     if (e.key === "Enter" && e.target === search) {
@@ -276,11 +377,12 @@ export function createRail(
       notify();
     }
     sending = inFlight;
-    const changed =
-      next.length !== sessions.length ||
-      next.some((s, i) => {
-        const prev = sessions[i];
-        return (
+    if (!dirty && next !== sessions) {
+      dirty = next.length !== sessions.length;
+      for (let i = 0; !dirty && i < next.length; i++) {
+        const s = next[i],
+          prev = sessions[i];
+        dirty =
           s.id !== prev.id ||
           s.title !== prev.title ||
           s.project !== prev.project ||
@@ -288,19 +390,19 @@ export function createRail(
           s.projectId !== prev.projectId ||
           s.workspaceId !== prev.workspaceId ||
           s.disambiguator !== prev.disambiguator ||
-          s.agent !== prev.agent ||
-          s.state !== prev.state
-        );
-      });
+          s.agent !== prev.agent;
+        if (!dirty && s.state !== prev.state) {
+          if (node.hidden) dirty = true;
+          else updateStatus(rows.get(s.id)!, s);
+        }
+      }
+    }
     sessions = next;
     slots = selected;
     active = index;
     writable = enabled;
-    if (node.hidden) {
-      dirty = dirty || changed;
-      return;
-    }
-    if (changed || dirty || !list.childElementCount) draw();
+    if (node.hidden) return;
+    if (dirty) draw();
     else markSlots();
   }
   return { node, search, update, remember, reopen };
