@@ -31,8 +31,22 @@ jobs:
           node tools/vendor/rich.mjs
           node tools/vendor/md-verify.mjs
           node tools/vendor/picker/build.cjs --check
+          node tools/vendor/file-policy.mjs --check
+          node tools/vendor/pdf.mjs --check
+          node tools/vendor/editor.mjs --check
           node tools/vendor/worker.mjs --check
       - name: Check the release archive
         run: |
           python3 -B -m unittest tools.test_release
           python3 -B tools/release.py --check
+      - name: Test clicks, attachments and the packaged UI in Chrome
+        run: |
+          npm ci --prefix tools/browser --ignore-scripts --no-audit --no-fund
+          export NODE_PATH="$PWD/tools/browser/node_modules"
+          if [ ! -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]; then
+            node tools/browser/node_modules/playwright/cli.js install chromium
+          fi
+          node tools/file-actions.test.cjs
+          node tools/file-preview.test.cjs
+          node tools/composer-input.test.cjs
+          node tools/ui-smoke.cjs

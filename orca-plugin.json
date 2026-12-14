@@ -40,7 +40,7 @@
         "extensions": [
           ".workspace-grid"
         ],
-        "entry": "editor/main.ts",
+        "entry": "editor/entry.ts",
         "frame": "isolated",
         "icon": "grid.png"
       }

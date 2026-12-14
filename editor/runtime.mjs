@@ -1,0 +1,12817 @@
+// Generated from editor/main.ts by tools/vendor/editor.mjs.
+// Sources SHA-256 8bf8c7a7efb0f569e70ca2aedd218c7287ee343ceee275d428970704b23d159c
+// Payload SHA-256 87e5f855a49330450f201d4eb0f9c886a3ba896508ddd13ea5d437878203a6bc
+// editor/agent-counts.ts
+var agentStates = {
+  working: "작업 중",
+  idle: "유휴",
+  completed: "완료됨",
+  failed: "실패",
+  stopped: "중지됨",
+  unverifiable: "상태 확인 불가"
+};
+function knownState(value) {
+  return value && Object.hasOwn(agentStates, value) ? value : "unverifiable";
+}
+var breakdownLabels = {
+  working: "작업 중",
+  completed: "완료",
+  failed: "실패",
+  stopped: "중지됨",
+  idle: "유휴",
+  waiting: "대기",
+  unverifiable: "상태 확인 불가"
+};
+function tally(states2) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const state of states2) counts.set(state, (counts.get(state) ?? 0) + 1);
+  const parts = Object.entries(breakdownLabels).flatMap(([key2, label2]) => {
+    const total = counts.get(key2);
+    return total ? [total + "개 " + label2] : [];
+  });
+  return { counts, parts, breakdown: ["전체 " + states2.length + "개", ...parts].join(" · ") };
+}
+function workerBreakdown(workers) {
+  if (!workers.length) return "";
+  const states2 = workers.map(({ state, membership }) => {
+    if (state === "failed" || state === "stopped" || state === "completed") return state;
+    if (membership === "settled") return state === "idle" ? "idle" : "unverifiable";
+    if (state === "blocked" || state === "waiting") return "waiting";
+    return state === "monitoring" ? "working" : knownState(state);
+  });
+  return tally(states2).breakdown;
+}
+function agentSummary(states2) {
+  const { counts, breakdown, parts } = tally(states2);
+  const warning = ["failed", "stopped", "unverifiable"].find(
+    (state) => counts.has(state)
+  );
+  const working = counts.has("working");
+  const verdict = working ? "working" : warning ?? (counts.has("idle") ? "idle" : "completed");
+  const headline = "하위 에이전트 " + states2.length + "개 " + (working ? "시작" : "실행");
+  const count = (state) => counts.get(state) + "개 " + agentStates[state];
+  const status2 = verdict === "completed" ? agentStates.completed : count(verdict);
+  const alert = working && warning ? " +" + count(warning) : "";
+  return { headline, verdict, status: status2 + alert, breakdown, parts };
+}
+function agentDuration(ms) {
+  const total = Math.max(0, Math.floor(ms / 1e3));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = total % 60;
+  return [hours && hours + "시간", minutes && minutes + "분", (seconds || !total) && seconds + "초"].filter(Boolean).join(" ");
+}
+
+// editor/glyph.ts
+var fileIcon = "M14 2H5v20h14V7L14 2zM14 2v6h5M9 12h6M9 16h4";
+var replyIcon = "m9 17-5-5 5-5M4 12h10a6 6 0 0 1 6 6v1";
+function glyph(d, css = "") {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  if (css) svg.setAttribute("class", css);
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", d);
+  svg.append(path);
+  return svg;
+}
+
+// editor/file-links.ts
+import {
+  linkNativeChatFilePaths,
+  nativeChatAttachmentPreviewKind,
+  routeNativeChatHref
+} from "./native-file-links.mjs";
+var location = /(?::[1-9]\d*(?::[1-9]\d*)?|#L[1-9]\d*(?:C[1-9]\d*)?(?:-L?[1-9]\d*(?:C[1-9]\d*)?)?)$/i;
+var namedFile = /^(?:README|LICENSE|NOTICE|Dockerfile|Containerfile|Makefile|Gemfile|Rakefile|Procfile|Jenkinsfile|CMakeLists\.txt|\.gitignore|\.gitattributes|\.editorconfig)$/i;
+var extension = /\.[\p{L}\p{N}][\p{L}\p{N}\p{M}_+-]{0,63}$/u;
+var common = /\.(?:mdx?|markdown|txt|rst|[cm]?[tj]sx?|html?|css|scss|jsonc?|jsonl|xml|toml|ya?ml|csv|tsv|ipynb|sql|sh|py|go|rb|rs|kt[s]?|java|swift|vue|svelte|c|h|cpp|hpp|png|jpe?g|webp|gif|svg|pdf|diff|patch|hwpx?|od[tpds]|pages|numbers|rtf|epub)$/i;
+function fileHref(raw, source) {
+  let href = raw.trim();
+  if (source === "link" && href.startsWith("<") && href.endsWith(">")) href = href.slice(1, -1);
+  if (!href || href.length > 4096 || /[\\\x00-\x1f\x7f]|%2f/i.test(href)) return;
+  const uri = /^file:\/\/\/(?!\/)/i.test(href);
+  let path = href.replace(location, "");
+  const position2 = path !== href;
+  if (uri) path = path.slice(7);
+  if (/[?#]/.test(path)) return;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return;
+  }
+  if (!path || /[:\\\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]|\/\/|\/$/.test(path) || path.split("/").includes("..") || path.includes("/agent-session-attachments/"))
+    return;
+  const leaf = path.split("/").at(-1);
+  if (!leaf || leaf === "." || leaf === "~") return;
+  if (uri || source === "tool") return href;
+  const qualified = path.includes("/");
+  if (source !== "link" && !qualified && /\s/.test(path)) return;
+  if (source === "link" && (qualified || extension.test(leaf))) return href;
+  if (namedFile.test(leaf) || common.test(leaf) || nativeChatAttachmentPreviewKind(leaf) !== "text" || /^(?:[.]?\/|~\/)/.test(path) || qualified && (position2 || extension.test(leaf)))
+    return href;
+  if (source === "code" && position2 && extension.test(leaf)) return href;
+}
+function detectedFiles(value) {
+  if (!value.includes("/")) return [{ text: value }];
+  const tree = { type: "root", children: [{ type: "text", value }] };
+  linkNativeChatFilePaths(tree, ({ displayText, pathText }) => {
+    if (!fileHref(displayText, "prose")) return false;
+    return !/\s/.test(pathText) || extension.test(pathText) || namedFile.test(pathText.split("/").at(-1));
+  });
+  return tree.children.flatMap((part) => {
+    if (part.type !== "link") return part.value ? [{ text: part.value }] : [];
+    const text = part.children[0].value;
+    const route = routeNativeChatHref(part.url);
+    const href = route.kind === "file" && fileHref(text, "prose");
+    return [href ? { text, href } : { text }];
+  });
+}
+function openFileError(error) {
+  const { message, code } = error ?? {};
+  if (message === "file_unregistered")
+    return "파일이 있는 폴더를 Orca 작업 공간에 추가한 뒤 다시 열어 주세요.";
+  if (message === "file_outside") return "이 채팅의 작업 공간 밖에 있는 파일이에요.";
+  if (message === "file_missing") return "파일을 찾을 수 없어요. 경로를 확인하세요.";
+  if (message === "file_open_failed") return "기본 앱에서 파일을 열지 못했어요.";
+  if (message === "file_unavailable") return "파일을 열 수 없어요. 위치와 접근 권한을 확인하세요.";
+  if (message === "file_unsupported") return "이 파일은 선택한 앱으로 열 수 없어요.";
+  if (code === "rate_limited") return "요청이 많아요. 잠시 후 파일을 다시 열어 주세요.";
+  if (code === "timeout") return "파일 확인 시간이 초과됐어요. 다시 열어 주세요.";
+  if (code === "unavailable") return "Orca에 연결한 뒤 파일을 다시 열어 주세요.";
+  if (code === "conflict") return "대화가 바뀌었어요. 파일을 다시 선택하세요.";
+  if (code === "not_permitted") return "이 Mac에서 실행 중인 채팅에서만 파일을 열 수 있어요.";
+  if (code === "invalid_params") return "파일 경로나 줄 번호를 확인하세요.";
+  return "Orca에서 파일을 열지 못했어요.";
+}
+
+// editor/md-media.ts
+var owners = /* @__PURE__ */ new WeakMap();
+function setMarkdownContext(container, chat) {
+  if (chat) owners.set(container, chat);
+  else owners.delete(container);
+}
+var rendered = /* @__PURE__ */ new WeakMap();
+function canRender(node, kind) {
+  if (!node.isConnected) return false;
+  const container = node.closest(".prose,.ask-title,.request-body") ?? node;
+  const count = rendered.get(container) ?? { math: 0, diagram: 0 };
+  rendered.set(container, count);
+  return ++count[kind] <= (kind === "math" ? 160 : 12);
+}
+var pendingLayout = /* @__PURE__ */ new WeakSet();
+function resized(node) {
+  const frame2 = node.closest(".transcript");
+  if (!frame2 || pendingLayout.has(frame2)) return;
+  pendingLayout.add(frame2);
+  requestAnimationFrame(() => {
+    pendingLayout.delete(frame2);
+    if (frame2.isConnected) frame2.dispatchEvent(new Event("grid-image-size"));
+  });
+}
+function imageReference(button2, href) {
+  button2.dataset.markdownImage = "";
+  if (!/\.(?:png|jpe?g|gif|webp|bmp|ico)$/i.test(href) || !fileHref(href, "link")) return;
+  button2.title = "이미지 보기 · " + href;
+  button2.setAttribute("aria-label", button2.title);
+  button2.onclick = async (event) => {
+    if (!event.isTrusted || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey)
+      return;
+    const container = button2.closest(".transcript");
+    const owner = container && owners.get(container);
+    if (!owner?.scope || !container) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (button2.hasAttribute("aria-busy")) return;
+    const { id, scope } = owner;
+    const current = () => button2.isConnected && container.contains(button2) && owners.get(container)?.id === id && owners.get(container)?.scope === scope;
+    button2.setAttribute("aria-busy", "true");
+    try {
+      const result = await orca.plugin.request("grid.openFile", {
+        id,
+        scope,
+        href,
+        destination: "side"
+      });
+      if (!current()) return;
+      if (!("kind" in result) || result.kind !== "image") throw Error("unsupported");
+      const image = document.createElement("img");
+      image.alt = button2.textContent || href.split("/").pop() || "이미지";
+      image.src = "data:" + result.mime + ";base64," + result.content;
+      await image.decode();
+      if (!current()) return;
+      button2.replaceChildren(image);
+      button2.classList.add("md-picture");
+      button2.title = "파일 열기 · " + href;
+      button2.setAttribute("aria-label", button2.title);
+      button2.onclick = null;
+    } catch (error) {
+      if (!current()) return;
+      button2.title = error?.code ? openFileError(error) : "이 이미지를 미리 볼 수 없어요.";
+      button2.setAttribute("aria-label", button2.title);
+      button2.append(" · 미리보기 불가");
+      button2.onclick = null;
+    } finally {
+      button2.removeAttribute("aria-busy");
+      if (current()) resized(button2);
+    }
+  };
+}
+function formulaBody(raw) {
+  const bracket = raw.startsWith("\\[");
+  const amount = raw.startsWith("$") && !raw.startsWith("$$");
+  const length = amount ? 1 : 2;
+  const value = raw.slice(length, -length).trim();
+  if (!value || value.length > 8192 || bracket && /^[\d\s,]+$/.test(value) || /\\(?:href|url|includegraphics|html(?:Class|Id|Style|Data))\b/.test(value))
+    return;
+  if (amount && /^\d[\d.,]*[\s!):;?]/.test(value) && (!/[\\^_]/.test(value) || /\b[a-z]{3,}\b/i.test(value.replace(/\\[a-z]+/gi, ""))))
+    return;
+  return value;
+}
+function formula(raw, display = false) {
+  const node = document.createElement(display ? "div" : "span");
+  node.textContent = raw;
+  const value = formulaBody(raw);
+  if (!value) return node;
+  node.className = display ? "md-formula md-display" : "md-formula";
+  node.title = raw;
+  void import("./md-math.mjs").then(({ render }) => {
+    if (!canRender(node, "math")) return;
+    const target = document.createElement("span");
+    render(value, target, {
+      trust: false,
+      displayMode: display,
+      strict: "ignore",
+      throwOnError: true,
+      maxSize: 20,
+      maxExpand: 1e3,
+      output: "mathml"
+    });
+    const math = target.querySelector("math");
+    if (!math) return;
+    node.replaceChildren(math);
+    resized(node);
+  }).catch(() => {
+  });
+  return node;
+}
+var graphics = /* @__PURE__ */ new Set([
+  "svg",
+  "title",
+  "desc",
+  "defs",
+  "marker",
+  "g",
+  "line",
+  "polyline",
+  "polygon",
+  "path",
+  "rect",
+  "text",
+  "tspan",
+  "ellipse",
+  "circle",
+  "linearGradient",
+  "radialGradient",
+  "stop",
+  "pattern",
+  "clipPath",
+  "mask",
+  "symbol",
+  "use",
+  "textPath"
+]);
+function diagramSource(svg) {
+  if (svg.length > 2e6 || /<!doctype|<\?xml/i.test(svg)) throw Error("invalid diagram");
+  const doc2 = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const root2 = doc2.documentElement;
+  if (root2.localName !== "svg") throw Error("invalid diagram");
+  for (const node of doc2.querySelectorAll("*")) {
+    if (!graphics.has(node.localName) || node.namespaceURI !== "http://www.w3.org/2000/svg")
+      throw Error("unsupported shape");
+    for (const attr of [...node.attributes]) {
+      const name2 = attr.localName.toLowerCase();
+      const value = attr.value.replace(/url\(#[\w.-]+\)/gi, "");
+      if (name2.startsWith("on") || name2 === "src" || name2 === "base" || name2 === "href" && !/^#[\w.-]+$/.test(value) || name2 !== "xmlns" && /(?:url\s*\(|@|\\|\/\*|javascript:|data:|https?:)/i.test(value))
+        node.removeAttributeNode(attr);
+    }
+  }
+  const style2 = doc2.createElementNS(root2.namespaceURI, "style");
+  style2.textContent = "@media(prefers-color-scheme:dark){svg{--pele-bg:#202123;--pele-fg:#eee;--pele-muted:#bbb;--pele-line:#ccc;--pele-surface:#33363b;--pele-surface-alt:#454950;--pele-border:#888;--pele-accent:#89a3da}}";
+  root2.prepend(style2);
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(root2));
+}
+function expand(image) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "md-zoom";
+  dialog.setAttribute("aria-label", "다이어그램 확대");
+  const close2 = document.createElement("button");
+  close2.type = "button";
+  close2.textContent = "닫기";
+  close2.onclick = () => dialog.close();
+  dialog.onclick = (e) => {
+    if (e.target === dialog) dialog.close();
+  };
+  dialog.onkeydown = (e) => e.stopPropagation();
+  dialog.onclose = () => dialog.remove();
+  dialog.append(close2, image.cloneNode());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+async function diagram(section, bar, pre, text) {
+  if (!text.trim() || text.length > 5e4) return;
+  const engine = await import("./md-diagram.mjs");
+  if (!canRender(section, "diagram")) return;
+  let source;
+  try {
+    const output = engine.render(text, {
+      links: false,
+      images: false,
+      fontFamily: "-apple-system, BlinkMacSystemFont, system-ui, sans-serif",
+      maxEdges: 500,
+      limit: 5e4,
+      outputLimit: 2e6,
+      idPrefix: "grid"
+    });
+    if (!(output.width > 0 && output.height > 0 && output.width <= 16384 && output.height <= 16384 && output.width * output.height <= 32 * 1024 * 1024))
+      return;
+    source = diagramSource(output.svg);
+  } finally {
+    engine.forgetTextWidths();
+  }
+  const image = document.createElement("img");
+  image.alt = "Mermaid 다이어그램";
+  image.src = source;
+  await image.decode();
+  if (!section.isConnected) return;
+  const picture = document.createElement("button");
+  picture.className = "md-diagram";
+  picture.type = "button";
+  picture.title = "다이어그램 확대";
+  picture.append(image);
+  picture.onclick = (e) => {
+    if (e.isTrusted) expand(image);
+  };
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.textContent = "소스 보기";
+  toggle.onclick = () => {
+    picture.hidden = !picture.hidden;
+    pre.hidden = !picture.hidden;
+    toggle.textContent = picture.hidden ? "다이어그램 보기" : "소스 보기";
+    resized(section);
+  };
+  pre.hidden = true;
+  bar.insertBefore(toggle, bar.lastChild);
+  section.append(picture);
+  resized(section);
+}
+var markdownCss = `
+.transcript button.md-picture{display:block;max-width:100%;margin:6px 0;overflow:hidden;cursor:zoom-in}
+.md-picture img{display:block;max-height:min(370px,50vh);max-width:100%;object-fit:contain}
+.transcript [data-markdown-image][aria-busy]{cursor:progress}
+.md-formula{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;scrollbar-width:thin}
+.md-formula math{font-size:1.11em}
+.md-formula.md-display{display:block;padding:4px 0;margin:8px auto;text-align:center}
+.transcript .md-bar>span:first-child{margin-right:auto}
+.transcript .md-diagram{display:flex;width:100%;background:transparent;cursor:zoom-in;padding:8px}
+.md-diagram img{display:block;max-width:100%;height:auto}
+.md-zoom{width:calc(100vw - 40px);height:calc(100vh - 40px);padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--fg);overflow:auto}
+.md-zoom::backdrop{background:#0008}
+.md-zoom button{display:block;margin-left:auto}
+.md-zoom img{display:block;width:100%;height:calc(100% - 28px);object-fit:contain}
+`;
+
+// editor/clipboard.ts
+function copyText(text) {
+  let supplied = false;
+  const write2 = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.clipboardData) return;
+    event.clipboardData.clearData();
+    event.clipboardData.setData("text/plain", text);
+    supplied = true;
+  };
+  document.addEventListener("copy", write2, true);
+  try {
+    return document.execCommand("copy") && supplied;
+  } catch {
+    return false;
+  } finally {
+    document.removeEventListener("copy", write2, true);
+  }
+}
+
+// editor/syntax.ts
+var languages = new Set(
+  "js jsx ts tsx javascript typescript java kotlin kt scala go golang rs rust c cpp cs csharp swift python py ruby rb php sql bash sh shell zsh json jsonc yaml yml css html xml vue svelte toml dockerfile".split(
+    " "
+  )
+);
+var keywords = new Set(
+  "abstract and as async await break case catch class const continue data def default do else elif enum export extends false final finally fn for foreach from func function fun if implements import in instanceof interface is lambda let match mut namespace new none null of or package private protected public record return static struct switch this throw throws true try type typeof undefined use val var void when where while with yield select join left inner outer right group by order insert update create table into values not delete set limit having on distinct echo then fi done".split(
+    " "
+  )
+);
+var tokens = /(?:\/\/|#|--)[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\\n])*`?|\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?)\b|[a-zA-Z_$][\w$]*/g;
+function highlight(code, source, language) {
+  const lang = language.toLowerCase();
+  if (!languages.has(lang) || source.length > 32e3) {
+    code.textContent = source;
+    return;
+  }
+  let cursor = 0, count = 0;
+  for (const match of source.matchAll(tokens)) {
+    const word = match[0];
+    const offset = match.index;
+    let token = "";
+    if (/^(?:\/\/|#|--|\/\*)/.test(word)) token = "comment";
+    else if (/^["'`]/.test(word)) token = "string";
+    else if (/^\d/.test(word)) token = "number";
+    else if (keywords.has(word.toLowerCase())) token = "key";
+    else if (source[offset + word.length] === "(" || /^[A-Z]/.test(word)) token = "name";
+    if (!token) continue;
+    if (++count > 1200) break;
+    const span = document.createElement("span");
+    span.className = "syntax-" + token;
+    span.textContent = word;
+    code.append(source.slice(cursor, offset), span);
+    cursor = offset + word.length;
+  }
+  code.append(source.slice(cursor));
+}
+
+// editor/markdown.ts
+function webLink(raw) {
+  if (!/^https?:\/\//i.test(raw) || /[\s\u0000-\u001f\u007f\\]/.test(raw)) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.hostname && !parsed.username && !parsed.password ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+function fileButton(label2, href) {
+  const button2 = element("button", "md-link md-file", label2);
+  button2.type = "button";
+  button2.dataset.fileHref = href;
+  button2.title = href;
+  button2.setAttribute("aria-haspopup", "dialog");
+  button2.setAttribute("role", "link");
+  return button2;
+}
+function linkLabel(label2, url) {
+  const target = webLink(url);
+  const href = !target && fileHref(url, "link");
+  if (href) return fileButton(label2, href);
+  if (!target || !globalThis.orca?.shell?.openExternal) {
+    const plain = element("span", "", label2);
+    plain.title = url;
+    return plain;
+  }
+  const link = element("button", "md-link", label2);
+  link.type = "button";
+  link.title = target;
+  link.setAttribute("role", "link");
+  link.onclick = async (event) => {
+    if (!event.isTrusted) return;
+    try {
+      await orca.shell?.openExternal(target);
+    } catch {
+      link.title = "외부 브라우저를 열 수 없습니다. " + target;
+      window.getSelection()?.selectAllChildren(link);
+    }
+  };
+  return link;
+}
+function element(tag2, className = "", text) {
+  const el = document.createElement(tag2);
+  if (className) el.className = className;
+  if (text !== void 0) el.textContent = text;
+  return el;
+}
+function prose(el, text) {
+  for (const part of detectedFiles(text))
+    el.append(part.href ? fileButton(part.text, part.href) : part.text);
+}
+function inline(el, text) {
+  const patterns = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|!?\[([^\]\n]{0,300})\]\(((?:[^()\n]|\([^()\n]*\)){1,4096})\)|\*([^*\n]+)\*|(\bhttps?:\/\/[^\s<>"'\x60]+)|((?<![\\$])(?:\$\$[^$\n]+\$\$|\$(?![\s$])(?:\\.|[^$\\\n])+(?<!\s)\$(?![\d$]))|(?<!\\)\\\([^\n]+?\\\)|(?<!\\)\\\[[^\n]+?\\\])/gi;
+  let cursor = 0;
+  for (const match of text.matchAll(patterns)) {
+    prose(el, text.slice(cursor, match.index));
+    const [raw, code, bold, strike, label2, url, italic, plain, math] = match;
+    if (math) el.append(formula(math));
+    else if (plain) {
+      const target = plain.replace(/[.,;!?\]}。]+$/, "").replace(/\)$/, plain.includes("(") ? ")" : "");
+      el.append(linkLabel(target, target), plain.slice(target.length));
+    } else if (url !== void 0) {
+      const name2 = label2.replace(/^\x60([^\x60]+)\x60$/, "$1");
+      const link = linkLabel(name2 || url.split("/").at(-1) || "이미지", url);
+      if (raw.startsWith("!") && link instanceof HTMLButtonElement && link.dataset.fileHref)
+        imageReference(link, link.dataset.fileHref);
+      el.append(link);
+    } else {
+      const tag2 = code ? "code" : bold ? "strong" : strike ? "s" : "em";
+      const child = element(tag2);
+      if (code) {
+        const href = fileHref(code, "code");
+        child.append(href ? fileButton(code, href) : code);
+      } else inline(child, bold || strike || italic);
+      el.append(child);
+    }
+    cursor = match.index + raw.length;
+  }
+  prose(el, text.slice(cursor));
+}
+function codeBlock(text, language, closed) {
+  if (closed && language.toLowerCase() === "math") return formula("$$" + text + "$$", true);
+  const section = element("div", "md-block");
+  const bar = element("div", "md-bar");
+  const copy2 = element("button", "", "복사");
+  copy2.type = "button";
+  copy2.setAttribute("aria-label", "코드 복사");
+  const pre = element("pre");
+  const code = element("code");
+  highlight(code, text, language);
+  copy2.onmousedown = (e) => e.preventDefault();
+  copy2.onclick = (e) => {
+    if (!e.isTrusted) return;
+    if (copyText(text)) {
+      copy2.textContent = "복사됨";
+    } else {
+      const selection = window.getSelection();
+      selection?.selectAllChildren(code);
+      copy2.textContent = selection ? "선택됨 · 복사 키 사용" : "직접 선택해 주세요";
+    }
+    setTimeout(() => {
+      copy2.textContent = "복사";
+    }, 2e3);
+  };
+  bar.append(element("span", "", language || "코드"), copy2);
+  pre.append(code);
+  section.append(bar, pre);
+  if (closed && language.toLowerCase() === "mermaid")
+    void diagram(section, bar, pre, text).catch(() => {
+    });
+  return section;
+}
+function cells(line) {
+  return line.trim().replace(/^\||\|$/g, "").split("|").map((s) => s.trim());
+}
+function table(lines3, index) {
+  const wrap = element("div", "md-table");
+  const node = element("table");
+  function add(parent, tag2, line) {
+    const row = element("tr");
+    for (const value of cells(line)) {
+      const cell = element(tag2);
+      inline(cell, value);
+      row.append(cell);
+    }
+    parent.append(row);
+  }
+  add(node.createTHead(), "th", lines3[index]);
+  index += 2;
+  const body = node.createTBody();
+  while (index < lines3.length && lines3[index].includes("|") && !/^\s*(?:```|~~~)/.test(lines3[index])) {
+    add(body, "td", lines3[index++]);
+  }
+  wrap.append(node);
+  return { wrap, index };
+}
+function markdown(el, text) {
+  const lines3 = text.replace(/\r\n?/g, "\n").split("\n");
+  if (text.length > 1e5 || lines3.length > 1600 || lines3.some((line) => line.length > 1e4)) {
+    el.append(element("p", "plain-block", text));
+    return;
+  }
+  let i = 0;
+  while (i < lines3.length) {
+    const line = lines3[i++];
+    if (!line.trim()) continue;
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s]*)/);
+    if (fence) {
+      const start2 = i;
+      while (i < lines3.length && !lines3[i].trimStart().startsWith(fence[1])) i++;
+      el.append(codeBlock(lines3.slice(start2, i).join("\n"), fence[2], i < lines3.length));
+      i++;
+      continue;
+    }
+    const mathOpener = /^ {0,3}(\$\$|\\\[)/.exec(line)?.[1];
+    if (mathOpener) {
+      const closer = mathOpener === "$$" ? "$$" : "\\]";
+      let end = i - 1;
+      const stop = Math.min(lines3.length, end + 150);
+      while (end < stop && !lines3[end].trimEnd().endsWith(closer)) end++;
+      if (end === i - 1 && line.trim() === mathOpener) {
+        end++;
+        while (end < stop && !lines3[end].trimEnd().endsWith(closer)) end++;
+      }
+      if (end < stop) {
+        const raw = lines3.slice(i - 1, end + 1).join("\n").trim();
+        if (!raw.slice(2, -2).includes(closer)) {
+          el.append(formula(raw, true));
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+    const heading = line.match(/^ {0,3}(#{1,6})\s+(.+)/);
+    if (heading) {
+      const title2 = element("h" + heading[1].length);
+      inline(title2, heading[2]);
+      el.append(title2);
+      continue;
+    }
+    if (/^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      el.append(element("hr"));
+      continue;
+    }
+    if (line.includes("|") && lines3[i]?.includes("|") && cells(lines3[i]).every((v) => /^:?-{2,}:?$/.test(v))) {
+      const result = table(lines3, i - 1);
+      el.append(result.wrap);
+      i = result.index;
+      continue;
+    }
+    const list = line.match(/^\s*([-+*]|\d+[.)])\s+(.+)/);
+    if (list) {
+      const tag3 = list[1].length === 1 ? "ul" : "ol";
+      const prev2 = el.lastElementChild;
+      const group = prev2?.localName === tag3 && lines3[i - 2]?.trim() ? prev2 : element(tag3);
+      if (group !== prev2) {
+        if (tag3 === "ol") group.setAttribute("start", String(parseInt(list[1], 10)));
+        el.append(group);
+      }
+      const item = element("li");
+      inline(item, list[2].replace(/^\[ \] /, "☐ ").replace(/^\[[xX]\] /, "☑ "));
+      group.append(item);
+      continue;
+    }
+    const quote = /^\s*>\s?/.test(line);
+    const tag2 = quote ? "blockquote" : "p";
+    const body = quote ? line.replace(/^\s*>\s?/, "") : line;
+    const prev = el.lastElementChild;
+    if (prev instanceof HTMLElement && prev.localName === tag2 && lines3[i - 2]?.trim()) {
+      const content = quote ? prev.querySelector("p") : prev;
+      content.append(element("br"));
+      inline(content, body);
+    } else {
+      const block = element(tag2);
+      const content = quote ? element("p") : block;
+      if (quote) block.append(content);
+      inline(content, body);
+      el.append(block);
+    }
+  }
+}
+
+// editor/worker-dock.ts
+var status = {
+  working: "실행 중",
+  monitoring: "실행 중",
+  waiting: "코디네이터 대기 중",
+  blocked: "코디네이터 대기 중",
+  idle: "유휴",
+  completed: "완료",
+  stopped: "예기치 않게 중지됨",
+  failed: "실패",
+  unverifiable: "상태를 확인할 수 없음"
+};
+function priority(w) {
+  if (w.state === "failed" || w.state === "stopped") return 0;
+  if (w.membership === "settled") return 3;
+  if (w.state === "working" || w.state === "monitoring") return 1;
+  if (w.state === "waiting" || w.state === "blocked" || w.state === "unverifiable") return 2;
+  return 3;
+}
+function workerLabel(workers) {
+  const agents = workers.filter((w) => w.kind === "agent").length;
+  const tasks = workers.length - agents;
+  const failed = workers.filter((w) => priority(w) === 0).length;
+  const running = workers.filter((w) => priority(w) === 1).length;
+  if (!workers.length) return "";
+  if (failed === workers.length) return failed + "개 실패";
+  if (!failed && !tasks && running) return running + "개 실행 중";
+  return [
+    failed && "확인 필요 " + failed + "개",
+    agents && "서브에이전트 " + agents + "개",
+    tasks && (agents ? "명령 " : "백그라운드 명령 ") + tasks + "개"
+  ].filter(Boolean).join(" · ");
+}
+function changedAt(w) {
+  return w.changedAt ?? w.settledAt ?? w.startedAt;
+}
+function compareWorkers(a, b) {
+  if (a.kind !== b.kind) return a.kind === "agent" ? -1 : 1;
+  return priority(a) - priority(b) || (changedAt(b) ?? 0) - (changedAt(a) ?? 0) || (a.order ?? Infinity) - (b.order ?? Infinity) || (a.key === b.key ? 0 : a.key < b.key ? -1 : 1);
+}
+function workerTime(at, now = Date.now()) {
+  const minutes = Math.floor((now - at) / 6e4);
+  if (minutes < 1) return "지금";
+  if (minutes < 60) return minutes + "분";
+  if (minutes < 1440) return Math.floor(minutes / 60) + "시간";
+  return Math.floor(minutes / 1440) + "일";
+}
+function refreshWorkerClocks(container) {
+  for (const clock2 of container.querySelectorAll(".worker-clock[data-at]")) {
+    const text = workerTime(Number(clock2.dataset.at));
+    if (clock2.textContent !== text) clock2.textContent = text;
+  }
+}
+var dockId = 0;
+function createWorkerDock(stream) {
+  const node = element("div", "worker-dock");
+  const pill = element("button");
+  const mark = element("span", "worker-mark");
+  const title2 = element("span", "clip");
+  const card = element("div", "worker-list");
+  let scope;
+  let workers = [];
+  let drawn = "";
+  const breakdown = element("div", "worker-breakdown");
+  const list = element("div", "worker-rows");
+  node.hidden = true;
+  node.dataset.workerDockFloat = "";
+  pill.type = "button";
+  pill.dataset.workerDockPill = "";
+  pill.setAttribute("aria-expanded", "false");
+  mark.setAttribute("aria-hidden", "true");
+  const dots = element("span", "worker-dots");
+  for (let i = 0; i < 9; i++) {
+    const dot2 = element("span");
+    dot2.style.animationDelay = (Math.floor(i / 3) + i % 3) * 2e3 / 7.5 + "ms";
+    dots.append(dot2);
+  }
+  mark.append(dots, glyph("M5 6l6 6-6 6m8 0h7", "worker-terminal"));
+  title2.dataset.workerDockPillTitle = "";
+  pill.append(mark, title2, glyph("m6 15 6-6 6 6", "worker-arrow"));
+  card.id = "worker-list-" + ++dockId;
+  card.dataset.workerDockPanel = "";
+  card.setAttribute("role", "region");
+  card.hidden = true;
+  pill.setAttribute("aria-controls", card.id);
+  card.append(breakdown, list);
+  node.append(pill, card);
+  function findAgent(key2) {
+    return stream.querySelector(
+      'details.agent-log[data-agent="' + CSS.escape(key2) + '"]'
+    );
+  }
+  function reveal(key2) {
+    const target = findAgent(key2);
+    if (!target) return;
+    close2();
+    let box = target;
+    while (box) {
+      box.open = true;
+      box = box.parentElement?.closest("details") ?? null;
+    }
+    target.querySelector("summary")?.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+  function draw2() {
+    const targets = new Set(
+      [...stream.querySelectorAll("details.agent-log[data-agent]")].map(
+        (e) => e.dataset.agent
+      )
+    );
+    const signature = JSON.stringify(
+      workers.map((w) => [
+        w.key,
+        w.label,
+        w.state,
+        w.kind,
+        w.detail,
+        w.membership,
+        changedAt(w),
+        targets.has(w.key)
+      ])
+    );
+    if (drawn === signature) return;
+    drawn = signature;
+    const selected = list.contains(document.activeElement) ? document.activeElement.dataset.workerDockRow : void 0;
+    const scroll = list.scrollTop;
+    const mixed = workers.some((w) => w.kind === "agent") && workers.some((w) => w.kind === "task");
+    const rows = [];
+    let group;
+    for (const worker of workers) {
+      const kind = worker.kind === "agent" ? "서브에이전트" : "백그라운드 명령";
+      if (mixed && group !== worker.kind) {
+        const heading = element("div", "worker-heading", kind);
+        heading.dataset.workerDockGroupLabel = "";
+        rows.push(heading);
+        group = worker.kind;
+      }
+      const row = element("button", "worker-row");
+      row.type = "button";
+      row.dataset.workerDockRow = worker.key;
+      row.dataset.state = worker.state;
+      row.dataset.kind = worker.kind;
+      const running = priority(worker) === 1;
+      const state = status[worker.state];
+      const indicator = element("span", "worker-indicator");
+      indicator.setAttribute("aria-hidden", "true");
+      indicator.dataset.level = ["failed", "running", "waiting", "done"][priority(worker)];
+      row.append(indicator, element("span", "worker-name clip", worker.label));
+      if (!running) row.append(element("span", "worker-state clip", state));
+      const at = changedAt(worker);
+      if (at !== void 0 && Number.isFinite(new Date(at).getTime())) {
+        const time2 = element("time", "worker-clock", workerTime(at));
+        time2.dataset.at = String(at);
+        time2.title = new Date(at).toLocaleString("ko-KR");
+        row.append(time2);
+      }
+      row.title = [worker.label, state, worker.detail].filter(Boolean).join("\n");
+      row.setAttribute(
+        "aria-label",
+        [mixed && kind, worker.label, state, worker.detail].filter(Boolean).join(" · ")
+      );
+      row.disabled = worker.kind !== "agent" || !targets.has(worker.key);
+      row.onclick = () => reveal(worker.key);
+      rows.push(row);
+    }
+    list.replaceChildren(...rows);
+    list.scrollTop = scroll;
+    if (selected) {
+      const active3 = rows.find(
+        (r) => r.dataset.workerDockRow === selected && r.matches("button:enabled")
+      );
+      (active3 ?? pill).focus({ preventScroll: true });
+    }
+  }
+  function outside(event) {
+    if (event.target instanceof Node && !node.contains(event.target)) close2();
+  }
+  function close2() {
+    card.hidden = true;
+    drawn = "";
+    list.replaceChildren();
+    list.scrollTop = 0;
+    pill.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("focusin", outside, true);
+  }
+  function open() {
+    draw2();
+    card.hidden = false;
+    pill.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
+  }
+  pill.onclick = () => card.hidden ? open() : close2();
+  node.onkeydown = (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    if (event.key === "Escape" && !card.hidden) {
+      close2();
+      pill.focus();
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      if (card.hidden) open();
+      const options = [...card.querySelectorAll("button:enabled"), pill];
+      const index = options.indexOf(document.activeElement);
+      const next = index + (event.key === "ArrowUp" ? -1 : 1);
+      options[(next + options.length) % options.length].focus();
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  function update(next, nextScope) {
+    if (scope !== nextScope || !next.length) close2();
+    scope = nextScope;
+    workers = [...next].sort(compareWorkers);
+    node.hidden = !workers.length;
+    if (!workers.length) {
+      title2.textContent = "";
+      pill.removeAttribute("aria-label");
+      pill.removeAttribute("title");
+      breakdown.textContent = "";
+      return;
+    }
+    const first = workers.reduce((best, row) => priority(row) < priority(best) ? row : best);
+    title2.textContent = workerLabel(workers);
+    mark.dataset.state = ["failed", "working", "waiting", "completed"][priority(first)];
+    const agents = workers.some((w) => w.kind === "agent");
+    const tasks = workers.some((w) => w.kind === "task");
+    const region = agents ? tasks ? "서브에이전트 및 백그라운드 명령" : "서브에이전트" : "백그라운드 명령";
+    mark.classList.toggle("commands-only", !agents);
+    const counts = workerBreakdown(workers);
+    breakdown.hidden = workers.every((w) => priority(w) === 1);
+    breakdown.textContent = counts;
+    card.setAttribute("aria-label", region);
+    card.setAttribute("aria-description", counts);
+    pill.setAttribute("aria-label", title2.textContent + ", 최근: " + first.label);
+    pill.title = counts;
+    if (!card.hidden) draw2();
+  }
+  return { node, update, dispose: close2 };
+}
+var workerDockCss = `
+.worker-dock{pointer-events:none;position:absolute;inset:6px 8px 0;display:flex;flex-direction:column-reverse;align-items:center;gap:8px;z-index:2;font-size:12px;line-height:16px}
+.worker-dock :is([data-worker-dock-pill],.worker-list){pointer-events:auto;background:light-dark(var(--chat-canvas),color-mix(in srgb,var(--fg) 4%,var(--chat-canvas)));border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 3px #0001,0 1px 2px #0001}
+.worker-dock [data-worker-dock-pill]{max-width:100%;min-height:26px;padding:0 10px 0 12px;gap:8px}
+.worker-dock [data-worker-dock-pill][aria-expanded=true]{background:var(--hover)}
+.worker-dock .worker-arrow{width:12px;height:12px;color:var(--muted)}
+.worker-dock [aria-expanded=true] .worker-arrow{transform:rotate(180deg)}
+.worker-dock .worker-mark{display:grid;place-items:center;width:12px;height:12px;flex:none}
+.worker-dock .worker-dots{display:grid;grid-template-columns:repeat(3,2px);gap:1px;color:var(--orca-agent-working,#c45100)}
+.worker-dock .worker-dots>span{background:currentColor;border-radius:1px;height:2px}
+@media(prefers-reduced-motion:no-preference){.worker-dock .worker-dots>span{animation:worker-dock-wave 2s ease-in-out both infinite}.worker-dock .worker-arrow{transition:transform .15s}}
+@keyframes worker-dock-wave{0%,60%,100%{opacity:.3}25%{opacity:.9}}
+.worker-dock .worker-mark:not([data-state=working])>*,.worker-dock .worker-mark:not(.commands-only) .worker-terminal,.worker-dock .commands-only .worker-dots{display:none}
+.worker-dock .worker-terminal{width:12px;height:12px;color:var(--orca-agent-working,#c45100)}
+.worker-dock .worker-mark:not([data-state=working])::before,.worker-dock .worker-indicator{content:"";width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.worker-dock .worker-mark[data-state=waiting]::before,.worker-dock .worker-indicator[data-level=waiting]{background:transparent;border:1.5px solid var(--muted)}
+.worker-dock .worker-mark[data-state=completed]::before,.worker-dock .worker-indicator[data-level=done]{background:var(--success)}
+.worker-dock .worker-mark[data-state=failed]::before,.worker-dock .worker-indicator[data-level=failed]{background:var(--danger)}
+.worker-dock .worker-list{display:flex;flex-direction:column;width:min(100%,36.25rem);max-height:312px;min-height:0;overflow:hidden;padding:6px;box-shadow:0 5px 24px #0002}
+.worker-dock .worker-breakdown{padding:5px 8px 7px;border-bottom:1px solid var(--line);line-height:17px;text-wrap:pretty;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.worker-dock .worker-rows{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;min-height:0}
+.worker-dock .worker-heading{padding:4px 8px 4px 32px;color:var(--muted)}
+.worker-dock .worker-heading:not(:first-child){border-top:1px solid var(--line);padding-top:8px;margin-top:4px}
+.worker-dock .worker-row{width:100%;display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:0 10px;text-align:left;padding:6px 8px 6px 10px;align-items:center}
+.worker-dock .worker-row:has(.worker-state){padding-block:8px}
+.worker-dock .worker-row:disabled{opacity:1;cursor:default}
+.worker-dock .worker-indicator{justify-self:center}
+.worker-dock .worker-indicator[data-level=running]{width:10px;height:10px;color:var(--orca-agent-working,#c45100);background:none;border:1.5px solid color-mix(in srgb,currentColor 23%,transparent);border-right-color:currentColor}
+@media(prefers-reduced-motion:no-preference){.worker-dock .worker-indicator[data-level=running]{animation:worker-spin 1s linear infinite}}
+@keyframes worker-spin{to{transform:rotate(360deg)}}
+.worker-dock .worker-name{font-size:13px;line-height:20px;font-weight:500}
+.worker-dock .worker-row[data-kind=task] .worker-name{font:12px/20px var(--code-font)}
+.worker-dock .worker-clock,.worker-dock .worker-state{font-size:11px;color:var(--muted);line-height:16px}
+.worker-dock .worker-state{grid-row:2;grid-column:2/-1}
+.worker-dock .worker-clock{grid-row:1;grid-column:3;font-variant-numeric:tabular-nums}
+.worker-dock .worker-row[data-state=failed] .worker-state,.worker-dock .worker-row[data-state=stopped] .worker-state{color:var(--danger)}
+.body:has(>.worker-dock:not([hidden]))>.latest{bottom:36px}
+.body:has(>.worker-dock:not([hidden]))>.transcript{padding-bottom:calc(var(--step)*8 + 26px)}
+`;
+
+// editor/requests.ts
+var pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function createPacer(now = () => performance.now(), sleep = pause) {
+  const interval = 134;
+  const burst = 18;
+  let next = -Infinity;
+  let pending = Promise.resolve();
+  const acquire = async () => {
+    let time2 = now();
+    while (time2 < next) {
+      await sleep(next - time2);
+      time2 = now();
+    }
+    next = Math.max(next, time2 - (burst - 1) * interval) + interval;
+  };
+  return () => pending = pending.then(acquire);
+}
+var requestSlot = createPacer();
+function errorCode(error) {
+  return error?.code;
+}
+async function readWithRetry(run, wait = pause) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      const code = errorCode(error);
+      const message = error?.message;
+      if (message === "file_missing" || message === "image_unavailable") throw error;
+      const limited = code === "rate_limited";
+      if (attempt >= (limited ? 2 : 1) || !limited && code !== "unavailable" && code !== "action_failed" && code !== "timeout")
+        throw error;
+      const retry = error.retryAfterMs;
+      const hint = limited && typeof retry === "number" && Number.isFinite(retry) ? Math.max(0, Math.min(1e4, retry)) + 30 : 0;
+      await wait(Math.max(hint, limited ? 450 * 2 ** attempt : 300));
+    }
+  }
+}
+
+// editor/pdf-viewer.ts
+function fileSurface(className, mount) {
+  const tag2 = "grid-file-surface";
+  if (!customElements.get(tag2)) {
+    customElements.define(
+      tag2,
+      class extends HTMLElement {
+        controller;
+        mount;
+        connectedCallback() {
+          this.controller = new AbortController();
+          this.mount?.(this, this.controller.signal);
+        }
+        disconnectedCallback() {
+          this.controller?.abort();
+          this.replaceChildren();
+        }
+      }
+    );
+  }
+  return Object.assign(document.createElement(tag2), { className, mount });
+}
+function openPdf(lib, data, signal) {
+  const url = URL.createObjectURL(new Blob([lib.gridPdfWorker], { type: "text/javascript" }));
+  const port = new Worker(url);
+  const worker = lib.PDFWorker.create({ port });
+  const task = lib.getDocument({
+    data,
+    worker,
+    maxImageSize: 32 * 1024 * 1024,
+    enableXfa: false,
+    useWorkerFetch: false,
+    BinaryDataFactory: class {
+      async fetch({ kind, filename }) {
+        const encoded = lib.gridPdfAssets[kind]?.[filename];
+        if (typeof encoded !== "string") throw Error("Unknown PDF asset");
+        return Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+      }
+    }
+  });
+  signal.addEventListener(
+    "abort",
+    () => {
+      const stop = () => {
+        if (worker.destroyed) return;
+        worker.destroy();
+        port.terminate();
+        URL.revokeObjectURL(url);
+      };
+      const timer = setTimeout(stop, 1e3);
+      void task.destroy().catch(() => {
+      }).finally(() => {
+        clearTimeout(timer);
+        stop();
+      });
+    },
+    { once: true }
+  );
+  return Promise.race([
+    task.promise,
+    new Promise((_, reject) => {
+      port.onerror = () => reject(Error("PDF worker unavailable"));
+    })
+  ]);
+}
+function controls(root2, viewer, events, name2, signal) {
+  const bar = element("div", "pdf-tools"), search = element("div", "pdf-search");
+  const input = element("input"), matches = element("span", "pdf-count"), scale = element("span", "pdf-scale", "100%");
+  input.type = "search";
+  input.placeholder = "PDF에서 찾기";
+  input.setAttribute("aria-label", input.placeholder);
+  matches.setAttribute("aria-live", "polite");
+  function control(parent, title2, icon2, run) {
+    const b = element("button");
+    b.type = "button";
+    b.title = title2;
+    b.setAttribute("aria-label", title2);
+    b.append(glyph(icon2));
+    b.onclick = run;
+    parent.append(b);
+    return b;
+  }
+  const min = 0.25, max = 5;
+  const zoom = (delta) => {
+    if (!delta) viewer.currentScaleValue = "page-width";
+    else
+      viewer.currentScale = Math.max(
+        min,
+        Math.min(max, viewer.currentScale * Math.pow(1.2, delta))
+      );
+  };
+  const glass = "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6";
+  const minus = control(bar, "축소", glass + "M7 10h6", () => zoom(-1));
+  control(bar, "너비에 맞춤", "M3 4v6h6M3 10a9 9 0 1 1 1 7", () => zoom(0));
+  const plus = control(bar, "확대", glass + "M7 10h6M10 7v6", () => zoom(1));
+  bar.append(scale);
+  const filename = element("span", "clip", name2);
+  filename.title = name2;
+  const show = () => {
+    search.hidden = false;
+    input.focus({ preventScroll: true });
+    input.select();
+  };
+  const hide = () => {
+    search.hidden = true;
+    events.dispatch("findbarclose", { source: root2 });
+    root2.focus({ preventScroll: true });
+  };
+  control(bar, "PDF에서 찾기 (⌘F)", glass, show);
+  bar.append(filename, element("span", "pdf-caption", "PDF 미리보기"));
+  search.hidden = true;
+  const find = (again = false, previous = false) => {
+    if (!input.value) {
+      matches.textContent = "";
+      events.dispatch("findbarclose", { source: root2 });
+      return;
+    }
+    events.dispatch("find", {
+      source: root2,
+      type: again ? "again" : "",
+      query: input.value,
+      highlightAll: true,
+      caseSensitive: false,
+      entireWord: false,
+      findPrevious: previous
+    });
+  };
+  input.oninput = () => find();
+  search.append(input, matches);
+  control(search, "이전 결과", "m6 15 6-6 6 6", () => find(true, true));
+  control(search, "다음 결과", "m6 9 6 6 6-6", () => find(true));
+  control(search, "찾기 닫기", "M6 6l12 12M18 6 6 18", hide);
+  root2.append(bar, search);
+  for (const type of ["updatefindmatchescount", "updatefindcontrolstate"])
+    events.on(type, ({ matchesCount: n }) => {
+      matches.textContent = n && input.value ? n.current + " / " + n.total : "";
+    });
+  events.on("scalechanging", ({ scale: value }) => {
+    if (!value) return;
+    scale.textContent = Math.round(value * 100) + "%";
+    plus.disabled = value >= max;
+    minus.disabled = value <= min;
+  });
+  root2.addEventListener(
+    "keydown",
+    (e) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "f") show();
+      else if (mod && ["=", "+", "-", "0"].includes(e.key))
+        zoom(e.key === "0" ? 0 : e.key === "-" ? -1 : 1);
+      else if (!search.hidden && e.key === "Escape") hide();
+      else if (e.target === input && e.key === "Enter" && !e.isComposing) find(true, e.shiftKey);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    { signal }
+  );
+  root2.addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey || !e.deltaY) return;
+      e.preventDefault();
+      zoom(e.deltaY < 0 ? 1 : -1);
+    },
+    { signal, passive: false }
+  );
+}
+function pdfViewer(file, name2) {
+  return fileSurface("grid-pdf", (root2, signal) => {
+    root2.tabIndex = 0;
+    root2.setAttribute("aria-label", name2);
+    const viewport = element("div", "pdf-scroll"), pages = element("div", "pdfViewer");
+    viewport.append(pages);
+    const preview2 = element("div", "pdf-preview");
+    preview2.append(viewport);
+    root2.append(preview2);
+    const life = new AbortController();
+    signal.addEventListener("abort", () => life.abort(), { once: true });
+    const fail2 = (error) => {
+      if (life.signal.aborted) return;
+      life.abort();
+      const label2 = error?.name === "PasswordException" ? "암호로 보호된 PDF입니다." : "PDF를 불러올 수 없어요.";
+      const alert = element("div", "side-info", label2);
+      alert.setAttribute("role", "alert");
+      root2.replaceChildren(alert);
+      root2.dispatchEvent(new Event("grid-preview-failed", { bubbles: true }));
+    };
+    void (async () => {
+      if (file.size > 50 * 1024 * 1024) throw Error("too_large");
+      const [lib, buffer] = await Promise.all([import("./pdf-local.mjs"), file.arrayBuffer()]);
+      if (signal.aborted) return;
+      const doc2 = await openPdf(lib, new Uint8Array(buffer), life.signal);
+      if (signal.aborted) return;
+      const eventBus = new lib.EventBus();
+      const linkService = new lib.PDFLinkService({ eventBus });
+      const findController = new lib.PDFFindController({ eventBus, linkService });
+      const viewer = new lib.PDFViewer({
+        container: viewport,
+        viewer: pages,
+        linkService,
+        eventBus,
+        findController,
+        abortSignal: life.signal,
+        removePageBorders: true,
+        textLayerMode: 1,
+        annotationMode: 0,
+        maxCanvasPixels: 16 * 1024 * 1024
+      });
+      linkService.setViewer(viewer);
+      controls(root2, viewer, eventBus, name2, life.signal);
+      let timer;
+      const resize2 = new ResizeObserver(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (life.signal.aborted) return;
+          if (viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width";
+          viewer.update();
+        }, 150);
+      });
+      eventBus.on("pagesinit", () => {
+        if (life.signal.aborted) return;
+        viewer.currentScaleValue = "page-width";
+        resize2.observe(viewport);
+      });
+      eventBus.on("pagerendered", ({ error }) => {
+        if (error) fail2(error);
+      });
+      life.signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          resize2.disconnect();
+          viewer.setDocument(null);
+          linkService.setDocument(null);
+          findController.setDocument(null);
+        },
+        { once: true }
+      );
+      viewer.setDocument(doc2);
+      linkService.setDocument(doc2);
+      findController.setDocument(doc2);
+    })().catch(fail2);
+  });
+}
+var pdfViewerCss = `
+.grid-pdf{isolation:isolate;position:relative;display:flex;flex-direction:column;min-height:0;height:100%;width:100%;color:var(--fg);background:var(--bg);outline:none;container-type:inline-size}
+.grid-pdf .pdf-preview{flex:1;min-height:0;position:relative;overflow:hidden}
+.grid-pdf .pdf-scroll{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;background:var(--hover)}
+.grid-pdf .pdf-tools,.grid-pdf .pdf-search{display:flex;align-items:center;min-height:38px;color:var(--muted);font:12px/16px var(--app-font);gap:4px;padding:6px 12px;border-top:1px solid var(--line)}
+.grid-pdf button{padding:0;width:22px;height:22px;flex:none}
+.grid-pdf button svg{width:14px;height:14px}
+.grid-pdf .pdf-tools .clip{margin-left:8px;flex:1;min-width:0}
+.grid-pdf .pdf-scale,.grid-pdf .pdf-count{font-variant-numeric:tabular-nums;white-space:nowrap;margin:0 6px 0 3px}
+.grid-pdf .pdf-search:not([hidden]){position:absolute;top:8px;right:8px;z-index:5;background:var(--bg);border:1px solid var(--line);border-radius:7px;box-shadow:0 4px 15px #0002;max-width:calc(100% - 16px)}
+.grid-pdf .pdf-search[hidden]{display:none}
+.grid-pdf .pdf-search input{width:160px;min-width:30px;background:none;color:inherit;font:inherit;border:none;outline:none}
+.grid-pdf .pdfViewer{--scale-factor:1;--page-bg-color:white}
+.grid-pdf .pdfViewer .page{--user-unit:1;--total-scale-factor:calc(var(--scale-factor)*var(--user-unit));--scale-round-x:1px;--scale-round-y:1px;direction:ltr;margin:0 auto 10px;position:relative;overflow:visible;background-color:var(--page-bg-color)}
+.grid-pdf .pdfViewer .canvasWrapper{overflow:hidden;width:100%;height:100%}
+.grid-pdf .pdfViewer canvas{position:absolute;inset:0;margin:0;display:block;width:100%;height:100%;contain:content}
+.grid-pdf .textLayer{color-scheme:only light;position:absolute;inset:0;overflow:clip;line-height:1;letter-spacing:normal;word-spacing:normal;text-size-adjust:none;text-align:initial;transform-origin:0 0;--min-font-size:1;--text-scale-factor:calc(var(--total-scale-factor)*var(--min-font-size))}
+.grid-pdf .textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;user-select:text;font-size:calc(var(--text-scale-factor)*var(--font-height,0));transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size)))}
+.grid-pdf .textLayer .markedContent{display:contents}
+.grid-pdf .textLayer .highlight{background:#ffe35880}
+.grid-pdf .textLayer .highlight.appended{position:initial}
+.grid-pdf .textLayer .highlight.selected{background:#65a3ff80}
+.grid-pdf .textLayer ::selection{background:#5b9aff60}
+.grid-pdf .textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;user-select:none;cursor:default}
+@container(max-width:340px){.grid-pdf .pdf-caption{display:none}.grid-pdf .pdf-tools{padding:5px}}
+`;
+
+// editor/upload.ts
+var chunkSize = 36 * 1024;
+function base64(chunk) {
+  const bytes = new Uint8Array(chunk);
+  let data = "";
+  for (let i = 0; i < bytes.length; i += 4096)
+    data += String.fromCharCode(...bytes.subarray(i, i + 4096));
+  return btoa(data);
+}
+function release(id, token) {
+  void orca.plugin.request("grid.upload", { id, action: "abort", token }).catch(() => {
+  });
+}
+async function stage(id, file, check4) {
+  await check4();
+  const { token } = await orca.plugin.request("grid.upload", {
+    id,
+    action: "start",
+    size: file.size,
+    name: file.name
+  });
+  if (!token) throw Error("upload unavailable");
+  try {
+    for (let offset = 0; offset < file.size; offset += chunkSize) {
+      await check4();
+      const chunk = await file.slice(offset, offset + chunkSize).arrayBuffer();
+      await requestSlot();
+      await check4();
+      const reply = await orca.plugin.request("grid.upload", {
+        id,
+        action: "append",
+        token,
+        offset,
+        content: base64(chunk)
+      });
+      if (reply.received !== offset + chunk.byteLength) throw Error("upload incomplete");
+    }
+    await check4();
+    const done = await orca.plugin.request("grid.upload", { id, action: "commit", token });
+    if (done.token !== token) throw Error("wrong upload");
+    return token;
+  } catch (error) {
+    release(id, token);
+    throw error;
+  }
+}
+var draftOpenLifetime = 4 * 6e4;
+var draftOpenCopies = /* @__PURE__ */ new WeakMap();
+async function openDraftCopy({ id, scope, draft }, destination, check4) {
+  await check4();
+  let saved = draftOpenCopies.get(draft);
+  if (!saved || saved.id !== id || saved.scope !== scope || saved.expires <= Date.now()) {
+    const token = await stage(id, draft, check4);
+    saved = { id, scope, token, expires: Date.now() + draftOpenLifetime };
+    draftOpenCopies.set(draft, saved);
+  }
+  await check4();
+  try {
+    return await orca.plugin.request("grid.draftAction", {
+      id,
+      scope,
+      token: saved.token,
+      destination
+    });
+  } catch (error) {
+    if (draftOpenCopies.get(draft) === saved && ["not_permitted", "conflict"].includes(error?.code))
+      draftOpenCopies.delete(draft);
+    throw error;
+  }
+}
+async function withUploads(id, files, submit, check4) {
+  const tickets = [];
+  const parts = [];
+  try {
+    for (const item of files) {
+      if (item.kind === "stored") {
+        parts.push("file:" + item.index);
+        continue;
+      }
+      if (item.kind === "existing") {
+        parts.push(item.index);
+        continue;
+      }
+      const { file } = item;
+      const token = await stage(id, file, check4);
+      tickets.push(token);
+      parts.push(token);
+    }
+    await check4();
+    return await submit(parts);
+  } finally {
+    for (const token of tickets) release(id, token);
+  }
+}
+
+// editor/file-menu.ts
+function fileShortcut(event) {
+  return event.isTrusted && !event.repeat && !event.isComposing && event.key === "Enter" && (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey);
+}
+var key = "grid.fileClick.v1";
+var copy = "M9 9h12v12H9zM15 6V3H3v12h3";
+var settings = "M10 2h4l.6 2.6 2 .9L19 4.3l2.2 3.4-2 2V14l2 2.2-2.2 3.5-2.5-1.3-1.9 1L14 22h-4l-.6-2.6-2-.9L5 19.7l-2.2-3.5 2-2.2V9.7l-2-2L5 4.3l2.5 1.2 1.9-.9ZM15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0";
+var external = "M14 3h7v7m0-7L10 14m0-9H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6";
+var check = "M20 6 9 17l-5-5";
+var closeCurrent;
+var clickMode = "actions";
+async function loadFilePreference() {
+  const mode = await orca.storage.get(key).catch(() => null);
+  if (mode === "open" || mode === "none") clickMode = mode;
+}
+function action(label2, run, path) {
+  const button2 = element("button", path ? "file-icon" : "file-action");
+  button2.type = "button";
+  button2.title = label2;
+  button2.setAttribute("aria-label", label2);
+  button2.append(path ? glyph(path) : element("span", "clip", label2));
+  button2.onclick = (event) => {
+    if (event.isTrusted) run();
+  };
+  return button2;
+}
+function fileRequest(source, destination) {
+  return "key" in source ? orca.plugin.request("grid.attachmentAction", { key: source.key, destination }) : orca.plugin.request("grid.openFile", { ...source, destination });
+}
+function activateFile(event, anchor, source, {
+  editor,
+  fail: fail2,
+  direct = false,
+  currentLink = () => anchor.isConnected ? anchor : void 0
+}) {
+  if (!event.isTrusted || "button" in event && event.type === "auxclick" && event.button !== 1)
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  const name2 = "draft" in source ? source.draft.name : fileName(source);
+  const html = /\.html?$/i.test(name2);
+  const externalAction = (destination) => {
+    if (!("draft" in source)) return fileRequest(source, destination);
+    return openDraftCopy(source, destination, async () => {
+      if (!currentLink()) throw Error("conflict");
+    });
+  };
+  const open = async (destination) => {
+    const link = currentLink();
+    if (!link || link.hasAttribute("data-opening-file")) return;
+    if (destination === "editor")
+      return editor(link, "draft" in source ? () => externalAction("system") : void 0);
+    link.dataset.openingFile = "";
+    link.setAttribute("aria-busy", "true");
+    try {
+      await externalAction(destination);
+    } catch (error) {
+      if (!currentLink()) return;
+      if (destination === "system" && error?.message === "file_open_failed") {
+        fail2(error);
+        const current = currentLink();
+        if (current && (!html || "draft" in source)) editor(current);
+        else if (current) await externalAction("browser").catch(fail2);
+        return;
+      }
+      fail2(error);
+    } finally {
+      delete link.dataset.openingFile;
+      link.removeAttribute("aria-busy");
+    }
+  };
+  fileMenu(event, anchor, {
+    html,
+    currentLink,
+    direct,
+    attachment: "key" in source || "draft" in source,
+    draft: "draft" in source,
+    open,
+    fail: fail2,
+    info: async () => {
+      if ("draft" in source) return { path: name2, system: true, html };
+      const result = await readWithRetry(() => fileRequest(source, "info"));
+      if (!("system" in result) || !currentLink()) throw Error("unavailable");
+      return result;
+    }
+  });
+}
+function fileMenu(event, anchor, options) {
+  closeCurrent?.();
+  const forced = event.type === "contextmenu";
+  const direct = options.direct || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || "button" in event && event.button === 1;
+  const primary = options.html ? "browser" : "editor";
+  const alternate = "system";
+  if (!forced && !direct && clickMode === "none") {
+    if (options.attachment) options.open("editor");
+    return;
+  }
+  if (!forced && (direct || clickMode === "open")) {
+    options.open(event.shiftKey ? alternate : primary);
+    return;
+  }
+  const rect = anchor.getBoundingClientRect();
+  const keyboard = !("clientX" in event) || event.detail === 0 && !forced;
+  const x = keyboard ? rect.left : event.clientX;
+  const y = keyboard ? rect.bottom : event.clientY;
+  const menu = element("div", "file-menu");
+  menu.dataset.linkActionPopover = "";
+  menu.setAttribute("role", "dialog");
+  menu.setAttribute("aria-label", "파일 작업");
+  const life = new AbortController();
+  const { signal } = life;
+  const close2 = (restore2 = false) => {
+    if (signal.aborted) return;
+    life.abort();
+    menu.remove();
+    closeCurrent = void 0;
+    anchor.removeAttribute("aria-expanded");
+    if (restore2) options.currentLink()?.focus({ preventScroll: true });
+  };
+  closeCurrent = () => close2();
+  const current = () => !signal.aborted && !!options.currentLink()?.getClientRects().length;
+  const place = () => {
+    const { offsetHeight: h, offsetWidth: w } = menu;
+    menu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + "px";
+    menu.style.top = Math.max(8, Math.min(y - h - 6 >= 8 ? y - h - 6 : y + 6, innerHeight - h - 8)) + "px";
+  };
+  const outside = (e) => {
+    if (!(e.target instanceof Node && menu.contains(e.target))) close2();
+  };
+  document.addEventListener("pointerdown", outside, { capture: true, signal });
+  document.addEventListener(
+    "scroll",
+    (e) => {
+      if (e.target instanceof Node && e.target.contains(anchor)) close2();
+    },
+    { capture: true, signal }
+  );
+  window.addEventListener("blur", closeCurrent, { signal });
+  window.addEventListener("resize", closeCurrent, { signal });
+  document.addEventListener("visibilitychange", closeCurrent, { signal });
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close2(true);
+        return;
+      }
+      const buttons = Array.from(menu.querySelectorAll("button:enabled"));
+      const i = buttons.indexOf(document.activeElement);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Tab") {
+        if (!buttons.length) return;
+        const backwards = e.key === "ArrowUp" || e.shiftKey;
+        const next = i < 0 ? backwards ? buttons.length - 1 : 0 : i + (backwards ? -1 : 1);
+        e.preventDefault();
+        e.stopPropagation();
+        buttons[(next + buttons.length) % buttons.length]?.focus({ preventScroll: true });
+      }
+    },
+    { capture: true, signal }
+  );
+  anchor.setAttribute("aria-expanded", "true");
+  anchor.setAttribute("aria-busy", "true");
+  signal.addEventListener("abort", () => anchor.removeAttribute("aria-busy"), { once: true });
+  void options.info().then((info) => {
+    if (!current()) return close2();
+    anchor.removeAttribute("aria-busy");
+    const head = element("div", "file-menu-head");
+    const label2 = element("span", "", info.path);
+    label2.title = info.path;
+    label2.dataset.terminalLinkDestination = "";
+    const copyLabel = options.draft ? "파일 이름 복사" : "파일 경로 복사";
+    const copyBtn = action(
+      copyLabel,
+      () => {
+        if (copyText(info.path)) {
+          copyBtn.replaceChildren(glyph(check));
+          copyBtn.setAttribute("aria-label", "복사됨");
+          setTimeout(() => {
+            copyBtn.replaceChildren(glyph(copy));
+            copyBtn.setAttribute("aria-label", copyLabel);
+          }, 1600);
+        } else window.getSelection()?.selectAllChildren(label2);
+      },
+      copy
+    );
+    const gear = action(
+      "파일 링크 설정",
+      () => {
+        menu.replaceChildren(element("div", "file-menu-head", "Grid에서 파일 링크 클릭"));
+        for (const [value, title2] of [
+          ["actions", "동작 메뉴 표시"],
+          ["open", "바로 열기"],
+          ["none", "⌘클릭으로만 열기"]
+        ]) {
+          const choice = action(title2, () => {
+            close2(true);
+            void orca.storage.set(key, value).then(() => {
+              clickMode = value;
+            }).catch(options.fail);
+          });
+          if (clickMode === value) choice.append(glyph(check));
+          menu.append(choice);
+        }
+        menu.append(element("small", "", "오른쪽 클릭으로 메뉴 열기"));
+        place();
+        menu.querySelector("button")?.focus({ preventScroll: true });
+      },
+      settings
+    );
+    head.append(label2, copyBtn, gear);
+    menu.append(head);
+    const add = (title2, destination, keys) => {
+      const button2 = action(title2, () => {
+        const valid3 = current();
+        close2(true);
+        if (valid3) options.open(destination);
+      });
+      button2.dataset.destination = destination;
+      if (destination === "finder" || destination === "system" && options.html)
+        button2.prepend(glyph(external));
+      if (destination === "browser")
+        button2.prepend(
+          glyph("M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M2 12h20M12 2Q4 12 12 22Q20 12 12 2")
+        );
+      if (keys.length) {
+        const group = element("span", "file-keys");
+        for (const k of keys) group.append(element("kbd", "", k));
+        button2.append(group);
+      }
+      menu.append(button2);
+    };
+    add(options.html ? "Orca 브라우저" : "파일 열기", primary, ["⌘", "Click"]);
+    if (info.system)
+      add(options.html ? "시스템 브라우저" : "기본 앱으로 열기", alternate, ["⇧", "⌘", "Click"]);
+    add("Finder에서 보기", "finder", []);
+    if (options.draft)
+      menu.append(element("small", "", "외부 앱과 Finder에서는 Orca에 저장한 첨부 사본을 열어요."));
+    document.body.append(menu);
+    place();
+    if (keyboard)
+      menu.querySelector(".file-action")?.focus({ preventScroll: true });
+  }).catch((error) => {
+    const show = current();
+    close2();
+    if (show) options.fail(error);
+  });
+}
+var fileMenuCss = `
+.file-menu{position:fixed;z-index:1000;box-sizing:border-box;width:max-content;min-width:min(208px,calc(100vw - 16px));max-width:min(336px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:4px;border:1px solid color-mix(in srgb,var(--fg) 14%,transparent);border-radius:8px;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(18px);color:var(--fg);box-shadow:0 16px 36px #0000003d,inset 0 1px #ffffff24;letter-spacing:.16px}
+.file-menu-head{display:flex;align-items:center;gap:4px;overflow:hidden;border-bottom:1px solid var(--line);margin-bottom:2px;padding:2px 6px;color:var(--muted);font:12px/16px "SF Mono",SFMono-Regular,Menlo,var(--code-font)}
+.file-menu-head>span{flex:1;min-width:0;word-break:break-all;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;user-select:text}
+.file-menu .file-icon{width:24px;height:24px;flex:none;padding:0;border-radius:8px}
+.file-menu svg{width:14px;height:14px;stroke-width:2}.file-menu .file-icon svg{width:12px;height:12px}.file-menu button{letter-spacing:inherit}
+.file-menu .file-action{height:32px;width:100%;justify-content:flex-start;gap:6px;padding:0 6px;border-radius:8px;font:400 13px/20px var(--app-font)}
+.file-menu .clip{flex:1;text-align:left}
+.file-keys{display:flex;gap:4px}
+.file-keys kbd{font:500 11px/17px var(--app-font);padding:0 4px;min-width:20px;border-radius:4px;border:1px solid color-mix(in srgb,var(--fg) 9%,transparent);color:var(--muted);background:color-mix(in srgb,var(--hover) 65%,transparent);box-shadow:0 1px 3px #0000001a,0 1px 2px -1px #0000001a}
+.file-menu small{display:block;padding:3px 6px;color:var(--muted)}
+`;
+
+// editor/side-file.ts
+import {
+  filePreviewForPath,
+  nativeChatAttachmentPreviewKind as nativeChatAttachmentPreviewKind2,
+  playableBrowserMediaMimeType
+} from "./native-file-links.mjs";
+async function loadSideFile(source) {
+  if ("key" in source) {
+    const kind = nativeChatAttachmentPreviewKind2(source.name);
+    if (kind === "text" || kind === "csv") {
+      try {
+        const { text } = await readWithRetry(
+          () => orca.plugin.request("grid.preview", { key: source.key })
+        );
+        return { kind: "text", path: source.name, relative: source.name, text };
+      } catch (error) {
+        if (!["too_large", "not_permitted"].includes(error?.code ?? ""))
+          throw error;
+      }
+    }
+    const page2 = await readWithRetry(
+      () => orca.plugin.request("grid.attachmentAction", { key: source.key, destination: "side" })
+    );
+    if (!("kind" in page2)) throw Error("unavailable");
+    return page2;
+  }
+  const page = await readWithRetry(
+    () => orca.plugin.request("grid.openFile", { ...source, destination: "side" })
+  );
+  if (!("kind" in page)) throw Error("unavailable");
+  return page;
+}
+function fileName(source) {
+  if ("key" in source) return source.name;
+  const leaf = source.href.split("/").at(-1).replace(/(?:#L[\dLC-]+|:\d+(?::\d+)?)$/i, "");
+  try {
+    return decodeURIComponent(leaf);
+  } catch {
+    return leaf;
+  }
+}
+function documentLink(source, relative, href) {
+  if ("key" in source) return;
+  const { id, scope } = source;
+  if (/^(?:file:\/\/\/|\/|~\/)/i.test(href)) return { id, scope, href };
+  const parts = relative.split("/").slice(0, -1);
+  const dir = source.fromChange ? source.href.split("/").slice(0, -1) : parts.map(encodeURIComponent);
+  let depth = parts.length;
+  while (href.startsWith("../")) {
+    if (depth-- === 0 || !dir.length) return;
+    dir.pop();
+    href = href.slice(3);
+  }
+  if (!href || /^(?:\/|~|file:)/i.test(href) || !fileHref(href, "link")) return;
+  return { id, scope, href: [...dir, href].join("/") };
+}
+function isMarkdown(path) {
+  return /\.(?:md|markdown|mdown|mdx)$/i.test(path);
+}
+function sourceView(text, file, jump) {
+  const pre = element("pre", "side-source");
+  const body = element("code");
+  const source = text.replace(/\r\n?/g, "\n");
+  const lines3 = source.split("\n");
+  const numbers = element(
+    "span",
+    "side-numbers",
+    Array.from({ length: lines3.length }, (_, i) => i + 1).join("\n")
+  );
+  numbers.setAttribute("aria-hidden", "true");
+  highlight(body, source, file.relative.split(".").pop() ?? "");
+  pre.append(numbers, body);
+  if (file.line) {
+    const row = Math.min(file.line, lines3.length) - 1;
+    const column = Math.min((file.column ?? 1) - 1, lines3[row].length);
+    const selected = element("span", "side-selected");
+    selected.setAttribute("aria-hidden", "true");
+    selected.style.top = row + "lh";
+    selected.dataset.line = String(row + 1);
+    selected.dataset.column = String(column + 1);
+    pre.prepend(selected);
+    requestAnimationFrame(() => {
+      const viewport = pre.parentElement;
+      if (!viewport || !pre.isConnected) return;
+      if (jump) viewport.scrollTop = selected.offsetTop - viewport.clientHeight / 3;
+      let offset = lines3.slice(0, row).join("\n").length + (row ? 1 : 0) + column;
+      const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+        const length = node.textContent?.length ?? 0;
+        if (offset > length) {
+          offset -= length;
+          continue;
+        }
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.collapse(true);
+        const x = range.getBoundingClientRect().left - pre.getBoundingClientRect().left;
+        if (x > 0) {
+          const marker = element("span", "side-column");
+          marker.style.left = x + "px";
+          selected.append(marker);
+          if (jump) viewport.scrollLeft = Math.max(0, x - viewport.clientWidth * 0.55);
+        }
+        break;
+      }
+    });
+  }
+  return pre;
+}
+function isPreviewable(path) {
+  return isMarkdown(path) || /\.(?:csv|tsv|svg|ipynb)$/i.test(path);
+}
+function delimitedRows(source, separator) {
+  const rows = [];
+  let row = [], field = "", quoted = false, clipped = false;
+  const text = source.replace(/\r\n?/g, "\n");
+  let cells3 = 0;
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === void 0) return null;
+      if (c !== '"') field += c;
+      else if (text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else {
+        quoted = false;
+        if (i + 1 < text.length && text[i + 1] !== separator && text[i + 1] !== "\n") return null;
+      }
+    } else if (c === '"' && !field) quoted = true;
+    else if (c === separator || c === "\n" || c === void 0) {
+      if (c === void 0 && !row.length && !field && text.endsWith("\n")) break;
+      if (row.length < 100) row.push(field);
+      else clipped = true;
+      field = "";
+      if (c !== separator) {
+        rows.push(row);
+        cells3 += row.length;
+        row = [];
+        if (cells3 >= 1e4 || rows.length >= 1e3) {
+          if (i + 1 < text.length) clipped = true;
+          break;
+        }
+      }
+    } else field += c;
+  }
+  return { rows, clipped };
+}
+function tablePreview(text, separator) {
+  const parsed = delimitedRows(text, separator);
+  if (!parsed) return element("div", "side-info", "따옴표를 확인하세요. 소스에서 원문을 볼 수 있어요.");
+  const wrap = element("div", "side-table");
+  if (parsed.clipped)
+    wrap.append(element("div", "side-info", "표의 일부만 표시합니다. 소스에서 전체 내용을 확인하세요."));
+  const table2 = element("table");
+  const head = table2.createTHead(), body = table2.createTBody();
+  parsed.rows.forEach((row, i) => {
+    const tr = (i === 0 ? head : body).insertRow();
+    tr.append(element("th", "", String(i + 1)));
+    for (const field of row) tr.append(element(i === 0 ? "th" : "td", "", field));
+  });
+  wrap.append(table2);
+  return wrap;
+}
+function svgPreview(file) {
+  const failed = () => element("div", "side-info", "SVG 미리보기를 표시할 수 없어요. 소스에서 내용을 확인하세요.");
+  if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|<\s*(?:script|foreignObject)\b|\bon[a-z]+\s*=|\bhref\s*=\s*["'](?!#)|@import|url\s*\(\s*["']?(?![#'"])/i.test(
+    file.text
+  ))
+    return failed();
+  const image = element("img", "side-image");
+  image.alt = file.relative;
+  image.onerror = () => image.replaceWith(failed());
+  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(file.text);
+  return image;
+}
+function lines(value) {
+  return typeof value === "string" ? value : Array.isArray(value) && value.every((s) => typeof s === "string") ? value.join("") : void 0;
+}
+function notebookCells(text) {
+  try {
+    const raw = JSON.parse(text);
+    if (raw?.nbformat !== 4 || !Array.isArray(raw.cells)) return;
+    const language = typeof raw.metadata?.language_info?.name === "string" ? String(raw.metadata.language_info.name).slice(0, 48) : "python";
+    const cells3 = [];
+    for (const cell of raw.cells.slice(0, 200)) {
+      const source = lines(cell?.source);
+      const kind = cell?.cell_type;
+      if (source === void 0 || !["markdown", "code", "raw"].includes(kind)) return;
+      const outputs = [];
+      if (kind === "code" && Array.isArray(cell.outputs)) {
+        for (const output of cell.outputs.slice(0, 20)) {
+          outputs.push(
+            lines(output?.text) ?? lines(output?.data?.["text/plain"]) ?? lines(output?.traceback) ?? "이 출력은 소스에서 확인하세요."
+          );
+        }
+        if (cell.outputs.length > 20) outputs.push("나머지 출력은 소스에서 확인하세요.");
+      }
+      cells3.push({
+        kind,
+        source,
+        outputs,
+        execution: Number.isSafeInteger(cell.execution_count) ? String(cell.execution_count) : " "
+      });
+    }
+    return { cells: cells3, language, clipped: raw.cells.length > cells3.length };
+  } catch {
+    return;
+  }
+}
+function notebookPreview(text, source, relative, follow) {
+  const notebook = notebookCells(text);
+  if (!notebook)
+    return element("div", "side-info", "노트북 형식을 읽을 수 없어요. 소스에서 내용을 확인하세요.");
+  if (!notebook.cells.length) return element("div", "side-info", "빈 노트북입니다.");
+  const documentView = element("div", "side-notebook");
+  for (const cell of notebook.cells) {
+    const row = element("section", "notebook-cell");
+    if (cell.kind === "markdown") {
+      const copy2 = element("div", "prose");
+      markdown(copy2, cell.source);
+      for (const button2 of copy2.querySelectorAll("button[data-file-href]")) {
+        const child = documentLink(source, relative, button2.dataset.fileHref);
+        if (!child) {
+          button2.replaceWith(button2.textContent ?? "");
+          continue;
+        }
+        bindDocumentLink(button2, child, follow);
+      }
+      row.append(copy2);
+    } else {
+      const pre = element("pre");
+      const code = element("code");
+      if (cell.kind === "code") {
+        row.append(element("div", "cell-caption", "[" + cell.execution + "]  " + notebook.language));
+        highlight(code, cell.source, notebook.language);
+      } else code.textContent = cell.source;
+      pre.append(code);
+      row.append(pre);
+      for (const output of cell.outputs) row.append(element("pre", "cell-result", output));
+    }
+    documentView.append(row);
+  }
+  if (notebook.clipped)
+    documentView.append(element("div", "side-info", "나머지 셀은 소스에서 확인하세요."));
+  return documentView;
+}
+async function loadFileMedia(source, mime, signal) {
+  const target = "key" in source ? { key: source.key } : source;
+  let ticket;
+  let offset = 0;
+  let size = 0;
+  const parts = [];
+  try {
+    do {
+      signal?.throwIfAborted();
+      await requestSlot();
+      signal?.throwIfAborted();
+      const chunk = await orca.plugin.request(
+        "grid.fileMedia",
+        ticket ? { ticket, offset } : { source: target }
+      );
+      if ("cancelled" in chunk) throw Error("cancelled");
+      if (!/^[a-f0-9]{64}$/.test(chunk.ticket) || chunk.offset !== offset || !Number.isSafeInteger(chunk.size) || chunk.size <= 0 || chunk.size > 50 * 1024 * 1024 || ticket && (chunk.ticket !== ticket || chunk.size !== size) || !chunk.content || chunk.content.length > 699052)
+        throw Error("file_changed");
+      ticket = chunk.ticket;
+      size = chunk.size;
+      signal?.throwIfAborted();
+      const raw = atob(chunk.content);
+      if (raw.length !== Math.min(512 * 1024, size - offset)) throw Error("file_changed");
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      parts.push(new Blob([bytes]));
+      offset += bytes.length;
+    } while (offset < size);
+    return new Blob(parts, { type: playableBrowserMediaMimeType(mime) });
+  } finally {
+    if (ticket && offset < size)
+      void orca.plugin.request("grid.fileMedia", { ticket, cancel: true }).catch(() => {
+      });
+  }
+}
+function fileFallback(source, message, browser = false) {
+  const wrap = element("div", "side-info file-fallback");
+  const issue = element("div", "file-open-issue");
+  issue.setAttribute("role", "alert");
+  const add = (caption, destination) => {
+    const button2 = element("button", "side-pdf", caption);
+    button2.type = "button";
+    button2.onclick = async (event) => {
+      if (!event.isTrusted || button2.disabled || !wrap.isConnected) return;
+      button2.disabled = true;
+      issue.textContent = "";
+      try {
+        await fileRequest(source, destination);
+      } catch (error) {
+        issue.textContent = openFileError(error);
+      } finally {
+        button2.disabled = false;
+      }
+    };
+    wrap.append(button2);
+  };
+  wrap.append(element("span", "", message));
+  add("기본 앱으로 열기", "system");
+  if (browser && "href" in source) add("Orca 브라우저에서 PDF 열기", "browser");
+  add("Finder에서 보기", "finder");
+  wrap.append(issue);
+  return wrap;
+}
+function filePreview(file, source) {
+  if (file.reason === "private") return element("div", "side-info", messages.private);
+  const media = filePreviewForPath(file.relative);
+  if (!media || media.mimeType === "image/svg+xml")
+    return fileFallback(source, messages[file.reason]);
+  return fileSurface("file-media", (root2, signal) => {
+    root2.append(element("div", "side-info", "불러오는 중…"));
+    const fail2 = (error) => {
+      if (signal.aborted) return;
+      const large = error?.code === "too_large";
+      root2.replaceChildren(
+        fileFallback(source, large ? messages.large : "파일을 미리 볼 수 없어요.", !!file.pdf)
+      );
+    };
+    void loadFileMedia(source, media.mimeType, signal).then((blob) => {
+      if (signal.aborted) return;
+      if (media.kind === "pdf") {
+        root2.addEventListener("grid-preview-failed", () => fail2(), { signal, once: true });
+        root2.replaceChildren(pdfViewer(blob, file.relative));
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const view = media.kind === "image" ? element("img", "side-image") : element(media.kind);
+      if (view instanceof HTMLImageElement) view.alt = file.relative;
+      else {
+        view.controls = true;
+        view.preload = "metadata";
+        view.setAttribute("aria-label", file.relative);
+        if (view instanceof HTMLVideoElement) view.playsInline = true;
+      }
+      const release2 = () => {
+        view.onerror = null;
+        if (view instanceof HTMLMediaElement) view.pause();
+        view.removeAttribute("src");
+        if (view instanceof HTMLMediaElement) view.load();
+        URL.revokeObjectURL(url);
+      };
+      signal.addEventListener("abort", release2, { once: true });
+      view.onerror = () => {
+        signal.removeEventListener("abort", release2);
+        release2();
+        fail2();
+      };
+      view.src = url;
+      root2.replaceChildren(view);
+    }).catch(fail2);
+  });
+}
+function bindDocumentLink(button2, child, follow) {
+  const showError = (error) => {
+    button2.title = openFileError(error);
+    const line = element("span", "file-link-error", button2.title);
+    line.setAttribute("role", "alert");
+    button2.after(line);
+    setTimeout(() => line.remove(), 5e3);
+  };
+  button2.addEventListener("keydown", (event) => {
+    if (fileShortcut(event))
+      activateFile(event, button2, child, {
+        direct: true,
+        editor: () => follow(child),
+        fail: showError
+      });
+  });
+  for (const type of ["click", "auxclick", "contextmenu"])
+    button2.addEventListener(
+      type,
+      (event) => activateFile(event, button2, child, {
+        direct: true,
+        editor: () => follow(child),
+        fail: showError
+      })
+    );
+}
+var sidePreviewCss = pdfViewerCss + `
+.file-pane .side-notebook{padding:14px}
+.file-pane .notebook-cell+.notebook-cell{margin-top:16px}
+.file-pane .notebook-cell pre{padding:10px 12px;background:var(--code-bg);border:1px solid var(--code-line);border-radius:8px;white-space:pre;overflow:auto;max-height:42vh}
+.file-pane .notebook-cell pre.cell-result{border:0;background:none;white-space:pre-wrap;overflow-wrap:anywhere;max-height:28vh}
+.file-pane .cell-caption{padding:0 0 5px;color:var(--muted);font:12px var(--code-font);white-space:pre-wrap}
+:is(.file-pane,.attachment-preview) .side-table table{font:12px/1.5 var(--code-font);min-width:100%;width:max-content;text-align:left;white-space:pre-wrap}
+:is(.file-pane,.attachment-preview) .side-table :is(th,td){max-width:36ch;overflow-wrap:anywhere;vertical-align:top;border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:5px 10px}
+:is(.file-pane,.attachment-preview) .side-table :is(th,td):first-child{position:sticky;left:0;text-align:right;color:var(--muted);min-width:4ch}
+:is(.file-pane,.attachment-preview) .side-table th{background:var(--hover);font-weight:500}
+:is(.file-pane,.attachment-preview) .side-table thead{position:sticky;top:0;z-index:2}
+.file-pane .file-fallback{display:flex;flex-direction:column;align-items:center;gap:8px;min-height:100%;justify-content:center;font-size:13px}
+.file-pane .file-open-issue{font-size:12px}
+.file-pane .file-link-error{color:var(--danger);font-size:12px;margin-inline-start:6px}
+.file-media{display:flex;align-items:center;justify-content:center;width:100%;height:100%;min-height:0}
+.file-media :is(audio,video){width:100%;max-height:100%;object-fit:contain}
+.file-media audio{max-width:480px}
+.file-pane .side-pdf{border:1px solid var(--line);white-space:normal;padding:6px 10px}
+`;
+var messages = {
+  private: "이 파일은 Grid에서 미리 볼 수 없어요.",
+  large: "파일이 커서 미리 볼 수 없어요.",
+  binary: "미리보기를 지원하지 않는 파일 형식이에요."
+};
+function renderSideFile(file, formatted, source, jump, follow) {
+  if (file.kind === "unsupported") return filePreview(file, source);
+  if (file.kind === "image") {
+    const image = element("img", "side-image");
+    image.alt = file.relative;
+    image.src = "data:" + file.mime + ";base64," + file.content;
+    image.onerror = () => image.replaceWith(element("div", "side-info", "이미지를 표시할 수 없어요."));
+    return image;
+  }
+  if (!file.text) return element("div", "side-info", "빈 파일입니다.");
+  if (!formatted) return sourceView(file.text, file, jump);
+  if (/\.ipynb$/i.test(file.relative))
+    return notebookPreview(file.text, source, file.relative, follow);
+  if (/\.svg$/i.test(file.relative)) return svgPreview(file);
+  if (/\.[ct]sv$/i.test(file.relative))
+    return tablePreview(file.text, /\.tsv$/i.test(file.relative) ? "	" : ",");
+  const prose2 = element("div", "prose side-markdown");
+  markdown(prose2, file.text);
+  for (const link of prose2.querySelectorAll('span[title^="../"]')) {
+    if (documentLink(source, file.relative, link.title))
+      link.replaceWith(fileButton(link.textContent ?? link.title, link.title));
+  }
+  const pictures = [];
+  for (const button2 of prose2.querySelectorAll("button[data-file-href]")) {
+    const href = button2.dataset.fileHref;
+    const child = documentLink(source, file.relative, href);
+    if (!child) {
+      button2.replaceWith(button2.textContent ?? "");
+      continue;
+    }
+    if (button2.hasAttribute("data-markdown-image") && !/^(?:~|\/|file:)/i.test(href) && /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(href)) {
+      if (pictures.length < 4) pictures.push({ button: button2, ref: child });
+    }
+    button2.onclick = null;
+    bindDocumentLink(button2, child, follow);
+  }
+  if (pictures.length)
+    queueMicrotask(async () => {
+      for (const { button: button2, ref } of pictures) {
+        if (!button2.isConnected) return;
+        try {
+          const pic = await loadSideFile(ref);
+          if (!button2.isConnected || pic.kind !== "image") continue;
+          const img = element("img");
+          img.alt = button2.textContent ?? "";
+          img.src = "data:" + pic.mime + ";base64," + pic.content;
+          await img.decode();
+          button2.classList.add("side-picture");
+          button2.replaceChildren(img);
+        } catch {
+        }
+      }
+    });
+  return prose2;
+}
+
+// editor/layout.ts
+var columns = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]];
+var floor = 15;
+var epsilon = 1e-8;
+function boundaries(count) {
+  const rows = columns[count] ?? [];
+  const cuts = rows.flatMap(
+    (width, row) => Array.from({ length: width - 1 }, (_, i) => ({
+      row,
+      width,
+      initial: (i + 1) * 100 / width,
+      first: i === 0,
+      last: i + 2 === width
+    }))
+  );
+  if (rows.length === 2) {
+    cuts.push({ row: -1, width: 2, first: true, last: true, initial: 50 });
+  }
+  return cuts;
+}
+function validSplits(count, input) {
+  const cuts = boundaries(count);
+  if (!Array.isArray(input) || input.length !== cuts.length || !cuts.every(
+    ({ first }, i) => Number.isFinite(input[i]) && input[i] >= floor - epsilon && input[i] <= 100 - floor + epsilon && (first || input[i] - input[i - 1] >= floor - epsilon)
+  )) {
+    return cuts.map((cut) => cut.initial);
+  }
+  return [...input];
+}
+function clamp(n, low, high) {
+  return Math.max(low, Math.min(n, high));
+}
+function layoutGrid(root2, cells3, splits, commit) {
+  const rows = columns[cells3.length];
+  if (!rows?.length) return () => {
+  };
+  const cuts = boundaries(cells3.length);
+  let saved = validSplits(cells3.length, splits);
+  let drag = null;
+  let frame2 = 0;
+  const handles = cuts.map(({ row }, i) => {
+    const horizontal = row === -1;
+    const h = root2.ownerDocument.createElement("div");
+    h.dataset.gridDivider = String(i + 1);
+    h.tabIndex = 0;
+    h.setAttribute("role", "separator");
+    h.setAttribute(
+      "aria-label",
+      horizontal ? "행 높이 조절" : `${row + 1}행 분할 너비 조절 ${i + 1}`
+    );
+    h.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
+    h.title = "드래그 또는 방향키로 조절 · 더블클릭으로 초기화";
+    h.style.cssText = `position:absolute;z-index:5;touch-action:none;user-select:none;display:grid;place-items:center;outline:none;cursor:${horizontal ? "row" : "col"}-resize;` + (horizontal ? "height:8px;left:0;width:100%;transform:translateY(-50%)" : "width:8px;transform:translateX(-50%)");
+    const line = root2.ownerDocument.createElement("span");
+    line.style.cssText = "pointer-events:none;" + (horizontal ? "height:1px;width:100%" : "width:1px;height:100%");
+    h.append(line);
+    function highlight2() {
+      const lit = h.matches(":hover, :focus-visible") || drag?.index === i;
+      h.style.background = lit ? "var(--hover)" : "transparent";
+      line.style.background = lit ? "var(--accent)" : "var(--line)";
+    }
+    h.onpointerenter = h.onpointerleave = h.onfocus = h.onblur = highlight2;
+    const axis = (e) => horizontal ? e.clientY : e.clientX;
+    h.onpointerdown = (e) => {
+      if (drag || e.button !== 0) return;
+      e.preventDefault();
+      h.setPointerCapture(e.pointerId);
+      const rect = h.getBoundingClientRect();
+      drag = {
+        index: i,
+        id: e.pointerId,
+        at: null,
+        offset: axis(e) - (horizontal ? rect.top + rect.height / 2 : rect.left + rect.width / 2)
+      };
+      highlight2();
+    };
+    h.onpointermove = (e) => {
+      if (drag?.id !== e.pointerId || drag.index !== i) return;
+      const rect = root2.getBoundingClientRect();
+      const extent = horizontal ? rect.height : rect.width;
+      if (!extent) return;
+      drag.at = (axis(e) - drag.offset - (horizontal ? rect.top : rect.left)) / extent * 100;
+      if (!frame2)
+        frame2 = requestAnimationFrame(() => {
+          frame2 = 0;
+          paint();
+        });
+    };
+    function finish(e, keep) {
+      if (drag?.id !== e.pointerId || drag.index !== i) return;
+      const { at } = drag;
+      drag = null;
+      if (frame2) cancelAnimationFrame(frame2);
+      frame2 = 0;
+      highlight2();
+      if (keep && at !== null) save(i, at);
+      else paint();
+    }
+    h.onpointerup = (e) => finish(e, true);
+    h.onlostpointercapture = h.onpointercancel = (e) => finish(e, false);
+    h.ondblclick = () => {
+      if (!drag) save(i, cuts[i].initial);
+    };
+    h.onkeydown = (e) => {
+      if (drag) return;
+      const keys = horizontal ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+      if (!keys.includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      save(i, geometry().values[i] + (e.key === keys[0] ? -2 : 2));
+    };
+    root2.append(h);
+    highlight2();
+    return h;
+  });
+  function geometry() {
+    const xMin = Math.max(floor, 24e3 / root2.clientWidth);
+    const yMin = Math.max(floor, 18e3 / root2.clientHeight);
+    const values = [...saved];
+    const minima = cuts.map((c) => Math.min(c.row === -1 ? yMin : xMin, 100 / c.width));
+    cuts.forEach((cut, i) => {
+      const left = cut.first ? 0 : values[i - 1];
+      const remaining = cut.last ? 1 : 2;
+      values[i] = clamp(values[i], left + minima[i], 100 - remaining * minima[i]);
+    });
+    const ranges = cuts.map((cut, i) => ({
+      min: (cut.first ? 0 : values[i - 1]) + minima[i],
+      max: (cut.last ? 100 : values[i + 1]) - minima[i]
+    }));
+    return { values, ranges };
+  }
+  function save(i, at) {
+    const { values, ranges } = geometry();
+    const next = clamp(at, ranges[i].min, ranges[i].max);
+    if (Math.abs(next - values[i]) <= epsilon) {
+      paint();
+      return;
+    }
+    values[i] = next;
+    saved = saved.map((value, j) => cuts[i].row === cuts[j].row ? values[j] : value);
+    paint();
+    commit([...saved]);
+  }
+  function paint() {
+    const { values, ranges } = geometry();
+    if (drag && drag.at !== null) {
+      const { min, max } = ranges[drag.index];
+      values[drag.index] = clamp(drag.at, min, max);
+    }
+    const y = rows.length === 1 ? 100 : values[values.length - 1];
+    let k = 0;
+    let cell = 0;
+    rows.forEach((width, row) => {
+      let left = 0;
+      for (let col = 0; col < width; col++) {
+        const right = col === width - 1 ? 100 : values[k++];
+        Object.assign(cells3[cell++].style, {
+          position: "absolute",
+          left: left + "%",
+          top: (row ? y : 0) + "%",
+          width: right - left + "%",
+          height: (row ? 100 - y : y) + "%"
+        });
+        left = right;
+      }
+    });
+    handles.forEach((h, i) => {
+      const { row } = cuts[i];
+      if (row === -1) h.style.top = y + "%";
+      else
+        Object.assign(h.style, {
+          left: values[i] + "%",
+          top: (row ? y : 0) + "%",
+          height: (row ? 100 - y : y) + "%"
+        });
+      h.setAttribute("aria-valuemin", String(Math.round(ranges[i].min)));
+      h.setAttribute("aria-valuemax", String(Math.round(ranges[i].max)));
+      h.setAttribute("aria-valuenow", String(Math.round(values[i])));
+    });
+  }
+  paint();
+  const observer = new ResizeObserver(paint);
+  observer.observe(root2);
+  return () => {
+    drag = null;
+    if (frame2) cancelAnimationFrame(frame2);
+    observer.disconnect();
+    for (const h of handles) h.remove();
+  };
+}
+
+// editor/sync.ts
+var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function newId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = 64 | bytes[6] & 15;
+  bytes[8] = 128 | bytes[8] & 63;
+  return Array.from(
+    bytes,
+    (b, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + b.toString(16).padStart(2, "0")
+  ).join("");
+}
+function parseBoard(text) {
+  if (!text.trim()) return { version: 1, slots: [null, null, null], splits: {} };
+  return parseLayout(text, 1);
+}
+function parseLayout(text, version) {
+  if (text.length > 8192) return null;
+  try {
+    const record = JSON.parse(text);
+    if (record.version !== version || Object.keys(record).some((k) => !["version", "slots", "splits"].includes(k)))
+      return null;
+    const slots = record.slots;
+    if (!Array.isArray(slots) || slots.length < 1 || slots.length > 6 || slots.some(
+      (s) => s !== null && (typeof s !== "string" || (version === 1 ? !uuid.test(s) : !isChatId(s)))
+    ))
+      return null;
+    const active3 = slots.filter(Boolean);
+    if (new Set(active3).size !== active3.length) return null;
+    const splits = {};
+    for (const [key2, value] of Object.entries(record.splits ?? {})) {
+      if (!/^[2-6]$/.test(key2)) return null;
+      splits[key2] = validSplits(Number(key2), value);
+    }
+    return { version: 1, slots, splits };
+  } catch {
+    return null;
+  }
+}
+function resize(slots, count, keep) {
+  const next = slots.slice();
+  while (next.length < count) next.push(null);
+  while (next.length > count) {
+    let index = next.lastIndexOf(null);
+    if (index < 0) index = next.length - 1 === keep ? next.length - 2 : next.length - 1;
+    if (index < keep) keep--;
+    next.splice(index, 1);
+  }
+  return next;
+}
+function start() {
+  if (!orca.document) throw Error("Workspace Grid needs a custom editor");
+  return orca.document.session();
+}
+var sessionId = /^[A-Za-z0-9_-]{8,128}$/;
+function isChatId(value) {
+  return typeof value === "string" && sessionId.test(value) && !value.startsWith("term_");
+}
+function layoutKey(seed) {
+  return "grid.layout.v2." + (seed.slots.some(Boolean) ? seed.slots.map((ref) => ref ?? "_").join(".") : "default");
+}
+function readSnapshot(raw) {
+  return typeof raw === "string" ? parseLayout(raw, 2) : null;
+}
+function snapshot(board2) {
+  return JSON.stringify({ version: 2, slots: board2.slots, splits: board2.splits });
+}
+function followLayout(store2, key2, ready, current, apply) {
+  let pending = false, reading = false, disposed = false, generation = 0;
+  async function flush() {
+    if (!pending || reading || disposed || !ready()) return;
+    reading = true;
+    const request2 = generation;
+    try {
+      const raw = await store2.get(key2);
+      if (disposed || request2 !== generation || !ready()) return;
+      pending = false;
+      if (raw === snapshot(current())) return;
+      const next = readSnapshot(raw);
+      if (next && !apply(next)) pending = true;
+    } finally {
+      reading = false;
+      if (request2 !== generation) resume();
+    }
+  }
+  function resume() {
+    void flush().catch(() => {
+    });
+  }
+  function refresh() {
+    generation++;
+    pending = true;
+    resume();
+  }
+  const subscription = store2.onDidChange((change) => {
+    if (change.key === key2) refresh();
+  });
+  return {
+    refresh,
+    resume,
+    dispose() {
+      disposed = true;
+      subscription.dispose();
+    }
+  };
+}
+async function restore(store2, seed) {
+  const raw = await store2.get(layoutKey(seed));
+  if (raw !== null) {
+    const parsed = readSnapshot(raw);
+    if (!parsed) throw Error("Invalid saved layout");
+    return parsed;
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const slots = [];
+  for (const ref of seed.slots) {
+    const id = ref && await store2.get("grid.slot." + ref);
+    if (isChatId(id) && !seen.has(id)) {
+      seen.add(id);
+      slots.push(id);
+    } else slots.push(null);
+  }
+  return { ...seed, slots };
+}
+function createWriter(store2) {
+  let tail;
+  return (key2, board2) => {
+    const value = snapshot(board2);
+    const write2 = async () => {
+      await store2.set(key2, value);
+    };
+    const result = tail ? tail.then(write2, write2) : write2();
+    tail = result;
+    const release2 = () => {
+      if (tail === result) tail = void 0;
+    };
+    result.then(release2, release2);
+    return result;
+  };
+}
+
+// editor/file-edit.ts
+function savedText(text, { revision: revision2, contentHash }) {
+  if (!revision2) throw Error("missing receipt");
+  return { text, revision: revision2, ...contentHash ? { contentHash } : {} };
+}
+function snapshot2(file) {
+  return file.kind === "text" && file.revision ? savedText(file.text.replace(/\r\n/g, "\n"), file) : void 0;
+}
+var chunkSize2 = 36 * 1024;
+async function writeText(source, revision2, text) {
+  if (text.length > 512 * 1024) throw { code: "too_large" };
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length > 512 * 1024) throw { code: "too_large" };
+  if (new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) !== text)
+    throw { code: "invalid_params" };
+  const nonce = newId();
+  for (let offset = 0; offset <= bytes.length; offset += chunkSize2) {
+    const chunk = bytes.slice(offset, offset + chunkSize2);
+    await requestSlot();
+    const response = await orca.plugin.request("grid.saveFile", {
+      ...source,
+      revision: revision2,
+      nonce,
+      offset,
+      size: bytes.length,
+      content: base64(chunk.buffer)
+    });
+    if (response.received !== offset + chunk.length) throw Error("invalid receipt");
+    if (response.received === bytes.length) return savedText(text, response);
+  }
+  throw Error("missing receipt");
+}
+function saveError(reason) {
+  switch (reason?.code) {
+    case "conflict":
+      return "원본 파일이나 채팅이 바뀌어 저장하지 못했어요.";
+    case "too_large":
+      return "파일이 커서 저장할 수 없어요. 최대 크기는 512 KiB입니다.";
+    case "not_permitted":
+      return "이 파일에 쓸 수 없어요. 파일과 작업 공간의 권한을 확인하세요.";
+    case "invalid_params":
+      return "파일에 저장할 수 없는 문자가 있어요.";
+    default:
+      return "저장 결과를 확인하지 못했어요. 편집한 내용은 이 탭에 남아 있어요.";
+  }
+}
+var WorkingCopy = class {
+  constructor(source, path, base, notify, io = { write: writeText, read: loadSideFile }) {
+    this.source = source;
+    this.path = path;
+    this.base = base;
+    this.notify = notify;
+    this.io = io;
+    this.text = base.text;
+  }
+  source;
+  path;
+  base;
+  notify;
+  io;
+  text;
+  error = "";
+  conflict;
+  pending;
+  requested;
+  get dirty() {
+    return this.text !== this.base.text;
+  }
+  get canSave() {
+    return !this.conflict && this.text !== (this.requested ?? this.base.text);
+  }
+  update(text) {
+    if (this.text === text) return;
+    this.text = text;
+    this.notify();
+  }
+  restore(text, sameOriginal2) {
+    if (this.pending || this.dirty || text === this.base.text) return;
+    if (!sameOriginal2) this.conflict = this.base;
+    this.update(text);
+  }
+  // The caller checks that the new grant belongs to this physical file.
+  // Adopt its source and revision together, never during a save.
+  observeDisk(fresh, source = this.source) {
+    if (this.pending) return "busy";
+    if (!this.dirty && fresh.text !== this.text) return "reload";
+    this.source = source;
+    if (fresh.text === this.text) {
+      const changed2 = this.dirty || this.conflict || this.error;
+      this.base = fresh;
+      this.conflict = void 0;
+      this.error = "";
+      if (changed2) this.notify();
+      return "unchanged";
+    }
+    if (!this.conflict && fresh.text === this.base.text) {
+      this.base = fresh;
+      return "unchanged";
+    }
+    const changed = this.conflict?.revision !== fresh.revision;
+    this.conflict = fresh;
+    if (changed) this.notify();
+    return "conflict";
+  }
+  save(overwrite = false) {
+    if (this.pending) {
+      if (this.canSave && !overwrite) {
+        this.requested = this.text;
+        this.notify();
+      }
+      return this.pending;
+    }
+    if (!this.dirty && !overwrite) return Promise.resolve(true);
+    if (this.conflict && !overwrite) return Promise.resolve(false);
+    const revision2 = overwrite ? this.conflict?.revision : this.base.revision;
+    if (!revision2) return Promise.resolve(false);
+    this.error = "";
+    const sent = this.text;
+    this.requested = sent;
+    this.pending = Promise.resolve().then(() => this.drain(sent, revision2));
+    this.notify();
+    return this.pending;
+  }
+  async drain(sent, revision2) {
+    try {
+      for (; ; ) {
+        this.base = await this.io.write(this.source, revision2, sent);
+        this.conflict = void 0;
+        if (this.requested === void 0 || this.requested === sent) return !this.dirty;
+        sent = this.requested;
+        revision2 = this.base.revision;
+        this.notify();
+      }
+    } catch (err) {
+      this.error = saveError(err);
+      if (err?.code === "conflict") {
+        this.conflict = void 0;
+        const disk = await this.io.read(this.source).catch(() => void 0);
+        const fresh = disk && disk.path === this.path && snapshot2(disk);
+        if (fresh && fresh.text === sent) {
+          this.base = fresh;
+          this.error = "";
+          return !this.dirty;
+        }
+        if (fresh) this.conflict = fresh;
+      }
+      return false;
+    } finally {
+      this.pending = void 0;
+      this.requested = void 0;
+      this.notify();
+    }
+  }
+};
+function confirmFile(title2, message, action2, discard) {
+  return new Promise((resolve) => {
+    const prompt = document.createElement("dialog");
+    prompt.className = "file-confirm";
+    prompt.setAttribute("aria-label", title2);
+    const heading = document.createElement("strong");
+    heading.textContent = title2;
+    const description = document.createElement("p");
+    description.textContent = message;
+    const buttons = document.createElement("div");
+    const button2 = (label2, value) => {
+      const node = document.createElement("button");
+      node.type = "button";
+      node.textContent = label2;
+      node.dataset.action = value;
+      node.onclick = (e) => {
+        if (e.isTrusted) prompt.close(value);
+      };
+      return node;
+    };
+    buttons.append(button2("취소", "cancel"));
+    if (discard) buttons.append(button2(discard, "discard"));
+    buttons.append(button2(action2, "ok"));
+    prompt.append(heading, description, buttons);
+    prompt.onclose = () => {
+      prompt.remove();
+      resolve(
+        prompt.returnValue === "ok" ? "ok" : prompt.returnValue === "discard" ? "discard" : "cancel"
+      );
+    };
+    document.body.append(prompt);
+    prompt.showModal();
+  });
+}
+
+// editor/slash.ts
+var choices = [
+  { name: "model", label: "모델 선택" },
+  { name: "effort", label: "추론 수준 선택" },
+  { name: "plan", label: "계획 모드로 전환" },
+  { name: "default", label: "기본 모드로 전환" },
+  { name: "compact", label: "대화 요약" },
+  { name: "goal", label: "목표 설정 · pause, resume, clear" },
+  { name: "clear", label: "대화 컨텍스트 초기화" },
+  { name: "new", label: "새 대화 시작" },
+  { name: "resume", label: "이전 대화 찾기", original: true },
+  { name: "fork", label: "대화 분기", original: true },
+  { name: "usage", label: "사용량 확인", original: true },
+  { name: "mcp", label: "MCP 서버 관리", original: true },
+  { name: "permissions", label: "권한 설정", original: true }
+];
+function slashMatch(text) {
+  const parsed = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!parsed) return;
+  const name2 = parsed[1].toLowerCase();
+  const choice = choices.find((c) => c.name === name2);
+  if (!choice) return;
+  return { ...choice, argument: parsed[2]?.trim() ?? "" };
+}
+function slashSuggestions(text) {
+  return /^\/[a-z]*$/i.test(text) ? choices.filter((c) => c.name.startsWith(text.slice(1).toLowerCase())) : [];
+}
+function refused(note) {
+  return { accepted: false, note };
+}
+var instance = 0;
+function createSlash(input, reveal, showModel, refresh, settings2, change) {
+  const life = new AbortController();
+  const { signal } = life;
+  const menu = element("div", "slash-menu");
+  menu.id = "slash-commands-" + ++instance;
+  menu.setAttribute("role", "listbox");
+  menu.setAttribute("aria-label", "채팅 명령어");
+  let index = 0, composing = false, pending = false;
+  let rows = [];
+  const close2 = () => {
+    menu.remove();
+    rows = [];
+    input.removeAttribute("aria-controls");
+    input.removeAttribute("aria-activedescendant");
+  };
+  function position2() {
+    if (!menu.isConnected) return;
+    const r = input.getBoundingClientRect();
+    if (!r.width || !r.height || !input.isConnected || input.disabled) return close2();
+    const above = r.top - 12, below = innerHeight - r.bottom - 12;
+    const top = above >= Math.min(230, below);
+    menu.style.maxHeight = Math.max(40, Math.min(276, top ? above : below)) + "px";
+    menu.style.width = Math.min(Math.max(258, r.width + 16), 404, innerWidth - 12) + "px";
+    menu.style.left = Math.max(6, Math.min(r.left - 8, innerWidth - menu.offsetWidth - 6)) + "px";
+    menu.style.top = (top ? r.top - menu.offsetHeight - 6 : r.bottom + 6) + "px";
+  }
+  function point(i) {
+    index = i;
+    for (const [n, child] of Array.from(menu.children).entries())
+      child.setAttribute("aria-selected", String(n === index));
+    const item = menu.children[index];
+    if (item) {
+      input.setAttribute("aria-activedescendant", item.id);
+      item.scrollIntoView({ block: "nearest" });
+    }
+  }
+  function choose2(row) {
+    if (signal.aborted || input.disabled || !input.isConnected || composing || !rows.includes(row))
+      return;
+    const value = "/" + row.name + (row.name === "compact" || row.name === "goal" ? " " : "");
+    input.value = value;
+    input.setSelectionRange(value.length, value.length);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    close2();
+    input.focus({ preventScroll: true });
+  }
+  function update() {
+    close2();
+    if (composing || pending || input.disabled || document.activeElement !== input || input.selectionStart !== input.value.length)
+      return;
+    rows = slashSuggestions(input.value);
+    if (!rows.length) return;
+    menu.replaceChildren();
+    for (const [i, row] of rows.entries()) {
+      const option = element("button");
+      option.type = "button";
+      option.tabIndex = -1;
+      option.id = menu.id + "-" + i;
+      option.setAttribute("role", "option");
+      option.append(element("span", "", "/" + row.name), element("span", "clip", row.label));
+      if (row.original) option.append(element("small", "", "Orca"));
+      option.onpointermove = () => {
+        if (i !== index) point(i);
+      };
+      option.onmousedown = (e) => e.preventDefault();
+      option.onclick = (e) => {
+        if (e.isTrusted) choose2(row);
+      };
+      menu.append(option);
+    }
+    document.body.append(menu);
+    input.setAttribute("aria-controls", menu.id);
+    position2();
+    point(0);
+  }
+  function keydown(e) {
+    if (!menu.isConnected || e.isComposing || composing || e.keyCode === 229 || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
+      return false;
+    if (e.key === "Escape") close2();
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown")
+      point((index + (e.key === "ArrowUp" ? -1 : 1) + rows.length) % rows.length);
+    else if (e.key === "Tab" || e.key === "Enter") {
+      const row = rows[index];
+      if (!row) return false;
+      if (e.key === "Enter" && row.name === input.value.slice(1).toLowerCase()) {
+        close2();
+        return false;
+      }
+      if (e.isTrusted && !e.repeat) choose2(row);
+    } else {
+      if (e.key === "ArrowLeft" || e.key === "Home") close2();
+      return false;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+  input.addEventListener(
+    "compositionstart",
+    () => {
+      composing = true;
+      close2();
+    },
+    { signal }
+  );
+  input.addEventListener(
+    "compositionend",
+    () => {
+      composing = false;
+      update();
+    },
+    { signal }
+  );
+  input.addEventListener("input", update, { signal });
+  input.addEventListener(
+    "blur",
+    () => {
+      composing = false;
+      close2();
+    },
+    { signal }
+  );
+  window.addEventListener("resize", position2, { signal });
+  document.addEventListener(
+    "scroll",
+    (e) => {
+      if (menu.isConnected && e.target !== menu) position2();
+    },
+    { signal, capture: true }
+  );
+  document.addEventListener("visibilitychange", close2, { signal });
+  async function original(name2, canRun) {
+    const ok = await confirmFile(
+      "원본 채팅 열기",
+      "/" + name2 + " 명령은 원본 Orca에서 사용할 수 있어요. 현재 입력은 Grid에 남아요.",
+      "원본 채팅 열기"
+    );
+    if (ok !== "ok" || signal.aborted || !canRun()) return { accepted: false };
+    try {
+      await reveal();
+      return { accepted: false };
+    } catch {
+      return refused("원본 채팅을 열 수 없어요.");
+    }
+  }
+  async function submit({ id, key: key2, text, attached, canRun }) {
+    const command = slashMatch(text);
+    if (!command) return;
+    close2();
+    if (pending || signal.aborted || composing || !canRun()) return { accepted: false };
+    if (attached) return refused("명령을 실행하려면 첨부와 인용을 먼저 제거하세요.");
+    if (!key2) return refused("채팅에 다시 연결한 뒤 명령을 실행하세요.");
+    const { name: name2, argument } = command;
+    if (argument && (name2 === "clear" || name2 === "new"))
+      return refused("/" + name2 + " 뒤에는 다른 내용을 입력할 수 없어요.");
+    if (name2 === "goal" && !argument)
+      return refused("목표를 입력하거나 /goal pause, /goal resume, /goal clear를 사용하세요.");
+    if (name2 === "goal" && (argument.length > 4e3 || /[\r\n\u2028\u2029]/.test(argument)))
+      return refused("목표는 한 줄에 4,000자 이내로 입력하세요.");
+    pending = true;
+    try {
+      if (name2 === "model" || name2 === "effort") {
+        const data = await settings2(signal, !!argument);
+        if (signal.aborted || !canRun()) return { accepted: false };
+        if (!data) return await original(name2, canRun);
+        if (!argument) {
+          showModel(name2);
+          return { accepted: true };
+        }
+        if (!data.models.length)
+          return refused("모델 목록을 불러오지 못했어요. /model로 다시 시도하세요.");
+        const model = data.models.find((m) => m.id === data.model);
+        const query = argument.toLowerCase();
+        const value = name2 === "model" ? data.models.find(
+          (m) => m.id.toLowerCase() === query || m.label.toLowerCase() === query
+        )?.id : model?.efforts.find(
+          (e) => e.value.toLowerCase() === query || e.label.toLowerCase() === query
+        )?.value;
+        if (!value) return refused("지원하지 않는 값이에요. /" + name2 + "으로 목록을 확인하세요.");
+        await change(name2, value, data.version);
+        return { accepted: true };
+      }
+      if (name2 === "resume" || name2 === "fork" || name2 === "usage" || name2 === "mcp" || name2 === "permissions" || (name2 === "plan" || name2 === "default") && argument)
+        return await original(name2, canRun);
+      const goalClear = name2 === "goal" && argument.toLowerCase() === "clear";
+      const confirmed = goalClear || name2 === "clear" || name2 === "new";
+      if (confirmed) {
+        const label2 = input.getAttribute("aria-label")?.replace(/ 메시지 입력$/, "") ?? "이 대화";
+        const ok = await confirmFile(
+          goalClear ? "목표를 지울까요?" : "대화 컨텍스트를 초기화할까요?",
+          goalClear ? "‘" + label2 + "’의 현재 목표를 지웁니다." : "‘" + label2 + "’에서 다음 메시지부터 이전 대화 내용을 사용하지 않습니다.",
+          goalClear ? "목표 지우기" : "초기화"
+        );
+        if (ok !== "ok" || signal.aborted || !canRun()) return { accepted: false };
+      }
+      const result = await orca.plugin.request(
+        "grid.slash",
+        { id, key: key2, nonce: newId(), command: name2, argument, confirmed },
+        { timeoutMs: 11e4 }
+      );
+      if (!result.accepted) return refused("명령을 실행하지 못했어요.");
+      refresh();
+      return { accepted: true, note: result.queued ? "대기열에 추가했어요." : void 0 };
+    } catch (err) {
+      const code = err?.code;
+      if (signal.aborted || !canRun()) return { accepted: false };
+      if (name2 === "model" || name2 === "effort")
+        return refused("모델 설정을 확인할 수 없어요. /model로 다시 확인하세요.");
+      if (code === "not_permitted") return await original(name2, canRun);
+      if (code === "conflict")
+        return refused("채팅 상태가 바뀌었거나 작업 중이에요. 원본 채팅을 확인하세요.");
+      if (code === "invalid_params" || code === "too_large")
+        return refused("명령과 입력 내용을 확인하세요.");
+      return refused("명령 처리 결과를 확인할 수 없어요. 원본 채팅을 확인하세요.");
+    } finally {
+      pending = false;
+    }
+  }
+  return {
+    keydown,
+    submit,
+    busy: () => pending,
+    dispose() {
+      life.abort();
+      close2();
+    }
+  };
+}
+var slashCss = `
+.slash-menu{display:flex;flex-direction:column;position:fixed;z-index:96;padding:4px;gap:1px;border-radius:10px;background:var(--orca-popover,var(--bg));border:1px solid var(--line);color:var(--orca-popover-foreground,var(--fg));overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;box-shadow:0 4px 12px #0002,0 1px 3px #0001}
+.slash-menu button{display:flex;align-items:center;justify-content:start;gap:10px;flex:none;width:100%;height:32px;padding:0 8px;font-size:13px}
+.slash-menu button[aria-selected=true]{background:var(--hover)}
+.slash-menu button span:first-child{font-weight:500}
+.slash-menu .clip,.slash-menu small{color:var(--muted);font-size:12px}
+.slash-menu small{margin-left:auto}
+`;
+
+// editor/protocol.ts
+function describeError(e) {
+  const code = e?.code;
+  switch (code) {
+    case "not_permitted":
+      return "이 채팅을 찾을 수 없어요. 세션 목록을 확인하세요.";
+    case "too_large":
+      return "내용이 너무 커서 처리하지 못했어요.";
+    case "timeout":
+      return "Orca 응답 시간이 초과됐어요.";
+    case "rate_limited":
+      return "요청이 많아 잠시 후 다시 확인합니다.";
+    case "conflict":
+      return "세션이 바뀌었어요. 대상을 다시 확인하세요.";
+    case "unavailable":
+      return "Orca에 연결할 수 없어요. 앱이 실행 중인지 확인하세요.";
+    case "capability_denied":
+      return "이 작업에 필요한 플러그인 권한이 없어요.";
+    case "cancelled":
+      return "요청이 취소됐어요.";
+    case "invalid_params":
+      return "요청 내용을 확인하세요.";
+    default:
+      return "요청을 처리하지 못했어요. 잠시 후 다시 시도하세요.";
+  }
+}
+var statusLabel = (s) => ({
+  working: "작업 중",
+  blocked: "확인 필요",
+  waiting: "응답 대기",
+  done: "완료",
+  failed: "실패",
+  idle: "대기"
+})[s] || "상태 확인 중";
+function recent(sessions3, slots) {
+  const selected = new Set(slots);
+  const key2 = (s) => s.projectId || s.project || s.workspaceId || s.workspace || s.id;
+  const projects = new Set(sessions3.filter((s) => selected.has(s.id)).map(key2));
+  const preferred = [];
+  const rest = [];
+  const count = slots.filter((id) => id === null).length;
+  for (const session of sessions3) {
+    if (selected.has(session.id)) continue;
+    selected.add(session.id);
+    const project = key2(session);
+    if (projects.has(project)) rest.push(session);
+    else {
+      preferred.push(session);
+      projects.add(project);
+    }
+    if (preferred.length === count) break;
+  }
+  return preferred.concat(rest).slice(0, count);
+}
+
+// editor/command-preview.ts
+var shell = /^\s*(?:[\w./:\\-]+[\\/])?(?:ba|da|fi|k|z)?sh(?:\.exe)?\s+-[a-zA-Z]*c\s+(?=['"])/;
+function script(command) {
+  const prefix = shell.exec(command);
+  if (!prefix) return command;
+  const word = command.slice(prefix[0].length).trimEnd();
+  let quote = "";
+  let text = "";
+  for (let i = 0; i < word.length; i++) {
+    const char = word[i];
+    if (char === quote) quote = "";
+    else if (!quote && (char === '"' || char === "'")) quote = char;
+    else if (char === "\\" && quote !== "'") {
+      const next = word[++i];
+      if (next === void 0) return command;
+      if (next === "\n") continue;
+      if (quote && !/[$`"\\]/.test(next)) text += "\\";
+      text += next;
+    } else if (quote || /[\w@%+=:,./\]-]/.test(char)) text += char;
+    else return command;
+  }
+  return quote ? command : text;
+}
+function commandPreview(command) {
+  const line = script(command).replace(/\s+/g, " ").trim();
+  if (line.length <= 80) return line;
+  const end = /[\uD800-\uDBFF]/.test(line[78]) ? 78 : 79;
+  return line.slice(0, end) + "…";
+}
+
+// editor/attachment-preview.ts
+function attachmentCard(file) {
+  const { name: name2, key: key2 } = file;
+  const card = key2 ? element("button", "attachment-card") : element("div", "attachment-card");
+  const icon2 = element("span", "attachment-type");
+  icon2.append(glyph(fileIcon));
+  const label2 = element("span", "attachment-label");
+  const type = name2.match(/\.([a-z0-9]{1,12})$/i)?.[1].toUpperCase() ?? "파일";
+  label2.append(element("span", "clip", name2), element("span", "clip", type));
+  card.append(icon2, label2);
+  if (card instanceof HTMLButtonElement) {
+    card.type = "button";
+    card.title = "파일 열기 · " + name2;
+    card.setAttribute("aria-label", card.title);
+    card.setAttribute("aria-haspopup", "dialog");
+    card.dataset.attachmentKey = key2;
+    card.dataset.attachmentName = name2;
+  } else {
+    card.title = name2;
+    card.setAttribute("aria-disabled", "true");
+  }
+  return card;
+}
+var previewStyles = `
+.attachment-card{display:flex;width:fit-content;max-width:min(18rem,100%);min-width:0;align-items:center;gap:10px;border:1px solid var(--code-line,var(--line));border-radius:8px;padding:8px 10px;text-align:left;color:var(--quiet,var(--muted));font-size:12px;line-height:16px}
+.attachment-type{display:grid;place-items:center;flex:none;width:32px;height:32px;background:var(--code-bg,var(--hover));border-radius:6px}
+.attachment-type svg{width:16px;height:16px}
+.attachment-card+.attachment-card,.attachment-card+.prose{margin-top:calc(var(--step)*2)}
+.attachment-label{display:grid;min-width:0;gap:1px}
+.attachment-label>:first-child{font-size:14px;line-height:20px;color:var(--text,var(--fg))}
+`;
+
+// editor/images.ts
+var load;
+function setImageLoader(loader) {
+  load = loader;
+}
+function raster(source) {
+  const type = /^data:image\/(png|jpeg|jpg|gif|webp|avif|bmp);base64,/i.exec(source);
+  if (!type) return false;
+  const head = atob(source.slice(type[0].length, type[0].length + 32));
+  switch (type[1].toLowerCase()) {
+    case "png":
+      return head.startsWith("PNG\r\n\n");
+    case "jpeg":
+    case "jpg":
+      return head.startsWith("ÿØÿ");
+    case "gif":
+      return /^GIF8[79]a/.test(head);
+    case "webp":
+      return head.startsWith("RIFF") && head.slice(8, 12) === "WEBP";
+    case "avif":
+      return /^ftypavi[fs]/.test(head.slice(4));
+    case "bmp":
+      return head.startsWith("BM");
+  }
+  return false;
+}
+function preview(opener) {
+  const parent = opener.closest(".transcript,.attachment-tiles") ?? opener.parentElement;
+  const images = Array.from(parent.querySelectorAll(".image-tile img"));
+  let index = images.findIndex((img) => opener.contains(img));
+  if (index < 0) return;
+  const dialog = element("dialog", "image-viewer");
+  const pane = element("div", "image-viewport");
+  const picture = element("img");
+  picture.draggable = false;
+  pane.append(picture);
+  const bar = element("div", "image-toolbar");
+  const caption = element("span", "image-caption clip");
+  caption.setAttribute("aria-live", "polite");
+  const controls3 = element("div", "image-controls");
+  const counter = element("span");
+  function action2(label2, path, run) {
+    const b = element("button");
+    b.type = "button";
+    b.title = label2;
+    b.setAttribute("aria-label", label2);
+    b.append(glyph(path));
+    b.onclick = run;
+    controls3.append(b);
+    return b;
+  }
+  const prev = action2("이전 이미지", "m15 6-6 6 6 6", () => show(index - 1));
+  const next = action2("다음 이미지", "m9 6 6 6-6 6", () => show(index + 1));
+  controls3.append(counter);
+  prev.hidden = next.hidden = counter.hidden = images.length < 2;
+  const magnifier = "M17 17l4 4M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M7 10h6";
+  const minus = action2("축소", magnifier, () => zoom(scale / 1.25));
+  const plus = action2("확대", magnifier + "M10 7v6", () => zoom(scale * 1.25));
+  const fit = action2("화면에 맞추기", "M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6", () => zoom(1));
+  const close2 = action2("닫기", "M6 6l12 12M18 6 6 18", () => dialog.close());
+  close2.autofocus = true;
+  bar.append(caption, controls3);
+  dialog.append(pane, bar);
+  let scale = 1;
+  function zoom(value) {
+    const active3 = document.activeElement;
+    const item = images[index];
+    const ratio = Math.min(
+      1,
+      pane.clientWidth / item.naturalWidth,
+      pane.clientHeight / item.naturalHeight
+    );
+    const x = (pane.scrollLeft + pane.clientWidth / 2) / pane.scrollWidth;
+    const y = (pane.scrollTop + pane.clientHeight / 2) / pane.scrollHeight;
+    scale = Math.max(0.25, Math.min(16, value));
+    picture.style.width = item.naturalWidth * ratio * scale + "px";
+    picture.style.height = item.naturalHeight * ratio * scale + "px";
+    picture.style.cursor = scale > 1 ? "grab" : "zoom-in";
+    minus.disabled = scale <= 0.25;
+    plus.disabled = scale >= 16;
+    fit.disabled = scale === 1;
+    if (active3 instanceof HTMLButtonElement && active3.disabled && controls3.contains(active3))
+      (fit.disabled ? plus : fit).focus({ preventScroll: true });
+    pane.scrollLeft = (scale === 1 ? 0.5 : x) * pane.scrollWidth - pane.clientWidth / 2;
+    pane.scrollTop = (scale === 1 ? 0.5 : y) * pane.scrollHeight - pane.clientHeight / 2;
+  }
+  function show(i) {
+    if (!images[i]) return;
+    index = i;
+    const img = images[i];
+    picture.src = img.src;
+    picture.alt = img.alt;
+    caption.textContent = img.alt;
+    counter.textContent = i + 1 + " / " + images.length;
+    dialog.setAttribute("aria-label", img.alt + " " + counter.textContent);
+    const active3 = document.activeElement;
+    prev.disabled = i === 0;
+    next.disabled = i === images.length - 1;
+    if (active3 === prev && prev.disabled) next.focus({ preventScroll: true });
+    if (active3 === next && next.disabled) prev.focus({ preventScroll: true });
+    zoom(1);
+  }
+  let drag;
+  picture.onpointerdown = (e) => {
+    if (e.button !== 0 || scale <= 1) return;
+    picture.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, x: e.clientX + pane.scrollLeft, y: e.clientY + pane.scrollTop };
+  };
+  picture.onpointermove = (e) => {
+    if (drag?.id !== e.pointerId) return;
+    pane.scrollTo(drag.x - e.clientX, drag.y - e.clientY);
+  };
+  picture.onlostpointercapture = () => {
+    drag = void 0;
+  };
+  picture.ondblclick = () => zoom(scale === 1 ? 2 : 1);
+  pane.addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      zoom(scale * Math.exp(-Math.min(100, Math.max(-100, e.deltaY)) / 150));
+    },
+    { passive: false }
+  );
+  pane.onclick = (e) => {
+    if (e.target === pane) dialog.close();
+  };
+  dialog.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") dialog.close();
+    else if (e.altKey || e.metaKey || e.ctrlKey) return;
+    else if (e.key === "ArrowLeft") show(index - 1);
+    else if (e.key === "ArrowRight") show(index + 1);
+    else if (e.key === "+" || e.key === "=") zoom(scale * 1.25);
+    else if (e.key === "-") zoom(scale / 1.25);
+    else if (e.key === "0") zoom(1);
+    else return;
+    e.preventDefault();
+  };
+  const size = new ResizeObserver(() => zoom(scale));
+  dialog.onclose = () => {
+    size.disconnect();
+    dialog.remove();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  show(index);
+  size.observe(pane);
+  return dialog;
+}
+function imageIssue(error) {
+  const issue = error;
+  if (issue?.message === "image_unavailable") return "원본 읽기 실패";
+  if (issue?.message === "image_interrupted") return "전송 중단";
+  if (issue?.code === "too_large") return "크기 초과";
+  if (issue?.code === "not_permitted") return "접근 제한";
+  if (issue?.code === "rate_limited") return "요청 제한";
+  if (issue?.code === "timeout") return "응답 지연";
+  return "열기 실패";
+}
+var tag = "workspace-grid-images";
+var strips = /* @__PURE__ */ new WeakMap();
+function attach(strip) {
+  const tiles = strips.get(strip);
+  let dialog;
+  let disposed = false;
+  function unload(tile) {
+    tile.request?.abort();
+    tile.request = void 0;
+    const b = tile.button;
+    b.disabled = true;
+    b.onclick = null;
+    delete b.dataset.attachmentKey;
+    delete b.dataset.attachmentName;
+    b.replaceChildren();
+    b.removeAttribute("aria-busy");
+    b.removeAttribute("title");
+    b.setAttribute("aria-label", tile.ref.alt || "이미지");
+  }
+  function showIssue(tile, reason) {
+    const { button: b, ref } = tile;
+    const label2 = ref.alt || "이미지";
+    b.removeAttribute("aria-busy");
+    b.disabled = false;
+    b.title = label2 + " · " + reason + " · 다시 시도";
+    b.setAttribute("aria-label", b.title);
+    b.replaceChildren(
+      element("span", "clip", label2),
+      element("span", "clip", reason),
+      element("span", "image-retry", "다시 시도")
+    );
+    b.onclick = () => {
+      tile.failure = void 0;
+      unload(tile);
+      void read(tile);
+    };
+  }
+  async function read(tile) {
+    if (!load || disposed || !strip.isConnected || document.hidden || tile.request) return;
+    if (tile.failure && performance.now() < tile.failure.until)
+      return showIssue(tile, tile.failure.text);
+    tile.failure = void 0;
+    const { button: b, ref } = tile;
+    const request2 = tile.request = new AbortController();
+    const label2 = ref.alt || "이미지";
+    b.disabled = true;
+    b.setAttribute("aria-busy", "true");
+    b.replaceChildren(
+      glyph("M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 9h.01"),
+      element("span", "clip", label2)
+    );
+    try {
+      const src = await load(ref, request2.signal);
+      if (request2.signal.aborted) return;
+      if (!raster(src)) throw Error("image format");
+      const img = element("img");
+      img.alt = label2;
+      img.draggable = false;
+      img.decoding = "async";
+      img.src = src;
+      await img.decode();
+      if (request2.signal.aborted || !b.isConnected) return;
+      b.replaceChildren(img);
+      b.title = label2;
+      b.setAttribute("aria-label", "이미지 보기 · " + label2);
+      if (ref.fileName) {
+        b.dataset.attachmentKey = "image:" + ref.key;
+        b.dataset.attachmentName = ref.fileName;
+      }
+      b.onclick = (event) => {
+        if (!event.isTrusted || ref.fileName && event.shiftKey) return;
+        event.stopPropagation();
+        const current = dialog = preview(b);
+        current?.addEventListener(
+          "close",
+          () => {
+            if (dialog === current) dialog = void 0;
+          },
+          { once: true }
+        );
+      };
+      b.dispatchEvent(new Event("grid-image-size", { bubbles: true }));
+    } catch (error) {
+      if (request2.signal.aborted || !b.isConnected) return;
+      tile.failure = { text: imageIssue(error), until: performance.now() + 15e3 };
+      return showIssue(tile, tile.failure.text);
+    }
+    b.removeAttribute("aria-busy");
+    b.disabled = false;
+  }
+  const observer = new IntersectionObserver((entries) => {
+    if (disposed) return;
+    for (const entry of entries) {
+      const tile = tiles.find((t) => t.button === entry.target);
+      if (!tile) continue;
+      if (entry.isIntersecting && !document.hidden) void read(tile);
+      else unload(tile);
+    }
+  });
+  function watch() {
+    observer.disconnect();
+    for (const tile of tiles) {
+      if (document.hidden) unload(tile);
+      else observer.observe(tile.button);
+    }
+  }
+  document.addEventListener("visibilitychange", watch);
+  watch();
+  return () => {
+    disposed = true;
+    observer.disconnect();
+    document.removeEventListener("visibilitychange", watch);
+    tiles.forEach(unload);
+    dialog?.close();
+  };
+}
+function imageStrip(refs, role) {
+  if (!customElements.get(tag))
+    customElements.define(
+      tag,
+      class extends HTMLElement {
+        release;
+        connectedCallback() {
+          this.release = attach(this);
+        }
+        disconnectedCallback() {
+          this.release?.();
+          this.release = void 0;
+        }
+      }
+    );
+  const strip = document.createElement(tag);
+  strip.className = "image-strip" + (role === "tool" ? " tool-images" : "");
+  strips.set(
+    strip,
+    refs.map((ref) => {
+      const button2 = element("button", "image-tile");
+      button2.type = "button";
+      button2.disabled = true;
+      button2.setAttribute("aria-label", ref.alt || "이미지");
+      strip.append(button2);
+      return { ref, button: button2 };
+    })
+  );
+  return strip;
+}
+var imagesCss = `
+.image-strip{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.image-strip:has(+ :not(:empty)){margin-bottom:8px}
+.transcript .tool-images{margin-block:4px 0}
+.image-strip .image-tile{flex:none;max-width:100%;width:80px;height:80px;border:1px solid var(--line);border-radius:8px;padding:0;overflow:hidden;background:var(--chat-canvas);color:var(--muted);cursor:zoom-in;flex-direction:column;gap:4px;font-size:12px}
+.image-tile:enabled:hover{border-color:var(--orca-ring,var(--accent))}
+.image-strip .image-tile:enabled:not(:has(img)){cursor:pointer}
+.image-strip .image-tile:disabled{opacity:1;cursor:default}
+.image-tile span{max-width:94%;line-height:16px}
+.image-tile .image-retry{color:var(--fg);font-weight:500}
+.image-tile img{width:100%;height:100%;object-fit:cover}
+.image-viewer{position:fixed;margin:0;inset:0;width:100%;height:100%;max-width:none;max-height:none;border:0;padding:0;background:transparent;overflow:hidden;color:var(--fg)}
+.image-viewer::backdrop{background:rgb(0 0 0 / 80%)}
+.image-viewport{position:absolute;inset:0;display:flex;overflow:auto;overscroll-behavior:contain}
+.image-viewport img{flex:none;margin:auto;user-select:none;touch-action:none}
+.image-toolbar{pointer-events:none;position:absolute;inset:12px 12px auto;display:flex;flex-wrap:wrap;align-items:start;gap:8px}
+.image-controls,.image-caption{pointer-events:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg);box-shadow:0 1px 2px #0001}
+.image-caption{margin-right:auto;padding:4px 8px;max-width:100%;font-size:14px}
+.image-controls{display:flex;align-items:center;gap:2px;padding:2px;margin-left:auto;flex-wrap:wrap}
+.image-controls button{width:30px;height:30px;padding:0}
+.image-controls span{padding-inline:6px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+`;
+
+// editor/reply.ts
+var mine = "> Replying to my earlier message:";
+function parseReply(text) {
+  if (!text.startsWith("> Replying to ")) return null;
+  const header2 = text.split(/\r?\n/, 1)[0];
+  const label2 = /^> Replying to the earlier message from (.+):$/.exec(header2)?.[1];
+  if (!label2 && header2 !== mine) return null;
+  const lines3 = [];
+  let start2 = text.indexOf("\n") + 1;
+  while (start2 && text[start2] === ">") {
+    const end = text.indexOf("\n", start2);
+    const line = text.slice(start2, end < 0 ? text.length : end);
+    lines3.push(line.replace(/^>\s?/, "").replace(/\r$/, ""));
+    start2 = end < 0 ? text.length : end + 1;
+  }
+  if (!lines3.length) return null;
+  return {
+    author: label2 ? "assistant" : "user",
+    label: label2 ?? null,
+    excerpt: lines3.join("\n").trim(),
+    rest: text.slice(start2).replace(/^\r?\n/, "")
+  };
+}
+function replyExcerpt(text) {
+  const words = (parseReply(text)?.rest ?? text).split(/\r?\n/).filter((line) => !/^\s*(```|~~~)/.test(line)).map((line) => line.replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+)/, "")).join("\n").trim();
+  const chars = Array.from(words);
+  return chars.length > 500 ? chars.slice(0, 499).join("").trimEnd() + "…" : words;
+}
+function quoteReply(text, quote) {
+  const header2 = quote.author === "user" ? mine : `> Replying to the earlier message from ${quote.label}:`;
+  const lines3 = quote.excerpt.split(/\r?\n/).map((line) => line.trim() ? "> " + line : ">");
+  return [header2, ...lines3, ...text.trim() ? ["", text] : []].join("\n");
+}
+function replyChip(quote) {
+  const node = element("div", "reply-chip");
+  const label2 = quote.author === "user" ? "내 메시지에 답장함" : quote.label + "에게 답장함";
+  node.title = quote.excerpt;
+  node.append(
+    glyph(replyIcon),
+    element("span", "clip", label2),
+    "·",
+    element("span", "clip", quote.excerpt.split("\n", 1)[0])
+  );
+  return node;
+}
+function createReply(getAgent, onChange) {
+  const node = element("div", "reply-strip");
+  const name2 = element("span", "clip reply-name");
+  const snippet = element("span", "clip");
+  const jump = element("button", "reply-jump");
+  const close2 = element("button", "reply-cancel");
+  let target = null;
+  let source;
+  node.hidden = true;
+  node.setAttribute("role", "group");
+  node.setAttribute("aria-live", "polite");
+  close2.type = jump.type = "button";
+  close2.title = "답장 취소";
+  close2.setAttribute("aria-label", close2.title);
+  close2.append(glyph("M6 6l12 12M18 6 6 18"));
+  jump.title = "원본 메시지 보기";
+  jump.onclick = () => {
+    if (!source?.isConnected && source?.dataset.messageId) {
+      source = node.closest(".pane")?.querySelector(
+        '[data-message-id="' + CSS.escape(source.dataset.messageId) + '"]'
+      ) ?? void 0;
+    }
+    if (source?.isConnected) source.scrollIntoView({ block: "center", inline: "nearest" });
+    else node.replaceChildren(glyph(replyIcon), name2, snippet, close2);
+  };
+  function clear() {
+    if (!target) return;
+    target = null;
+    source = void 0;
+    node.hidden = true;
+    node.replaceChildren();
+    onChange();
+  }
+  close2.onclick = () => {
+    const input = node.closest(".compose")?.querySelector("textarea");
+    clear();
+    input?.focus({ preventScroll: true });
+  };
+  function set(author, text, original) {
+    const label2 = author === "assistant" ? getAgent().replace(/[\r\n]+/g, " ").trim() || "Agent" : null;
+    target = { author, text, label: label2, excerpt: replyExcerpt(text) };
+    source = original;
+    const who = label2 || "내 메시지";
+    const suffix = label2 ? "에게 답장 중" : "에 답장 중";
+    name2.replaceChildren(element("strong", "", who), suffix);
+    node.setAttribute("aria-label", who + suffix);
+    snippet.title = snippet.textContent = target.excerpt.split("\n", 1)[0];
+    jump.setAttribute("aria-label", jump.title + " · " + snippet.title);
+    jump.replaceChildren(snippet, glyph("M7 17 17 7M7 7h10v10"));
+    node.replaceChildren(glyph(replyIcon), name2, source ? jump : snippet, close2);
+    node.hidden = false;
+    onChange();
+  }
+  return {
+    node,
+    set,
+    clear,
+    value: (text) => target ? quoteReply(text, target) : text,
+    active: () => !!target,
+    setDisabled(disabled) {
+      close2.disabled = disabled;
+    },
+    snapshot: () => target && { author: target.author, text: target.text }
+  };
+}
+var replyCss = `
+.reply-strip,.reply-chip{display:flex;min-width:0;align-items:center;gap:6px;margin-bottom:6px;font:12px/16px var(--app-font);color:var(--muted)}
+.reply-strip{padding:4px 4px 4px 8px;background:var(--hover);border-radius:8px}
+.reply-strip svg{width:14px;height:14px;stroke-width:2}
+.reply-strip .reply-name{flex:none;max-width:62%}
+.reply-strip strong{font-weight:500;color:var(--fg)}
+.reply-strip .reply-cancel{margin-left:auto;width:24px;height:24px;flex:none;padding:0}
+.reply-strip .reply-jump{min-width:0;flex:1;gap:4px;padding:0;justify-content:flex-start}
+.reply-strip .reply-jump:is(:hover,:focus-visible){background:transparent;text-decoration:underline;color:var(--fg)}
+.reply-chip{gap:4px}
+.transcript .reply-chip svg,.reply-strip .reply-jump svg{width:12px;height:12px}
+.reply-chip span:first-of-type{flex:none;max-width:62%}
+`;
+
+// editor/responses.ts
+function responseLayout(entries, state, activeTurn) {
+  let prompt = -1, frontier = -1;
+  const turns = entries.map((row, index) => {
+    if (row.kind === "message" && row.role === "user") frontier = prompt = index;
+    const owner = row.turn === void 0 ? prompt : row.turn ?? void 0;
+    if (owner !== void 0) frontier = owner;
+    return owner;
+  });
+  const current = activeTurn ?? (state === "working" ? frontier : void 0);
+  const holders = /* @__PURE__ */ new Map();
+  const eligible = /* @__PURE__ */ new Set();
+  for (let i = 0; i < entries.length; i++) {
+    const row = entries[i];
+    if (row.kind !== "message" || row.role !== "assistant") continue;
+    const turn = turns[i];
+    if (turn === void 0) {
+      if (row.text?.trim()) eligible.add(i);
+      continue;
+    }
+    const old = holders.get(turn);
+    if (row.text?.trim() || row.images?.length && (old === void 0 || !entries[old].text?.trim()))
+      holders.set(turn, i);
+  }
+  for (const i of holders.values()) eligible.add(i);
+  let latest = -1;
+  for (const i of eligible) latest = Math.max(latest, i);
+  const controls3 = entries.map((row, i) => {
+    if (row.kind === "message" && row.role === "user") return "hover";
+    if (!eligible.has(i) || current !== void 0 && turns[i] === current) return "none";
+    return i === latest ? "latest" : "hover";
+  });
+  const folds = /* @__PURE__ */ new Map();
+  const keepOpen = /* @__PURE__ */ new Set();
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const turn = entry.turn;
+    if (!turn || turn === current) continue;
+    if (entry.settled) folds.set(turn, /* @__PURE__ */ new Set());
+    const fold2 = folds.get(turn);
+    if (!fold2) continue;
+    if (entry.images?.length || entry.pending) {
+      keepOpen.add(turn);
+      continue;
+    }
+    const next = entries[i + 1];
+    const beforeWork = entry.role === "assistant" && controls3[i] === "none" && next?.turn === turn && (next.kind === "tool" || next.role === "reasoning");
+    if (beforeWork || entry.kind === "tool" || entry.role === "reasoning") fold2.add(i);
+  }
+  for (const turn of keepOpen) folds.get(turn)?.clear();
+  return { turns, controls: controls3, folds };
+}
+var time = { hour: "numeric", minute: "2-digit" };
+var dated = { ...time, month: "short", day: "numeric" };
+var clock = new Intl.DateTimeFormat("ko-KR", time);
+var date = new Intl.DateTimeFormat("ko-KR", dated);
+var year = new Intl.DateTimeFormat("ko-KR", { ...dated, year: "numeric" });
+var full = new Intl.DateTimeFormat("ko-KR", { dateStyle: "full", timeStyle: "long" });
+function messageTime(at, now) {
+  const value = new Date(at);
+  if (!Number.isFinite(value.getTime())) return;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const display = value.toDateString() === now.toDateString() ? clock.format(value) : value.toDateString() === yesterday.toDateString() ? "어제 " + clock.format(value) : (value.getFullYear() === now.getFullYear() ? date : year).format(value);
+  return { display, full: full.format(value), iso: value.toISOString() };
+}
+
+// editor/transcript-patch.ts
+var maxChars = 96e3;
+var maxLines = 2e3;
+function lines2(text) {
+  if (!text) return [];
+  const rows = text.split(/\r?\n/);
+  if (rows.at(-1) === "") rows.pop();
+  return rows;
+}
+function summary(rows, partial2) {
+  const shown = rows.slice(0, maxLines);
+  return {
+    text: shown.join("\n"),
+    added: shown.filter((row) => row.startsWith("+")).length,
+    removed: shown.filter((row) => row.startsWith("-")).length,
+    partial: partial2 || rows.length > shown.length
+  };
+}
+function header(line, prefix) {
+  const name2 = line.slice(4).split("	", 1)[0];
+  if (name2 === "/dev/null") return "";
+  return name2.startsWith(prefix) ? name2.slice(2) : name2;
+}
+function unified(entry, path) {
+  const text = entry.output;
+  if (!text) return;
+  const source = lines2(text.slice(0, maxChars));
+  const single = entry.changed?.length === 1 || !entry.changed && entry.detail === path;
+  let match = single, hunk = false;
+  const rows = [];
+  for (let i = 0; i < source.length; i++) {
+    const line = source[i];
+    if (line.startsWith("diff --git ")) {
+      const split = line.lastIndexOf(" b/");
+      match = split >= 0 && (line.slice(11, split).replace(/^a\//, "") === path || line.slice(split + 3) === path);
+      hunk = false;
+    } else if (line.startsWith("--- ") && source[i + 1]?.startsWith("+++ ") && (!hunk || source[i + 2]?.startsWith("@@"))) {
+      const old = header(line, "a/"), next = header(source[++i], "b/");
+      match = old === path || next === path;
+      hunk = false;
+    } else if (line.startsWith("@@")) {
+      hunk = true;
+      if (match) rows.push(line);
+    } else if (hunk && match && /^[+\- \\]/.test(line)) {
+      rows.push(line);
+    }
+  }
+  if (!rows.some((row) => row.startsWith("+") || row.startsWith("-"))) return;
+  return summary(rows, !!(entry.shortened || entry.hostTruncated) || text.length > maxChars);
+}
+function compare(before, after) {
+  const a = lines2(before), b = lines2(after);
+  let start2 = 0, endA = a.length, endB = b.length;
+  while (start2 < endA && start2 < endB && a[start2] === b[start2]) start2++;
+  while (start2 < endA && start2 < endB && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const width = endB - start2 + 1;
+  const cells3 = (endA - start2 + 1) * width;
+  if (cells3 > 2e5) return;
+  const table2 = new Uint32Array(cells3);
+  const index = (i2, j2) => (i2 - start2) * width + j2 - start2;
+  for (let i2 = endA - 1; i2 >= start2; i2--)
+    for (let j2 = endB - 1; j2 >= start2; j2--) {
+      const k = index(i2, j2);
+      table2[k] = a[i2] === b[j2] ? table2[k + width + 1] + 1 : Math.max(table2[k + width], table2[k + 1]);
+    }
+  const rows = a.slice(Math.max(0, start2 - 3), start2).map((row) => " " + row);
+  let i = start2, j = start2;
+  while (i < endA || j < endB) {
+    const k = index(i, j);
+    if (i < endA && j < endB && a[i] === b[j]) {
+      rows.push(" " + a[i++]);
+      j++;
+    } else if (j === endB || i < endA && table2[k + width] >= table2[k + 1])
+      rows.push("-" + a[i++]);
+    else rows.push("+" + b[j++]);
+  }
+  return rows.concat(a.slice(endA, endA + 3).map((row) => " " + row));
+}
+function snippets(entry, path) {
+  if (!entry.detail || entry.detail.length > maxChars || !/^(?:edit|multiedit|str_replace|write_to_file|write_file|edit_file|replace_file_content|write)$/i.test(
+    entry.name ?? ""
+  ))
+    return;
+  let input;
+  try {
+    input = JSON.parse(entry.detail);
+  } catch {
+    return;
+  }
+  if ((input?.file_path ?? input?.filePath ?? input?.path ?? input?.absolute_path) !== path) return;
+  const edits = Array.isArray(input.edits) ? input.edits : [input];
+  const rows = [];
+  for (const edit of edits) {
+    const before = edit?.old_string ?? edit?.oldString;
+    const after = edit?.new_string ?? edit?.newString ?? edit?.content ?? edit?.file_text;
+    if (typeof after !== "string" || before === void 0 && !/^(write|write_file|write_to_file)$/i.test(entry.name ?? ""))
+      return;
+    if (before !== void 0 && typeof before !== "string") return;
+    const changes = compare(before ?? "", after);
+    if (!changes) return;
+    if (rows.length) rows.push("@@");
+    rows.push(...changes.slice(0, maxLines + 1));
+    if (rows.length > maxLines) break;
+  }
+  if (rows.length) return summary(rows, !!(entry.shortened || entry.hostTruncated));
+}
+function patchFor(entry, path) {
+  if (!path || entry.changed && !entry.changed.some((file) => file.path === path)) return;
+  return entry.name?.toLowerCase() === "diff" ? unified(entry, path) : snippets(entry, path);
+}
+
+// editor/transcript-details.ts
+async function load2(context, itemId, revision2, button2) {
+  let data = "", digest, total;
+  do {
+    const reply = await orca.plugin.request("grid.historyDetail", {
+      ...context,
+      itemId,
+      revision: revision2,
+      offset: data.length,
+      ...digest ? { digest } : {}
+    });
+    if (!button2.isConnected || !reply.content || reply.offset !== data.length || !Number.isSafeInteger(reply.total) || reply.total < 1 || reply.total > 4 * 1024 * 1024 || data.length + reply.content.length > reply.total || total !== void 0 && reply.total !== total || digest !== void 0 && reply.digest !== digest)
+      throw Error("conflict");
+    total = reply.total;
+    digest = reply.digest;
+    data += reply.content;
+  } while (data.length < total);
+  return JSON.parse(data);
+}
+function revealDetail(context, entry, label2, present) {
+  const { itemId, revision: revision2 } = entry;
+  if (!context || !itemId || !revision2) return element("small", "", "일부 내용 생략됨");
+  const button2 = element("button", "read-entire", label2);
+  button2.type = "button";
+  button2.onclick = async (e) => {
+    if (!e.isTrusted || button2.disabled || !button2.isConnected) return;
+    button2.disabled = true;
+    button2.textContent = "불러오는 중…";
+    try {
+      const full2 = await load2(context, itemId, revision2, button2);
+      if (!button2.isConnected) return;
+      present(full2);
+      if (full2.partial)
+        button2.replaceWith(element("small", "", "Orca에 저장된 부분까지만 표시됩니다."));
+      else button2.remove();
+    } catch {
+      button2.textContent = "다시 불러오기";
+      button2.disabled = false;
+    }
+  };
+  return button2;
+}
+function toolDetail(entry, context) {
+  const body = element("div", "tool-detail-body");
+  function draw2(data) {
+    body.replaceChildren();
+    if (data.detail) body.append(element("pre", "tool-detail", data.detail));
+    if (data.output) body.append(element("pre", "tool-detail", data.output));
+  }
+  draw2({ ...entry, partial: !!entry.shortened });
+  if (!entry.shortened) return [body];
+  return [body, revealDetail(context, entry, "전체 출력 표시", draw2)];
+}
+function collectAgents(entries) {
+  const groups = /* @__PURE__ */ new Map();
+  function get(key2, i, label2) {
+    let group = groups.get(key2);
+    if (!group) {
+      group = { key: key2, label: label2 || "하위 에이전트 " + key2.slice(0, 5), rows: [], end: i };
+      groups.set(key2, group);
+    }
+    group.end = i;
+    return group;
+  }
+  entries.forEach((entry, i) => {
+    for (const info of entry.roster ?? []) {
+      const group = get(info.key, i, info.label);
+      group.info = { ...group.info, ...info };
+      if (info.label) group.label = info.label;
+    }
+    if (entry.agentKey) {
+      const group = get(entry.agentKey, i, entry.agentLabel);
+      group.rows.push(entry);
+      if (!group.info && entry.agentGroupKey)
+        group.info = { key: group.key, label: group.label, groupKey: entry.agentGroupKey };
+      if (entry.agentLabel && !group.info?.label) group.label = entry.agentLabel;
+      if (entry.agentState && group.info) group.info.state = entry.agentState;
+    }
+  });
+  return groups;
+}
+function agentClusters(entries) {
+  const groups = collectAgents(entries);
+  const anchors = /* @__PURE__ */ new Map();
+  entries.forEach((entry, index) => {
+    for (const agent of entry.roster ?? [])
+      if (!anchors.has(agent.key)) anchors.set(agent.key, index);
+  });
+  const clusters = /* @__PURE__ */ new Map();
+  for (const group of groups.values()) {
+    const key2 = group.info?.groupKey ?? group.key;
+    const at = anchors.get(group.key) ?? group.end;
+    const cluster = clusters.get(key2) ?? { at, members: [] };
+    cluster.at = Math.min(cluster.at, at);
+    cluster.members.push(group);
+    clusters.set(key2, cluster);
+  }
+  const byIndex = /* @__PURE__ */ new Map();
+  for (const { at, members } of clusters.values()) {
+    const list = byIndex.get(at) ?? [];
+    list.push(members);
+    byIndex.set(at, list);
+  }
+  return byIndex;
+}
+function agentState({ info, rows }) {
+  return knownState(info?.state ?? rows.at(-1)?.agentState);
+}
+function agentIcon(state) {
+  const icon2 = element("span", "agent-icon");
+  icon2.setAttribute("aria-hidden", "true");
+  icon2.append(
+    glyph(
+      "M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM8 4h4v4M9 13v2m6-2v2M2 14h2m16 0h2"
+    )
+  );
+  if (state === "working" || state === "failed") {
+    const badge = element("span", "agent-badge");
+    badge.dataset.eventBadge = state === "working" ? "running" : "failed";
+    icon2.append(badge);
+  }
+  return icon2;
+}
+function tokens2(count) {
+  return count.toLocaleString("ko-KR") + " 토큰";
+}
+function agentPanel(group, open, context) {
+  const { key: key2, label: label2, rows, info } = group;
+  const box = element("details", "agent-log");
+  box.dataset.agent = key2;
+  const header2 = element("summary");
+  const state = agentState(group);
+  const facts = [
+    info?.type,
+    info?.model,
+    info?.effort,
+    info?.tokens !== void 0 ? tokens2(info.tokens) : ""
+  ].filter(Boolean).join(" · ");
+  header2.append(agentIcon(state), element("span", "agent-name clip", label2));
+  const actions = element("span", "agent-actions");
+  actions.append(glyph("m9 6 6 6-6 6", "agent-chevron"));
+  if (info?.startedAt) {
+    const time2 = new Date(info.startedAt);
+    if (Number.isFinite(time2.getTime())) {
+      const display = time2.toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
+      actions.append(element("time", "", display));
+    }
+  }
+  header2.append(actions);
+  box.append(header2);
+  header2.title = label2;
+  header2.setAttribute(
+    "aria-label",
+    [label2, agentStates[state], actions.querySelector("time")?.textContent].filter(Boolean).join(", ")
+  );
+  const feed = element("div", "agent-feed");
+  for (const row of rows) {
+    const section = element("div", "agent-step");
+    if (row.itemId) section.dataset.itemId = section.dataset.messageId = row.itemId;
+    if (row.name) {
+      const title2 = element("span", "agent-verb", row.name);
+      section.append(title2, ...toolDetail(row, context));
+    } else {
+      const role = row.role === "user" ? "요청" : row.role === "reasoning" ? "추론" : row.role === "assistant" ? "응답" : "상태";
+      const text = element("div", "prose");
+      markdown(text, row.text ?? "");
+      section.append(element("span", "agent-verb", role), text);
+      if (row.shortened)
+        section.append(
+          revealDetail(context, row, "전체 메시지 표시", (full2) => {
+            text.replaceChildren();
+            markdown(text, full2.text ?? "");
+          })
+        );
+    }
+    feed.append(section);
+  }
+  if (info?.result && !rows.some((row) => row.text === info.result)) {
+    const result = element("div", "agent-step prose");
+    markdown(result, info.result);
+    feed.append(result);
+  }
+  feed.append(
+    element("span", "agent-verb", [agentStates[state], facts].filter(Boolean).join(" · "))
+  );
+  box.append(feed);
+  box.open = open;
+  return box;
+}
+function agentClock(groups) {
+  const intervals = [];
+  for (const group of groups) {
+    const start2 = group.info?.startedAt;
+    const end = agentState(group) === "working" ? Infinity : group.info?.settledAt;
+    if (start2 === void 0 || end === void 0) return;
+    intervals.push([start2, end]);
+  }
+  let elapsed = groups.reduce((sum, g) => sum + (g.info?.earlierRunsMs ?? 0), 0);
+  let through = 0;
+  const clock2 = element("span", "agent-clock");
+  for (const [start2, end] of intervals.sort((a, b) => a[0] - b[0])) {
+    const from = Math.max(start2, through);
+    if (end === Infinity) {
+      clock2.dataset.start = String(from - elapsed);
+      elapsed += Date.now() - from;
+      break;
+    }
+    elapsed += Math.max(0, end - from);
+    through = Math.max(through, end);
+  }
+  clock2.textContent = " · " + agentDuration(elapsed);
+  return clock2;
+}
+function refreshAgentClocks(container) {
+  for (const time2 of container.querySelectorAll(".agent-clock[data-start]")) {
+    const value = " · " + agentDuration(Date.now() - Number(time2.dataset.start));
+    if (time2.textContent !== value) time2.textContent = value;
+  }
+}
+function agentCluster(groups, opened, context) {
+  const first = groups[0];
+  if (groups.length === 1) return agentPanel(first, opened.has(first.key), context);
+  const key2 = "group:" + (first.info?.groupKey ?? first.key);
+  const box = element("details", "agent-log agent-cluster");
+  box.dataset.agent = key2;
+  const { headline, status: status2, verdict, breakdown, parts } = agentSummary(groups.map(agentState));
+  const header2 = element("summary");
+  const title2 = element("span", "agent-cluster-title");
+  title2.append(
+    element("span", "agent-name", headline),
+    " ",
+    element("span", "agent-state", "· " + status2)
+  );
+  const clock2 = agentClock(groups);
+  if (clock2) title2.append(clock2);
+  const used = groups.flatMap(({ info }) => info?.tokens !== void 0 ? [info.tokens] : []);
+  const tokenCount = used.length ? tokens2(used.reduce((a, b) => a + b)) : "";
+  if (tokenCount) title2.append(element("span", "agent-tokens", " · " + tokenCount));
+  header2.append(agentIcon(verdict), title2, glyph("m9 6 6 6-6 6", "agent-chevron"));
+  header2.title = [headline, status2, tokenCount].filter(Boolean).join(", ");
+  header2.setAttribute(
+    "aria-label",
+    [headline, breakdown, verdict === "working" && "실행 중"].filter(Boolean).join(", ")
+  );
+  const members = element("div", "agent-members");
+  const labels = /* @__PURE__ */ new Set();
+  for (const group of groups) {
+    let label2 = group.label;
+    for (let i = 2; labels.has(label2); i++) label2 = group.label + " " + i;
+    labels.add(label2);
+    members.append(agentPanel({ ...group, label: label2 }, opened.has(group.key), context));
+  }
+  if (parts.length > 1 || verdict === "completed") {
+    const totals = element("div", "agent-totals", breakdown);
+    totals.setAttribute("role", "status");
+    members.append(totals);
+  }
+  box.append(header2, members);
+  box.open = opened.has(key2);
+  return box;
+}
+function changeSignature(files) {
+  const edits = /* @__PURE__ */ new Set();
+  for (const row of files.values()) for (const entry of row.edits) edits.add(entry);
+  return JSON.stringify([...edits]);
+}
+function changedFile(path, entries, row, context, expanded) {
+  const edits = entries.map((entry) => ({ entry, patch: patchFor(entry, path) })).filter((x) => x.patch || x.entry.shortened);
+  if (!edits.length) return row;
+  const container = element("div", "file-patch");
+  container.dataset.path = path;
+  const bar = element("div", "patch-title");
+  const counts = element("span", "file-counts");
+  const type = row.querySelector(".file-type");
+  row.insertBefore(counts, type);
+  const toggle = element("button", "patch-toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-label", "변경 내용 보기 · " + path);
+  toggle.append(glyph("m9 6 6 6-6 6"));
+  const panel = element("div", "patch-body");
+  const summary2 = () => {
+    const added = edits.reduce((n, { patch }) => n + (patch?.added ?? 0), 0);
+    const removed = edits.reduce((n, { patch }) => n + (patch?.removed ?? 0), 0);
+    const partial2 = edits.some(({ patch }) => !patch || patch.partial);
+    counts.replaceChildren();
+    if (added || removed)
+      counts.append(
+        element("span", "patch-added", "+" + added),
+        element("span", "patch-removed", "−" + removed)
+      );
+    if (partial2) counts.append(element("span", "patch-partial", "일부"));
+  };
+  function paint(area, patch) {
+    area.replaceChildren();
+    if (!patch) {
+      area.append(element("small", "", "이 기록에 표시할 패치가 없습니다."));
+      return;
+    }
+    const pre = element("pre", "patch-code");
+    for (const line of patch.text.split("\n")) {
+      const css = line.startsWith("+") ? "patch-added" : line.startsWith("-") ? "patch-removed" : line.startsWith("@@") ? "patch-hunk" : "";
+      pre.append(element("span", css, line + "\n"));
+    }
+    area.append(pre);
+    if (patch.partial) area.append(element("small", "", "변경 내용 일부만 표시됩니다."));
+  }
+  function setOpen(show) {
+    toggle.setAttribute("aria-expanded", String(show));
+    panel.hidden = !show;
+    if (!show || panel.childElementCount) return;
+    for (const edit of edits) {
+      const area = element("div");
+      paint(area, edit.patch);
+      panel.append(area);
+      if (edit.entry.shortened)
+        panel.append(
+          revealDetail(context, edit.entry, "전체 출력 표시", (full2) => {
+            edit.patch = patchFor(
+              { ...edit.entry, ...full2, shortened: full2.partial, hostTruncated: full2.partial },
+              path
+            );
+            paint(area, edit.patch);
+            if (!edit.patch)
+              area.append(element("pre", "tool-detail", full2.output || full2.detail || ""));
+            summary2();
+          })
+        );
+    }
+  }
+  toggle.onclick = () => setOpen(!!panel.hidden);
+  setOpen(expanded);
+  summary2();
+  bar.append(row, toggle);
+  container.append(bar, panel);
+  return container;
+}
+var transcriptDetailCss = `
+.transcript .read-entire{display:flex;padding:3px 6px;font-size:var(--secondary-size);color:var(--quiet);margin:var(--step) 0}
+.transcript .steer-note{color:var(--quiet);font-size:var(--secondary-size);margin-top:var(--step)}
+.transcript .agent-log{font-size:var(--chat-size);color:var(--quiet);min-width:0}
+.transcript .agent-log>summary{font-family:var(--app-font);position:relative;align-items:flex-start;padding:0;container:agent-header / inline-size}
+.transcript .agent-icon,.transcript .agent-cluster>summary>.agent-chevron{display:flex;position:relative;flex:none;margin-top:calc(var(--step)*1.25)}
+.transcript .agent-badge{position:absolute;bottom:calc(-1*var(--step));right:calc(-1*var(--step));display:grid;place-items:center;width:calc(var(--step)*2.5);aspect-ratio:1;border-radius:50%;background:var(--paper)}
+.transcript .agent-badge::before{content:"";box-sizing:border-box;width:calc(var(--step)*1.75);aspect-ratio:1;border-radius:50%}
+.transcript .agent-badge[data-event-badge=running]::before{color:var(--orca-agent-working,light-dark(#d8772d,#eeb06a));border:1.5px solid color-mix(in srgb,currentColor 30%,transparent);border-top-color:currentColor;border-left-color:currentColor}
+.transcript .agent-badge[data-event-badge=failed]::before{background:var(--danger);color:var(--paper);content:"×";font:700 7px/1 sans-serif;text-align:center}
+@media(prefers-reduced-motion:no-preference){.transcript .agent-badge[data-event-badge=running]::before{animation:grid-chat-spin 1s linear infinite}}
+.transcript .agent-name{color:var(--text)}
+.transcript .agent-actions{position:absolute;top:0;right:0;height:calc(var(--step)*6);display:flex;align-items:center;gap:6px;padding-left:8px;background:var(--paper);font-size:var(--secondary-size)}
+@media(hover:hover){.transcript .agent-log:not([open])>summary:not(:hover,:focus-visible) .agent-actions{opacity:0;pointer-events:none}}
+.transcript .agent-log[open]>summary .agent-chevron,.transcript .patch-toggle[aria-expanded=true] svg{transform:rotate(90deg)}
+.transcript .agent-state{display:inline-block}
+.transcript .agent-cluster-title{min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.transcript .agent-cluster>summary>.agent-chevron{margin-left:calc(-.5*var(--step))}
+.transcript .agent-clock,.transcript .agent-tokens,.transcript .agent-actions time{display:none}
+@container agent-header (min-width:24rem){.transcript .agent-clock,.transcript .agent-actions time{display:inline}}
+@container agent-header (min-width:28rem){.transcript .agent-tokens{display:inline}}
+.transcript .agent-members,.transcript .agent-feed{margin:var(--step) 0 0 calc(var(--step)*5)}
+.transcript .agent-members{display:flex;flex-direction:column;gap:var(--step)}
+.transcript .agent-totals{font-size:var(--secondary-size);line-height:1.6;color:var(--quiet);margin-left:calc(var(--step)*5);word-break:keep-all;font-variant-numeric:tabular-nums}
+.transcript .agent-feed{overflow:auto;scrollbar-width:thin;max-height:min(450px,48cqh)}
+.transcript .agent-step{color:var(--text);padding:5px 0;min-width:0}
+.transcript .agent-verb{color:var(--quiet);display:block;margin-bottom:2px;font-size:var(--secondary-size)}
+.transcript .agent-step .tool-detail{margin-left:0}
+.transcript .patch-title{display:flex;min-width:0;gap:2px;align-items:center}
+.transcript .patch-title .file-row{flex:1 1 0;width:auto;gap:6px;min-width:0}
+.transcript .patch-title .file-type{margin-left:0}
+.transcript .file-counts{display:flex;flex:none;gap:4px;align-items:center;margin-left:auto;font-size:var(--secondary-size)}
+.transcript .patch-added{color:var(--success)}
+.transcript .patch-removed{color:var(--danger)}
+.transcript .patch-partial{font-family:var(--app-font);color:var(--quiet)}
+.transcript .patch-toggle{width:24px;height:24px;padding:0;flex:none;color:var(--quiet)}
+.transcript .patch-body{margin:4px 0 6px 8px;color:var(--text)}
+.transcript .patch-code{font:var(--code-size)/1.6 var(--code-font);padding:4px 0;border:1px solid var(--code-line);border-radius:8px;background:var(--code-bg);max-height:min(360px,42cqh);overflow:auto;scrollbar-width:thin;white-space:pre}
+.transcript .patch-code>span{display:block;width:max-content;min-width:100%;padding:0 7px}
+.transcript .patch-code .patch-added,.transcript .patch-code .patch-removed{background:color-mix(in srgb,currentColor 9%,transparent)}
+.transcript .patch-code .patch-hunk{color:var(--quiet);background:var(--hover)}
+`;
+
+// editor/transcript.ts
+var statuses = /* @__PURE__ */ new Map([
+  ["running", "실행 중"],
+  ["working", "실행 중"],
+  ["in_progress", "실행 중"],
+  ["pending", "대기"],
+  ["completed", "완료"],
+  ["done", "완료"],
+  ["success", "완료"],
+  ["succeeded", "완료"],
+  ["failed", "실패"],
+  ["error", "실패"],
+  ["interrupted", "중단"],
+  ["aborted", "중단"],
+  ["cancelled", "중단"],
+  ["canceled", "중단"]
+]);
+var toolKinds = {
+  command: [
+    "명령 ",
+    "개",
+    "실행",
+    "M7 11l2-2-2-2M11 13h4M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"
+  ],
+  integration: [
+    "연동 ",
+    "개",
+    "사용",
+    "M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2"
+  ],
+  web: [
+    "웹 ",
+    "회",
+    "검색",
+    "M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0h20M12 2q-8 10 0 20 8-10 0-20"
+  ],
+  read: ["파일 ", "개", "읽기", "M2 12Q12-6 22 12 12 30 2 12ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0"],
+  modify: ["파일 ", "개", "수정", "M3 16 17 2q2-2 5 3L8 19l-6 2 1-5Zm12-11 4 4"],
+  search: ["", "회", "검색", "M3 11a8 8 0 1 0 16 0 8 8 0 1 0-16 0M17 17l4 4"],
+  list: [
+    "디렉터리 ",
+    "개",
+    "나열",
+    "M4 3h5l3 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"
+  ],
+  plan: ["계획 ", "회", "업데이트", "M13 5h8M13 12h8M13 19h8M3 17l2 2 4-4M3 7l2 2 4-4"],
+  agent: [
+    "에이전트 ",
+    "개",
+    "실행",
+    "M8 4h4v4M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM2 14h2m16 0h2M9 13v2m6-2v2"
+  ],
+  tool: [
+    "도구 ",
+    "개",
+    "사용",
+    "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"
+  ]
+};
+function toolType(name2 = "") {
+  const key2 = name2.toLowerCase().trim();
+  if (key2.includes("/") || /^mcp(__|[.:])/.test(key2)) return "integration";
+  if (/^(bash|shell|powershell|terminal|execute|exec|local_shell|run_commands?|run_shell_command|shell_command|exec_command|run_terminal_cmd|run_terminal_command)$/.test(
+    key2
+  ))
+    return "command";
+  if (/^(web_search|web search|websearch|webfetch|search_web|read_url_content)$/.test(key2))
+    return "web";
+  if (/^(read|read_file|view_file)$/.test(key2)) return "read";
+  if (/^(write|edit|str_replace|apply_patch|write_to_file|write_file|edit_file|multi_replace_file_content|replace_file_content|multiedit|diff)$/.test(
+    key2
+  ))
+    return "modify";
+  if (/^(grep|glob|search|grep_search|find_by_name)$/.test(key2)) return "search";
+  if (/^(list|list_dir)$/.test(key2)) return "list";
+  if (/^(task|agent|subagent)$/.test(key2)) return "agent";
+  if (/^(update_plan|todowrite|update_steps)$/.test(key2)) return "plan";
+  return "tool";
+}
+function toolSummary(items, live) {
+  let failed = 0, interrupted = 0, completed = 0;
+  const counts = /* @__PURE__ */ new Map();
+  const lines3 = items.map((item) => {
+    const kind = toolType(item.name);
+    counts.set(kind, 1 + (counts.get(kind) ?? 0));
+    const state = statuses.get(item.state ?? "") ?? "미확인";
+    if (state === "실패") failed++;
+    if (state === "중단") interrupted++;
+    if (state === "완료") completed++;
+    const name2 = item.name || "도구";
+    const detail = item.detail || item.text || "";
+    const preview2 = kind === "command" ? commandPreview(detail) || name2 : [name2, detail].filter(Boolean).join(" ");
+    return { kind, state, name: name2, detail, preview: preview2, output: item.output };
+  });
+  const active3 = live ?? lines3.some(({ state }) => state === "실행 중" || state === "대기");
+  const pieces = Array.from(counts, ([kind, n]) => {
+    if (kind === "plan" && n === 1) return active3 ? "계획 업데이트 중" : "계획을 업데이트했습니다";
+    const [label2, unit, verb] = toolKinds[kind];
+    const action2 = kind === "read" ? active3 ? "읽는 중" : "읽음" : verb + (active3 ? " 중" : "함");
+    return label2 + n + unit + " " + action2;
+  });
+  const last = pieces.pop() ?? "";
+  return {
+    sentence: !active3 && lines3.length === 1 && lines3[0].kind === "command" && lines3[0].detail ? lines3[0].preview : pieces.length ? pieces.join(", ") + " 및 " + last : last,
+    lines: lines3,
+    latest: active3 ? lines3.at(-1)?.preview ?? "" : "",
+    icon: counts.size === 1 ? lines3[0].kind : "tool",
+    failed,
+    interrupted,
+    succeeded: !active3 && !!completed && completed === items.length
+  };
+}
+var check2 = "M20 6 9 17l-5-5";
+function fileRow(path, deleted = false) {
+  const name2 = path.split("/").at(-1) || path;
+  const href = !deleted && fileHref(path, "tool");
+  const row = href ? fileButton(name2, href) : element("div");
+  row.className = "file-row";
+  if (href) {
+    row.removeAttribute("role");
+    row.removeAttribute("aria-haspopup");
+    row.title = /\.html?$/i.test(name2) ? "Orca 브라우저에서 열기 (현재 버전)" : "파일 열기 (현재 버전)";
+    row.setAttribute("aria-label", "파일 열기 · " + path);
+  }
+  const badge = element("span", "file-badge");
+  badge.append(glyph(fileIcon));
+  row.replaceChildren(badge, element("span", "clip file-name", name2));
+  if (path !== name2)
+    row.append(element("span", "clip file-directory", path.slice(0, -name2.length)));
+  row.append(
+    element(
+      "span",
+      "file-type",
+      deleted ? "삭제됨" : name2.match(/\.([^.]+)$/)?.[1].toUpperCase() || "FILE"
+    )
+  );
+  return row;
+}
+function changedRows(files, context, opened) {
+  const render = ([path, { deleted, edits }]) => changedFile(path, edits, fileRow(path, deleted), context, opened.has(path));
+  const group = element("div", "changed-files");
+  group.append(element("div", "changed-title", "변경된 파일 " + files.size + "개"));
+  const paths3 = Array.from(files);
+  group.append(...paths3.slice(0, 20).map(render));
+  if (paths3.length > 20) {
+    const more = element("button", "file-more", paths3.length - 20 + "개 더 보기");
+    more.type = "button";
+    more.onclick = () => more.replaceWith(...paths3.slice(20).map(render));
+    group.append(more);
+  }
+  return group;
+}
+function renderRun(items, live, expanded, context) {
+  const group = element("details", "tool-group");
+  const summary2 = element("summary");
+  const list = element("div", "tool-log");
+  const { sentence, lines: lines3, latest, icon: icon2, failed, interrupted, succeeded } = toolSummary(
+    items,
+    live
+  );
+  if (live) group.classList.add("live");
+  summary2.setAttribute("aria-live", "polite");
+  summary2.append(glyph(toolKinds[icon2][3]), element("span", "tool-title", sentence));
+  const marks = [failed && failed + " 실패", interrupted && interrupted + " 중단됨"].filter(
+    Boolean
+  );
+  if (marks.length) summary2.append(element("span", "tool-count", "· " + marks.join(", ")));
+  if (succeeded) {
+    const done = glyph(check2);
+    done.classList.add("tool-done");
+    summary2.append(done);
+  }
+  if (latest) {
+    const label2 = element("span", "tool-latest", latest);
+    label2.title = latest;
+    summary2.append(label2);
+  }
+  for (const [index, { kind, state, name: name2, detail, preview: preview2, output }] of lines3.entries()) {
+    const id = items[index].itemId;
+    const previous = id ? expanded.get(id) : void 0;
+    if (previous) group.open = true;
+    const disclosure = detail || output || items[index].shortened;
+    const head = element(disclosure ? "summary" : "div", "tool-line");
+    head.title = preview2 + " · " + state;
+    head.setAttribute("aria-label", head.title);
+    if (state === "실패") head.classList.add("tool-failed");
+    const mcp = /^mcp__([^\s]+?)__(\S+)$/.exec(name2);
+    const label2 = mcp ? (mcp[1].charAt(0).toUpperCase() + mcp[1].slice(1) + " / " + mcp[2]).replace(/[_-]+/g, " ") : name2;
+    head.append(glyph(toolKinds[kind][3]));
+    if (kind !== "command" || !detail) head.append(element("span", "clip", label2));
+    if (detail)
+      head.append(element("span", "clip tool-target", kind === "command" ? preview2 : detail));
+    if (state === "실패" || state === "중단" || live && state === "실행 중")
+      head.append(element("span", "tool-state", state));
+    if (disclosure) {
+      head.append(glyph("m9 6 6 6-6 6"));
+      const line = element("details", "tool-entry");
+      if (id) line.dataset.toolId = line.dataset.itemId = id;
+      line.append(head);
+      const showDetails = () => {
+        const path = items[index].file;
+        if (path) line.append(fileRow(path));
+        line.append(...toolDetail(items[index], context));
+      };
+      const scroll = previous?.scroll;
+      if (scroll) {
+        line.open = true;
+        showDetails();
+        if (scroll.some(Boolean))
+          requestAnimationFrame(() => {
+            line.querySelectorAll("pre").forEach((block, n) => {
+              block.scrollTop = scroll[n] ?? 0;
+            });
+          });
+      } else line.addEventListener("toggle", showDetails, { once: true });
+      list.append(line);
+    } else {
+      if (id) head.dataset.toolId = head.dataset.itemId = id;
+      list.append(head);
+    }
+  }
+  group.append(summary2, list);
+  return group;
+}
+function requestRow(entry) {
+  const approval = entry.kind === "approval";
+  const text = entry.text ?? "";
+  const row = element("details", "chat-request");
+  const summary2 = element("summary");
+  const label2 = approval ? "승인 요청" : entry.pending ? "사용자 입력을 기다리는 중:" : "질문:";
+  summary2.append(
+    glyph(
+      approval ? "M12 2 4 5v7q0 6 8 10 8-4 8-10V5ZM9 12l2 2 4-4" : "M4 3h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7l-5 3V5a2 2 0 0 1 2-2ZM8 11h.01M12 11h.01M16 11h.01"
+    ),
+    element("span", entry.pending ? "request-label live" : "request-label", label2),
+    element("span", "clip", text),
+    glyph("m9 6 6 6-6 6")
+  );
+  const body = element("div", "request-body");
+  markdown(body, text);
+  if (entry.pending && approval) body.append(element("small", "", "원본 채팅에서 응답하세요."));
+  if (entry.receipt) body.append(element("div", "answer-receipt", entry.receipt));
+  row.append(summary2, body);
+  return row;
+}
+function messageActions(row, body, entry, mode, onReply) {
+  const text = entry.text ?? "";
+  const user = entry.role === "user";
+  const actions = element("div", "message-actions");
+  if (mode === "hover") actions.classList.add("hover-strip");
+  if (text) {
+    const copy2 = element("button");
+    copy2.type = "button";
+    const normal = glyph(
+      "M9 8h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"
+    );
+    const setCopy = (label2, icon2) => {
+      copy2.setAttribute("aria-label", label2);
+      copy2.title = label2;
+      copy2.replaceChildren(icon2);
+    };
+    setCopy("메시지 복사", normal);
+    let timer = 0;
+    copy2.onmousedown = (e) => e.preventDefault();
+    copy2.onclick = (e) => {
+      if (!e.isTrusted) return;
+      if (copyText(text)) {
+        setCopy("복사됨", glyph(check2));
+      } else {
+        window.getSelection()?.selectAllChildren(body);
+        setCopy("선택됨 · 복사 키 사용", normal);
+      }
+      clearTimeout(timer);
+      timer = window.setTimeout(() => setCopy("메시지 복사", normal), 1500);
+    };
+    actions.append(copy2);
+    if (onReply && !entry.shortened) {
+      const reply = element("button");
+      reply.type = "button";
+      reply.title = "답장";
+      reply.setAttribute("aria-label", reply.title);
+      reply.append(glyph(replyIcon));
+      reply.onclick = (e) => {
+        if (e.isTrusted) onReply(user ? "user" : "assistant", text, row);
+      };
+      actions.append(reply);
+    }
+  }
+  if (!user) {
+    const up = element("button");
+    up.type = "button";
+    up.title = "이 메시지를 맨 위로 스크롤";
+    up.setAttribute("aria-label", up.title);
+    up.append(glyph("M12 20V4m-7 7 7-7 7 7"));
+    up.onclick = () => {
+      const stream = row.parentElement;
+      if (stream)
+        stream.scrollTop += row.getBoundingClientRect().top - stream.getBoundingClientRect().top;
+    };
+    actions.append(up);
+  }
+  const stamp = entry.timestamp && messageTime(entry.timestamp, /* @__PURE__ */ new Date());
+  if (stamp) {
+    const time2 = element("time", "", stamp.display);
+    time2.title = stamp.full;
+    time2.dateTime = stamp.iso;
+    time2.setAttribute("aria-label", stamp.full);
+    if (user) time2.tabIndex = 0;
+    actions.append(time2);
+  }
+  if (actions.childElementCount) row.append(actions);
+}
+function renderMessage(entry, mode, onReply, context) {
+  const row = messageContent(entry, mode, onReply);
+  if (entry.itemId) row.dataset.itemId = row.dataset.messageId = entry.itemId;
+  if (entry.embeddedCalls?.length) {
+    const tools = renderRun(
+      entry.embeddedCalls,
+      entry.embeddedCalls.some((t) => t.state === "running"),
+      /* @__PURE__ */ new Map(),
+      context
+    );
+    tools.classList.add("embedded");
+    row.insertBefore(tools, row.querySelector(".message-actions"));
+  }
+  if (entry.steering)
+    row.querySelector(".prompt-bubble")?.append(element("div", "steer-note", "전달 중…"));
+  if (entry.shortened) {
+    const button2 = revealDetail(context, entry, "전체 메시지 표시", (full2) => {
+      if (full2.text === void 0) return;
+      const expanded = { ...entry, text: full2.text, shortened: full2.partial };
+      const fresh = messageContent(expanded, "none");
+      const before = row.querySelector(".tool-group:not(.embedded)");
+      const images = row.querySelector(".tool-images");
+      row.replaceChildren(...Array.from(fresh.childNodes), button2);
+      if (full2.detail || full2.output)
+        row.append(...toolDetail({ kind: "tool", detail: full2.detail, output: full2.output }));
+      if (before) row.append(before);
+      if (images) row.append(images);
+      const body = row.querySelector(".prose");
+      if (body && mode !== "none") messageActions(row, body, expanded, mode, onReply);
+    });
+    const area = row.querySelector(".prompt-bubble") ?? row;
+    area.insertBefore(button2, area.querySelector(":scope > .tool-group,:scope > .message-actions"));
+  }
+  return row;
+}
+function messageContent(entry, mode, onReply) {
+  const text = entry.text ?? "";
+  const row = element("article");
+  const user = entry.kind === "message" && entry.role === "user";
+  if (user || entry.kind === "message" && entry.role === "assistant") {
+    row.className = user ? "prompt" : "reply";
+    if (entry.itemId) row.dataset.messageId = entry.itemId;
+    const surface = user ? element("div", "prompt-bubble") : row;
+    if (user) row.append(surface);
+    const quote = user ? parseReply(text) : null;
+    if (quote) surface.append(replyChip(quote));
+    if (entry.images?.length) surface.append(imageStrip(entry.images, entry.role));
+    for (const file of entry.files ?? []) surface.append(attachmentCard(file));
+    const body = element("div", "prose");
+    const prose2 = quote?.rest ?? text;
+    if (prose2) {
+      markdown(body, prose2);
+      surface.append(body);
+    }
+    if (user && (prose2.length > 600 || prose2.split("\n").length > 8)) {
+      const toggle = element("button", "prompt-fold", "전체 메시지 표시");
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", "false");
+      body.classList.add("folded");
+      requestAnimationFrame(() => {
+        if (body.isConnected && body.clientHeight && body.scrollHeight <= body.clientHeight && body.classList.contains("folded")) {
+          body.classList.remove("folded");
+          toggle.remove();
+        }
+      });
+      toggle.onclick = () => {
+        const collapsed = body.classList.toggle("folded");
+        toggle.textContent = collapsed ? "전체 메시지 표시" : "접기";
+        toggle.setAttribute("aria-expanded", String(!collapsed));
+        if (collapsed) row.scrollIntoView({ block: "nearest" });
+      };
+      surface.append(toggle);
+    }
+    if (mode !== "none") messageActions(row, body, entry, mode, onReply);
+  } else if (entry.kind === "approval" || entry.kind === "question") {
+    return requestRow(entry);
+  } else if (entry.role === "reasoning") {
+    const thought = element("details", "thought");
+    const head = element("summary");
+    head.append(
+      glyph(
+        "M12 5a4 4 0 0 0-8 1q-4 4-1 7-2 5 3 6a3 3 0 0 0 6 0V5a4 4 0 0 1 8 1q4 4 1 7 2 5-3 6a3 3 0 0 1-6 0M12 8q0 3-3 3m3 1q0 3 3 3"
+      ),
+      element("span", "clip", "추론"),
+      glyph("m9 6 6 6-6 6")
+    );
+    const content = element("div", "prose");
+    markdown(content, text);
+    thought.append(head, content);
+    return thought;
+  } else if (entry.kind === "error") {
+    row.className = "system-error";
+    row.append(
+      glyph("M12 8v4m0 4h.01 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"),
+      element("span", "", text)
+    );
+  } else if (entry.role === "system" && text === "Context cleared") {
+    row.className = "context-clear";
+    row.setAttribute("role", "separator");
+    row.textContent = "컨텍스트 지워짐";
+  } else {
+    row.className = "notice prose";
+    markdown(row, text || entry.name || "시스템 알림");
+  }
+  return row;
+}
+var mounted = /* @__PURE__ */ new WeakMap();
+var sessions = /* @__PURE__ */ new WeakMap();
+function turnDuration(seconds) {
+  const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  const minutes = Math.floor(value / 60);
+  const hours = Math.floor(minutes / 60);
+  return (hours ? hours + "h " : "") + (minutes ? minutes % 60 + "m " : "") + value % 60 + "s";
+}
+var displayedDay = /* @__PURE__ */ new WeakMap();
+function refreshElapsed(container) {
+  refreshAgentClocks(container);
+  const now = /* @__PURE__ */ new Date();
+  const day = now.toDateString();
+  if (displayedDay.get(container) !== day) {
+    if (displayedDay.has(container)) {
+      for (const time2 of container.querySelectorAll(".message-actions time")) {
+        const stamp = messageTime(Date.parse(time2.dateTime), now);
+        if (stamp) time2.textContent = stamp.display;
+      }
+    }
+    displayedDay.set(container, day);
+  }
+  const row = container.querySelector(".turn-elapsed");
+  if (!row) return;
+  const label2 = turnDuration((Date.now() - Number(row.dataset.start)) / 1e3) + " 작업 중";
+  if (row.textContent !== label2) row.textContent = label2;
+}
+function renderTranscript(container, entries, options) {
+  const { context } = options;
+  setMarkdownContext(container, context);
+  const same = sessions.get(container) === context?.scope;
+  sessions.set(container, context?.scope);
+  const previous = same ? mounted.get(container) ?? [] : [];
+  const openedAgents = new Set(
+    same ? [...container.querySelectorAll(".agent-log[open]")].map((x) => x.dataset.agent) : []
+  );
+  const openedPatches = new Set(
+    same ? [
+      ...container.querySelectorAll(
+        '.file-patch:has(.patch-toggle[aria-expanded="true"])'
+      )
+    ].map((x) => x.dataset.path) : []
+  );
+  const cache = /* @__PURE__ */ new Map();
+  const expanded = /* @__PURE__ */ new Map();
+  for (const { signature, node, source } of previous) {
+    if (node.parentElement !== container) continue;
+    if (node.matches("details[open], .reply:has(> .tool-group[open])")) {
+      const lines3 = node.querySelectorAll(
+        ".tool-group:not(.embedded) > .tool-log > *"
+      );
+      source.forEach(({ itemId }, n) => {
+        if (!itemId) return;
+        const child = lines3[n];
+        const scroll = child?.open ? Array.from(child.querySelectorAll("pre"), (block) => block.scrollTop) : void 0;
+        expanded.set(itemId, { scroll });
+      });
+    }
+    const list = cache.get(signature) ?? [];
+    list.push(node);
+    cache.set(signature, list);
+  }
+  const rows = [];
+  function add(signature, create, source = []) {
+    const node = cache.get(signature)?.shift() ?? create();
+    rows.push({ signature, node, source });
+  }
+  if (!options.older && options.truncated)
+    add(
+      "limit",
+      () => element("div", "notice history-note", "일부 기록은 원본 채팅에서 확인하세요.")
+    );
+  const working = options.state === "working";
+  const { turns, controls: controls3, folds } = responseLayout(entries, options.state, options.activeTurn);
+  const agents = agentClusters(entries);
+  const changes = /* @__PURE__ */ new Map();
+  let unreadFrom = options.unreadFrom;
+  if (unreadFrom !== void 0) {
+    const first = entries[unreadFrom];
+    const turn = first?.turn;
+    if (turn && folds.get(turn)?.has(unreadFrom)) {
+      const start2 = entries.findIndex((e) => e.turn === turn && e.settled);
+      if (start2 >= 0) unreadFrom = start2;
+    }
+  }
+  entries.forEach((entry, i) => {
+    const key2 = turns[i] ?? "item-" + i;
+    let group = changes.get(key2);
+    if (entry.changed?.length && !group) {
+      group = { end: i, files: /* @__PURE__ */ new Map() };
+      changes.set(key2, group);
+    }
+    if (!group) return;
+    group.end = i;
+    for (const file of entry.changed ?? []) {
+      const row = group.files.get(file.path) ?? { deleted: false, edits: [] };
+      row.deleted = file.deleted;
+      row.edits.push(entry);
+      group.files.set(file.path, row);
+    }
+  });
+  const modeKey = (i) => controls3[i] === "none" ? "none" : "actions" + Boolean(options.onReply);
+  const detailsByTurn = /* @__PURE__ */ new Map();
+  const started = options.startedAt;
+  let afterPrompt = 0;
+  if (working && started && Number.isFinite(started)) {
+    entries.forEach((entry, i) => {
+      if (entry.kind === "message" && entry.role === "user") afterPrompt = i + 1;
+    });
+  }
+  const addElapsed = () => {
+    if (!working || !started || !Number.isFinite(started) || started < 0) return;
+    add("elapsed" + started, () => {
+      const row = element("div", "turn-elapsed");
+      row.dataset.start = String(started);
+      return row;
+    });
+  };
+  if (unreadFrom !== void 0 && unreadFrom < entries.length && ["tool", "subagent"].includes(entries[unreadFrom].kind)) {
+    while (unreadFrom > 0 && turns[unreadFrom - 1] === turns[unreadFrom] && ["tool", "subagent"].includes(entries[unreadFrom - 1].kind))
+      unreadFrom--;
+  }
+  for (let i = 0; i < entries.length; ) {
+    if (i === unreadFrom)
+      add("unread", () => {
+        const line = element("div", "unread", "새 메시지");
+        line.setAttribute("role", "separator");
+        line.setAttribute("aria-label", "새 메시지");
+        return line;
+      });
+    if (i === afterPrompt) addElapsed();
+    const index = i;
+    const entry = entries[i++];
+    const status2 = entry.settled;
+    const turn = entry.turn;
+    const fold2 = turn ? folds.get(turn) : void 0;
+    if (turn && status2 && fold2) {
+      const label2 = turnDuration(status2.seconds) + (status2.outcome === "stopped" ? " 후 중단됨" : status2.outcome === "failed" ? " 후 실패" : " 작업 완료");
+      add("status:" + turn + label2 + Boolean(fold2.size), () => {
+        if (!fold2.size) return element("div", "turn-status", label2);
+        const button3 = element("button", "turn-status", label2);
+        button3.type = "button";
+        button3.setAttribute("aria-label", "턴 세부 정보 전환");
+        button3.setAttribute("aria-expanded", "false");
+        button3.append(glyph("m9 6 6 6-6 6"));
+        return button3;
+      });
+      const button2 = rows[rows.length - 1].node;
+      if (button2 instanceof HTMLButtonElement) {
+        const children = [];
+        detailsByTurn.set(turn, { button: button2, children });
+        button2.onclick = () => {
+          const open = button2.getAttribute("aria-expanded") !== "true";
+          button2.setAttribute("aria-expanded", String(open));
+          for (const child of children) child.hidden = !open;
+        };
+      }
+    }
+    const start2 = rows.length;
+    const lead = entry.kind === "message" && entry.role === "assistant" && entries[i]?.kind === "tool" && turns[index] !== void 0 && turns[i] === turns[index] && unreadFrom !== i;
+    if (entry.kind === "tool" || lead) {
+      const run = lead ? [entries[i++]] : [entry];
+      while (i !== unreadFrom && i < entries.length && turns[i] === turns[index]) {
+        const next = entries[i];
+        if (next.kind === "tool") run.push(next);
+        else if (next.kind !== "subagent") break;
+        i++;
+      }
+      const live = i === entries.length && options.state === "working";
+      const signature = (live ? "live" : "settled") + JSON.stringify(run) + (lead ? modeKey(index) + JSON.stringify(entry) : "");
+      const images = [
+        ...new Map(run.flatMap((e) => e.images ?? []).map((ref) => [ref.key, ref])).values()
+      ];
+      add(
+        signature,
+        () => {
+          const group = renderRun(run, live, expanded, context);
+          if (!entry.itemId) {
+            const old = previous[rows.length]?.node;
+            if (old?.parentElement === container && old.matches(".tool-group[open], .reply:has(> .tool-group[open])"))
+              group.open = true;
+          }
+          if (!lead) return group;
+          const message = renderMessage(entry, controls3[index], options.onReply, context);
+          const actions = message.querySelector(".message-actions");
+          message.insertBefore(group, actions);
+          if (images.length) message.insertBefore(imageStrip(images, "tool"), actions);
+          return message;
+        },
+        run
+      );
+      if (!lead && images.length)
+        add("images:" + JSON.stringify(images), () => imageStrip(images, "tool"));
+    } else if (entry.kind !== "subagent") {
+      const next = entries[i];
+      const continues = controls3[index] === "none" && turns[index] !== void 0 && turns[index] === turns[i] && (entry.role === "assistant" || entry.role === "reasoning") && (next?.kind === "tool" || next?.role === "assistant" || next?.role === "reasoning");
+      add(
+        modeKey(index) + JSON.stringify(entry),
+        () => {
+          const message = renderMessage(entry, controls3[index], options.onReply, context);
+          if (message instanceof HTMLDetailsElement && entry.itemId && expanded.has(entry.itemId))
+            message.open = true;
+          return message;
+        },
+        [entry]
+      );
+      rows[rows.length - 1].node.classList.toggle("continues", continues);
+    }
+    const details = turn && fold2?.has(index) ? detailsByTurn.get(turn) : void 0;
+    if (controls3[index] !== "none")
+      rows[start2].node.querySelector(".message-actions")?.classList.toggle("hover-strip", controls3[index] === "hover");
+    for (let n = start2; n < rows.length; n++) {
+      const node = rows[n].node;
+      node.hidden = !!details && details.button.getAttribute("aria-expanded") !== "true";
+      details?.children.push(node);
+    }
+    for (let n = index; n < i; n++) {
+      for (const members of agents.get(n) ?? []) {
+        add(
+          "agent:" + JSON.stringify(members),
+          () => agentCluster(members, openedAgents, context),
+          members.flatMap((group) => group.rows)
+        );
+      }
+    }
+    const updated = changes.get(turns[i - 1] ?? "item-" + (i - 1));
+    if (updated && updated.end === i - 1)
+      add(
+        "changed:" + changeSignature(updated.files),
+        () => changedRows(updated.files, context, openedPatches)
+      );
+  }
+  if (afterPrompt === entries.length) addElapsed();
+  if (working && !entries.some((entry) => entry.pending)) {
+    const label2 = options.activity?.trim() || "작업 중…";
+    add("progress:" + label2, () => {
+      const row = element("div", "working");
+      row.setAttribute("role", "status");
+      const spin = element("span", "working-spinner");
+      spin.setAttribute("aria-hidden", "true");
+      spin.append(
+        glyph("M21 12a9 9 0 1 1-6.219-8.56"),
+        glyph(
+          "M5 22h14M5 2h14M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"
+        )
+      );
+      row.append(spin, element("span", "clip", label2));
+      return row;
+    });
+  } else if (!entries.length && !options.truncated) {
+    add("empty", () => element("div", "notice history-note", "아직 대화가 없습니다."));
+  }
+  if (rows.length === container.childElementCount && rows.every((row, i) => row.node === container.children[i]))
+    return refreshElapsed(container);
+  const keep = new Set(rows.map((row) => row.node));
+  for (const child of Array.from(container.childNodes)) {
+    if (!(child instanceof HTMLElement) || !keep.has(child)) child.remove();
+  }
+  rows.forEach(({ node }, i) => {
+    const position2 = container.childNodes[i];
+    if (node !== position2) container.insertBefore(node, position2 ?? null);
+  });
+  mounted.set(container, rows);
+  refreshElapsed(container);
+}
+var transcriptCss = transcriptDetailCss + `
+ .transcript {
+  --step: calc(var(--chat-ui-size,14px) / 3.5);
+  --message-action-size: calc(var(--step)*6);
+  --secondary-size: min(var(--chat-size),calc(var(--step)*3));
+  --paper: var(--chat-canvas,light-dark(var(--bg),color-mix(in srgb,var(--fg) 5%,var(--bg))));
+  --text: var(--chat-foreground,color-mix(in srgb,var(--fg) 88%,var(--paper)));
+  --strong: var(--chat-foreground-strong,color-mix(in srgb,var(--fg) 98%,var(--paper)));
+  --quiet: var(--chat-foreground-faint,var(--orca-chat-muted-foreground,light-dark(var(--muted),color-mix(in srgb,var(--muted) 83%,var(--paper)))));
+  --code-line: color-mix(in srgb,var(--fg) 7%,transparent);
+  --code-bg: var(--orca-chat-code-block,light-dark(color-mix(in srgb,var(--fg) 2%,var(--paper)),color-mix(in srgb,var(--fg) 3.5%,transparent)));
+  font-family:var(--chat-font,inherit);font-size:var(--chat-size,13px);line-height:var(--chat-line,1.5385);letter-spacing:0;-webkit-font-smoothing:antialiased;
+  color:var(--text);background:var(--paper);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;
+}
+.transcript > *{margin:0;min-width:0}
+.transcript > *+*{margin-top:calc(var(--step)*4)}
+.transcript > :is(.turn-elapsed,.turn-status)+:is(.tool-group,.thought),.transcript > .continues:not([hidden])+:is(.reply,.tool-group,.thought){margin-top:calc(var(--step)*2)}
+.transcript :is(.prompt,.reply){position:relative}
+.transcript .reply{display:flow-root;line-height:1.625}
+.transcript .reply > :is(.tool-group,.tool-images){margin-top:calc(var(--step)*2)}
+.transcript .prompt{display:flex;flex-direction:column;align-items:flex-end;gap:calc(var(--step)*.5)}
+.transcript .prompt-bubble{
+  background:var(--orca-chat-user-message,var(--orca-chat-user-surface,light-dark(color-mix(in srgb,var(--fg) 4%,var(--paper)),color-mix(in srgb,var(--fg) 7%,var(--paper)))));
+  color:var(--strong);border:1px solid light-dark(var(--code-line),color-mix(in srgb,var(--fg) 6%,transparent));
+  border-radius:14px;padding:calc(var(--step)*2.5) calc(var(--step)*3.5);width:fit-content;max-width:80%;box-sizing:border-box;margin-inline-start:auto
+}
+.transcript .prose{line-height:var(--chat-prose-line-height,var(--chat-line))}
+.transcript :is(.prose,.request-body) :is(p,blockquote,li){white-space:normal}
+.transcript :is(.prose,.request-body) p.plain-block{white-space:pre-wrap}
+.transcript :is(p,ul,ol){margin:calc(var(--step)*2.5) 0}
+.transcript :is(h1,h2,h3,h4,h5,h6){font-weight:600;line-height:inherit;font-size:inherit;margin:calc(var(--step)*3) 0 var(--step)}
+.transcript :is(h1,h2,h3){line-height:1.25;margin-bottom:calc(var(--step)*2)}
+.transcript :is(h1,h2){font-size:1.1428571429em;margin-top:calc(var(--step)*4)}
+.transcript h1{font-size:1.2857142857em}.transcript h3{font-size:1.0714285714em}.transcript :is(b,strong){color:var(--orca-chat-bold-foreground,inherit);font-weight:600}
+.transcript :is(p,h1,h2,h3,h4,h5,h6):first-child{margin-top:0}
+.transcript p:last-child{margin-bottom:0}
+.transcript :is(ul,ol){padding:0;margin-inline-start:calc(var(--step)*5)}
+.transcript li:not(:last-child){margin-bottom:calc(var(--step)*.75)}
+.transcript blockquote{margin:calc(var(--step)*3) 0;padding-inline-start:calc(var(--step)*3);border-inline-start:2px solid color-mix(in srgb,var(--line) 70%,transparent);color:var(--quiet)}
+.transcript hr{border:0;border-top:1px solid var(--line);margin:calc(var(--step)*4) 0}
+.transcript .prompt .folded{max-height:calc(var(--step)*44);overflow:hidden;mask-image:linear-gradient(black calc(100% - 28px),transparent)}
+.transcript .prompt-fold{display:flex;margin:4px -6px -4px auto;font-size:var(--secondary-size)}
+.transcript .message-actions{display:flex;align-items:center;gap:var(--step);width:fit-content;max-width:100%;user-select:none;color:var(--quiet)}
+.transcript .reply .message-actions{margin-left:calc(var(--step)*-1.25);height:calc(var(--step)*5)}
+.transcript .message-actions button{flex:none;color:var(--quiet);width:var(--message-action-size);height:var(--message-action-size);padding:0}
+.transcript .message-actions time{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--secondary-size);line-height:1.333333;font-variant-numeric:tabular-nums}
+@media (hover:hover){
+  .transcript :is(.reply,.prompt)>.hover-strip{position:absolute;inset:100% 0 auto;width:auto;max-width:none;height:calc(var(--step)*4);opacity:0;pointer-events:none;transition:opacity .15s}
+  .transcript .prompt>.hover-strip{justify-content:flex-end;padding-top:calc(var(--step)*2)}
+  .transcript :is(.reply,.prompt):is(:hover,:has(:focus-visible))>.hover-strip{opacity:1;pointer-events:auto;z-index:10}
+  .transcript .reply:has(>.hover-strip)+.unread{margin-top:calc(var(--step)*6)}
+  .transcript .prompt:has(>.hover-strip)+.unread{margin-top:calc(var(--step)*7)}
+}
+@media(prefers-reduced-motion:reduce){.transcript .hover-strip{transition:none}}
+.transcript button.md-link{display:inline;padding:0;white-space:normal;word-break:normal;overflow-wrap:anywhere;text-align:inherit;vertical-align:baseline;color:var(--orca-chat-link,light-dark(#205fa5,#8abafa));font:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:.25em}
+.transcript button.md-file{color:var(--chat-link,var(--orca-chat-link,light-dark(#094d9c,#8abafa)));user-select:text;border-radius:3px}
+.transcript button.md-file svg{vertical-align:-.12em;width:1em;height:1em;margin-inline-end:.18em}
+.transcript button.md-file:hover{text-decoration-color:currentColor}
+.transcript button.md-file:focus-visible{outline-offset:2px}
+.transcript button[data-file-href][aria-busy]{cursor:progress}
+.transcript .changed-files{font-size:var(--secondary-size);color:var(--quiet);min-width:0}
+.transcript .changed-title{margin-bottom:var(--step);font-weight:500}
+.transcript .file-row{display:flex;align-items:center;justify-content:flex-start;gap:calc(var(--step)*1.5);min-height:calc(var(--step)*6);padding:0 var(--step);min-width:0;width:100%;color:var(--text);font:var(--secondary-size)/1.5 var(--code-font)}
+.transcript .file-row svg{width:calc(var(--step)*3.5);height:calc(var(--step)*3.5);color:var(--quiet)}
+.transcript .file-badge{width:20px;height:20px;flex:none;display:grid;place-items:center;border-radius:4px;background:var(--code-bg)}
+.transcript .file-type{margin-left:auto;color:var(--quiet)}
+.transcript .file-row .file-name{flex:0 1 auto}
+.transcript .file-directory{flex:1 3 0;text-align:left;color:var(--quiet);direction:rtl;unicode-bidi:plaintext}
+.transcript .file-type{font-family:var(--chat-font)}
+.transcript ::selection{background:var(--orca-chat-selection,color-mix(in srgb,var(--orca-chat-link,light-dark(#3280cc,#73b6ff)) 28%,var(--bg)));color:var(--fg)}
+.transcript .syntax-comment{color:var(--muted);font-style:italic}
+.transcript .syntax-key{color:light-dark(#9a2452,#fca0bb)}
+.transcript .syntax-string{color:light-dark(#0f6358,#92d4b8)}
+.transcript .syntax-name{color:light-dark(#6241a1,#c7a9fc)}
+.transcript .syntax-number{color:light-dark(#1a5ea9,#92c5ff)}
+.transcript .md-block,.transcript .md-table{margin-block:calc(var(--step)*3);border-radius:10px;border:1px solid var(--code-line);min-width:0;overflow:auto}
+.transcript .md-block{background:var(--code-bg)}
+.transcript .md-bar{display:flex;gap:6px;padding:4px 8px 2px 12px;font:inherit;font-size:.923em;align-items:center;justify-content:space-between;color:var(--muted)}
+.transcript .md-bar button{flex:none;border:0;border-radius:5px;color:inherit;background:none;font:inherit;cursor:pointer;padding:2px 5px}
+.transcript .md-bar button:hover{color:var(--fg);background:color-mix(in srgb,var(--fg) 5%,transparent)}
+.transcript :is(summary,button):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.transcript :is(code,pre){font-family:var(--code-font,ui-monospace);font-size:var(--code-size,12px)}
+.transcript :not(pre)>code{padding:1px 5px;border:1px solid var(--orca-chat-inline-code-border,light-dark(color-mix(in srgb,var(--fg) 9%,transparent),color-mix(in srgb,var(--fg) 8%,transparent)));border-radius:6px;background:var(--orca-chat-inline-code,light-dark(color-mix(in srgb,var(--fg) 4%,var(--paper)),color-mix(in srgb,var(--fg) 6%,transparent)));color:var(--orca-chat-inline-code-foreground,color-mix(in srgb,var(--fg) 85%,var(--paper)))}
+.transcript pre{padding:2px 14px 12px;line-height:1.333333;margin:0;overflow:auto;white-space:pre;tab-size:2}
+.transcript table{border-collapse:separate;border-spacing:0;width:100%;font-size:.928571em;line-height:1.5;text-align:start}
+.transcript :is(td,th){text-align:start;padding:6px 10px;border-inline-end:1px solid var(--line);border-bottom:1px solid var(--line);min-width:calc(var(--step)*18)}
+.transcript th{background:var(--hover);font-weight:600}
+.transcript tr > :last-child{border-inline-end:0}
+.transcript tbody tr:last-child td{border-bottom:0}
+.transcript :is(.notice,.tool-group,.thought,.chat-request,.context-clear){color:var(--quiet)}
+.transcript .answer-receipt{font-size:12px;color:var(--quiet);padding-left:9px;border-left:2px solid var(--line);margin:5px 0;white-space:pre-wrap}
+.transcript .history-note{text-align:center;font-size:var(--secondary-size)}
+.transcript small{display:block;font-size:var(--secondary-size);color:var(--quiet);margin-top:var(--step)}
+.transcript .system-error{display:flex;align-items:flex-start;gap:calc(var(--step)*2);white-space:pre-wrap;border:1px solid var(--line);background:color-mix(in oklab,var(--orca-muted,var(--hover)) 20%,transparent);border-radius:8px;padding:calc(var(--step)*3);color:var(--danger)}
+.transcript .system-error > span{min-width:0;flex:1}
+.transcript .context-clear{display:flex;align-items:center;gap:calc(var(--step)*3);padding-block:calc(var(--step)*2);font-size:var(--secondary-size);line-height:1.333333}
+.transcript .context-clear:before,.transcript .context-clear:after{content:"";height:1px;flex:1;background:var(--line)}
+.transcript .unread{display:flex;align-items:center;gap:12px;margin:16px 0;pointer-events:none;font-size:.846em;font-weight:600;letter-spacing:.05em;color:var(--orca-chat-unread,light-dark(#205fa5,#8abafa))}
+.transcript .unread:after{content:"";height:1px;flex:1;background:currentColor;opacity:.5}
+.transcript svg{flex:none;width:calc(var(--step)*3.5);height:calc(var(--step)*3.5);fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.transcript .system-error svg,.transcript .working svg{width:calc(var(--step)*4);height:calc(var(--step)*4)}
+.transcript .system-error svg{margin-top:calc(var(--step)*.5)}
+.transcript summary,.transcript .tool-line,.transcript .working{display:flex;align-items:center;min-height:calc(var(--step)*6);gap:calc(var(--step)*1.5);border-radius:8px;line-height:1.625}
+.transcript summary{padding-block:calc(var(--step)*.5);cursor:pointer}
+.transcript summary::-webkit-details-marker{display:none}
+.transcript .tool-group > summary{align-items:flex-start}
+.transcript .tool-group > summary svg{margin-top:calc((1lh - var(--step)*3.5)/2)}
+.transcript .tool-group > summary .tool-done{width:calc(var(--step)*3);height:calc(var(--step)*3);margin-top:calc((1lh - var(--step)*3)/2)}
+.transcript .tool-title{min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.transcript .live .tool-title{flex-shrink:0;color:var(--text);max-width:72%}
+.transcript summary:hover :is(.tool-title,.tool-count),.transcript .tool-line:hover,.transcript .thought summary:hover,.transcript .chat-request .clip,.transcript .request-body,.transcript .tool-target{color:var(--text)}
+.transcript :is(.tool-count,.tool-latest,.tool-state){font-size:var(--secondary-size);line-height:calc(var(--chat-size)*1.625);white-space:nowrap}
+.transcript .tool-count,.transcript .tool-state{flex:none;font-variant-numeric:tabular-nums}
+.transcript .tool-latest{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.transcript .tool-log{margin:calc(var(--step)*.5) 0 0 calc(var(--step)*1.75);padding-inline-start:calc(var(--step)*3.25);border-inline-start:1px solid var(--code-line)}
+.transcript .tool-line{min-height:calc(var(--step)*6.5);padding:0;line-height:var(--chat-line)}
+.transcript .tool-state,.transcript .tool-entry > summary svg:last-child{margin-left:auto}
+.transcript .tool-entry .tool-state+svg:last-child{margin-left:0}
+.transcript .tool-failed svg:first-child{color:color-mix(in srgb,var(--danger) 70%,transparent)}
+.transcript .tool-failed .tool-state{color:var(--danger)}
+.transcript .tool-detail{padding:calc(var(--step)*2);margin:var(--step) 0 var(--step) calc(var(--step)*5);max-height:calc(var(--step)*64);overflow:auto;border-radius:10px;border:1px solid var(--code-line);color:var(--text);background:var(--code-bg);white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin}
+.transcript :is(.thought,.chat-request) > summary svg:last-child{opacity:0}
+.transcript :is(.thought,.chat-request) > summary:is(:hover,:focus-visible) svg:last-child{opacity:1}
+.transcript :is(.thought,.chat-request,.tool-entry)[open] > summary svg:last-child{opacity:1;transform:rotate(90deg)}
+.transcript .chat-request[open] summary .clip{display:none}
+.transcript .request-label{flex-shrink:0;max-width:80%}
+.transcript .request-body,.transcript .thought .prose{padding-inline-start:calc(var(--step)*5.5);max-height:calc(var(--step)*80);overflow:auto;scrollbar-width:thin}
+.transcript .thought .prose{margin-top:var(--step)}
+.transcript :is(.turn-elapsed,.turn-status){display:flex;align-items:center;min-height:calc(var(--step)*6);font-variant-numeric:tabular-nums;color:var(--quiet)}
+.transcript .turn-status{width:100%;padding:0;gap:var(--step);justify-content:flex-start}
+.transcript button.turn-status:enabled:hover{color:var(--strong);background:transparent}
+.transcript .turn-status[aria-expanded=true] svg{transform:rotate(90deg)}
+.transcript .working-spinner{display:inline-flex;flex:none;color:var(--quiet)}
+.transcript .working-spinner svg:first-child{display:none}
+@keyframes grid-chat-pulse{0%,100%{opacity:1}50%{opacity:.5}}
+@keyframes grid-chat-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:no-preference){
+  .transcript .working-spinner svg:first-child{display:block}
+  .transcript .working-spinner svg:last-child{display:none}
+  .transcript .live .tool-title,.transcript .request-label.live{animation:grid-chat-pulse 2s cubic-bezier(.4,0,.6,1) infinite}
+  .transcript .working-spinner{animation:grid-chat-spin 1s steps(12) infinite}
+}
+`;
+
+// editor/view.ts
+var paths = {
+  branch: "M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z M18 9a9 9 0 0 1-9 9",
+  activity: "M2 12h5l3-8 4 16 3-8h5",
+  zoom: "M8 4H4v4 M16 4h4v4 M4 16v4h4 M20 16v4h-4",
+  shrink: "M4 8h4V4 M20 8h-4V4 M4 16h4v4 M20 16h-4v4",
+  panels: "M3 4h18v16H3z M12 4v16 M12 12h9",
+  queued: "M4 5h16M4 11h10M4 17h6M17 13v8M13 17h8",
+  reset: "M4 4h16v16H4z M12 4v16",
+  grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  swap: "m6 9 6 6 6-6",
+  close: "M6 6l12 12 M18 6 6 18",
+  send: "M12 19V5 M5 12l7-7 7 7",
+  stop: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
+  down: "M12 5v14 M5 12l7 7 7-7",
+  plus: "M12 5v14M5 12h14",
+  sync: "M20 11a8 8 0 1 0-2 6 M20 4v7h-7",
+  search: "M19 19l-4-4 M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0"
+};
+function icon(key2) {
+  return glyph(paths[key2]);
+}
+function button(label2, css, glyph3) {
+  const b = element("button", css);
+  b.type = "button";
+  b.title = label2;
+  b.setAttribute("aria-label", label2);
+  if (glyph3) b.append(icon(glyph3));
+  else b.textContent = label2;
+  return b;
+}
+function title(s) {
+  return s.title || s.workspace || s.agent || "채팅";
+}
+function subtitle(s) {
+  return [s.project, s.workspace, s.agent].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
+}
+function dot(state) {
+  const n = element("span", "dot");
+  n.dataset.state = state;
+  n.title = statusLabel(state);
+  return n;
+}
+function style(extras) {
+  const css = element("style");
+  css.textContent = `
+ @font-face{font-family:"Geist";src:url("./Geist-Variable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+ :root{--app-font:var(--orca-font-sans,"Geist",-apple-system,system-ui,sans-serif);--chat-font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--chat-canvas:light-dark(var(--bg),color-mix(in srgb,var(--fg) 5%,var(--bg)));--chat-ui-size:14px;--code-font:var(--orca-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);--chat-size:13px;--chat-line:20px;--code-size:12px;--reader-width:46rem;--bg:var(--orca-background,#fff);--fg:var(--orca-foreground,#252525);--muted:var(--orca-muted-foreground,#737373);--line:var(--orca-border,color-mix(in srgb,var(--fg) 15%,transparent));--hover:var(--orca-accent,color-mix(in srgb,var(--fg) 7%,var(--bg)));--accent:var(--orca-primary,var(--fg));--danger:var(--orca-destructive,#d14a40);--success:light-dark(#188254,#66cd9d)}
+ :root.dark{color-scheme:dark} :root.light{color-scheme:light}
+ @scope (:root) to ([data-grid-picker]) {
+ *{box-sizing:border-box}
+ body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 var(--app-font);letter-spacing:.01em;-webkit-font-smoothing:antialiased;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+ button,input,textarea{font:inherit;color:inherit;background:transparent;border:none;outline:none}
+ button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;padding:4px 7px;gap:5px;white-space:nowrap;user-select:none}
+ button:disabled{opacity:.46;cursor:default}
+ button:enabled:hover,.result.pointed{background:var(--hover);color:var(--fg)}
+ button:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+ svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+ [hidden]{display:none!important}
+ .pane-head,.meta{display:flex;align-items:center;gap:4px}
+  .icon{padding:4px;color:var(--muted);flex-shrink:0}
+ .recent{color:var(--muted);font-size:12px;white-space:nowrap}
+ .status{font-size:12px;color:var(--danger);padding:5px 10px;border-bottom:1px solid var(--line)}
+ .grid-frame{display:flex;position:relative;flex:1;min-height:0}
+ .stage{min-height:0;min-width:0;flex:1;overflow:auto}
+ @media(max-width:759px){.grid-frame .session-rail{position:absolute;inset:0 auto 0 0;z-index:12;max-width:100%;box-shadow:3px 0 14px color-mix(in srgb,var(--fg) 7%,transparent)}}
+ .grid{height:100%;position:relative}
+ .pane{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;container-type:size}
+ .pane-head{height:36px;flex:none;border-bottom:1px solid var(--line);font-size:12px}
+ .choose{min-width:0;padding:4px 8px;color:var(--muted);margin-right:auto}
+
+ .choose svg{height:13px;width:13px;color:var(--muted)}
+ .clip{white-space:nowrap;overflow:hidden;min-width:0;text-overflow:ellipsis;display:block}
+ .dot{display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:var(--muted);opacity:.58}
+ .dot[data-state=working]{background:var(--success);opacity:1}
+ .dot[data-state=waiting],.dot[data-state=blocked]{background:light-dark(#ad6a09,#f4b961);opacity:1}
+ .dot[data-state=failed]{background:var(--danger);opacity:1}
+ .empty{display:grid;flex:1;place-items:center;color:var(--muted);min-height:0}
+ .pick{padding:6px 12px;border:1px solid var(--line);font-size:12px}
+ .pane{background:var(--chat-canvas)}
+ .pane-head,.empty{background:var(--bg)}
+ .body,.foot{font-family:var(--chat-font);letter-spacing:0}
+ .body{position:relative;min-height:0;flex:1}
+ .transcript{height:100%;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;margin:auto}
+ .history-status{position:absolute;top:4px;left:50%;transform:translateX(-50%);z-index:1;pointer-events:none;width:max-content;max-width:calc(100% - 24px);padding:3px 9px;border-radius:8px;background:var(--chat-canvas);color:var(--muted);font-size:12px;text-align:center;box-shadow:0 1px 4px #0001}
+ .body:has(>.find-dock:not([hidden]))>.history-status{top:44px}
+ .latest{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border:1px solid var(--line);border-radius:50%;background:var(--bg);box-shadow:0 1px 5px #0001;width:29px;height:29px}
+ .foot{flex:none;width:calc(100% - 24px);margin:0 auto;max-height:calc(100cqh - 46px);overflow-y:auto;scrollbar-width:thin}
+ textarea{display:block;resize:none;min-height:22px;width:100%;padding:0;line-height:20px;max-height:min(18vh,140px);overflow-y:auto}
+ ::placeholder{color:var(--muted)}
+ .meta{font-size:11px;color:var(--muted);margin-top:4px;min-width:0}
+ .where{flex:1}
+ .chat-context{display:flex;align-items:center;height:28px;gap:4px;color:var(--muted);font-size:12px}
+ .chat-context button{padding:4px 6px;min-width:0;gap:5px}
+ .chat-context svg{width:13px;height:13px}
+ .chat-context .context-workspace{justify-content:flex-start}
+ .chat-context .context-stream{margin-left:auto;flex:none}
+ .chat-context .context-stream[aria-pressed=true]{color:var(--fg)}
+ .foot:has(.chat-context:not([hidden])){padding-bottom:2px}
+ @container(max-height:429px){.chat-context{display:none}.pane .foot:has(.chat-context:not([hidden])){padding-bottom:6px}}
+ .compose :is(.stop,.send){width:32px;height:32px;border-radius:50%;padding:0;flex:none;transition:background-color .15s}
+ .compose .send{color:var(--orca-primary-foreground,var(--bg));background:var(--accent)}
+ .compose .send:enabled:hover{color:var(--orca-primary-foreground,var(--bg));background:color-mix(in srgb,var(--accent) 90%,transparent)}
+ .compose .stop{color:var(--orca-secondary-foreground,var(--fg));background:var(--orca-secondary,var(--hover))}
+ .compose .stop:enabled:hover{color:var(--orca-secondary-foreground,var(--fg));background:color-mix(in srgb,var(--orca-secondary,var(--hover)) 80%,transparent)}
+ .compose :is(.send,.stop):disabled{color:var(--muted);background:color-mix(in srgb,var(--fg) 12%,transparent);opacity:1}
+ .compose .send svg{width:16px;height:16px;stroke-width:2}
+ .compose .stop svg{width:14px;height:14px;fill:currentColor;stroke-width:2}
+ .note{font-size:11px;padding:0 4px 5px;color:var(--muted);max-height:48px;overflow:auto}
+ .error{color:var(--danger)}
+ .pane-head{padding:5px 7px;gap:2px;user-select:none}
+ .choose{cursor:pointer;touch-action:none;height:26px;max-width:calc(100% - 94px);border:1px solid transparent;background:color-mix(in srgb,var(--fg) 3.5%,var(--bg));font-weight:500}
+ .choose[aria-expanded=true],.selected .choose{background:color-mix(in srgb,var(--fg) 9%,var(--bg));color:var(--fg)}
+ .choose:active{cursor:grabbing}
+ .pane-head .icon{width:24px;height:24px;opacity:.72}
+ .pane-head .icon:hover,.pane-head .icon:focus-visible,.pane-head .icon[aria-expanded=true]{opacity:1}
+ .pane-head .maximize{opacity:0}
+ .pane-head:hover .maximize,.pane-head:focus-within .maximize,.zoomed .maximize{opacity:1}
+ .pane-head .layout-trigger svg{width:16px;height:16px}
+ .pane-head .grid-toggle:not([hidden])+.choose{max-width:calc(100% - 115px)}
+ .pane-head .close svg{width:14px;height:14px}
+ .pane.drag-over::after{content:"";position:absolute;inset:2px;border-radius:6px;box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 6%,transparent);pointer-events:none;z-index:6}
+ .dragging .pane *{cursor:grabbing!important;user-select:none!important}
+ .drag-origin .choose{opacity:.55}
+ .empty-inner{display:flex;flex-direction:column;align-items:center;gap:6px}
+ .empty .recent{font-size:11px;color:var(--muted)}
+ .pane[data-unread=true] .choose::after{content:"";width:6px;height:6px;background:light-dark(#266ebb,#83bfff);border-radius:50%;flex:none}
+ .dot[data-state=working]{animation:pulse 1.65s ease-in-out infinite}
+ @keyframes pulse{50%{opacity:.45}}
+ @media(prefers-reduced-motion:reduce){.dot[data-state=working]{animation:none}}
+ .status{display:flex;align-items:center;gap:8px;justify-content:center}
+ .foot{max-width:var(--reader-width);padding:8px 0 10px}
+ .compose{--composer-faint:light-dark(var(--muted),color-mix(in srgb,var(--muted) 83%,var(--chat-canvas)));background:light-dark(var(--chat-canvas),color-mix(in srgb,var(--fg) 4%,transparent));border:1px solid light-dark(color-mix(in srgb,var(--fg) 11%,transparent),color-mix(in srgb,var(--fg) 9%,transparent));border-radius:14px;box-shadow:0 1px 2px #0000000d;padding:6px;contain:paint}
+ .compose textarea{padding:4px 8px;color:color-mix(in srgb,var(--fg) 98%,var(--chat-canvas));font-family:var(--chat-font);font-size:var(--chat-size);line-height:var(--chat-line);min-height:48px;max-height:min(30cqh,calc(8lh + 8px))}
+ .compose textarea::placeholder{color:var(--composer-faint)}
+ .compose .meta{gap:6px;font-size:12px;min-height:32px;margin-top:2px;color:var(--composer-faint)}
+ .where{font-size:min(var(--chat-size),calc(var(--chat-ui-size)*12/14));text-align:right}
+ .note{padding:0 2px 5px;font-size:12px}
+ .meta .state{font-size:11px;flex:none}
+ .transcript{--gutter:calc(var(--step)*3);max-width:calc(var(--reader-width) + var(--gutter)*2);padding:calc(var(--step)*10) calc(var(--gutter) + 5px) calc(var(--step)*8)}
+ @media(min-width:640px){.transcript{--gutter:calc(var(--step)*4)}}
+ @container(min-width:512px){.transcript{--gutter:calc(var(--step)*9)}.foot{width:calc(100% - 32px)}}
+ @container(max-height:540px){.compose textarea{min-height:28px}.foot{padding-block:4px 6px}}
+ @container(max-height:330px){.foot:has(.queue[data-editing]) .compose{display:none}}
+ .transcript .md-block code,.transcript .reply code,.transcript pre{font-family:var(--code-font)}
+ .latest.has-unread{width:auto;gap:5px;padding-inline:10px;white-space:nowrap;border-radius:14px;font-size:12px}
+ .ack{font-size:11px;text-decoration:underline}
+ @container(max-width:340px){.compose :is(.stop,.send){width:26px;height:26px}.compose .meta{min-height:26px}}
+ @container(max-width:300px){.pane-head{padding-inline:5px}.foot{width:calc(100% - 14px)}.compose{padding:6px 6px 4px}}
+ @container(max-height:265px){.foot{padding-block:2px 5px}.compose{padding:4px 7px}.compose .meta{margin:0}}
+ ` + transcriptCss + extras + "}";
+  document.head.append(css);
+}
+
+// editor/find.ts
+var perHighlight = 400;
+var segments = ".prose, .request-body, .system-error, .tool-entry, .tool-log > div.tool-line, .agent-step .tool-detail, .agent-step .agent-verb";
+function fold(s) {
+  return s.replace(/[‘’‚‛′‵‹›＇]/g, "'").replace(/[“”„‟″‶«»＂]/g, '"');
+}
+function findExpression(query) {
+  return new RegExp(fold(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+}
+function scan(container, entries, query) {
+  const pattern = findExpression(query);
+  const rows = new Map(
+    entries.flatMap((entry) => entry.itemId ? [[entry.itemId, entry]] : [])
+  );
+  const found = [];
+  function add(root2, key2, text, selector, node) {
+    const value = fold(text);
+    pattern.lastIndex = 0;
+    for (let m = pattern.exec(value); m; m = pattern.exec(value)) {
+      if (found.length === 2e4) return;
+      found.push({ root: root2, key: key2, offset: m.index, length: m[0].length, selector, text: node });
+    }
+  }
+  for (const root2 of container.querySelectorAll(segments)) {
+    if (found.length === 2e4) break;
+    const key2 = root2.closest("[data-item-id],[data-message-id]")?.dataset;
+    const id = key2?.itemId ?? key2?.messageId ?? "";
+    const row = rows.get(id);
+    if (root2.classList.contains("tool-entry")) {
+      const summary2 = root2.querySelector("summary");
+      if (summary2) add(root2, id, summary2.textContent ?? "", "summary");
+      const details = root2.querySelectorAll("pre.tool-detail");
+      if (row?.output || details.length > (row?.detail ? 1 : 0)) {
+        add(
+          root2,
+          id,
+          details[details.length - 1]?.textContent ?? row?.output ?? "",
+          "pre.tool-detail:last-of-type"
+        );
+      }
+    } else {
+      const walk = document.createTreeWalker(root2, NodeFilter.SHOW_TEXT);
+      let lastCode;
+      for (let n = walk.nextNode(); n && found.length < 2e4; n = walk.nextNode()) {
+        const parent = n.parentElement;
+        if (!parent || parent.closest(".md-bar,style,script")) continue;
+        const code = parent.closest("code");
+        if (!code) add(parent, id, n.data, void 0, n);
+        else if (code !== lastCode) {
+          lastCode = code;
+          add(code, id, code.textContent ?? "");
+        }
+      }
+    }
+  }
+  return found;
+}
+function asRange(hit) {
+  const node = hit.selector ? hit.root.querySelector(hit.selector) : hit.root;
+  if (!node?.isConnected) return;
+  const range = document.createRange();
+  if (hit.text) {
+    if (!hit.text.isConnected || hit.text.length < hit.offset + hit.length) return;
+    range.setStart(hit.text, hit.offset);
+    range.setEnd(hit.text, hit.offset + hit.length);
+    return range;
+  }
+  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  let at = 0, started = false;
+  for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+    const end = at + (text.textContent?.length ?? 0);
+    if (!started && hit.offset < end) {
+      range.setStart(text, hit.offset - at);
+      started = true;
+    }
+    if (started && hit.offset + hit.length <= end) {
+      range.setEnd(text, hit.offset + hit.length - at);
+      return range;
+    }
+    at = end;
+  }
+}
+function unfold(root2) {
+  const hidden = root2.closest("[hidden]");
+  if (hidden) {
+    for (let prev = hidden.previousElementSibling; prev; prev = prev.previousElementSibling) {
+      if (prev.matches("button.turn-status")) {
+        if (prev.getAttribute("aria-expanded") === "false") prev.click();
+        break;
+      }
+    }
+  }
+  root2.closest(".folded")?.parentElement?.querySelector(".prompt-fold")?.click();
+  for (let p = root2; p; p = p.parentElement)
+    if (p instanceof HTMLDetailsElement) p.open = true;
+}
+function center(range, root2, viewport) {
+  if (!root2.isConnected || !viewport.contains(root2)) return;
+  for (let parent = root2; parent; parent = parent.parentElement) {
+    if (parent.scrollHeight > parent.clientHeight || parent.scrollWidth > parent.clientWidth) {
+      const at = range?.getBoundingClientRect() ?? root2.getBoundingClientRect();
+      const edge = parent.getBoundingClientRect();
+      if (at.height && parent.clientHeight && parent.scrollHeight > parent.clientHeight)
+        parent.scrollTop += at.top + at.height / 2 - edge.top - parent.clientHeight / 2;
+      if (at.width && parent.scrollWidth > parent.clientWidth && (at.left < edge.left || at.right > edge.right))
+        parent.scrollLeft += at.left - edge.left - parent.clientWidth / 3;
+    }
+    if (parent === viewport) break;
+  }
+}
+function createFind(stream, read, leaveBottom) {
+  const trigger = button("대화 찾기 (⌘F)", "icon find-trigger", "search");
+  const bar = element("div", "find-dock");
+  const line = element("div", "find-bar");
+  line.setAttribute("role", "search");
+  const input = element("input");
+  input.type = "text";
+  input.placeholder = "대화 찾기";
+  input.maxLength = 512;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", "대화 찾기");
+  const count = element("span", "find-count");
+  count.setAttribute("role", "status");
+  const prev = button("이전 결과 (⇧Enter)", "icon");
+  prev.replaceChildren(glyph("m6 15 6-6 6 6"));
+  const next = button("다음 결과 (Enter)", "icon", "down");
+  const close2 = button("찾기 닫기 (Esc)", "icon", "close");
+  const archive = element("div", "find-archive");
+  const live = button("현재 대화로 돌아가기", "find-return", "down");
+  live.append("현재 대화로 돌아가기");
+  const history = element("div", "find-history");
+  archive.append(live, history);
+  archive.hidden = bar.hidden = true;
+  line.append(input, count, prev, next, close2);
+  bar.append(line, archive);
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const highlights = /* @__PURE__ */ new Map();
+  let hits = [], local = -1, before = 0, old = -1, scope;
+  let request2;
+  let timer;
+  let seq = 0, paint = 0, pending = false, partial2 = false;
+  let prior;
+  function clear() {
+    for (const [layer, ranges] of highlights) for (const range of ranges) layer.delete(range);
+    highlights.clear();
+    stream.querySelector(".find-focus")?.classList.remove("find-focus");
+  }
+  function mark(name2, ranges) {
+    if (!globalThis.CSS?.highlights || !globalThis.Highlight) return;
+    let layer = CSS.highlights.get(name2);
+    if (!layer) {
+      layer = new Highlight();
+      CSS.highlights.set(name2, layer);
+    }
+    for (const range of ranges) layer.add(range);
+    highlights.set(layer, ranges);
+  }
+  function label2() {
+    const total = before + hits.length;
+    const pos = old >= 0 ? old : local >= 0 ? before + local : -1;
+    const amount = total.toLocaleString() + (hits.length === 2e4 ? "+" : "");
+    count.textContent = !input.value.trim() ? "" : pending ? "검색 중…" : (pos + 1).toLocaleString() + " / " + amount + (partial2 ? "*" : "");
+    count.title = partial2 ? "불러온 대화만 검색했어요." : "";
+    prev.disabled = next.disabled = total === 0 || pending;
+  }
+  function draw2(items, i, viewport, scroll) {
+    clear();
+    const token = ++paint;
+    const hit = items[i];
+    if (!hit) return;
+    if (scroll) unfold(hit.root);
+    const position2 = () => {
+      if (paint !== token || bar.hidden || !hit.root.isConnected) return;
+      const current = asRange(hit);
+      const start2 = Math.max(0, i - Math.floor(perHighlight / 2));
+      const ranges = items.slice(start2, start2 + perHighlight).filter((x) => x !== hit).map(asRange).filter((r) => !!r);
+      mark("grid-find-hit", ranges);
+      if (current && globalThis.CSS?.highlights) mark("grid-find-active", [current]);
+      else hit.root.classList.add("find-focus");
+      if (scroll) center(current, hit.root, viewport);
+    };
+    if (scroll && hit.selector?.startsWith("pre")) setTimeout(position2, 24);
+    else requestAnimationFrame(position2);
+  }
+  function hideArchive() {
+    old = -1;
+    history.replaceChildren();
+    history.classList.remove("transcript");
+    archive.hidden = true;
+    stream.removeAttribute("inert");
+  }
+  function select2(i) {
+    ++seq;
+    pending = false;
+    hideArchive();
+    local = i;
+    label2();
+    if (hits[i]) leaveBottom();
+    draw2(hits, i, stream, true);
+  }
+  function showPage(page) {
+    history.replaceChildren();
+    for (const row of page.entries) {
+      const article = element("article", row.role === "user" ? "prompt" : "reply");
+      article.dataset.itemId = row.itemId;
+      const prose2 = element("div", "prose");
+      markdown(prose2, row.text);
+      for (const link of prose2.querySelectorAll(".md-file"))
+        link.replaceWith(link.textContent ?? "");
+      if (row.role === "user") {
+        const bubble = element("div", "prompt-bubble");
+        bubble.append(prose2);
+        article.append(bubble);
+      } else article.append(prose2);
+      history.append(article);
+    }
+    history.classList.add("transcript");
+    archive.hidden = false;
+    stream.setAttribute("inert", "");
+    history.scrollTop = history.scrollHeight;
+    const matches = scan(history, [], input.value);
+    const targets = matches.filter((x) => x.key === page.itemId);
+    if (targets.length)
+      draw2(matches, matches.indexOf(targets[page.occurrence] ?? targets[0]), history, true);
+    else count.title = "본문 일부가 생략되어 이 메시지에서 강조할 수 없어요.";
+  }
+  async function search(index) {
+    if (!request2) return;
+    const token = ++seq;
+    pending = true;
+    label2();
+    try {
+      const answer = await orca.plugin.request("grid.find", {
+        ...request2,
+        ...index === void 0 ? {} : { index }
+      });
+      if (token !== seq || read().scope !== scope || bar.hidden) return;
+      before = answer.count;
+      partial2 = false;
+      pending = false;
+      if (answer.window && index !== void 0) {
+        old = index;
+        showPage(answer.window);
+      } else if (!hits.length && before && index === void 0) return void search(before - 1);
+      else if (index !== void 0) select2(hits.length ? 0 : -1);
+      label2();
+    } catch {
+      if (token !== seq || bar.hidden) return;
+      partial2 = true;
+      pending = false;
+      before = 0;
+      select2(local);
+      if (!hits.length) count.textContent = "검색 실패";
+    }
+  }
+  function move(delta) {
+    if (pending) return;
+    const n = before + hits.length;
+    if (!n) return;
+    const at = old >= 0 ? old : before + local;
+    const i = (at + n + delta) % n;
+    if (i < before) void search(i);
+    else select2(i - before);
+  }
+  function update(reset = false) {
+    if (bar.hidden) return;
+    const state = read();
+    if (!state.id || scope !== state.scope) {
+      input.value = "";
+      dismiss(false);
+      return;
+    }
+    const query = input.value;
+    const prior2 = hits[local];
+    hits = query.trim() ? scan(stream, state.entries, query) : [];
+    const first = state.entries.find((row) => row.sequence !== void 0)?.sequence;
+    const canSearch = !!(query.trim() && state.older && first && state.scope);
+    if (reset || old < 0 && (canSearch !== !!request2 || request2 && first !== request2.before)) {
+      ++seq;
+      ++paint;
+      clearTimeout(timer);
+      hideArchive();
+      before = 0;
+      pending = false;
+      request2 = query.trim() && state.older && first && state.scope ? { id: state.id, query, scope: state.scope, before: first } : void 0;
+      partial2 = !!query.trim() && state.older && !request2;
+      if (request2) {
+        pending = true;
+        timer = setTimeout(() => void search(), 220);
+      }
+    }
+    const found = prior2 && !reset ? hits.findIndex(
+      (hit) => hit.key === prior2.key && hit.offset === prior2.offset && hit.selector === prior2.selector
+    ) : -1;
+    local = found >= 0 ? found : hits.length - 1;
+    if (old < 0) {
+      if (reset && hits.length) leaveBottom();
+      draw2(hits, local, stream, reset);
+    }
+    label2();
+  }
+  function open() {
+    if (!read().id) return;
+    if (bar.hidden) {
+      if (scope !== read().scope) input.value = "";
+      prior = document.activeElement instanceof HTMLElement ? document.activeElement : void 0;
+      bar.hidden = false;
+      scope = read().scope;
+      trigger.setAttribute("aria-expanded", "true");
+      const selected = document.getSelection();
+      if (selected?.anchorNode && stream.contains(selected.anchorNode) && selected.toString().trim())
+        input.value = selected.toString().slice(0, 512);
+      update(true);
+    }
+    input.focus({ preventScroll: true });
+    input.select();
+  }
+  function dismiss(restore2 = true) {
+    ++seq;
+    ++paint;
+    clearTimeout(timer);
+    clear();
+    hideArchive();
+    bar.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    hits = [];
+    request2 = void 0;
+    if (restore2 && read().active)
+      (prior?.isConnected ? prior : stream).focus({ preventScroll: true });
+    prior = void 0;
+  }
+  trigger.onclick = () => bar.hidden ? open() : dismiss();
+  close2.onclick = () => dismiss();
+  live.onclick = () => dismiss();
+  prev.onclick = () => move(-1);
+  next.onclick = () => move(1);
+  input.oninput = (e) => {
+    if (!e.isComposing) update(true);
+  };
+  input.addEventListener("compositionend", () => update(true));
+  bar.onkeydown = (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      dismiss();
+    } else if (e.key === "Enter" && e.target === input) {
+      e.preventDefault();
+      move(e.shiftKey ? -1 : 1);
+    }
+  };
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey) || e.code !== "KeyF" || !read().active)
+        return;
+      if (e.target instanceof Element && e.target.closest(".file-pane,.session-rail") || document.querySelector("dialog[open],.picker,.layout-menu,.file-menu"))
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      open();
+    },
+    { capture: true, signal }
+  );
+  return {
+    button: trigger,
+    bar,
+    open,
+    update: () => update(),
+    dispose() {
+      controller.abort();
+      dismiss(false);
+    }
+  };
+}
+var findCss = `
+.body:has(>.find-dock:not([hidden])){display:flex;flex-direction:column}
+.body:has(>.find-dock:not([hidden]))>.transcript{width:100%;min-height:0;flex:1}
+.find-dock{flex:none;z-index:3}
+.find-bar{display:flex;align-items:center;gap:3px;min-width:0;height:36px;padding:4px 6px;border-bottom:1px solid var(--line);background:var(--bg)}
+.find-bar input{flex:1;width:0;min-width:0;padding:2px 6px;font-size:13px;border-radius:6px;height:26px;border:1px solid var(--line)}
+.find-bar input:focus{border-color:var(--accent)}
+.find-bar .icon{flex:none;width:23px;height:23px;justify-content:center;padding:0}
+.find-count{color:var(--muted);white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums}
+.find-archive{display:flex;position:absolute;inset:36px 0 0;background:var(--bg);flex-direction:column;min-height:0;z-index:3}
+.find-archive .find-return{color:var(--muted);border-radius:0;font-size:12px;flex:none}
+.find-archive .find-history{flex:1;width:100%;min-height:0;padding-block:1rem}
+.find-focus{outline:1px solid var(--accent);outline-offset:1px}
+::highlight(grid-find-hit){background-color:light-dark(#fef1b4,#59481a)}
+::highlight(grid-find-active){background-color:light-dark(#ffbc66,#965723);text-decoration:underline}
+@container(max-width:310px){.pane-head .find-trigger,.find-bar .icon{width:19px}}
+`;
+
+// editor/backup.ts
+function fail(code = "unavailable") {
+  throw Object.assign(Error(code), { code });
+}
+async function request(input) {
+  try {
+    await requestSlot();
+    const result = await orca.plugin.request("grid.backup", input);
+    return result ?? fail();
+  } catch (error) {
+    const code = error?.code;
+    fail(
+      code === "conflict" || code === "too_large" || code === "not_permitted" ? code : void 0
+    );
+  }
+}
+async function listBackups(kind) {
+  const { identities } = await request({ action: "list", kind });
+  if (!Array.isArray(identities) || !identities.every((v) => typeof v === "string")) fail();
+  return identities;
+}
+function batch() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { resolve, reject, promise };
+}
+var chunkBytes = 30 * 1024;
+async function store(location2, before, draft) {
+  const { revision: revision2 } = before;
+  if (draft.value === void 0) return request({ ...location2, action: "clear", revision: revision2 });
+  const bytes = new TextEncoder().encode(draft.value);
+  if (bytes.byteLength > 512 * 1024) fail("too_large");
+  if (new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes) !== draft.value) fail();
+  if (bytes.length > chunkBytes && before.value !== void 0) {
+    const old = new TextEncoder().encode(before.value);
+    let start2 = 0, end = old.length, stop = bytes.length;
+    while (start2 < end && start2 < stop && old[start2] === bytes[start2]) start2++;
+    while (end > start2 && stop > start2 && old[end - 1] === bytes[stop - 1]) {
+      end--;
+      stop--;
+    }
+    if (stop - start2 <= chunkBytes) {
+      return request({
+        ...location2,
+        action: "splice",
+        revision: revision2,
+        start: start2,
+        end,
+        content: base64(bytes.slice(start2, stop).buffer),
+        ...draft.metadata !== void 0 ? { metadata: draft.metadata } : {}
+      });
+    }
+  }
+  const nonce = newId();
+  for (let offset = 0; offset <= bytes.length; offset += chunkBytes) {
+    const chunk = bytes.slice(offset, offset + chunkBytes);
+    const reply = await request({
+      ...location2,
+      action: "write",
+      revision: revision2,
+      nonce,
+      size: bytes.length,
+      offset,
+      content: base64(chunk.buffer),
+      ...draft.metadata !== void 0 ? { metadata: draft.metadata } : {}
+    });
+    if (reply.received !== offset + chunk.length) fail();
+    if (reply.received === bytes.length) return reply;
+  }
+  fail();
+}
+var dirty = /* @__PURE__ */ new Set();
+function flushVisibleDrafts() {
+  for (const flush of dirty) void flush().catch(() => {
+  });
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushVisibleDrafts);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) flushVisibleDrafts();
+  });
+}
+function backupFor(kind, identity) {
+  const location2 = { kind, identity };
+  let disk;
+  let durable = false;
+  let reading;
+  let latest;
+  let pending;
+  let timer;
+  let writing;
+  let last = Promise.resolve();
+  async function load5() {
+    const result = await request({ ...location2, action: "read" });
+    if (!result.revision) fail();
+    const value = result.content === void 0 ? void 0 : new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(
+      Uint8Array.from(atob(result.content), (c) => c.charCodeAt(0))
+    );
+    durable = result.persistent === true;
+    disk = { revision: result.revision, value, metadata: result.metadata };
+    return disk;
+  }
+  function initial() {
+    return reading ??= load5().finally(() => {
+      reading = void 0;
+    });
+  }
+  async function commit(draft) {
+    const before = disk ?? await initial();
+    if (before.value === draft.value && before.metadata === draft.metadata) return;
+    const result = await store(location2, before, draft);
+    if (!result.revision) fail();
+    durable = result.persistent === true;
+    disk = { ...draft, revision: result.revision };
+  }
+  function flush() {
+    const job = pending, draft = latest;
+    if (!job || !draft) return last;
+    clearTimeout(timer);
+    dirty.delete(flush);
+    pending = void 0;
+    const save = () => commit(draft);
+    const work = writing ? writing.then(save, save) : save();
+    writing = work;
+    last = job.promise;
+    work.then(job.resolve, job.reject).finally(() => {
+      if (writing === work) writing = void 0;
+    });
+    return last;
+  }
+  function write2(value, metadata) {
+    if (value === void 0 && !latest && !disk && !reading) return Promise.resolve();
+    latest = { value, metadata: value === void 0 ? void 0 : metadata };
+    if (!pending) {
+      pending = batch();
+      dirty.add(flush);
+      timer = setTimeout(() => void flush().catch(() => {
+      }), 180);
+    }
+    if (value === void 0 || !disk?.value && !writing) return flush();
+    return pending.promise;
+  }
+  return {
+    get persistent() {
+      return durable;
+    },
+    get metadata() {
+      return (latest ?? disk)?.metadata;
+    },
+    async read() {
+      const original = disk ?? await initial();
+      return (latest ?? original).value;
+    },
+    write: write2,
+    flush
+  };
+}
+
+// editor/drafts.ts
+function createDraftStore() {
+  const latest = /* @__PURE__ */ new Map();
+  const conversations = /* @__PURE__ */ new Map();
+  return (id, scope) => {
+    if (!scope) {
+      const prior = latest.get(id);
+      if (prior) return prior;
+    }
+    const key2 = JSON.stringify([id, scope]);
+    const draft = conversations.get(key2) ?? { scope, text: "", files: [] };
+    conversations.set(key2, draft);
+    latest.set(id, draft);
+    return draft;
+  };
+}
+function hasDraft(draft) {
+  return !!(draft.text || draft.reply || draft.files.length || draft.pick);
+}
+function sendRoute(draft, key2) {
+  if (!key2)
+    return draft.scope || draft.files.length || draft.reply || draft.pick ? "blocked" : "cli";
+  if (!draft.files.length && !draft.reply && draft.text.trimEnd().toLowerCase() === "/compact")
+    return draft.pick ? "blocked" : "cli";
+  return "native";
+}
+function name(s, limit) {
+  return typeof s === "string" && !!s && s.length <= limit && s.trim() === s && !/[\x00-\x1f\x7f]/.test(s);
+}
+function restorePick(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  const { pickedFromAgent, agent, modelLabel, options } = raw;
+  if (!name(agent, 64) || !/^[a-z][\w-]*$/i.test(agent) || !name(pickedFromAgent, 64) || !/^[a-z][\w-]*$/i.test(pickedFromAgent) || agent === pickedFromAgent || modelLabel !== void 0 && !name(modelLabel, 512) || Object.keys(raw).some(
+    (key2) => !["agent", "pickedFromAgent", "modelLabel", "options"].includes(key2)
+  ))
+    return;
+  if (options !== void 0) {
+    if (!options || typeof options !== "object" || Array.isArray(options) || !Object.keys(options).length || "serviceTier" in options && "fastMode" in options)
+      return;
+    for (const [key2, value] of Object.entries(options)) {
+      if (!["model", "effort", "serviceTier", "fastMode"].includes(key2) || !name(value, key2 === "model" ? 256 : 64) || key2 === "fastMode" && value !== "true" && value !== "false")
+        return;
+    }
+  }
+  return raw;
+}
+function deliveredPick(pick, active3, canSwitch) {
+  if (!pick)
+    return active3 && canSwitch ? { fromAgent: active3, targetSelection: { agent: active3 } } : {};
+  if (!active3 || pick.pickedFromAgent !== active3 || pick.agent === active3)
+    throw Error("stale pick");
+  const { agent, options } = pick;
+  return { fromAgent: active3, targetSelection: { agent, ...options && { options } } };
+}
+
+// editor/chat-recovery.ts
+var states = /* @__PURE__ */ new WeakMap();
+var pasted = /* @__PURE__ */ new WeakMap();
+function restoreChat(draft, identity) {
+  const prior = states.get(draft);
+  if (prior) return prior.ready;
+  const box = backupFor("chat", identity);
+  const state = { box, version: 0, ready: Promise.resolve() };
+  states.set(draft, state);
+  state.ready = box.read().then((raw) => {
+    if (!raw || state.version || hasDraft(draft)) return;
+    const next = JSON.parse(raw);
+    if (typeof next.text !== "string") return;
+    draft.text = next.text;
+    draft.position = next.position;
+    if (next.reply && (next.reply.author === "assistant" || next.reply.author === "user") && typeof next.reply.text === "string")
+      draft.reply = next.reply;
+    draft.files = (next.pasted ?? []).map((text) => ({
+      kind: "new",
+      file: new File([text], "붙여넣은 텍스트.txt", { type: "text/plain;charset=utf-8" }),
+      pastedText: true
+    }));
+    draft.pick = restorePick(next.pick);
+    if (next.pick !== void 0 && !draft.pick) {
+      draft.uncertain = true;
+      draft.note = "이전 에이전트 선택을 복원하지 못했어요. 전송할 모델을 확인하세요.";
+    } else if (next.uncertain) {
+      draft.uncertain = true;
+      draft.note = "이전 전송 결과를 확인한 뒤 다시 보내세요.";
+    } else if (next.reattach) draft.note = "초안을 복원했어요. 첨부 파일을 다시 선택하세요.";
+  }).catch(() => {
+    if (!state.version) draft.note = "저장된 초안을 읽지 못했어요.";
+  });
+  return state.ready;
+}
+function pastedBody(item) {
+  let task = pasted.get(item.file);
+  if (!task) {
+    task = item.file.text();
+    pasted.set(item.file, task);
+  }
+  return task;
+}
+function backUpChat(draft, warning) {
+  const state = states.get(draft);
+  if (!state) return;
+  const version = ++state.version;
+  const notify = (message) => {
+    if (version === state.version) warning(message);
+  };
+  const issue = (error) => notify(
+    error?.code === "conflict" ? "다른 창에서 초안이 바뀌어 이 창의 내용을 저장하지 못했어요." : "초안을 백업하지 못했어요. 닫기 전에 내용을 복사하세요."
+  );
+  function store2(value) {
+    if (!state || version !== state.version) return;
+    state.writing = state.box.write(value).then(() => {
+      notify(
+        value && !state.box.persistent ? "암호화 저장소를 사용할 수 없어 초안은 현재 실행 중에만 유지돼요." : ""
+      );
+    }).catch(issue);
+  }
+  if (!hasDraft(draft)) {
+    store2();
+    return;
+  }
+  const data = {
+    text: draft.text,
+    pick: draft.pick,
+    position: draft.position,
+    reply: draft.reply,
+    uncertain: draft.uncertain
+  };
+  const files = draft.files.filter(
+    (f) => f.kind === "new" && !!f.pastedText
+  );
+  if (files.length !== draft.files.length) data.reattach = true;
+  if (!files.length) {
+    store2(JSON.stringify(data));
+    return;
+  }
+  state.encoding = Promise.all(files.map(pastedBody)).then((texts) => {
+    if (version !== state.version) return;
+    const packed = JSON.stringify({ ...data, pasted: texts });
+    if (new TextEncoder().encode(packed).length > 512 * 1024) {
+      store2(JSON.stringify({ ...data, reattach: true }));
+      notify("붙여넣은 파일이 커서 초안에는 본문만 저장돼요.");
+      return;
+    }
+    store2(packed);
+  }).catch(issue);
+}
+async function flushChat(draft) {
+  const state = states.get(draft);
+  if (!state) return;
+  if (state.encoding) await state.encoding;
+  await state.box.flush().catch(() => {
+  });
+  await state.writing;
+}
+
+// editor/composer-input.ts
+var TEXT_LIMIT = 16e3;
+var PASTE_BYTES = 32 * 1024;
+function shouldAttachText(text, retained, limit = TEXT_LIMIT) {
+  if (!text) return false;
+  if (retained + text.length > limit || text.length >= PASTE_BYTES) return true;
+  return text.length * 3 >= PASTE_BYTES && new TextEncoder().encode(text).length >= PASTE_BYTES;
+}
+function recallItems(entries) {
+  const items = [];
+  for (const row of entries) {
+    if (row.kind !== "message" || row.role !== "user" || row.shortened || row.recallable === false || !row.text)
+      continue;
+    const text = (parseReply(row.text)?.rest ?? row.text).trim();
+    if (text && text.length <= TEXT_LIMIT && text !== items.at(-1)) items.push(text);
+  }
+  return items.reverse();
+}
+function visualEdge(input, edge) {
+  const { value, selectionStart: at, selectionEnd } = input;
+  if (at !== selectionEnd) return false;
+  const point = edge === "start" ? 0 : value.length;
+  if (at === point) return true;
+  if (edge === "start" ? value.slice(0, at).includes("\n") : value.slice(at).includes("\n"))
+    return false;
+  if (input.wrap === "off") return true;
+  const css = getComputedStyle(input);
+  const width = input.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  if (!(width > 0)) return false;
+  const mirror = document.createElement("div");
+  mirror.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;contain:layout style;box-sizing:content-box;margin:0;padding:0;border:none";
+  mirror.style.width = width + "px";
+  for (const key2 of [
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "font-stretch",
+    "font-feature-settings",
+    "font-kerning",
+    "line-height",
+    "letter-spacing",
+    "word-spacing",
+    "word-break",
+    "white-space",
+    "overflow-wrap",
+    "text-indent",
+    "tab-size",
+    "direction",
+    "line-break",
+    "text-transform"
+  ])
+    mirror.style.setProperty(key2, css.getPropertyValue(key2));
+  const node = document.createTextNode(value + "​");
+  mirror.append(node);
+  document.body.append(mirror);
+  try {
+    const range = document.createRange();
+    const top = (index) => {
+      range.setStart(node, index);
+      range.collapse(true);
+      return range.getClientRects()[0]?.top;
+    };
+    const a = top(at), b = top(point);
+    return a !== void 0 && b !== void 0 && Math.abs(a - b) < 1;
+  } finally {
+    mirror.remove();
+  }
+}
+
+// editor/attachments.ts
+import {
+  assertRasterImagePreviewWithinLimits,
+  filePreviewForPath as filePreviewForPath2,
+  nativeChatAttachmentPreviewKind as nativeChatAttachmentPreviewKind3,
+  playableBrowserMediaMimeType as playableBrowserMediaMimeType2,
+  RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES,
+  textOnlyLabelsCopiedFiles
+} from "./native-file-links.mjs";
+var composers = /* @__PURE__ */ new WeakMap();
+var MiB = 1024 * 1024;
+var draftFiles = /* @__PURE__ */ new WeakMap();
+var inlineTypes = /* @__PURE__ */ new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"]
+]);
+function imageType(file) {
+  return inlineTypes.get(file.name.match(/\.([a-z]+)$/i)?.[1].toLowerCase() ?? "");
+}
+var checkedImages = /* @__PURE__ */ new WeakMap();
+function canPreviewImage(file, type) {
+  const checked = checkedImages.get(file);
+  if (checked) return checked;
+  const result = file.slice(0, RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES).arrayBuffer().then((bytes) => {
+    assertRasterImagePreviewWithinLimits(new Uint8Array(bytes), type);
+    return true;
+  }).catch(() => false);
+  checkedImages.set(file, result);
+  return result;
+}
+function fileChip(name2) {
+  const chip = button("파일 열기 · " + name2, "attachment-file");
+  chip.setAttribute("aria-haspopup", "dialog");
+  chip.replaceChildren(glyph(fileIcon), element("span", "clip", name2));
+  return chip;
+}
+function storedAttachment({ name: name2, key: key2 }) {
+  if (!key2) return element("span", "attachment-file clip", name2);
+  const chip = fileChip(name2);
+  chip.dataset.attachmentKey = key2;
+  chip.dataset.attachmentName = name2;
+  return chip;
+}
+function draftPreview(file, openCopy) {
+  const view = element("dialog", "attachment-preview");
+  view.setAttribute("aria-label", file.name);
+  const panel = element("div", "attachment-panel");
+  const head = element("header");
+  const close2 = button("닫기", "attachment-preview-close", "close");
+  close2.autofocus = true;
+  close2.onclick = () => view.close();
+  head.append(glyph(fileIcon), element("span", "clip", file.name), close2);
+  const body = element("div", "attachment-content");
+  panel.append(head, body);
+  view.append(panel);
+  view.onclick = (e) => {
+    if (e.target === view) view.close();
+  };
+  view.onkeydown = (e) => e.stopPropagation();
+  view.onclose = () => view.remove();
+  document.body.append(view);
+  view.showModal();
+  const unavailable = () => {
+    const label2 = element("p", "", "이 파일은 여기서 미리 볼 수 없어요.");
+    body.replaceChildren(label2);
+    if (!openCopy) {
+      label2.append(" Finder에서 원본을 기본 앱으로 여세요.");
+      return;
+    }
+    const open = button("기본 앱으로 열기", "attachment-open");
+    open.textContent = "기본 앱으로 열기";
+    const notice2 = element("span", "", "이 Mac에 저장한 첨부 사본을 엽니다.");
+    open.onclick = async (event) => {
+      if (!event.isTrusted || !view.open || open.disabled) return;
+      open.disabled = true;
+      try {
+        await openCopy();
+        view.close();
+      } catch (error) {
+        notice2.textContent = openFileError(error);
+        notice2.setAttribute("role", "alert");
+      } finally {
+        open.disabled = false;
+      }
+    };
+    label2.append(open, notice2);
+  };
+  const kind = nativeChatAttachmentPreviewKind3(file.name);
+  const media = filePreviewForPath2(file.name);
+  if (media?.kind === "pdf") {
+    const viewer = pdfViewer(file, file.name);
+    body.append(viewer);
+    viewer.focus({ preventScroll: true });
+  } else if (media) {
+    const mime = playableBrowserMediaMimeType2(media.mimeType);
+    const url = URL.createObjectURL(file.slice(0, file.size, mime));
+    const player = media.kind === "image" ? element("img") : element(media.kind);
+    if (player instanceof HTMLImageElement) {
+      player.alt = file.name;
+      player.draggable = false;
+      void canPreviewImage(file, mime).then((allowed) => {
+        if (!view.open) return;
+        if (allowed) player.src = url;
+        else unavailable();
+      });
+    } else {
+      player.controls = true;
+      player.preload = "metadata";
+      player.src = url;
+    }
+    player.onerror = unavailable;
+    body.append(player);
+    view.addEventListener(
+      "close",
+      () => {
+        player.onerror = null;
+        if (player instanceof HTMLMediaElement) {
+          player.pause();
+          player.removeAttribute("src");
+          player.load();
+        }
+        URL.revokeObjectURL(url);
+      },
+      { once: true }
+    );
+  } else if (kind === "text" || kind === "csv") {
+    body.setAttribute("aria-busy", "true");
+    void file.slice(0, MiB).arrayBuffer().then((bytes) => {
+      if (!view.open) return;
+      const clipped = file.size > MiB;
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: clipped });
+      if (/(?![\t\r\n])\p{Cc}/u.test(text)) return unavailable();
+      if (clipped) body.append(element("p", "", "파일의 처음 1MiB만 표시합니다."));
+      if (kind === "csv" && !clipped) {
+        body.append(tablePreview(text, /\.tsv$/i.test(file.name) ? "	" : ","));
+      } else {
+        const source = element("pre");
+        highlight(source, text, file.name.split(".").at(-1) ?? "");
+        body.append(source);
+      }
+    }).catch(unavailable).finally(() => body.removeAttribute("aria-busy"));
+  } else unavailable();
+  return view;
+}
+function attachmentError(items, imagesOnly) {
+  if (items.length > 64) return "파일은 한 번에 64개까지 첨부할 수 있어요.";
+  let images = 0;
+  let bytes = 0;
+  for (const item of items) {
+    if (item.kind === "stored") continue;
+    if (item.kind === "existing") {
+      images++;
+      continue;
+    }
+    const { file } = item;
+    if (!file.name.trim() || file.name === "." || file.name === ".." || /[\\/\x00-\x1f\x7f]/.test(file.name))
+      return "첨부할 파일 이름을 확인해 주세요.";
+    if (new TextEncoder().encode(file.name).length > 200)
+      return "파일 이름을 200바이트 이내로 줄인 뒤 다시 첨부하세요.";
+    if (imageType(file)) images++;
+    else if (imagesOnly) return "PNG, JPEG, GIF, WebP 이미지만 첨부할 수 있어요.";
+    if (file.size > 50 * MiB) return "파일 하나의 크기는 50MiB까지 허용됩니다.";
+    bytes += file.size;
+  }
+  if (images > 20) return "이미지는 한 번에 20개까지 첨부할 수 있어요.";
+  if (bytes > 64 * MiB) return "한 메시지의 첨부 파일은 합계 64MiB를 넘을 수 없어요.";
+}
+function createAttachments(input, dropZone, onChange, options = {}) {
+  const events = new AbortController();
+  const { signal } = events;
+  const attach2 = button("파일 첨부", "attachment-trigger", "plus");
+  const node = element("div", "attachment-list");
+  node.dataset.nativeChatComposerAttachments = "";
+  const tiles = element("div", "attachment-tiles");
+  const warning = element("div", "attachment-warning");
+  warning.setAttribute("role", "alert");
+  node.append(tiles, warning);
+  node.hidden = true;
+  const urls = /* @__PURE__ */ new Set();
+  let selection = [];
+  let dialog;
+  let picker2;
+  function unavailable() {
+    return signal.aborted || attach2.disabled || input.disabled || input.readOnly;
+  }
+  const queued = dropZone.classList.contains("queue-compose");
+  const limit = queued ? Infinity : TEXT_LIMIT;
+  function report(text = "") {
+    if (input.value.length > limit)
+      text += (text ? " " : "") + "메시지가 16,000자를 넘어요. 줄이거나 파일로 첨부하세요.";
+    warning.textContent = text;
+    warning.hidden = !text;
+    tiles.hidden = !selection.length;
+    node.hidden = !text && !selection.length;
+  }
+  function clear() {
+    dialog?.close();
+    dialog?.remove();
+    dialog = void 0;
+    tiles.replaceChildren();
+    for (const url of urls) URL.revokeObjectURL(url);
+    urls.clear();
+  }
+  function show(view) {
+    if (!view) return;
+    dialog = view;
+    view.addEventListener(
+      "close",
+      () => {
+        if (dialog === view) dialog = void 0;
+      },
+      { once: true }
+    );
+  }
+  function newAttachment({ file, pastedText }) {
+    const type = imageType(file);
+    const chip = fileChip(file.name);
+    const bind = (button2, open) => {
+      const display = (openCopy) => {
+        if (!dialog?.open && button2.isConnected) open(openCopy);
+      };
+      if (!pastedText) draftFiles.set(button2, { file, show: display });
+      button2.onclick = (event) => {
+        if (event.isTrusted && !event.defaultPrevented) display();
+      };
+    };
+    bind(chip, (openCopy) => show(draftPreview(file, openCopy)));
+    if (!type) return chip;
+    const thumb = button("이미지 보기 · " + file.name, "attachment-thumb");
+    thumb.setAttribute("aria-haspopup", "dialog");
+    thumb.setAttribute("aria-busy", "true");
+    thumb.disabled = true;
+    const image = element("img");
+    image.alt = file.name;
+    image.draggable = false;
+    image.onload = () => {
+      thumb.classList.add("image-tile");
+      thumb.removeAttribute("aria-busy");
+      thumb.disabled = false;
+    };
+    image.onerror = () => thumb.replaceWith(chip);
+    void canPreviewImage(file, type).then((allowed) => {
+      if (!tiles.contains(thumb)) return;
+      if (!allowed) return thumb.replaceWith(chip);
+      const url = URL.createObjectURL(file.slice(0, file.size, type));
+      urls.add(url);
+      image.src = url;
+    });
+    thumb.replaceChildren(image);
+    bind(thumb, () => show(preview(thumb)));
+    return thumb;
+  }
+  function draw2() {
+    clear();
+    report();
+    selection.forEach((item, index) => {
+      const tile = element("div", "attachment-item");
+      const preview2 = item.kind === "existing" ? imageStrip([item.ref]) : item.kind === "stored" ? storedAttachment(item) : newAttachment(item);
+      const remove = button("첨부파일 삭제", "attachment-remove", "close");
+      remove.disabled = attach2.disabled;
+      remove.onclick = () => {
+        if (unavailable()) return;
+        selection.splice(index, 1);
+        draw2();
+        input.focus({ preventScroll: true });
+        onChange();
+      };
+      tile.append(preview2, remove);
+      tiles.append(tile);
+    });
+  }
+  function add(files, pastedText) {
+    if (unavailable() || !files.length) return false;
+    const next = selection.concat(
+      files.map((file) => ({
+        kind: "new",
+        file,
+        ...file === pastedText ? { pastedText: true } : {}
+      }))
+    );
+    const error = attachmentError(next, !!options.imagesOnly);
+    if (error) {
+      report(error);
+      return false;
+    }
+    selection = next;
+    draw2();
+    tiles.scrollTop = tiles.scrollHeight;
+    input.focus({ preventScroll: true });
+    onChange();
+    return true;
+  }
+  function cancelPicker() {
+    picker2?.remove();
+    picker2 = void 0;
+  }
+  attach2.onclick = (event) => {
+    if (!event.isTrusted || unavailable()) return;
+    cancelPicker();
+    const field = element("input", "attachment-picker");
+    picker2 = field;
+    field.type = "file";
+    field.hidden = true;
+    field.multiple = true;
+    if (options.imagesOnly) field.accept = Array.from(new Set(inlineTypes.values())).join(",");
+    field.onchange = () => {
+      if (picker2 !== field) return;
+      const files = Array.from(field.files ?? []);
+      cancelPicker();
+      add(files);
+    };
+    field.oncancel = () => {
+      if (picker2 === field) cancelPicker();
+    };
+    node.append(field);
+    field.click();
+  };
+  let serial = 0;
+  function insert(text, inputType) {
+    input.focus({ preventScroll: true });
+    input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data: text }));
+  }
+  function stageText(event, text, files = []) {
+    if (!text || event.defaultPrevented || !event.cancelable || input.readOnly || input.disabled)
+      return false;
+    const retained = input.value.length - (input.selectionEnd - input.selectionStart);
+    if (!shouldAttachText(text, retained, limit)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const name2 = "붙여넣은 텍스트" + (serial ? " " + (serial + 1) : "") + ".txt";
+    const file = new File([text], name2, { type: "text/plain;charset=utf-8" });
+    if (add([...files, file], file)) {
+      serial++;
+      return true;
+    }
+    const at = input.selectionEnd;
+    input.setRangeText(text, at, at, "end");
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    report(
+      files.length ? "파일을 첨부할 수 없어 텍스트만 입력창에 넣었어요." : "파일을 첨부할 수 없어 입력창에 원문을 넣었어요."
+    );
+    return true;
+  }
+  function paste(event) {
+    const data = event.clipboardData;
+    if (!data || event.defaultPrevented || input.readOnly || input.disabled) return;
+    const files = Array.from(data.files);
+    const raw = data.getData("text/plain");
+    const names = files.map((file) => file.name);
+    const text = textOnlyLabelsCopiedFiles(raw, names) ? "" : raw;
+    if (stageText(event, text, files) || !files.length && (event.target === input || !text))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (text) insert(text, "insertFromPaste");
+    add(files);
+  }
+  function drop(data) {
+    if (unavailable()) return;
+    if (Array.from(data.items).some((item) => item.webkitGetAsEntry?.()?.isDirectory))
+      return report("폴더 대신 파일을 선택하세요.");
+    add(Array.from(data.files));
+  }
+  const own = { queued, unavailable, paste, drop };
+  composers.set(input, own);
+  function destination(target) {
+    if (!(target instanceof Element)) return;
+    if (target === input) return own;
+    if (target.closest("input,textarea,[contenteditable=true]")) return;
+    const current = document.activeElement;
+    if (!target.closest(".compose,.queue-compose") && current instanceof HTMLTextAreaElement && dropZone.contains(current))
+      return composers.get(current);
+    return own;
+  }
+  dropZone.addEventListener("paste", (event) => destination(event.target)?.paste(event), {
+    signal
+  });
+  input.addEventListener(
+    "beforeinput",
+    (event) => {
+      if (event.isComposing || !event.data || event.data.length <= 1 || !["insertText", "insertFromPaste", "insertFromDrop", "insertReplacementText"].includes(
+        event.inputType
+      ))
+        return;
+      stageText(event, event.data);
+    },
+    { signal }
+  );
+  input.addEventListener("input", () => report(), { signal });
+  const overlay = element("div", "attachment-drop");
+  overlay.dataset.nativeChatDropOverlay = "true";
+  const banner = element("div");
+  const label2 = element("span");
+  banner.append(
+    glyph("m21 11-9 9a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5"),
+    label2,
+    element("small", "", "메시지에 파일이 추가됩니다.")
+  );
+  overlay.append(banner);
+  const leave = () => overlay.remove();
+  const drag = (event) => {
+    const data = event.dataTransfer;
+    if (!data) return;
+    if (!data.types.includes("Files")) {
+      if (event.target !== input && destination(event.target) === own && data.types.includes("text/plain") && !input.disabled && !input.readOnly) {
+        event.preventDefault();
+        data.dropEffect = "copy";
+      }
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const receiver = destination(event.target);
+    if (!receiver || receiver.unavailable()) {
+      data.dropEffect = "none";
+      return leave();
+    }
+    data.dropEffect = "copy";
+    if (!overlay.isConnected) {
+      const pane = dropZone.closest(".pane") ?? dropZone;
+      pane.querySelector(":scope > .attachment-drop")?.remove();
+      pane.append(overlay);
+    }
+    const title2 = receiver.queued ? "이 메시지에 파일 첨부" : "이 채팅에 파일 첨부";
+    if (label2.textContent !== title2) label2.textContent = title2;
+  };
+  document.addEventListener("drop", leave, { capture: true, signal });
+  document.addEventListener("dragend", leave, { capture: true, signal });
+  dropZone.addEventListener("dragenter", drag, { signal });
+  dropZone.addEventListener("dragover", drag, { signal });
+  dropZone.addEventListener(
+    "dragleave",
+    (event) => {
+      if (!(event.relatedTarget instanceof Node && dropZone.contains(event.relatedTarget))) leave();
+    },
+    { signal }
+  );
+  dropZone.addEventListener(
+    "drop",
+    (event) => {
+      const data = event.dataTransfer;
+      if (!data || event.defaultPrevented) return;
+      const receiver = destination(event.target);
+      if (!data.types.includes("Files")) {
+        if (receiver !== own) return;
+        const text = data.getData("text/plain");
+        if (stageText(event, text) || !text || input.disabled || input.readOnly || event.target === input)
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        insert(text, "insertFromDrop");
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      receiver?.drop(data);
+    },
+    { signal }
+  );
+  return {
+    node,
+    button: attach2,
+    items: () => selection.slice(),
+    setDisabled(disabled) {
+      if (signal.aborted || attach2.disabled === disabled) return;
+      attach2.disabled = disabled;
+      if (disabled) {
+        cancelPicker();
+        leave();
+      }
+      tiles.querySelectorAll(".attachment-remove").forEach((b) => b.disabled = disabled);
+    },
+    reset(items) {
+      if (signal.aborted) return;
+      cancelPicker();
+      leave();
+      selection = items.slice();
+      draw2();
+    },
+    dispose() {
+      composers.delete(input);
+      events.abort();
+      attach2.disabled = true;
+      cancelPicker();
+      leave();
+      clear();
+      selection = [];
+      node.hidden = true;
+    }
+  };
+}
+var attachmentsCss = `
+.attachment-trigger{flex:none;width:32px;height:32px;color:var(--muted);padding:0;border-radius:8px}
+.attachment-trigger svg{width:16px;height:16px;stroke-width:2}
+.attachment-drop{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:color-mix(in srgb,var(--chat-canvas) 80%,transparent);pointer-events:none}
+.attachment-drop>div{display:flex;flex-direction:column;align-items:center;gap:4px;padding:20px min(32px,6%);border:1px dashed color-mix(in srgb,var(--fg) 30%,transparent);border-radius:12px;background:var(--bg);box-shadow:0 6px 20px #0001;font:500 14px/20px var(--app-font)}
+.attachment-drop svg{background:var(--hover);width:36px;height:36px;padding:9px;border-radius:50%;margin-bottom:4px}
+.attachment-drop small{color:var(--muted);font:400 12px/16px var(--app-font)}
+.attachment-list{min-width:0;overflow-wrap:anywhere}
+.attachment-tiles{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:6px 7px 8px 4px;max-height:min(198px,max(72px,30cqh));overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.attachment-item{position:relative;flex:none;max-width:100%}
+.attachment-thumb,.attachment-item .image-tile{display:flex;flex:none;align-items:center;height:56px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--chat-canvas);overflow:hidden}
+.attachment-list .attachment-item .image-strip{margin:0}
+.attachment-thumb,.attachment-item .image-strip .image-tile{width:56px;height:56px;cursor:zoom-in}
+.attachment-thumb:enabled:hover{border-color:var(--accent)}
+.attachment-thumb img{width:100%;height:100%;object-fit:cover}
+.attachment-file{max-width:min(100%,18rem);gap:4px;padding:0 10px 0 6px;border:1px solid var(--line);border-radius:999px;font:500 12px/16px var(--app-font);background:var(--orca-secondary,var(--hover));color:var(--muted)}
+.attachment-file svg{width:12px;height:12px}
+.attachment-item .attachment-remove{display:flex;position:absolute;top:-6px;right:-6px;width:16px;height:16px;min-width:0;min-height:0;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--chat-canvas);color:var(--muted);box-shadow:0 1px 2px #0000000d}
+.attachment-remove svg{width:12px;height:12px;stroke-width:2}
+.attachment-warning{color:var(--danger);font-size:12px;padding:4px 6px}
+.attachment-preview{background:transparent;border:none;width:100%;height:100%;max-width:none;max-height:none;padding:0;margin:0}
+.attachment-preview[open]{display:grid;place-items:center;color:var(--fg)}
+.attachment-preview::backdrop{background:rgb(0 0 0 / 55%)}
+.attachment-panel{display:flex;flex-direction:column;height:min(88vh,100vh - 32px);width:min(72rem,100vw - 32px);background:var(--bg);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 10px 40px #0002}
+.attachment-panel header{display:flex;align-items:center;flex:none;gap:8px;padding:0 12px 0 14px;height:44px;font-weight:500;border-bottom:1px solid var(--line)}
+.attachment-panel header svg{width:16px;height:16px;color:var(--muted)}
+.attachment-preview-close{margin-left:auto;padding:6px}
+.attachment-content{display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;overscroll-behavior:contain}
+.attachment-content>p{margin:auto;padding:24px;font-size:14px;text-align:center;color:var(--muted)}
+.attachment-content .attachment-open{margin:12px auto 6px;padding:5px 12px;border:1px solid var(--line);font-size:13px}
+.attachment-content .attachment-open+span{display:block;font-size:12px}
+.attachment-content>pre{margin:0;padding:12px 16px;font:13px/1.55 var(--code-font);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+.attachment-content :is(img,audio,video){margin:auto;max-width:100%;max-height:100%;object-fit:contain}
+.attachment-content audio{width:min(90%,32rem)}
+@container(max-width:340px){.attachment-trigger{width:26px;height:26px}}
+`;
+
+// editor/questions.ts
+var draftForms = /* @__PURE__ */ new Map();
+var check3 = "M20 6 9 17l-5-5";
+function choiceLabel(label2) {
+  const shown = label2.replace(/\s*\(recommended\)\s*$/i, "");
+  return { shown: shown || label2, recommended: !!shown && shown !== label2 };
+}
+function typedAnswer(choice, q) {
+  if (q?.allowEmpty && !q.options.length) return choice.text;
+  if (!choice.typed) return;
+  const text = q?.allowEmpty ? choice.text : choice.text.trim();
+  return text || void 0;
+}
+function answerValues(form, questions) {
+  return form.map((choice, i) => {
+    const other = typedAnswer(choice, questions?.[i]);
+    return {
+      selected: [...choice.selected].sort((a, b) => a - b),
+      ...other === void 0 ? {} : { other }
+    };
+  });
+}
+function formFor(prompt) {
+  const saved = draftForms.get(prompt.key);
+  if (saved) return saved;
+  const form = {
+    index: 0,
+    choices: prompt.questions.map((q) => ({
+      selected: [],
+      text: q.initialValue ?? "",
+      typed: !q.options.length && !!q.initialValue
+    }))
+  };
+  if (draftForms.size >= 32) draftForms.delete(draftForms.keys().next().value);
+  draftForms.set(prompt.key, form);
+  return form;
+}
+function createQuestions(current, send, refresh, session = () => null) {
+  const node = element("section", "ask-card");
+  node.hidden = true;
+  node.tabIndex = -1;
+  node.dataset.nativeChatQuestionCard = "";
+  node.setAttribute("role", "group");
+  const heading = element("div", "ask-heading");
+  const list = element("div", "ask-list");
+  const free = element("label", "ask-free");
+  const field = element("textarea");
+  field.rows = 1;
+  field.dataset.nativeChatAnswerField = "";
+  field.placeholder = "답변을 입력하세요";
+  field.setAttribute("aria-label", field.placeholder);
+  free.append(element("span", "ask-number"), field);
+  const footer = element("div", "ask-footer");
+  const note = element("span", "ask-error");
+  note.setAttribute("role", "status");
+  const confirm = element("button", "ask-confirm");
+  confirm.type = "button";
+  footer.append(note, confirm);
+  let attachments;
+  let prompt;
+  let form;
+  let enabled = false, busy = false, folded = false, composing = false, disposed = false;
+  let timer;
+  const rows = [];
+  const blocked = () => !prompt || !!prompt.pending || !enabled || disposed || busy || !!node.hidden;
+  const interactive = () => !blocked() && current() && node.isConnected && !document.hidden;
+  const answered = (i) => {
+    const choice = form.choices[i];
+    return !!(choice.selected.length || choice.files?.length || typedAnswer(choice, prompt?.questions[i]) !== void 0);
+  };
+  function cancel() {
+    clearTimeout(timer);
+    timer = void 0;
+  }
+  function issue(text = "") {
+    note.textContent = text;
+    note.hidden = !text;
+  }
+  function dimensions() {
+    field.style.height = "auto";
+    const multiline = !!prompt?.questions[form.index].multiline;
+    field.rows = multiline ? 3 : 1;
+    field.style.height = Math.min(multiline ? 240 : 120, Math.max(multiline ? 64 : 20, field.scrollHeight)) + "px";
+  }
+  function paint() {
+    if (!prompt || node.hidden) return;
+    const { index, choices: choices2 } = form;
+    const q = prompt.questions[index], choice = choices2[index];
+    const last = index === choices2.length - 1;
+    const skip = prompt.kind === "async" && !answered(index) && (!last || !choices2.some((_, i) => answered(i)));
+    const missing = prompt.kind === "blocking" && prompt.questions.some((item, i) => !item.skippable && i !== index && !answered(i));
+    confirm.textContent = prompt.pending ? "전달 확인 중…" : busy ? "전송 중…" : skip ? "건너뛰기" : last && !missing ? "제출" : "다음";
+    confirm.classList.toggle("skip", skip);
+    const required = prompt.kind === "blocking" && !q.skippable;
+    confirm.disabled = blocked() || required && !answered(index) || last && !skip && !choices2.some((_, i) => answered(i));
+    field.disabled = blocked();
+    attachments?.setDisabled(blocked());
+    node.setAttribute("aria-busy", String(busy || !!prompt.pending));
+    for (const control of heading.querySelectorAll(".ask-control"))
+      control.disabled = blocked() || control.dataset.end === "true";
+    rows.forEach((button2, i) => {
+      button2.disabled = blocked();
+      const selected = choice.selected.includes(i);
+      button2.setAttribute("aria-pressed", String(selected));
+      button2.firstElementChild.replaceChildren(selected ? glyph(check3) : String(i + 1));
+      const preview2 = button2.querySelector("pre");
+      if (preview2) preview2.hidden = !selected;
+    });
+    free.hidden = folded || !q.allowText;
+    list.hidden = folded || !q.options.length;
+    footer.hidden = folded;
+    const typed = choice.typed && typedAnswer(choice, q) !== void 0;
+    free.classList.toggle("picked", typed);
+    free.firstElementChild.replaceChildren(
+      glyph(typed ? check3 : "m4 16 13-13 4 4-13 13-5 1zM14 6l4 4")
+    );
+  }
+  async function submit(action2) {
+    cancel();
+    if (!interactive() || !prompt) return;
+    const { key: key2 } = prompt;
+    if (action2 === "skip" && prompt.kind !== "async") return;
+    if (action2 === "answer" && prompt.kind === "blocking") {
+      const missing = prompt.questions.findIndex((q, i) => !q.skippable && !answered(i));
+      if (missing >= 0) {
+        go(missing);
+        return;
+      }
+    }
+    const answers = answerValues(form.choices, prompt.questions);
+    const files = action2 === "answer" ? form.choices.flatMap((c) => c.files ?? []) : [];
+    const sizes = form.choices.map((c) => c.files?.length ?? 0);
+    const hadFocus = node.contains(document.activeElement);
+    if (action2 === "answer" && new TextEncoder().encode(JSON.stringify(answers)).length > 56e3) {
+      issue("답변을 조금 줄여 주세요.");
+      return;
+    }
+    busy = true;
+    issue();
+    paint();
+    try {
+      const submitAnswers = () => send({ key: key2, nonce: newId(), action: action2, ...action2 === "answer" ? { answers } : {} });
+      if (files.length) {
+        const id = session();
+        if (!id) throw Error("unavailable");
+        await withUploads(
+          id,
+          files,
+          async (parts) => {
+            if (!parts.every((p) => typeof p === "string"))
+              throw Error("invalid_params");
+            let at = 0;
+            for (const [i, count] of sizes.entries()) {
+              if (count) answers[i].attachments = parts.slice(at, at + count);
+              at += count;
+            }
+            return submitAnswers();
+          },
+          async () => {
+            if (disposed || !enabled || prompt?.key !== key2 || prompt.pending || session() !== id)
+              throw Object.assign(Error("conflict"), { code: "conflict" });
+          }
+        );
+      } else await submitAnswers();
+      if (disposed || prompt?.key !== key2) return;
+      if (action2 === "skip" || prompt.kind === "blocking") draftForms.delete(key2);
+      node.hidden = true;
+      if (hadFocus)
+        requestAnimationFrame(() => {
+          if (disposed || !current() || !node.hidden || document.activeElement !== document.body)
+            return;
+          node.parentElement?.querySelector(".compose textarea:enabled")?.focus({ preventScroll: true });
+        });
+    } catch (e) {
+      if (disposed || prompt?.key !== key2) return;
+      const code = e?.code;
+      issue(
+        code === "conflict" ? "질문이 바뀌었어요. 새 질문을 확인하세요." : code === "too_large" ? "답변을 조금 줄여 주세요." : "응답을 확인하지 못했어요. 원본 채팅을 확인하세요."
+      );
+    } finally {
+      if (!disposed && prompt?.key === key2) {
+        busy = false;
+        paint();
+        refresh();
+      }
+    }
+  }
+  function proceed() {
+    cancel();
+    if (!interactive() || !prompt || confirm.disabled) return;
+    if (form.index < form.choices.length - 1) go(form.index + 1);
+    else void submit(form.choices.some((_, i) => answered(i)) ? "answer" : "skip");
+  }
+  function pick(i, enter = false) {
+    if (!interactive() || !prompt) return;
+    const q = prompt.questions[form.index];
+    const choice = form.choices[form.index];
+    if (!q.options[i]) return;
+    cancel();
+    issue();
+    const picked = choice.selected.includes(i);
+    const preview2 = !q.multi && q.options.some((o) => o.preview);
+    if (picked && !q.multi && (enter || preview2)) {
+      if (enter) proceed();
+      return;
+    }
+    if (q.multi)
+      choice.selected = picked ? choice.selected.filter((n) => n !== i) : [...choice.selected, i];
+    else {
+      choice.typed = false;
+      choice.selected = picked ? [] : [i];
+    }
+    paint();
+    if (!q.multi && !picked && !preview2) timer = setTimeout(proceed, 200);
+  }
+  function go(i) {
+    if (!prompt || !prompt.questions[i] || blocked()) return;
+    cancel();
+    form.index = i;
+    issue();
+    draw2();
+    node.focus({ preventScroll: true });
+  }
+  function draw2() {
+    if (!prompt) return;
+    const { questions, kind } = prompt;
+    const { index } = form;
+    const q = questions[index];
+    const title2 = element("div", "ask-title");
+    markdown(title2, q.title);
+    const nav = element("div", "ask-nav");
+    function control(label2, icon2, run, atEnd = false) {
+      const b = element("button", "ask-control");
+      b.type = "button";
+      b.title = label2;
+      b.setAttribute("aria-label", label2);
+      b.dataset.end = String(atEnd);
+      b.append(glyph(icon2));
+      b.onclick = (e) => {
+        if (e.isTrusted && interactive()) {
+          cancel();
+          run();
+        }
+      };
+      nav.append(b);
+    }
+    if (questions.length > 1) {
+      nav.append(element("span", "", index + 1 + " / " + questions.length));
+      control("이전 질문", "m15 6-6 6 6 6", () => go(index - 1), index === 0);
+      control("다음 질문", "m9 6 6 6-6 6", () => go(index + 1), index === questions.length - 1);
+    }
+    if (kind === "async") control("취소", "M6 6l12 12M18 6 6 18", () => void submit("skip"));
+    else
+      control(
+        folded ? "질문 펼치기" : "질문 접기",
+        folded ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6",
+        () => {
+          folded = !folded;
+          draw2();
+          node.focus();
+        }
+      );
+    node.setAttribute("aria-label", q.title);
+    node.dataset.nativeChatQuestionOptions = String(q.options.length);
+    heading.replaceChildren(
+      glyph(
+        "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"
+      ),
+      title2,
+      nav
+    );
+    rows.length = 0;
+    q.options.forEach((option, i) => {
+      const row = element("button", "ask-choice");
+      row.type = "button";
+      const { shown, recommended } = choiceLabel(option.label);
+      const text = element("span", "ask-option-text", shown);
+      if (recommended) text.append(element("span", "ask-recommended", "추천"));
+      if (option.description) text.append(element("span", "ask-description", option.description));
+      if (option.preview) text.append(element("pre", "ask-preview", option.preview));
+      row.append(element("span", "ask-number"), text);
+      row.onclick = (e) => {
+        if (e.isTrusted) pick(i);
+      };
+      rows.push(row);
+    });
+    list.replaceChildren(...rows);
+    field.placeholder = q.placeholder || "답변을 입력하세요";
+    field.setAttribute("aria-label", field.placeholder);
+    field.value = form.choices[index].text;
+    attachments?.dispose();
+    attachments?.node.remove();
+    attachments?.button.remove();
+    attachments = void 0;
+    if (kind === "blocking" && q.allowFiles && q.allowText && !folded && session()) {
+      const choice = form.choices[index];
+      const controls3 = createAttachments(field, node, () => {
+        cancel();
+        const files = controls3.items();
+        if (files.length > 10) {
+          controls3.reset(choice.files ?? []);
+          issue("답변마다 파일 10개까지 첨부할 수 있어요.");
+          return;
+        }
+        issue();
+        choice.files = files;
+        paint();
+      });
+      attachments = controls3;
+      controls3.button.addEventListener("pointerdown", cancel);
+      controls3.button.addEventListener("click", cancel);
+      controls3.reset(choice.files ?? []);
+      footer.prepend(controls3.button);
+      node.insertBefore(controls3.node, footer);
+    }
+    node.scrollTop = 0;
+    paint();
+    dimensions();
+  }
+  free.addEventListener("pointerdown", cancel);
+  free.addEventListener("click", (e) => {
+    if (!prompt || !e.isTrusted || blocked()) return;
+    cancel();
+    const choice = form.choices[form.index];
+    if (choice.text.trim()) {
+      choice.typed = true;
+      if (!prompt.questions[form.index].multi) choice.selected = [];
+      paint();
+    }
+  });
+  field.addEventListener("blur", () => {
+    composing = false;
+  });
+  node.addEventListener("dragenter", cancel);
+  field.addEventListener("paste", cancel);
+  field.addEventListener("compositionstart", () => {
+    composing = true;
+    cancel();
+  });
+  field.addEventListener("compositionend", () => {
+    composing = false;
+  });
+  field.oninput = () => {
+    if (!prompt || blocked()) return;
+    cancel();
+    issue();
+    const choice = form.choices[form.index];
+    if (!prompt.questions[form.index].multiline && /[\r\n\u2028\u2029]/.test(field.value)) {
+      const at = field.selectionEnd;
+      field.value = field.value.replace(/[\r\n\u2028\u2029]/g, " ");
+      field.setSelectionRange(at, at);
+    }
+    choice.text = field.value;
+    choice.typed = !!choice.text.trim();
+    if (choice.typed && !prompt.questions[form.index].multi) choice.selected = [];
+    paint();
+    dimensions();
+  };
+  confirm.onclick = (e) => {
+    if (e.isTrusted) proceed();
+  };
+  function keydown(e) {
+    if (e.defaultPrevented || !e.isTrusted || !interactive() || !prompt || e.isComposing || composing || e.keyCode === 229 || e.metaKey || e.altKey || e.ctrlKey)
+      return;
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (!node.contains(target) && (!/^[1-9]$/.test(e.key) || target.closest("textarea,input,[contenteditable=true],button")))
+      return;
+    const typed = target === field;
+    if (e.key === "Escape" && node.contains(target)) {
+      cancel();
+      if (prompt.kind === "blocking") {
+        folded = !folded;
+        draw2();
+        node.focus();
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (folded || e.shiftKey) return;
+    const row = rows.indexOf(target);
+    if (!typed && /^[1-9]$/.test(e.key) && rows[Number(e.key) - 1]) {
+      e.preventDefault();
+      if (!e.repeat) {
+        const i = Number(e.key) - 1;
+        const q = prompt.questions[form.index];
+        if (!q.multi && q.options.some((o) => o.preview)) {
+          cancel();
+          rows[i].focus();
+        } else pick(i);
+      }
+    } else if (e.key === "Enter" && (typed || row >= 0 || target === node)) {
+      if (typed && prompt.questions[form.index].multiline) return;
+      e.preventDefault();
+      if (!e.repeat) {
+        if (row >= 0) pick(row, true);
+        else if (answered(form.index)) proceed();
+      }
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const up = e.key === "ArrowUp";
+      if (typed && (field.selectionStart !== field.selectionEnd || field.selectionStart !== (up ? 0 : field.value.length)))
+        return;
+      const stops = free.hidden ? [...rows] : [...rows, field];
+      if (!stops.length) return;
+      e.preventDefault();
+      cancel();
+      const i = stops.indexOf(target);
+      stops[i === -1 ? up ? stops.length - 1 : 0 : (i + (up ? -1 : 1) + stops.length) % stops.length].focus();
+    } else if (!typed && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      if (!e.repeat) go(form.index + (e.key === "ArrowLeft" ? -1 : 1));
+    }
+  }
+  return {
+    node,
+    keydown,
+    update(next, canAnswer) {
+      const availabilityChanged = enabled !== canAnswer;
+      enabled = canAnswer;
+      if (!enabled) cancel();
+      if (node.hidden && next === prompt) return;
+      if (next?.key === prompt?.key && (!next || !node.hidden)) {
+        const changed = next?.pending !== prompt?.pending;
+        prompt = next;
+        if (next?.pending) cancel();
+        if (prompt && (availabilityChanged || changed)) paint();
+        return;
+      }
+      cancel();
+      busy = false;
+      composing = false;
+      issue();
+      prompt = next;
+      folded = false;
+      node.hidden = !next;
+      if (!next) {
+        attachments?.dispose();
+        attachments?.button.remove();
+        attachments = void 0;
+        node.replaceChildren();
+        list.replaceChildren();
+        field.value = "";
+        heading.replaceChildren();
+        return;
+      }
+      node.replaceChildren(heading, list, free, footer);
+      form = formFor(next);
+      draw2();
+      if (next.kind === "blocking" && current() && node.closest(".pane")?.contains(document.activeElement)) {
+        if (!next.questions[form.index].options.length && next.questions[form.index].allowText)
+          field.focus({ preventScroll: true });
+        else node.focus({ preventScroll: true });
+      }
+    },
+    blocking: () => !!prompt && !node.hidden && prompt.kind === "blocking",
+    dispose() {
+      disposed = true;
+      attachments?.dispose();
+      cancel();
+    }
+  };
+}
+var questionCss = `
+.ask-card{--ask-color:var(--orca-chat-foreground,var(--fg));--ask-fill:color-mix(in srgb,var(--fg) 5%,var(--bg));color:var(--ask-color);background:var(--bg);border:1px solid color-mix(in srgb,var(--accent) 28%,transparent);border-radius:12px;box-shadow:0 1px 3px #0001;outline:none;max-height:clamp(132px,calc(100cqh - 228px),55cqh);min-width:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;margin-bottom:8px;font:14px/20px var(--app-font);letter-spacing:.01em}
+.ask-heading{display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap;background:color-mix(in srgb,var(--accent) 9%,var(--bg));padding:8px 6px 8px 14px;min-height:36px}
+.ask-heading>svg{margin-top:3px;width:14px;height:14px;color:var(--accent)}
+.ask-title{flex:1;min-width:min(19ch,calc(100% - 54px));font-weight:500;overflow-wrap:anywhere;user-select:text}
+.ask-title p{margin:0}.ask-title p+p{margin-top:8px}
+.ask-title :is(ol,ul){padding-left:20px;margin-block:4px}
+.ask-title .md-link{display:inline;white-space:normal;padding:0;vertical-align:baseline;overflow-wrap:anywhere;text-decoration:underline;color:var(--orca-chat-link,light-dark(#094d9c,#8abafa))}
+.ask-title :is(pre,code){white-space:pre-wrap;font:12px/18px var(--code-font)}
+.ask-nav{display:flex;align-items:center;gap:4px;justify-content:flex-end;flex-wrap:wrap;margin-left:auto;font-size:12px;color:var(--muted)}
+.ask-control{width:24px;height:24px;padding:0}
+.ask-list{display:flex;flex-direction:column;gap:6px;padding:10px 14px 4px}
+.ask-choice,.ask-free{display:flex;align-items:flex-start;gap:10px;justify-content:flex-start;text-align:left;white-space:normal;border-radius:10px;background:var(--ask-fill);padding:10px 12px;width:100%;min-width:0}
+.ask-choice:enabled:hover{background:color-mix(in srgb,var(--fg) 8%,var(--bg))}
+.ask-choice:focus-visible,.ask-free:focus-within{outline:2px solid color-mix(in srgb,var(--fg) 45%,transparent);outline-offset:2px}
+.ask-number{flex:none;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border-radius:6px;font-size:12px;font-weight:600;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line)}
+.ask-number svg{width:14px;height:14px;stroke-width:2}
+.ask-choice[aria-pressed=true],.ask-free.picked{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--fg) 45%,transparent)}
+.ask-choice[aria-pressed=true] .ask-number,.picked .ask-number,.ask-confirm{background:var(--accent);color:var(--orca-primary-foreground,var(--bg))}
+.ask-option-text{min-width:0;overflow-wrap:anywhere;font-size:14px;font-weight:500}
+.ask-description{display:block;margin-top:2px;color:var(--muted);font-size:13px;font-weight:400}
+.ask-recommended{display:inline-block;border-radius:20px;margin-left:6px;padding-inline:6px;font-size:11px;line-height:16px;font-weight:600;color:var(--success);background:color-mix(in srgb,var(--success) 16%,transparent)}
+.ask-preview{margin:6px 0 0;white-space:pre-wrap;font-size:12px}
+.ask-free{margin:8px 14px 0;width:auto;padding-block:8px}
+.ask-free:not(.picked) .ask-number{box-shadow:none;background:none;color:var(--muted)}
+.ask-free textarea[rows="3"]{min-height:64px;max-height:240px}.ask-footer .attachment-trigger{margin-right:auto}.ask-card>.attachment-list{padding:5px 14px 0}.ask-free textarea{min-width:0;min-height:20px;max-height:120px;padding:1px 0;resize:none;line-height:20px;scrollbar-width:thin}
+.ask-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 14px 14px}
+.ask-error{min-width:0;font-size:12px;color:var(--danger);overflow-wrap:anywhere}
+.ask-confirm{flex:none;min-width:92px;height:32px;padding:0 12px;border-radius:10px;font-weight:600}
+.ask-confirm:enabled:hover{background:color-mix(in srgb,var(--accent) 90%,var(--bg));color:var(--orca-primary-foreground,var(--bg))}
+.ask-confirm.skip{color:var(--fg);background:none;border:1px solid var(--line)}
+.ask-confirm.skip:enabled:hover{color:var(--fg);background:var(--hover)}
+@container(max-width:310px){.ask-heading{padding-left:9px}.ask-list,.ask-footer{padding-inline:8px}.ask-choice,.ask-free{gap:7px;padding-inline:8px}.ask-free{margin-inline:8px}}
+`;
+
+// editor/pane-recovery.ts
+function backupPaths(board2, identities) {
+  const paths3 = /* @__PURE__ */ new Set();
+  for (const identity of identities) {
+    try {
+      const fields = JSON.parse(identity);
+      if (Array.isArray(fields) && fields.length === 2 && fields[0] === board2 && typeof fields[1] === "string" && fields[1].startsWith("/") && !fields[1].includes("\0"))
+        paths3.add(fields[1]);
+    } catch {
+    }
+  }
+  return [...paths3];
+}
+async function storedPaths(board2) {
+  return backupPaths(board2, await listBackups("file"));
+}
+function parseDraft(metadata, text) {
+  try {
+    const data = JSON.parse(metadata ?? "");
+    if (data && typeof data.id === "string" && data.id && typeof data.href === "string" && data.href && (data.original === void 0 || typeof data.original === "string" && /^[a-f0-9]{64}$/.test(data.original)))
+      return { text, source: { id: data.id, href: data.href, scope: "" }, original: data.original };
+  } catch {
+  }
+}
+function sameOriginal(draft, base) {
+  return !!draft.original && draft.original === base.contentHash;
+}
+var FileRecovery = class {
+  constructor(board2, path, report) {
+    this.report = report;
+    this.box = backupFor("file", JSON.stringify([board2, path]));
+  }
+  report;
+  box;
+  sequence = 0;
+  last;
+  metadata;
+  available = false;
+  issue = "";
+  get warning() {
+    return this.issue || (!this.box.persistent ? "암호화 저장소에 연결할 수 없어 앱을 종료하면 복구할 수 없어요." : "");
+  }
+  async read() {
+    try {
+      const text = await this.box.read();
+      const draft = text === void 0 ? void 0 : parseDraft(this.box.metadata, text);
+      if (text !== void 0 && !draft) throw Error();
+      this.available = true;
+      this.last = text;
+      this.metadata = this.box.metadata;
+      return draft;
+    } catch {
+      this.issue = "저장된 복구본을 읽지 못했어요. 닫기 전에 파일을 저장하세요.";
+    }
+  }
+  failed(sequence, err) {
+    if (this.sequence !== sequence) return;
+    this.last = void 0;
+    this.metadata = void 0;
+    const code = err?.code;
+    this.issue = code === "conflict" ? "다른 창의 복구본을 유지했어요. 이 창의 편집 내용은 따로 저장하세요." : code === "too_large" ? "복구본의 저장 한도를 넘었어요. 사본을 저장하세요." : "변경사항을 백업할 수 없어요. 닫기 전에 파일을 저장하세요.";
+    this.report();
+  }
+  capture(copy2) {
+    if (!this.available) return;
+    if (!copy2.dirty && !copy2.pending) {
+      if (this.last !== void 0) void this.clear();
+      return;
+    }
+    const metadata = JSON.stringify({
+      id: copy2.source.id,
+      href: copy2.source.href,
+      original: copy2.conflict ? void 0 : copy2.base.contentHash
+    });
+    if (copy2.text === this.last && this.metadata === metadata) return;
+    this.last = copy2.text;
+    this.metadata = metadata;
+    const seq = ++this.sequence;
+    void this.box.write(copy2.text, metadata).then(
+      () => {
+        if (this.sequence === seq && this.issue) {
+          this.issue = "";
+          this.report();
+        }
+      },
+      (err) => this.failed(seq, err)
+    );
+  }
+  async clear() {
+    if (!this.available) return;
+    const seq = ++this.sequence;
+    this.last = void 0;
+    this.metadata = void 0;
+    try {
+      const write2 = this.box.write(void 0);
+      await Promise.all([write2, this.box.flush()]);
+    } catch (err) {
+      this.failed(seq, err);
+    }
+  }
+  async flush() {
+    if (!this.available) return;
+    const seq = this.sequence;
+    try {
+      await this.box.flush();
+    } catch (err) {
+      this.failed(seq, err);
+    }
+  }
+};
+
+// editor/pane-document.ts
+function matchesFile(a, b, pathA, pathB) {
+  if ("key" in a || "key" in b) return "key" in a && "key" in b && a.key === b.key;
+  return pathA === pathB;
+}
+var PaneDocument = class {
+  constructor(source, file, handlers) {
+    this.source = source;
+    this.file = file;
+    this.handlers = handlers;
+  }
+  source;
+  file;
+  handlers;
+  copy;
+  draft;
+  timer;
+  release;
+  checked = 0;
+  generation = 0;
+  resuming;
+  disposed = false;
+  composing = false;
+  inputDuringComposition = false;
+  problem = "";
+  get dirty() {
+    return !!this.draft || !!this.copy?.dirty;
+  }
+  get warning() {
+    return this.problem || (this.dirty ? this.release?.warning : "") || "";
+  }
+  get busy() {
+    return !!this.copy?.pending;
+  }
+  get text() {
+    return this.copy?.text ?? (this.file.kind === "text" ? this.file.text : "");
+  }
+  async start(board2) {
+    this.checked = Date.now();
+    if (!("href" in this.source)) return;
+    const base = snapshot2(this.file);
+    if (!base) return;
+    if (board2) {
+      this.release = new FileRecovery(board2, this.file.path, this.handlers.notify);
+      this.draft = await this.release.read();
+    }
+    this.bind(this.source, base);
+  }
+  async recover(board2) {
+    this.release = new FileRecovery(board2, this.file.path, this.handlers.notify);
+    const draft = await this.release.read();
+    if (!draft || this.disposed) return false;
+    this.draft = draft;
+    this.source = draft.source;
+    this.file = { ...this.file, kind: "text", text: draft.text };
+    return true;
+  }
+  bind(source, base) {
+    this.cancelAutosave();
+    this.source = source;
+    this.problem = "";
+    const draft = this.draft;
+    this.draft = void 0;
+    let previous = draft?.text ?? base.text;
+    const copy2 = new WorkingCopy(source, this.file.path, base, () => {
+      if (this.disposed || this.copy !== copy2) return;
+      const edited = previous !== copy2.text;
+      previous = copy2.text;
+      this.release?.capture(copy2);
+      if (edited) {
+        if (this.composing) this.inputDuringComposition = true;
+        else this.schedule();
+      }
+      this.handlers.notify();
+    });
+    this.copy = copy2;
+    if (draft) {
+      if (draft.text === base.text) void this.release?.clear();
+      else copy2.restore(draft.text, sameOriginal(draft, base));
+    }
+  }
+  cancelAutosave() {
+    clearTimeout(this.timer);
+    this.timer = void 0;
+  }
+  composition(active3) {
+    this.composing = active3;
+    if (active3) {
+      this.inputDuringComposition = false;
+      this.cancelAutosave();
+    } else if (this.inputDuringComposition) {
+      this.inputDuringComposition = false;
+      this.schedule();
+    }
+  }
+  schedule() {
+    this.cancelAutosave();
+    if (this.composing || this.problem || !this.handlers.autosave() || !this.copy?.canSave || this.copy.error)
+      return;
+    this.timer = setTimeout(() => {
+      this.timer = void 0;
+      if (!this.disposed && this.handlers.autosave() && this.copy?.canSave && !this.copy.error && !this.problem && !this.composing)
+        this.handlers.save();
+    }, 1e3);
+  }
+  async discard() {
+    this.cancelAutosave();
+    await this.release?.clear();
+  }
+  async flush() {
+    await this.release?.flush();
+  }
+  stop() {
+    this.disposed = true;
+    this.generation++;
+    this.cancelAutosave();
+    void this.flush();
+  }
+  // An existing tab can be re-granted through a new local chat but never via
+  // a symlink, a read-only result or a path that changed under the request.
+  update(source, file, explicitReload = false) {
+    if (file.path !== this.file.path || this.busy || this.disposed) return;
+    const base = snapshot2(file);
+    if (!base) return;
+    this.generation++;
+    this.checked = Date.now();
+    this.problem = "";
+    this.source = source;
+    this.file = file;
+    if (!this.copy || explicitReload) {
+      if (explicitReload) {
+        this.draft = void 0;
+        void this.release?.clear();
+      }
+      this.bind(source, base);
+      return "reload";
+    }
+    const state = this.copy.observeDisk(base, source);
+    if (state === "reload") this.bind(source, base);
+    return state;
+  }
+  async check(scope) {
+    if (this.disposed || this.busy || this.composing || !("href" in this.source)) return;
+    if (scope) {
+      if (!this.draft || scope === this.resuming || this.problem && Date.now() - this.checked < 12e3)
+        return;
+      this.resuming = scope;
+    } else if (!this.copy || Date.now() - this.checked < 1800) return;
+    this.checked = Date.now();
+    const generation = ++this.generation;
+    const source = { ...this.source, ...scope ? { scope } : {} };
+    const previous = this.copy?.base;
+    const current = () => generation === this.generation && !this.disposed && !this.busy && !this.composing && previous === this.copy?.base;
+    try {
+      const disk = await loadSideFile(source);
+      if (!current()) return;
+      if (disk.path !== this.file.path || !snapshot2(disk)) throw Error();
+      const state = this.update(source, {
+        ...disk,
+        line: this.file.line,
+        column: this.file.column
+      });
+      if (state === "reload") this.handlers.reload();
+      else this.handlers.notify();
+    } catch {
+      if (!current()) return;
+      this.resuming = void 0;
+      this.problem = "원본 파일을 확인하지 못했어요. 채팅에서 파일을 다시 열거나 사본을 저장하세요.";
+      this.handlers.notify();
+    }
+  }
+};
+
+// editor/pane-actions.ts
+function fileOptions(owner, items) {
+  const menu = element("div", "pane-options");
+  menu.popover = "auto";
+  menu.setAttribute("role", "menu");
+  for (const { name: name2, checked, run } of items) {
+    const button2 = element("button");
+    button2.type = "button";
+    button2.setAttribute("role", checked === void 0 ? "menuitem" : "menuitemcheckbox");
+    if (checked !== void 0) button2.setAttribute("aria-checked", String(checked));
+    button2.append(element("span", "clip", name2));
+    if (checked) button2.append(glyph("M20 6 9 17l-5-5"));
+    button2.onclick = (e) => {
+      if (e.isTrusted) {
+        menu.hidePopover();
+        run();
+      }
+    };
+    menu.append(button2);
+  }
+  menu.ontoggle = () => {
+    if (!menu.matches(":popover-open")) menu.remove();
+  };
+  owner.parentElement?.append(menu);
+  menu.showPopover();
+  const rect = owner.getBoundingClientRect();
+  menu.style.left = Math.max(6, rect.right - menu.offsetWidth) + "px";
+  menu.style.top = Math.max(6, Math.min(innerHeight - menu.offsetHeight - 6, rect.bottom + 4)) + "px";
+  menu.querySelector("button")?.focus({ preventScroll: true });
+}
+function copyName(name2) {
+  if (name2.length <= 200 && /\.(?:txt|md|markdown|mdx|csv|tsv|json|jsonc|jsonl|toml|xml|yaml|yml|diff|log|html?|css|scss|ts|tsx|java|kt|rs|go|swift|hpp|cpp|c|h)$/i.test(
+    name2
+  ))
+    return name2;
+  return name2.slice(0, 200) + ".txt";
+}
+async function saveAs(name2, text) {
+  try {
+    if (!orca.files?.saveAs) throw Error();
+    const result = await orca.files.saveAs({
+      suggestedName: copyName(name2),
+      data: text,
+      mimeType: "text/plain;charset=utf-8"
+    });
+    return result.status;
+  } catch {
+    return "failed";
+  }
+}
+var paneActionsCss = `
+.pane-options{inset:auto;margin:0;padding:4px;width:min(230px,calc(100vw - 12px));border-radius:8px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 5px 25px #0002;border:1px solid var(--line)}
+.pane-options button{display:flex;min-height:30px;width:100%;justify-content:space-between;text-align:left;padding:5px 8px;font:13px/1.4 var(--app-font)}
+.pane-options button[aria-checked]{border-top:1px solid var(--line);margin-top:3px}
+.file-pane .file-note.tip{color:var(--muted)}
+.file-tab.dirty .icon{color:var(--fg)}
+@container(max-width:370px){.file-tools .file-copy,.file-tools .pane-reload,.file-tools .pane-external{display:none}}
+@container(max-width:270px){.file-tools .icon{width:19px}.file-path{overflow-x:auto;scrollbar-width:thin}}
+`;
+
+// editor/file-editor.ts
+var prefs = { fontSize: 13, wordWrap: "on", minimap: { enabled: false } };
+var listeners = /* @__PURE__ */ new Set();
+function updateTypography(t) {
+  prefs = {
+    fontFamily: t.cssFontFamily,
+    fontSize: t.fontSize,
+    fontWeight: t.fontWeight,
+    lineHeight: t.lineHeight,
+    fontLigatures: t.fontLigatures,
+    wordWrap: t.wordWrap,
+    minimap: { enabled: !!t.minimap }
+  };
+  for (const apply of listeners) apply();
+}
+var dark = () => document.documentElement.classList.contains("dark");
+var themeInitialized = false;
+async function codeSurface(copy2, name2, mode) {
+  let baseline = copy2.conflict?.text ?? copy2.base.text;
+  let notice2;
+  if (mode === "git") {
+    const source = await orca.plugin.request("grid.openFile", {
+      ...copy2.source,
+      destination: "head"
+    });
+    if (!("head" in source) || source.head === "unavailable") throw Error("git_unavailable");
+    baseline = source.text;
+    if (source.head === "untracked") notice2 = "HEAD에 없는 새 파일입니다.";
+    else if (baseline === copy2.text) notice2 = "마지막 커밋과 내용이 같습니다.";
+  }
+  const { editor, languages: languages2 } = await import("./monaco-local.mjs");
+  if (!themeInitialized) {
+    const apply2 = () => {
+      const styles = getComputedStyle(document.documentElement);
+      const rgb = styles.getPropertyValue("--bg").trim();
+      const colors = {};
+      if (/^#[\da-f]{6}$/i.test(rgb)) colors["editor.background"] = rgb;
+      editor.defineTheme("grid-editor", {
+        base: dark() ? "vs-dark" : "vs",
+        inherit: true,
+        rules: [],
+        colors
+      });
+      editor.setTheme("grid-editor");
+    };
+    apply2();
+    new MutationObserver(apply2).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"]
+    });
+    themeInitialized = true;
+  }
+  const node = element("div", "file-code-editor");
+  const lower = name2.toLowerCase();
+  const language = languages2.getLanguages().find(
+    (l) => l.extensions?.some((extension2) => lower.endsWith(extension2)) || l.filenames?.some((n) => lower === n.toLowerCase())
+  )?.id ?? "plaintext";
+  const options = {
+    ...prefs,
+    automaticLayout: true,
+    theme: "grid-editor",
+    ariaLabel: name2 + " 편집",
+    links: false,
+    contextmenu: true,
+    dragAndDrop: false,
+    scrollBeyondLastLine: false,
+    lineNumbersMinChars: 3,
+    padding: { top: 12, bottom: 16 },
+    glyphMargin: false,
+    folding: true,
+    renderLineHighlight: "line",
+    overviewRulerBorder: false,
+    stickyScroll: { enabled: false },
+    scrollbar: { verticalScrollbarSize: 9, horizontalScrollbarSize: 9 },
+    fixedOverflowWidgets: true,
+    quickSuggestions: false,
+    occurrencesHighlight: "off",
+    unicodeHighlight: { nonBasicASCII: false }
+  };
+  const value = editor.createModel(copy2.text, language);
+  if (mode === "changes" || mode === "git") {
+    const original = editor.createModel(baseline, language);
+    const diff = editor.createDiffEditor(node, {
+      ...options,
+      readOnly: mode !== "git",
+      renderSideBySide: false,
+      originalEditable: false,
+      renderOverviewRuler: false,
+      enableSplitViewResizing: false
+    });
+    diff.setModel({ original, modified: value });
+    const change2 = mode === "git" ? value.onDidChangeContent(() => copy2.update(value.getValue(editor.EndOfLinePreference.LF))) : void 0;
+    return {
+      node,
+      mode,
+      notice: notice2,
+      focus: () => diff.getModifiedEditor().focus(),
+      stopUndoGroup: () => diff.getModifiedEditor().pushUndoStop(),
+      dispose() {
+        change2?.dispose();
+        diff.dispose();
+        original.dispose();
+        value.dispose();
+      }
+    };
+  }
+  const view = editor.create(node, { ...options, model: value });
+  const change = view.onDidChangeModelContent(
+    () => copy2.update(value.getValue(editor.EndOfLinePreference.LF))
+  );
+  const apply = () => view.updateOptions(prefs);
+  listeners.add(apply);
+  return {
+    node,
+    mode: "source",
+    focus: () => view.focus(),
+    stopUndoGroup: () => view.pushUndoStop(),
+    jump: ({ line, column }) => {
+      if (!line) return;
+      const pos = value.validatePosition({ lineNumber: line, column: column ?? 1 });
+      view.setPosition(pos);
+      view.revealPositionInCenterIfOutsideViewport(pos);
+    },
+    dispose() {
+      listeners.delete(apply);
+      change.dispose();
+      view.dispose();
+      value.dispose();
+    }
+  };
+}
+var richActions = [
+  ["bold", "굵게", "B"],
+  ["italic", "기울임꼴", "I"],
+  ["strike", "취소선", "S"],
+  ["code", "인라인 코드", "<>"],
+  ["heading2", "제목", "H₂"],
+  ["bulletList", "글머리 기호 목록", "• ≡"],
+  ["orderedList", "번호 매기기 목록", "1. ≡"]
+];
+async function richSurface(copy2, relative, follow) {
+  const { createRich } = await import("./rich-local.mjs");
+  const node = element("div", "file-rich-editor");
+  const bar = element("div", "rich-format");
+  const viewport = element("div", "transcript rich-document");
+  const host = element("div", "prose side-markdown");
+  viewport.append(host);
+  node.append(bar, viewport);
+  const rich = createRich(host, copy2.text, (value) => copy2.update(value));
+  if (!rich) return null;
+  const buttons = richActions.map(([command, title2, label2]) => {
+    const button2 = element("button", "", label2);
+    button2.dataset.format = command;
+    button2.type = "button";
+    button2.title = title2;
+    button2.setAttribute("aria-label", title2);
+    button2.onmousedown = (e) => e.preventDefault();
+    button2.onclick = (e) => {
+      if (e.isTrusted) rich.command(command);
+    };
+    bar.append(button2);
+    return { button: button2, command };
+  });
+  const update = () => {
+    if (!node.contains(document.activeElement)) return;
+    for (const { button: button2, command } of buttons)
+      button2.setAttribute("aria-pressed", String(rich.active(command)));
+  };
+  document.addEventListener("selectionchange", update);
+  host.onclick = (e) => {
+    if (!e.isTrusted || !(e.target instanceof Element) || !(e.metaKey || e.ctrlKey)) return;
+    const link = e.target.closest("[data-local-link],[data-local-image]");
+    const href = link?.dataset.localLink ?? link?.dataset.localImage;
+    if (!href) return;
+    e.preventDefault();
+    const web = webLink(href);
+    if (web) {
+      void orca.shell?.openExternal(web).catch(() => {
+      });
+      return;
+    }
+    const target = documentLink(copy2.source, relative, href);
+    if (target && "href" in target && link)
+      activateFile(e, link, target, {
+        direct: true,
+        editor: () => follow(target),
+        fail: (error) => {
+          link.title = openFileError(error);
+        }
+      });
+  };
+  void (async () => {
+    for (const item of [...host.querySelectorAll("[data-local-image]")].slice(0, 4)) {
+      const href = item.dataset.localImage;
+      if (!/\.(?:png|jpe?g|gif|webp|bmp)$/i.test(href) || href.includes("..")) continue;
+      const src = documentLink(copy2.source, relative, href);
+      if (!src) continue;
+      try {
+        const image = await loadSideFile(src);
+        if (!host.contains(item)) return;
+        if (image.kind !== "image") continue;
+        const picture = new Image();
+        picture.src = "data:" + image.mime + ";base64," + image.content;
+        await picture.decode();
+        item.classList.add("rich-picture");
+        item.title = item.textContent ?? "";
+        item.style.backgroundImage = "url(" + picture.src + ")";
+        item.style.maxWidth = picture.naturalWidth + "px";
+        item.style.aspectRatio = picture.naturalWidth + " / " + picture.naturalHeight;
+      } catch {
+      }
+    }
+  })();
+  return {
+    node,
+    mode: "rich",
+    focus: () => rich.focus(),
+    dispose() {
+      document.removeEventListener("selectionchange", update);
+      rich.destroy();
+    }
+  };
+}
+async function fileEditor(copy2, relative, mode, follow) {
+  if (mode === "rich") {
+    const rich = await richSurface(copy2, relative, follow).catch(() => null);
+    if (rich) return rich;
+    const raw = await codeSurface(copy2, relative.split("/").at(-1), "source");
+    raw.notice = copy2.text.length > 128 * 1024 ? "긴 문서라 소스 편집기로 열었어요." : "원래 Markdown 서식을 그대로 유지하기 위해 소스로 열었어요.";
+    return raw;
+  }
+  return codeSurface(copy2, relative.split("/").at(-1), mode);
+}
+
+// editor/file-pane.ts
+var widthKey = "grid.side.width.v1";
+var initialWidth = 38;
+var closeIcon = "M6 6l12 12M18 6 6 18";
+var autosaveKey = "grid.file.autosave.v1";
+function tool(label2, icon2, run) {
+  const btn = element("button", "icon");
+  btn.type = "button";
+  btn.title = label2;
+  btn.setAttribute("aria-label", label2);
+  btn.append(glyph(icon2));
+  btn.onclick = (e) => {
+    if (e.isTrusted) run();
+  };
+  return btn;
+}
+function resizePane(panel, frame2) {
+  const divider = element("div", "file-divider");
+  divider.tabIndex = 0;
+  divider.setAttribute("role", "separator");
+  divider.setAttribute("aria-label", "파일 창 너비 조절");
+  divider.setAttribute("aria-orientation", "vertical");
+  divider.title = "드래그 또는 방향키로 조절 · 더블클릭으로 초기화";
+  let width = initialWidth;
+  let touched = false;
+  let drag;
+  function size(value, save = false) {
+    const total = frame2.clientWidth || 1;
+    const rail3 = frame2.querySelector(".session-rail");
+    const space = total - (rail3 && getComputedStyle(rail3).position !== "absolute" ? rail3.offsetWidth : 0);
+    const min = Math.min(250, space * 0.48) * 100 / total;
+    const max = Math.max(min, (space - Math.min(280, space * 0.4)) * 100 / total);
+    const pct = Math.min(max, Math.max(min, value));
+    panel.style.flexBasis = pct + "%";
+    divider.setAttribute("aria-valuemin", String(Math.round(min)));
+    divider.setAttribute("aria-valuemax", String(Math.round(max)));
+    divider.setAttribute("aria-valuenow", String(Math.round(pct)));
+    if (save) {
+      width = pct;
+      touched = true;
+      void orca.storage.set(widthKey, width).catch(() => {
+      });
+    }
+  }
+  void orca.storage.get(widthKey).then((v) => {
+    if (!touched && !drag && typeof v === "number" && v > 0 && v < 100) {
+      width = v;
+      size(width);
+    }
+  }).catch(() => {
+  });
+  const observer = new ResizeObserver(() => {
+    if (!drag) size(width);
+  });
+  observer.observe(frame2);
+  const rail2 = frame2.querySelector(".session-rail");
+  if (rail2) observer.observe(rail2);
+  divider.onpointerdown = (e) => {
+    if (e.button !== 0 || drag) return;
+    e.preventDefault();
+    divider.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth };
+    divider.classList.add("drag");
+  };
+  divider.onpointermove = (e) => {
+    if (drag?.id === e.pointerId)
+      size((drag.px + drag.start - e.clientX) * 100 / frame2.clientWidth);
+  };
+  const finish = (event, commit) => {
+    if (drag?.id !== event.pointerId) return;
+    drag = void 0;
+    divider.classList.remove("drag");
+    size(commit ? panel.offsetWidth * 100 / frame2.clientWidth : width, commit);
+  };
+  divider.onpointerup = (e) => finish(e, true);
+  divider.onpointercancel = divider.onlostpointercapture = (e) => finish(e, false);
+  divider.ondblclick = () => size(initialWidth, true);
+  divider.onkeydown = (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    e.stopPropagation();
+    size(panel.offsetWidth * 100 / frame2.clientWidth + (e.key === "ArrowLeft" ? 2 : -2), true);
+  };
+  panel.prepend(divider);
+  size(width);
+}
+function createFilePane(frame2, reveal, writable) {
+  const panel = element("aside", "file-pane");
+  panel.setAttribute("aria-label", "파일 편집기");
+  panel.hidden = true;
+  const header2 = element("div", "file-head");
+  const tabs = element("div", "file-tabs");
+  const pathBar = element("div", "file-path");
+  const path = element("span", "clip");
+  const actions = element("div", "file-tools");
+  const body = element("div", "transcript file-content");
+  body.tabIndex = 0;
+  const note = element("div", "file-note");
+  note.hidden = true;
+  note.setAttribute("role", "status");
+  const documents = [];
+  let selected;
+  let ticket = 0;
+  let owner;
+  let closing = false;
+  const title2 = (tab) => tab.file.relative.split("/").at(-1);
+  const busy = (tab) => tab.busy;
+  const dirty2 = (tab) => tab.dirty;
+  let boardKey = "";
+  let loading = Promise.resolve();
+  const scopes = /* @__PURE__ */ new Map();
+  let autosave = false, disposed = false;
+  const life = new AbortController();
+  function makeTab(source, file, mode) {
+    const tab = Object.assign(
+      new PaneDocument(source, file, {
+        notify: () => {
+          tab.transient = void 0;
+          status2(tab);
+        },
+        reload: () => {
+          if (!documents.includes(tab)) return;
+          dispose(tab);
+          if (selected === tab) activate(tab, false, false);
+          else paintTabs();
+        },
+        save: () => void saveTab(tab),
+        autosave: () => autosave && !closing && !disposed && writable()
+      }),
+      { mode, top: 0, left: 0 }
+    );
+    return tab;
+  }
+  async function restore2(scope) {
+    if (disposed || !writable() || !scope || boardKey === scope) return;
+    boardKey = scope;
+    loading = (async () => {
+      const paths3 = await storedPaths(scope).catch(() => []);
+      for (const name2 of paths3) {
+        if (disposed || boardKey !== scope || !writable()) return;
+        if (documents.some((tab2) => "href" in tab2.source && tab2.file.path === name2)) continue;
+        const tab = makeTab(
+          { id: "", scope: "", href: "" },
+          { path: name2, relative: name2.split("/").at(-1), kind: "text", text: "" },
+          "source"
+        );
+        if (!await tab.recover(scope)) continue;
+        if (disposed || boardKey !== scope || !writable()) return;
+        documents.push(tab);
+        const active3 = tab.draft && scopes.get(tab.draft.source.id);
+        if (active3) void tab.check(active3);
+      }
+      if (!documents.length || disposed || boardKey !== scope) return;
+      if (!selected && !panel.hasAttribute("aria-busy")) activate(documents.at(-1), false, false);
+      else paintTabs();
+    })();
+    return loading;
+  }
+  async function flush() {
+    await Promise.all(documents.map((tab) => tab.flush()));
+  }
+  function resume(id, scope) {
+    scopes.set(id, scope);
+    for (const tab of documents) if (tab.draft?.source.id === id) void tab.check(scope);
+  }
+  function observe() {
+    if (disposed || closing || document.hidden || panel.hidden || !selected || !writable() || panel.hasAttribute("aria-busy") || document.querySelector("dialog[open]"))
+      return;
+    if (selected.draft) {
+      const scope = scopes.get(selected.draft.source.id);
+      if (scope) void selected.check(scope);
+    } else void selected.check();
+  }
+  async function saveCopy(tab) {
+    const text = tab.text;
+    const result = await saveAs(title2(tab), text);
+    if (result === "failed" && selected === tab)
+      report("사본을 저장하지 못했어요. 내용을 복사해 보관하세요.");
+    return result === "saved" && text === tab.text;
+  }
+  function report(message = "") {
+    note.classList.remove("tip");
+    note.replaceChildren(message);
+    note.hidden = !message;
+  }
+  function status2(tab) {
+    const copy2 = tab.copy;
+    const strip = tabs.children[documents.indexOf(tab)];
+    strip?.classList.toggle("dirty", dirty2(tab));
+    strip?.classList.toggle("saving", busy(tab));
+    if (selected !== tab) return;
+    const button2 = (label2, run) => {
+      const item = element("button", "", label2);
+      item.type = "button";
+      item.disabled = busy(tab);
+      item.onclick = (e) => {
+        if (e.isTrusted) run();
+      };
+      note.append(item);
+    };
+    if (tab.draft) {
+      report(tab.problem || "복구본입니다. 원본 파일을 확인하거나 사본으로 저장하세요.");
+      button2("사본 저장", () => void saveCopy(tab));
+      return;
+    }
+    if (!copy2) return;
+    const save = actions.querySelector(".file-save");
+    if (save) save.disabled = !copy2.canSave || !writable();
+    const warning = copy2.error || tab.warning;
+    report(warning || tab.transient);
+    if (!warning && tab.transient) note.classList.add("tip");
+    if (copy2.conflict) {
+      report("디스크에서 파일이 변경됐어요.");
+      button2("비교", () => switchMode(tab, "changes"));
+      button2("다시 로드", () => void reload(tab));
+      button2("덮어쓰기", async () => {
+        if (await confirmFile(
+          "디스크의 변경사항을 덮어쓸까요?",
+          title2(tab) + " 파일에 현재 편집한 내용을 저장합니다.",
+          "덮어쓰기"
+        ) === "ok") {
+          await saveTab(tab, true);
+        }
+      });
+    } else if (warning && copy2.dirty) {
+      button2("사본 저장", () => void saveCopy(tab));
+    }
+  }
+  async function saveTab(tab, overwrite = false) {
+    if (!tab.copy || !writable() || !documents.includes(tab)) return false;
+    tab.cancelAutosave();
+    tab.surface?.stopUndoGroup?.();
+    const saved = await tab.copy.save(overwrite);
+    if (selected === tab && tab.mode === "changes") {
+      if (saved) switchMode(tab, tab.surface?.mode ?? "source");
+      else if (tab.copy.conflict) activate(tab);
+    }
+    return saved;
+  }
+  async function allowClose(tab) {
+    if (busy(tab)) await tab.copy.pending;
+    if (!dirty2(tab)) return true;
+    const copyOnly = !tab.copy || !!(tab.problem || tab.copy.error || tab.copy.conflict);
+    const choice = await confirmFile(
+      "저장되지 않은 변경사항",
+      "‘" + title2(tab) + "’에 저장되지 않은 변경사항이 있습니다. 닫기 전에 저장하시겠습니까?",
+      copyOnly ? "사본 저장" : "저장",
+      "저장하지 않음"
+    );
+    if (choice === "ok") {
+      if (copyOnly ? await saveCopy(tab) : await saveTab(tab)) return true;
+      activate(tab);
+      return false;
+    }
+    return choice === "discard";
+  }
+  function dispose(tab) {
+    tab.surface?.dispose();
+    tab.surface = void 0;
+    tab.comparison?.dispose();
+    tab.comparison = void 0;
+  }
+  async function close2(tab) {
+    if (closing || tab && !documents.includes(tab)) return;
+    ++ticket;
+    panel.removeAttribute("aria-busy");
+    closing = true;
+    try {
+      const targets = tab ? [tab] : [...documents];
+      const allowed = /* @__PURE__ */ new Map();
+      for (const target of targets) {
+        if (!await allowClose(target)) return;
+        allowed.set(target, target.copy?.text);
+      }
+      if (targets.some((t) => t.copy?.text !== allowed.get(t) || busy(t))) return;
+      for (const target of targets) {
+        if (dirty2(target)) void target.discard();
+        target.stop();
+        dispose(target);
+        documents.splice(documents.indexOf(target), 1);
+      }
+      if (selected && documents.includes(selected)) {
+        paintTabs();
+        return;
+      }
+      selected = void 0;
+      if (documents.length) {
+        activate(documents.at(-1));
+        return;
+      }
+      body.replaceChildren();
+      actions.replaceChildren();
+      tabs.replaceChildren();
+      path.textContent = path.title = "";
+      panel.hidden = true;
+      if (owner?.isConnected) owner.focus({ preventScroll: true });
+      owner = void 0;
+    } finally {
+      closing = false;
+    }
+  }
+  function paintTabs() {
+    tabs.replaceChildren();
+    for (const tab of documents) {
+      const strip = element("div", "file-tab");
+      const name2 = title2(tab);
+      const select2 = element("button", "file-select");
+      select2.type = "button";
+      select2.title = tab.file.path;
+      select2.append(glyph(fileIcon), element("span", "clip", name2));
+      select2.setAttribute("aria-pressed", String(tab === selected));
+      select2.onclick = () => {
+        activate(tab);
+        observe();
+      };
+      strip.append(
+        select2,
+        tool(name2 + " 닫기", closeIcon, () => void close2(tab))
+      );
+      tabs.append(strip);
+      strip.classList.toggle("active", tab === selected);
+      strip.classList.toggle("dirty", dirty2(tab));
+      strip.classList.toggle("saving", busy(tab));
+    }
+    const current = tabs.querySelector(".active");
+    if (current) tabs.scrollLeft = current.offsetLeft + current.offsetWidth - tabs.clientWidth;
+  }
+  function remember() {
+    if (!selected) return;
+    selected.top = body.scrollTop;
+    selected.left = body.scrollLeft;
+  }
+  async function reload(tab) {
+    if (busy(tab)) return;
+    if (dirty2(tab) && await confirmFile(
+      "디스크에서 다시 로드할까요?",
+      "‘" + title2(tab) + "’의 저장하지 않은 변경사항이 사라집니다.",
+      "다시 로드"
+    ) !== "ok")
+      return;
+    if (selected === tab) void open(tab.source, void 0, tab);
+  }
+  function switchMode(tab, mode) {
+    if (tab !== selected || mode === tab.mode) return;
+    tab.mode = mode;
+    activate(tab);
+  }
+  function toolbar(tab) {
+    const { file, copy: copy2, source } = tab;
+    const md = isMarkdown(file.relative);
+    const previewable = isPreviewable(file.relative);
+    actions.replaceChildren();
+    const mode = (name2, label2, shape) => {
+      const control = tool(label2, shape, () => switchMode(tab, name2));
+      control.setAttribute("aria-pressed", String(tab.mode === name2));
+      control.dataset.mode = name2;
+      return control;
+    };
+    const code = "m8 6-6 6 6 6m8-12 6 6-6 6";
+    const eye = "M2 12Q12-5 22 12Q12 29 2 12M15 12a3 3 0 1 0-6 0 3 3 0 1 0 6 0";
+    if (copy2) {
+      const group = element("div", "file-modes");
+      group.append(mode("source", md ? "소스" : "편집", md ? code : fileIcon));
+      if (md && !tab.noRich)
+        group.append(mode("rich", "리치 에디터", "m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"));
+      group.append(mode("git", "변경 사항 · Git HEAD", "M4 3h16v18H4zM8 8h8M12 5v6M8 16h8"));
+      actions.append(group);
+      if (previewable) actions.append(mode("preview", "미리보기", eye));
+      const save = tool(
+        "저장 (⌘S)",
+        "M4 3h13l4 4v14H3V3zM7 3v6h9V3M7 21v-8h10v8",
+        () => void saveTab(tab)
+      );
+      save.classList.add("file-save");
+      actions.append(save);
+    } else if (file.kind === "text" && previewable) {
+      const preview2 = tab.mode === "preview";
+      actions.append(
+        tool(
+          preview2 ? "소스 보기" : "미리보기",
+          preview2 ? code : eye,
+          () => switchMode(tab, preview2 ? "source" : "preview")
+        )
+      );
+    }
+    if (file.kind === "text") {
+      const duplicate = tool("내용 복사", "M9 9h12v12H9zM15 6V3H3v12h3", () => {
+        if (copyText(copy2?.text ?? file.text)) {
+          duplicate.replaceChildren(glyph("M20 6 9 17l-5-5"));
+          setTimeout(() => duplicate.replaceChildren(glyph("M9 9h12v12H9zM15 6V3H3v12h3")), 1400);
+        } else if (!copy2) window.getSelection()?.selectAllChildren(body);
+      });
+      duplicate.classList.add("file-copy");
+      actions.append(duplicate);
+    }
+    const refresh = tool("새로고침", "M20 11a8 8 0 1 0-2 6 M20 4v7h-7", () => void reload(tab));
+    refresh.classList.add("pane-reload");
+    if (!tab.draft) actions.append(refresh);
+    const handoff = async (destination) => {
+      if (busy(tab) || tab.draft || selected !== tab) return;
+      if (destination !== "finder" && dirty2(tab)) {
+        if (await confirmFile(
+          "변경사항을 저장할까요?",
+          destination === "editor" ? "저장한 다음 원본 편집기로 이동합니다." : "저장한 다음 기본 앱에서 엽니다.",
+          "저장 후 열기"
+        ) !== "ok" || !await saveTab(tab))
+          return;
+      }
+      if (selected !== tab) return;
+      try {
+        if (destination !== "editor") await fileRequest(tab.source, destination);
+        else if ("href" in tab.source)
+          await orca.plugin.request("grid.openFile", { ...tab.source, destination });
+      } catch (e) {
+        if (tab === selected) report(openFileError(e));
+      }
+    };
+    if ("href" in source && !tab.draft) {
+      const external2 = tool(
+        "원본 편집기에서 열기 · 작업 공간으로 이동",
+        "M14 3h7v7m0-7L10 14m0-9H4v16h15v-7",
+        () => void handoff("editor")
+      );
+      external2.classList.add("pane-external");
+      actions.append(external2);
+    }
+    const more = tool("파일 옵션", "M5 12h.1M12 12h.1M19 12h.1", () => {
+      fileOptions(more, [
+        ...copy2 ? [{ name: "저장 전 변경", run: () => switchMode(tab, "changes") }] : [],
+        ...file.kind === "text" ? [
+          { name: "사본 저장…", run: () => void saveCopy(tab) },
+          { name: "내용 복사", run: () => copyText(tab.text) }
+        ] : [],
+        ...!tab.draft ? [{ name: "새로고침", run: () => void reload(tab) }] : [],
+        ...!tab.draft && !(file.kind === "unsupported" && file.reason === "private") ? [
+          { name: "기본 앱으로 열기", run: () => void handoff("system") },
+          { name: "Finder에서 보기", run: () => void handoff("finder") }
+        ] : [],
+        ..."href" in source && !tab.draft ? [{ name: "원본 편집기에서 열기", run: () => void handoff("editor") }] : [],
+        ...copy2 ? [
+          {
+            name: "Grid 파일 자동 저장",
+            checked: autosave,
+            run: () => {
+              autosave = !autosave;
+              if (!autosave) documents.forEach((t) => t.cancelAutosave());
+              void orca.storage.set(autosaveKey, autosave).catch(() => report("자동 저장 설정을 기억하지 못했어요."));
+            }
+          }
+        ] : []
+      ]);
+    });
+    more.classList.add("file-more-options");
+    more.setAttribute("aria-haspopup", "menu");
+    actions.append(more);
+    status2(tab);
+  }
+  async function mount(tab, jump, takeFocus, seq) {
+    const { copy: copy2, mode, file, source } = tab;
+    const editing = copy2 && mode !== "preview";
+    body.classList.toggle("transcript", !editing);
+    body.classList.toggle("editing-file", !!editing);
+    if (copy2 && mode !== "preview") {
+      const before = document.activeElement;
+      if (tab.surface && mode !== "changes" && tab.surface.mode !== mode) dispose(tab);
+      let activeSurface = mode === "changes" ? void 0 : tab.surface;
+      if (!activeSurface) {
+        body.replaceChildren(element("div", "side-info", "편집기 여는 중…"));
+        try {
+          const surface = await fileEditor(copy2, file.relative, mode, (child) => void open(child));
+          if (seq !== ticket || selected !== tab) {
+            surface.dispose();
+            return;
+          }
+          if (mode !== surface.mode) {
+            tab.noRich = true;
+            tab.mode = surface.mode;
+            toolbar(tab);
+          }
+          tab.transient = surface.notice ?? tab.transient;
+          status2(tab);
+          if (mode === "changes") tab.comparison = surface;
+          else tab.surface = surface;
+          activeSurface = surface;
+        } catch {
+          if (seq !== ticket) return;
+          if (mode === "git") {
+            switchMode(tab, "changes");
+            tab.transient = "Git 기준을 읽지 못해 저장 전 변경을 표시합니다.";
+            status2(tab);
+            return;
+          }
+          if (mode === "changes") {
+            switchMode(tab, tab.surface?.mode ?? "source");
+            report("변경 사항을 비교할 수 없어요.");
+            return;
+          }
+          report("편집기를 열 수 없어 텍스트로 표시합니다.");
+          const plain = element("textarea", "file-plain");
+          plain.setAttribute("aria-label", title2(tab) + " 편집");
+          plain.value = copy2.text;
+          plain.oninput = () => copy2.update(plain.value);
+          tab.mode = "source";
+          activeSurface = tab.surface = {
+            mode: "source",
+            node: plain,
+            focus: () => plain.focus(),
+            dispose: () => plain.remove()
+          };
+        }
+      }
+      body.replaceChildren(activeSurface.node);
+      if (jump) activeSurface.jump?.(file);
+      if (takeFocus && (before === document.activeElement || document.activeElement === document.body))
+        activeSurface.focus();
+    } else {
+      const content = copy2 && file.kind === "text" ? { ...file, text: copy2.text } : file;
+      body.replaceChildren(
+        renderSideFile(content, mode === "preview", source, jump, (child) => void open(child))
+      );
+      body.scrollTo(tab.left, tab.top);
+      if (takeFocus) body.focus({ preventScroll: true });
+    }
+  }
+  function activate(tab, jump = false, takeFocus = true) {
+    const seq = ++ticket;
+    remember();
+    if (selected?.comparison) {
+      selected.comparison.dispose();
+      selected.comparison = void 0;
+    }
+    selected = tab;
+    tab.transient = tab.mode === "changes" ? "저장 전 변경" : void 0;
+    report();
+    panel.hidden = false;
+    panel.removeAttribute("aria-busy");
+    paintTabs();
+    const { file } = tab;
+    path.textContent = file.relative.split("/").join("  ›  ") + (file.line ? "  ·  " + file.line + ":" + (file.column ?? 1) : "");
+    path.title = file.path;
+    toolbar(tab);
+    void mount(tab, jump, takeFocus, seq);
+  }
+  async function open(source, anchor, refresh) {
+    if (closing) return;
+    const turn = ++ticket;
+    const focusBefore = document.activeElement;
+    const refreshText = refresh?.text;
+    if (anchor) owner = anchor;
+    panel.hidden = false;
+    panel.setAttribute("aria-busy", "true");
+    report();
+    if (!selected) {
+      path.textContent = fileName(source);
+      body.replaceChildren(element("div", "side-info", "불러오는 중…"));
+    }
+    reveal();
+    try {
+      const [file] = await Promise.all([loadSideFile(source), loading]);
+      if (turn !== ticket) return;
+      const match = documents.findIndex(
+        (t) => matchesFile(source, t.source, file.path, t.file.path)
+      );
+      const existing = documents[match];
+      if (refresh && (refresh !== existing || refresh.text !== refreshText || busy(refresh))) {
+        panel.removeAttribute("aria-busy");
+        report("편집 중인 내용이 바뀌어 새로고침을 멈췄어요.");
+        return;
+      }
+      const takeFocus = document.activeElement === focusBefore && !(focusBefore instanceof HTMLTextAreaElement);
+      const editable = !!snapshot2(file) && "href" in source && writable();
+      const mode = isMarkdown(file.relative) && !file.line ? editable ? "rich" : "preview" : !file.line && !editable && isPreviewable(file.relative) ? "preview" : "source";
+      if (existing) {
+        if (busy(existing)) {
+          activate(existing, false, takeFocus);
+          return;
+        }
+        if (editable && (existing.copy || existing.draft)) {
+          const recovering = !!existing.draft;
+          const state = existing.update(source, file, !!refresh);
+          if (state === "reload") {
+            dispose(existing);
+            existing.noRich = false;
+            if (recovering || existing.mode === "changes") existing.mode = mode;
+          }
+          if (file.line && !refresh) existing.mode = "source";
+          activate(existing, !!file.line && !refresh, takeFocus);
+          return;
+        }
+        if (dirty2(existing)) {
+          activate(existing, false, takeFocus);
+          report("원본 파일을 확인할 수 없어 편집한 내용을 유지했어요.");
+          return;
+        }
+      }
+      remember();
+      const tab = makeTab(
+        source,
+        file,
+        refresh?.mode === "changes" ? mode : refresh?.mode ?? mode
+      );
+      tab.top = refresh?.top ?? 0;
+      tab.left = refresh?.left ?? 0;
+      if (editable) await tab.start(boardKey);
+      if (turn !== ticket || disposed) {
+        tab.stop();
+        return;
+      }
+      if (match >= 0) {
+        if (dirty2(existing) || busy(existing)) {
+          tab.stop();
+          activate(existing, false, takeFocus);
+          return;
+        }
+        existing.stop();
+        dispose(existing);
+        documents[match] = tab;
+      } else {
+        if (documents.length >= 10) {
+          const i = documents.findIndex((t) => !dirty2(t) && !busy(t));
+          if (i < 0) {
+            tab.stop();
+            panel.removeAttribute("aria-busy");
+            report("열려 있는 파일을 저장하거나 닫은 뒤 다시 시도하세요.");
+            return;
+          }
+          documents[i].stop();
+          dispose(documents[i]);
+          documents.splice(i, 1);
+        }
+        documents.push(tab);
+      }
+      activate(tab, !refresh, takeFocus);
+    } catch (error) {
+      if (turn !== ticket) return;
+      panel.removeAttribute("aria-busy");
+      const message = "key" in source ? "이 첨부 파일을 미리 볼 수 없어요." : openFileError(error);
+      if (selected) report(message);
+      else body.replaceChildren(element("div", "side-info", message));
+    }
+  }
+  header2.append(
+    tabs,
+    tool("파일 창 닫기", closeIcon, () => void close2())
+  );
+  pathBar.append(path, actions);
+  panel.append(header2, pathBar, note, body);
+  frame2.append(panel);
+  resizePane(panel, frame2);
+  void orca.storage.get(autosaveKey).then((value) => {
+    autosave = value === true;
+  }).catch(() => {
+  });
+  panel.addEventListener("compositionstart", () => selected?.composition(true), true);
+  panel.addEventListener("compositionend", () => selected?.composition(false), true);
+  window.addEventListener("focus", observe, { signal: life.signal });
+  document.addEventListener("visibilitychange", observe, { signal: life.signal });
+  const watcher = setInterval(observe, 12e3);
+  panel.addEventListener(
+    "keydown",
+    (e) => {
+      if (!e.isTrusted || e.isComposing || e.keyCode === 229) return;
+      if (selected?.copy && (e.metaKey || e.ctrlKey) && !e.altKey) {
+        if (e.shiftKey && e.code === "KeyS") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) void saveCopy(selected);
+          return;
+        }
+        if (!e.shiftKey && e.code === "KeyS") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) void saveTab(selected);
+        }
+        if (e.shiftKey && e.code === "KeyV" && isPreviewable(selected.file.relative)) {
+          e.preventDefault();
+          e.stopPropagation();
+          switchMode(
+            selected,
+            selected.mode === "preview" ? selected.surface?.mode ?? "source" : "preview"
+          );
+        }
+      }
+    },
+    true
+  );
+  panel.onkeydown = (e) => {
+    if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && !selected?.copy) {
+      e.stopPropagation();
+      e.preventDefault();
+      void close2(selected);
+    }
+  };
+  return {
+    open,
+    restore: restore2,
+    resume,
+    flush,
+    dispose() {
+      disposed = true;
+      life.abort();
+      clearInterval(watcher);
+      ++ticket;
+      documents.forEach((tab) => {
+        tab.stop();
+        dispose(tab);
+      });
+    }
+  };
+}
+var filePaneCss = paneActionsCss + sidePreviewCss + `
+.file-more-options svg{stroke-width:4}
+
+.file-pane{display:flex;flex-direction:column;position:relative;min-width:0;min-height:0;flex:0 0 38%;background:var(--bg);border-left:1px solid var(--line)}
+.file-divider{position:absolute;left:-5px;top:0;bottom:0;width:9px;cursor:col-resize;z-index:9;touch-action:none;outline:none}
+.file-divider:is(:hover,.drag,:focus-visible)::after{content:"";position:absolute;inset:0 3px;background:var(--accent);opacity:.55}
+.file-head,.file-path,.file-tabs,.file-tab,.file-tools{display:flex;align-items:center;min-width:0}
+.file-pane :is(.file-head,.file-tools,.file-note) button{font-size:12px}
+.file-head,.file-path{flex:none;gap:4px;padding:0 6px;border-bottom:1px solid var(--line)}
+.file-head{height:36px}
+.file-pane[aria-busy=true] .file-head{cursor:progress}
+.file-pane[aria-busy=true] .file-path{box-shadow:inset 0 -2px var(--line)}
+.file-tabs{flex:1;overflow-x:auto;scrollbar-width:none;gap:3px;position:relative}
+.file-tab{padding-right:3px;flex:none;max-width:min(190px,100%);color:var(--muted);height:28px;border-radius:6px;gap:1px}
+.file-tab.active,.file-tab:hover{color:var(--fg);background:var(--hover)}
+.file-select{padding:4px 3px 4px 7px;min-width:0;justify-content:start}
+.file-select svg{height:14px;width:14px}
+.file-tab .icon{padding:2px}
+.file-tab .icon svg{width:13px;height:13px}
+.file-path{height:32px;font-size:12px;letter-spacing:0;color:var(--muted);padding-left:12px}
+.file-path>.clip{flex:1;direction:rtl;text-align:left;unicode-bidi:plaintext}
+.file-tools{flex:none;gap:1px}
+.file-tools .icon svg{width:14px;height:14px}
+.file-note{padding:6px 12px;color:var(--danger);font-size:12px;overflow-wrap:anywhere}
+.file-pane .file-content{flex:1;width:100%;min-height:0;height:auto;max-width:none;overflow:auto;background:var(--bg);padding:0;outline:none;scrollbar-width:thin}
+.file-pane .side-markdown{padding:18px clamp(16px,5%,42px) 42px;max-width:52rem;margin:auto;line-height:1.65}
+.file-pane .side-markdown button.side-picture{display:block;max-width:100%;margin:10px 0;cursor:zoom-in}
+.file-pane .side-picture img{display:block;max-width:100%;max-height:55vh;object-fit:contain}
+.file-pane .side-markdown h1{font-size:1.75em;margin:0 0 16px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.file-pane .side-markdown h2{font-size:1.36em;margin:24px 0 10px}
+.file-pane .side-markdown h3{font-size:1.1em}
+.file-pane .side-info{padding:32px 16px;text-align:center;color:var(--muted);overflow-wrap:anywhere}
+.file-pane .side-image{display:block;max-width:100%;max-height:100%;margin:auto;object-fit:contain}
+.file-pane .file-content .side-source{display:flex;align-items:flex-start;position:relative;width:max-content;min-width:100%;margin:12px 0;padding:0;overflow:visible;line-height:21px;font:13px/21px var(--code-font);tab-size:4;text-align:left;white-space:pre}
+.file-pane .file-content .side-source code{padding:0 18px;line-height:inherit;font-size:inherit;position:relative;user-select:text}
+.file-pane .side-numbers{position:sticky;left:0;z-index:1;min-width:42px;padding:0 10px;color:var(--muted);text-align:right;user-select:none;background:var(--bg);border-right:1px solid var(--line)}
+.file-pane .side-selected{position:absolute;left:0;right:0;height:1lh;background:color-mix(in srgb,var(--fg) 7%,transparent);pointer-events:none}
+.file-pane .side-column{position:absolute;height:100%;width:2px;background:var(--fg);opacity:.75}
+
+.file-pane{container-type:inline-size}
+.file-content.editing-file{display:flex;flex-direction:column;position:relative;overflow:hidden;margin:0}
+.file-code-editor,.file-rich-editor{flex:1;min-height:0;min-width:0;height:100%;width:100%;overflow:hidden}
+.file-code-editor .monaco-editor textarea{min-height:0;max-height:none}
+.file-plain{flex:1;padding:12px;font:13px/1.6 var(--code-font);max-height:none}
+.file-tab.dirty:not(:hover):not(:focus-within) .icon svg{visibility:hidden}
+.file-tab.dirty .icon{position:relative}
+.file-tab.dirty:not(:hover):not(:focus-within) .icon::after{content:"";position:absolute;width:6px;height:6px;border-radius:50%;background:currentColor}
+.file-tab.saving .icon{animation:pulse 1s linear infinite}
+.file-modes{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;gap:0}
+.file-modes .icon{height:22px;width:24px;border-radius:0;padding:0}
+.file-tools [aria-pressed=true]{background:color-mix(in srgb,var(--fg) 10%,transparent);color:var(--fg)}
+.file-tools .file-save:enabled{color:var(--fg)}
+.file-note{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.file-note button{text-decoration:underline;color:var(--fg)}
+.file-rich-editor{display:flex;flex-direction:column}
+.file-rich-editor .rich-document{flex:1;min-height:0;width:100%;max-width:none;overflow:auto;padding:0;margin:0;caret-color:var(--fg);background:var(--bg)}
+.rich-format{display:flex;flex:none;align-items:center;gap:2px;min-height:32px;border-bottom:1px solid var(--line);padding:3px 8px;overflow-x:auto;scrollbar-width:none}
+.rich-format button{font-size:13px;height:24px;min-width:24px;padding:2px 5px;letter-spacing:-.02em}
+.rich-format button[aria-pressed=true]{background:var(--hover)}
+.rich-format [data-format=bold]{font-weight:700}
+.rich-format [data-format=italic]{font:italic 600 15px Georgia}
+.rich-format [data-format=strike]{text-decoration:line-through}
+.rich-format [data-format=code]{font-family:var(--code-font)}
+.rich-document .ProseMirror{position:relative;user-select:text;min-height:12rem!important}
+.rich-document [data-local-link]{color:var(--orca-chat-link,light-dark(#205fa5,#8abafa));text-decoration:underline;text-underline-offset:3px}
+.rich-document [data-local-image],.rich-document [data-remote-image]{display:block;color:var(--muted);margin:10px 0}
+.rich-document span.rich-picture{width:100%;background-size:contain;background-position:left center;background-repeat:no-repeat;font-size:0;color:transparent}
+.rich-document pre{white-space:pre-wrap;background:var(--code-bg);padding:12px;border-radius:8px}
+.rich-document .ProseMirror-selectednode{outline:2px solid var(--accent)}
+.file-confirm{width:min(388px,calc(100vw - 26px));border:1px solid var(--line);color:var(--fg);background:var(--bg);border-radius:12px;padding:20px;box-shadow:0 14px 42px #0002}
+.file-confirm::backdrop{background:#0005}
+.file-confirm strong{font-size:15px;font-weight:600}
+.file-confirm p{margin:10px 0 20px;color:var(--muted);overflow-wrap:anywhere}
+.file-confirm>div{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.file-confirm button{padding:5px 10px}
+.file-confirm [data-action=ok]{color:var(--bg);background:var(--fg)}
+.file-confirm [data-action=discard]{color:var(--danger)}
+@container(max-width:340px){.file-tools .file-copy{display:none}.file-path{gap:1px;padding:0 3px}.file-tools .icon{width:21px}}
+`;
+
+// editor/image-loader.ts
+function backoff(ms, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+async function load3(ref, signal) {
+  const pieces = [];
+  let offset = 0, digest, type, total = 0;
+  do {
+    signal.throwIfAborted();
+    const part = await readWithRetry(
+      async () => {
+        await requestSlot();
+        signal.throwIfAborted();
+        try {
+          return await orca.plugin.request(
+            "grid.image",
+            { key: ref.key, offset, ...digest ? { digest } : {} },
+            { timeoutMs: 16e3, signal }
+          );
+        } catch (error) {
+          signal.throwIfAborted();
+          if (offset && errorCode(error) === "conflict") return null;
+          throw error;
+        }
+      },
+      (ms) => backoff(ms, signal)
+    );
+    signal.throwIfAborted();
+    if (!part) return null;
+    if (part.key !== ref.key || part.offset !== offset || !Number.isSafeInteger(part.total) || part.total < 1 || part.total > Math.ceil(10 * 1024 * 1024 / 3) * 4 || !part.content.length || part.content.length > 512 * 1024 || part.content.length + offset > part.total || !/^[a-f0-9]{64}$/.test(part.digest))
+      throw Error("Inconsistent image");
+    if (offset && (digest !== part.digest || type !== part.type || total !== part.total))
+      return null;
+    total = part.total;
+    type = part.type;
+    digest = part.digest;
+    pieces.push(part.content);
+    offset += part.content.length;
+  } while (offset < total);
+  return "data:" + type + ";base64," + pieces.join("");
+}
+var active = 0;
+var waiting = /* @__PURE__ */ new Set();
+async function loadChatImage(ref, signal) {
+  signal.throwIfAborted();
+  if (active < 3) active++;
+  else
+    await new Promise((resolve, reject) => {
+      const resume = () => {
+        signal.removeEventListener("abort", cancel);
+        resolve();
+      };
+      const cancel = () => {
+        waiting.delete(resume);
+        reject(signal.reason);
+      };
+      waiting.add(resume);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+  try {
+    const image = await load3(ref, signal) ?? await load3(ref, signal);
+    if (!image) throw Error("image_interrupted");
+    return image;
+  } finally {
+    const next = waiting.values().next().value;
+    if (next) {
+      waiting.delete(next);
+      next();
+    } else active--;
+  }
+}
+
+// editor/queue.ts
+function queuedDraft(original) {
+  const quote = parseReply(original);
+  const value = (quote?.rest ?? original).replace(/\r\n?/g, "\n");
+  function serialize(text) {
+    if (text === value) return original;
+    return quote ? quoteReply(text, quote) : text;
+  }
+  return { value, quote, serialize };
+}
+function imageCount(card) {
+  return card.images ?? card.imageRefs?.length ?? 0;
+}
+function imageLabel(ref) {
+  const name2 = ref.alt?.trim();
+  return name2 && /^orca-paste-\d+[-.]/.test(name2) ? "붙여넣은 이미지" : name2 || "이미지";
+}
+function changedAttachments(current) {
+  const items = current.attachments?.items();
+  if (!items) return;
+  if (items.length === imageCount(current.card) + (current.card.files?.length ?? 0) && items.every(
+    (item, index) => index < imageCount(current.card) ? item.kind === "existing" && item.index === index : item.kind === "stored" && item.index === index - imageCount(current.card)
+  ))
+    return;
+  return items;
+}
+function disposeAttachments(current) {
+  const attachments = current.attachments;
+  if (!attachments) return;
+  attachments.dispose();
+  attachments.node.remove();
+  attachments.button.remove();
+}
+var paths2 = {
+  pencil: "M14 5l5 5 M4 16L17 3a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1z",
+  trash: "M3 6h18 M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2 M5 6v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6 M10 10v8 M14 10v8",
+  list: "M3 5h13 M3 12h13 M3 19h6 M16 16l-3 3 3 3 M13 19h6q2 0 2-2V5",
+  grip: "M9 5h.1 M15 5h.1 M9 12h.1 M15 12h.1 M9 19h.1 M15 19h.1",
+  steer: "M4 4v6a5 5 0 0 0 5 5h11 M15 10l5 5-5 5",
+  send: "M21 3L3 10l8 3 3 8 7-18z M11 13L21 3",
+  image: "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2 M21 15l-5-5L5 21 M10 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
+};
+function createQueue(act, focus2) {
+  const node = element("div", "queue");
+  node.dataset.nativeChatQueue = "";
+  node.hidden = true;
+  node.setAttribute("aria-live", "polite");
+  const fold2 = button("대기 중", "queue-fold");
+  const label2 = element("span", "clip");
+  fold2.replaceChildren(label2, icon("swap"));
+  const header2 = element("div", "queue-header");
+  const sendAll = button("모두 보내기", "queue-send-all");
+  sendAll.prepend(glyph(paths2["send"]));
+  let pressedBatch;
+  sendAll.onpointerdown = () => {
+    pressedBatch = cards[0]?.batchKey;
+  };
+  sendAll.onclick = (e) => {
+    const current = cards[0];
+    if (e.isTrusted && e.detail < 2 && current && (!e.detail || current.batchKey === pressedBatch))
+      void send("sendAll", current, sendAll);
+    pressedBatch = void 0;
+  };
+  const resume = button("재개", "queue-resume");
+  const clear = button("모두 지우기", "queue-clear");
+  let confirmKey, pressKey;
+  function resetClear() {
+    confirmKey = void 0;
+    clear.textContent = "모두 지우기";
+  }
+  clear.onblur = resetClear;
+  clear.onkeydown = (e) => {
+    if (e.key === "Escape") resetClear();
+  };
+  clear.onclick = async (e) => {
+    const key2 = cards[0]?.pauseKey;
+    if (!e.isTrusted || !key2 || clear.disabled || !pause2 || disposed || !writable || edit || delivery || removing)
+      return;
+    if (confirmKey !== key2) {
+      confirmKey = key2;
+      clear.textContent = cards.length + "개 삭제 확인";
+      return;
+    }
+    resetClear();
+    report();
+    const pending = cards.slice();
+    removing = pending[0].id;
+    sync2();
+    try {
+      for (const card of pending) {
+        if (disposed || !writable || !pause2 || !cards.some((c) => c.id === card.id && c.fingerprint === card.fingerprint))
+          break;
+        await act("delete", card, newId());
+      }
+    } catch {
+      if (!disposed) report("변경된 메시지는 지우지 못했어요. 대기열을 확인하세요.");
+    } finally {
+      removing = void 0;
+      if (!disposed) sync2();
+    }
+  };
+  resume.onpointerdown = () => {
+    pressKey = cards[0]?.pauseKey;
+  };
+  resume.onclick = (e) => {
+    if (e.isTrusted && e.detail < 2 && cards[0]?.pauseKey && (!e.detail || cards[0].pauseKey === pressKey))
+      void send("resume", cards[0], resume);
+    pressKey = void 0;
+  };
+  header2.append(fold2, sendAll, clear, resume);
+  const helper = element(
+    "div",
+    "queue-helper",
+    "에이전트가 작업을 마친 뒤 대기 중인 메시지를 보내세요."
+  );
+  const list = element("ul", "queue-list");
+  list.id = "queue-" + newId();
+  list.setAttribute("aria-label", "대기 중인 메시지");
+  const more = button("", "queue-more");
+  for (const control of [fold2, more]) control.setAttribute("aria-controls", list.id);
+  const notice2 = element("div", "queue-notice");
+  notice2.hidden = true;
+  node.append(header2, helper, list, more, notice2);
+  const editor = element("li", "queue-editor");
+  editor.dataset.queuedMessageEditor = "";
+  const heading = element("div", "queue-heading");
+  const body = element("div", "queue-compose");
+  const input = element("textarea");
+  input.rows = 1;
+  input.setAttribute("aria-label", "메시지 편집 중");
+  const actions = element("div", "queue-actions");
+  const save = button("저장", "queue-save");
+  const cancel = button("취소", "queue-cancel");
+  const copy2 = button("복사", "queue-copy");
+  const warning = element("div", "queue-warning");
+  warning.setAttribute("role", "status");
+  const tooLong = element("div", "queue-warning", "너무 길어서 저장할 수 없습니다. 줄이세요.");
+  tooLong.setAttribute("role", "status");
+  actions.append(cancel, copy2, save);
+  body.append(input, warning, tooLong, actions);
+  editor.append(heading, body);
+  let cards = [];
+  let edit;
+  let removing;
+  let delivery;
+  let drag;
+  let pause2;
+  let working = false;
+  let writable = false;
+  let disposed = false;
+  const expanded = /* @__PURE__ */ new Set();
+  const widths = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const row = target.closest(".queue-row");
+      const toggle = row?.querySelector(".queue-expand");
+      if (toggle && row && target.clientWidth && !expanded.has(row.dataset.queuedMessageId))
+        toggle.hidden = !row.querySelector(".reply-chip") && !target.textContent?.includes("\n") && target.scrollWidth <= target.clientWidth;
+    }
+  });
+  function report(text = "") {
+    notice2.hidden = !text;
+    notice2.replaceChildren();
+    if (!text) return;
+    const dismiss = button("닫기", "icon", "close");
+    dismiss.onclick = () => {
+      report();
+      sync2();
+    };
+    notice2.append(element("span", "", text), dismiss);
+  }
+  function sync2() {
+    const count = cards.length;
+    node.hidden = !count && !edit && notice2.hidden;
+    if (node.hidden) {
+      list.hidden = false;
+      node.classList.remove("queue-all");
+      return;
+    }
+    const title2 = pause2 ? "일시 중지됨" : "대기 중";
+    const busy = !writable || !!removing || !!delivery;
+    if (busy || edit || list.hidden) cancelDrag();
+    for (const grip of list.querySelectorAll(".queue-grip")) {
+      grip.disabled = !writable || !!edit;
+      grip.setAttribute("aria-disabled", String(busy || !!edit));
+    }
+    sendAll.hidden = !cards[0]?.batchKey;
+    sendAll.disabled = busy || working || !!edit || !cards[0]?.batchReady;
+    clear.hidden = resume.hidden = !pause2 || !cards[0]?.pauseKey;
+    clear.disabled = resume.disabled = busy || !!edit || working;
+    if (confirmKey && confirmKey !== cards[0]?.pauseKey) resetClear();
+    header2.hidden = !count && !edit;
+    helper.hidden = !working || !!pause2 || count < 2;
+    const text = list.hidden && count ? (pause2 ? title2 + " · " : "") + count + "개 대기 중" : title2;
+    if (label2.textContent !== text) label2.textContent = text;
+    fold2.title = pause2 && resume.hidden ? "일시 중지됨 · 원본 채팅에서 재개하세요." : text;
+    fold2.setAttribute("aria-label", text);
+    fold2.setAttribute("aria-expanded", String(!list.hidden));
+    fold2.hidden = !count && !edit;
+    more.hidden = count <= 1 || list.hidden || !!edit;
+    const all = node.classList.contains("queue-all");
+    const moreLabel = all ? "간단히 보기" : "+" + Math.max(0, count - 1) + "개 더";
+    if (more.textContent !== moreLabel) {
+      more.textContent = moreLabel;
+      more.setAttribute("aria-label", moreLabel);
+    }
+    more.setAttribute("aria-expanded", String(all));
+    node.toggleAttribute("data-editing", !!edit);
+    for (const b of Array.from(
+      list.querySelectorAll(".queue-tools button, .queue-send")
+    )) {
+      b.disabled = busy || !!edit && !b.classList.contains("queue-delete");
+      if (b.classList.contains("queue-send")) {
+        const title3 = working ? "지금 보내기" : "보내기";
+        if (b.getAttribute("aria-label") !== title3) {
+          b.title = working ? "에이전트가 작업하는 동안 지금 보냅니다" : "이 메시지를 지금 보냅니다";
+          b.setAttribute("aria-label", title3);
+          b.replaceChildren(glyph(paths2[working ? "steer" : "send"]), title3);
+        }
+      }
+    }
+    if (edit) {
+      const recovery = edit.phase === "recover";
+      input.readOnly = edit.phase !== "held";
+      edit.attachments?.setDisabled(busy || input.readOnly);
+      cancel.disabled = edit.phase === "saving";
+      const cancelLabel = recovery ? "닫기" : "취소";
+      if (cancel.textContent !== cancelLabel) {
+        cancel.textContent = cancelLabel;
+        cancel.setAttribute("aria-label", cancelLabel);
+        cancel.title = cancelLabel;
+      }
+      copy2.hidden = !recovery;
+      save.hidden = recovery;
+      const encoded = JSON.stringify(edit.draft.serialize(input.value));
+      const oversized = new TextEncoder().encode(encoded).byteLength > 60 * 1024;
+      tooLong.hidden = !oversized || !!warning.textContent;
+      const imageTotal = edit.attachments?.items().length ?? imageCount(edit.card);
+      save.disabled = busy || !!edit.pending || input.readOnly || oversized || !input.value.trim() && !imageTotal;
+      warning.hidden = !warning.textContent;
+    }
+  }
+  function setFolded(value) {
+    list.hidden = value;
+    sync2();
+    if (!value && edit) sizeEditor();
+  }
+  fold2.onclick = () => setFolded(!list.hidden);
+  more.onclick = () => {
+    node.classList.toggle("queue-all");
+    sync2();
+  };
+  function release2(current) {
+    clearTimeout(current.timer);
+    if (current.phase === "recover") return;
+    const end = () => act("release", current.card, current.id);
+    void Promise.resolve(current.pending).then(end, end).catch(() => {
+    });
+  }
+  function recover(current, reason) {
+    if (disposed || edit !== current || current.phase === "recover") return;
+    release2(current);
+    current.phase = "recover";
+    warning.textContent = reason + " 편집한 내용을 복사해 두세요.";
+    setFolded(false);
+  }
+  function closeEditor() {
+    if (!edit) return;
+    const refocus = editor.contains(document.activeElement);
+    release2(edit);
+    disposeAttachments(edit);
+    body.querySelector(".reply-chip")?.remove();
+    edit = void 0;
+    input.value = "";
+    editor.remove();
+    render();
+    if (refocus && !disposed) focus2();
+  }
+  function sizeEditor() {
+    input.style.height = "auto";
+    input.style.height = input.scrollHeight + "px";
+    const top = editor.offsetTop;
+    const end = top + editor.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    if (end > list.scrollTop + list.clientHeight) list.scrollTop = end - list.clientHeight;
+  }
+  async function hold(current, action2) {
+    if (edit !== current || disposed || current.pending) return;
+    try {
+      const request2 = act(action2, current.card, current.id);
+      current.pending = request2;
+      sync2();
+      const { leaseMs = 12e4 } = await request2;
+      if (edit !== current || disposed || current.phase === "recover") return;
+      current.pending = void 0;
+      current.phase = "held";
+      sync2();
+      if (action2 === "acquire") {
+        if (document.activeElement === input)
+          input.setSelectionRange(input.value.length, input.value.length);
+      }
+      current.timer = window.setTimeout(
+        () => void hold(current, "renew"),
+        Math.min(3e4, Math.max(100, leaseMs / 4))
+      );
+    } catch {
+      if (edit !== current || disposed) return;
+      if (current.phase === "acquiring") {
+        report("이 메시지는 편집할 수 없습니다. 대기열을 확인하세요.");
+        closeEditor();
+      } else if (current.phase === "held") {
+        recover(current, "편집 연결이 끊어졌습니다.");
+      }
+    }
+  }
+  function begin(card) {
+    if (!writable || edit || disposed || removing || delivery || !cards.includes(card)) return;
+    report();
+    const draft = queuedDraft(card.text);
+    const current = { card, draft, id: newId(), phase: "acquiring" };
+    edit = current;
+    editor.dataset.queuedMessageId = card.id;
+    heading.replaceChildren(glyph(paths2["pencil"]), element("span", "", "메시지 편집 중"));
+    const refs = card.imageRefs ?? [];
+    if (refs.length === imageCount(card)) {
+      const attachments = createAttachments(input, body, () => {
+        if (disposed || current !== edit) return;
+        sync2();
+        sizeEditor();
+      });
+      current.attachments = attachments;
+      attachments.reset([
+        ...refs.map((ref, index) => ({ kind: "existing", index, ref })),
+        ...(card.files ?? []).map((name2, index) => ({
+          kind: "stored",
+          index,
+          name: name2,
+          key: card.fileKeys?.[index]
+        }))
+      ]);
+      body.prepend(attachments.node);
+      actions.prepend(attachments.button);
+    } else {
+      heading.append(element("span", "", "이미지 " + imageCount(card) + "개"));
+    }
+    if (draft.quote) input.before(replyChip(draft.quote));
+    input.value = draft.value;
+    warning.textContent = "";
+    render();
+    input.focus({ preventScroll: true });
+    sizeEditor();
+    void hold(edit, "acquire");
+  }
+  async function commit() {
+    const current = edit;
+    if (!current || disposed || current.pending || save.disabled || current.phase !== "held" || !writable)
+      return;
+    const text = current.draft.serialize(input.value);
+    const attachments = changedAttachments(current);
+    if (text === current.card.text && !attachments) return closeEditor();
+    if (document.activeElement === save) input.focus({ preventScroll: true });
+    current.phase = "saving";
+    clearTimeout(current.timer);
+    sync2();
+    try {
+      current.pending = act("update", current.card, current.id, text, attachments);
+      await current.pending;
+      if (disposed || edit !== current) return;
+      cards = cards.map(
+        (c) => c.id === current.card.id && c.fingerprint === current.card.fingerprint ? {
+          ...c,
+          text,
+          ...attachments ? { images: attachments.length, imageRefs: void 0 } : {},
+          editable: false,
+          removable: false,
+          sendable: false
+        } : c
+      );
+      if (cards[0]?.batchKey) cards[0] = { ...cards[0], batchReady: false };
+      closeEditor();
+    } catch {
+      recover(current, "저장 결과를 원본 채팅에서 확인하세요.");
+    }
+  }
+  input.oninput = () => {
+    sync2();
+    sizeEditor();
+  };
+  input.onkeydown = (e) => {
+    if (!e.isTrusted || e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape" && edit?.phase !== "saving") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeEditor();
+    } else if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) void commit();
+    }
+  };
+  save.onclick = (e) => {
+    if (e.isTrusted) void commit();
+  };
+  cancel.onclick = () => {
+    if (!cancel.disabled) closeEditor();
+  };
+  copy2.onmousedown = (e) => e.preventDefault();
+  copy2.onclick = (e) => {
+    if (!e.isTrusted || edit?.phase !== "recover") return;
+    if (copyText(edit.draft.serialize(input.value))) {
+      warning.textContent = "편집한 내용을 복사했습니다.";
+    } else {
+      input.focus();
+      input.select();
+      warning.textContent = "선택된 내용을 직접 복사하세요.";
+    }
+  };
+  async function send(action2, card, control) {
+    if (disposed || delivery || removing || edit || !writable || control.disabled || !cards.includes(card))
+      return;
+    if (action2 === "resume" ? !pause2 || working || cards[0] !== card || !card.pauseKey : action2 === "sendAll" ? working || cards[0] !== card || !card.batchKey || !card.batchReady : !card.sendable)
+      return;
+    const refocus = control === document.activeElement;
+    delivery = "sending";
+    report();
+    control.setAttribute("aria-busy", "true");
+    sync2();
+    try {
+      await act(action2, card, newId());
+      if (!disposed && refocus && document.activeElement === document.body) focus2();
+    } catch {
+      if (!disposed) report("전송 결과를 원본 채팅에서 확인하세요.");
+    } finally {
+      delivery = "checking";
+      control.removeAttribute("aria-busy");
+    }
+  }
+  async function remove(card, row) {
+    if (disposed || removing || delivery || !writable || !cards.includes(card)) return;
+    removing = card.id;
+    const refocus = row.contains(document.activeElement);
+    report();
+    row.setAttribute("aria-busy", "true");
+    sync2();
+    try {
+      await act("delete", card, newId());
+      if (disposed) return;
+      cards = cards.filter((c) => c.id !== card.id || c.fingerprint !== card.fingerprint);
+      if (cards[0]?.batchKey) cards[0] = { ...cards[0], batchReady: false };
+      render();
+      if (refocus && !edit && document.activeElement === document.body) focus2();
+    } catch {
+      if (!disposed) report("삭제 결과를 원본 채팅에서 확인하세요.");
+    } finally {
+      removing = void 0;
+      row.removeAttribute("aria-busy");
+      if (!disposed) sync2();
+    }
+  }
+  function cancelDrag() {
+    const previous = drag;
+    drag = void 0;
+    if (!previous) return;
+    previous.target?.removeAttribute("data-drop");
+    previous.handle.removeAttribute("data-dragging");
+    if (previous.handle.hasPointerCapture(previous.pointer))
+      previous.handle.releasePointerCapture(previous.pointer);
+  }
+  function canMove(card) {
+    return !disposed && writable && !edit && !delivery && !removing && !list.hidden && card.removable && cards.includes(card);
+  }
+  async function move(card, anchor) {
+    if (card === anchor || !canMove(card) || !canMove(anchor)) return;
+    delivery = "moving";
+    report();
+    sync2();
+    try {
+      await act("move", card, newId(), void 0, void 0, {
+        anchorId: anchor.id,
+        anchorFingerprint: anchor.fingerprint,
+        direction: cards.indexOf(card) < cards.indexOf(anchor) ? "after" : "before"
+      });
+    } catch {
+      if (!disposed) report("메시지 순서를 변경하지 못했어요. 대기열을 확인하세요.");
+    } finally {
+      delivery = "checking";
+    }
+  }
+  function gripFor(card, row) {
+    if (!card.removable || !cards.some((other) => other !== card && other.removable))
+      return glyph(paths2["list"]);
+    const handle = button("메시지 순서 변경", "queue-grip");
+    handle.title = "드래그하거나 위아래 방향키로 순서를 바꾸세요.";
+    handle.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown");
+    handle.replaceChildren(glyph(paths2["list"]), glyph(paths2["grip"]));
+    handle.onkeydown = (e) => {
+      if (!e.isTrusted || e.isComposing) return;
+      if (e.key === "Escape" && drag?.handle === handle) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelDrag();
+        return;
+      }
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown" || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (drag || e.repeat || !canMove(card)) return;
+      const to = cards.indexOf(card) + (e.key === "ArrowUp" ? -1 : 1);
+      if (cards[to] && list.children[to]?.getClientRects().length) void move(card, cards[to]);
+    };
+    handle.onpointerdown = (e) => {
+      if (!e.isTrusted || e.button !== 0 || !e.isPrimary || drag || !canMove(card)) return;
+      handle.setPointerCapture(e.pointerId);
+      drag = { handle, pointer: e.pointerId, x: e.clientX, y: e.clientY };
+    };
+    handle.onpointermove = (e) => {
+      if (!e.isTrusted || drag?.handle !== handle || drag.pointer !== e.pointerId) return;
+      if (!handle.hasAttribute("data-dragging") && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4)
+        return;
+      handle.setAttribute("data-dragging", "");
+      drag.target?.removeAttribute("data-drop");
+      drag.target = void 0;
+      const bounds = list.getBoundingClientRect();
+      if (e.clientY < bounds.top || e.clientY > bounds.bottom || e.clientX < bounds.left || e.clientX > bounds.right)
+        return;
+      if (e.clientY < bounds.top + 12) list.scrollTop -= 12;
+      else if (e.clientY > bounds.bottom - 12) list.scrollTop += 12;
+      const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest(".queue-row");
+      if (!hit || hit === row || hit.parentElement !== list) return;
+      const anchor = cards.find((c) => c.id === hit.dataset.queuedMessageId);
+      if (!anchor || !canMove(anchor)) return;
+      hit.dataset.drop = cards.indexOf(card) < cards.indexOf(anchor) ? "after" : "before";
+      drag.target = hit;
+    };
+    handle.onpointerup = (e) => {
+      if (!e.isTrusted || drag?.handle !== handle || drag.pointer !== e.pointerId) return;
+      const hit = drag.target;
+      cancelDrag();
+      if (!hit || !hit.contains(document.elementFromPoint(e.clientX, e.clientY))) return;
+      const anchor = cards.find((c) => c.id === hit.dataset.queuedMessageId);
+      if (anchor) void move(card, anchor);
+    };
+    handle.onlostpointercapture = handle.onpointercancel = (e) => {
+      if (drag?.handle === handle && drag.pointer === e.pointerId) cancelDrag();
+    };
+    return handle;
+  }
+  function createRow(card) {
+    const row = element("li", "queue-row");
+    row.dataset.queuedMessageId = card.id;
+    row.tabIndex = -1;
+    row.setAttribute("aria-busy", String(removing === card.id));
+    const body2 = element("div", "queue-body");
+    const count = imageCount(card);
+    const imageNames = card.imageRefs?.map(imageLabel);
+    const countLabel = "이미지 " + count + "개";
+    const quote = parseReply(card.text);
+    const line = [
+      (quote?.rest ?? card.text).trim() || (!count ? "" : count === 1 && imageNames?.[0] || countLabel),
+      ...card.files ?? []
+    ].filter(Boolean).join(" · ");
+    const text = element("div", "queue-text", line);
+    if (card.fileKeys?.length && card.files) {
+      const label3 = (quote?.rest ?? card.text).trim() || (!count ? "" : count === 1 && imageNames?.[0] || countLabel);
+      text.replaceChildren(label3);
+      card.files.forEach((name2, index) => {
+        if (index || label3) text.append(" · ");
+        const key2 = card.fileKeys?.[index];
+        if (!key2) return text.append(name2);
+        const link = element("button", "md-link md-file", name2);
+        link.type = "button";
+        link.setAttribute("aria-haspopup", "dialog");
+        link.dataset.attachmentKey = key2;
+        link.dataset.attachmentName = name2;
+        text.append(link);
+      });
+    }
+    text.title = line;
+    body2.append(text);
+    if (quote) {
+      const chip = replyChip(quote);
+      if (chip.lastElementChild) chip.lastElementChild.textContent = quote.excerpt;
+      body2.append(chip);
+    }
+    if (card.status) body2.append(element("div", "clip", card.status));
+    const tools = element("div", "queue-tools");
+    if (card.editable) {
+      const pencil = button("메시지 편집", "queue-edit");
+      pencil.replaceChildren(glyph(paths2["pencil"]));
+      pencil.onclick = (e) => {
+        if (e.isTrusted) begin(card);
+      };
+      tools.append(pencil);
+    }
+    if (card.removable) {
+      const trash = button("삭제", "queue-delete");
+      trash.replaceChildren(glyph(paths2["trash"]));
+      trash.onclick = (e) => {
+        if (e.isTrusted) void remove(card, row);
+      };
+      tools.append(trash);
+    }
+    body2.style.setProperty("--tool-space", tools.childElementCount * 25 + "px");
+    body2.append(tools);
+    row.append(gripFor(card, row), body2);
+    if (count) {
+      const images = element("span", "queue-images", String(count));
+      images.prepend(glyph(paths2["image"]));
+      images.setAttribute("role", "img");
+      images.tabIndex = 0;
+      images.setAttribute("aria-label", countLabel);
+      images.title = imageNames?.join(", ") || countLabel;
+      row.append(images);
+    }
+    const toggle = button("전체 메시지 보기", "queue-expand", "swap");
+    const expand2 = (show) => {
+      row.classList.toggle("queue-expanded", show);
+      toggle.title = show ? "접기" : "전체 메시지 보기";
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.setAttribute("aria-expanded", String(show));
+      toggle.hidden = !show && !quote && !line.includes("\n") && text.scrollWidth <= text.clientWidth;
+    };
+    toggle.onclick = () => {
+      if (expanded.has(card.id)) expanded.delete(card.id);
+      else expanded.add(card.id);
+      expand2(expanded.has(card.id));
+    };
+    row.append(toggle);
+    if (card.sendable) {
+      const submit = button("", "queue-send");
+      submit.dataset.queuedMessageSend = "";
+      submit.onclick = (e) => {
+        if (e.isTrusted && e.detail < 2) void send("send", card, submit);
+      };
+      row.append(submit);
+    }
+    expand2(expanded.has(card.id));
+    widths.observe(text);
+    return row;
+  }
+  function render() {
+    cancelDrag();
+    const scroll = list.scrollTop;
+    const focused = list.contains(document.activeElement) && document.activeElement?.matches(".queue-grip") ? document.activeElement.parentElement?.dataset.queuedMessageId : void 0;
+    widths.disconnect();
+    for (const child of Array.from(list.children)) if (child !== editor) child.remove();
+    const before = edit && cards.findIndex((c) => c.id === edit?.card.id);
+    if (edit && !editor.isConnected) list.append(editor);
+    cards.forEach((card, i) => {
+      if (card.id === edit?.card.id) return;
+      const row = createRow(card);
+      if (before !== void 0 && i < before) editor.before(row);
+      else list.append(row);
+    });
+    for (const id of expanded) if (!cards.some((c) => c.id === id)) expanded.delete(id);
+    sync2();
+    if (edit) sizeEditor();
+    else {
+      list.scrollTop = scroll;
+      if (focused)
+        list.querySelectorAll(".queue-grip").forEach((b) => {
+          if (b.parentElement?.dataset.queuedMessageId === focused)
+            b.focus({ preventScroll: true });
+        });
+    }
+  }
+  function update(next, enabled, reason, isWorking = false) {
+    if (disposed) return;
+    const refreshed = enabled && delivery === "checking";
+    if (refreshed) delivery = void 0;
+    const stateChanged = refreshed || enabled !== writable || reason !== pause2 || working !== isWorking;
+    writable = enabled;
+    pause2 = reason;
+    working = isWorking;
+    const changed = next.length !== cards.length || next.some((c, i) => {
+      const old = cards[i];
+      return c.id !== old.id || c.fingerprint !== old.fingerprint || c.text !== old.text || c.editable !== old.editable || c.removable !== old.removable || c.sendable !== old.sendable || c.batchKey !== old.batchKey || c.pauseKey !== old.pauseKey || c.batchReady !== old.batchReady || c.files?.length !== old.files?.length || c.files?.some(
+        (name2, j) => name2 !== old.files?.[j] || c.fileKeys?.[j] !== old.fileKeys?.[j]
+      ) || c.images !== old.images || c.imageRefs?.length !== old.imageRefs?.length || c.imageRefs?.some(
+        (ref, j) => ref.key !== old.imageRefs?.[j]?.key || ref.alt !== old.imageRefs?.[j]?.alt
+      ) || c.status !== old.status;
+    });
+    if (!changed) {
+      if (stateChanged) sync2();
+      return;
+    }
+    const last = next.at(-1);
+    const appended = last && cards.length && !cards.some((c) => c.id === last.id);
+    cards = next;
+    if (edit && edit.phase !== "saving") {
+      const current = cards.find((c) => c.id === edit?.card.id);
+      if (!current) recover(edit, "이 메시지는 이미 전송되었거나 삭제되었습니다.");
+      else if (current.fingerprint !== edit.card.fingerprint || !current.editable)
+        recover(edit, "편집하는 동안 이 메시지가 변경되었습니다.");
+    }
+    render();
+    if (appended && !edit) list.scrollTop = list.scrollHeight;
+  }
+  function dispose() {
+    disposed = true;
+    cancelDrag();
+    widths.disconnect();
+    if (edit) {
+      release2(edit);
+      disposeAttachments(edit);
+    }
+    edit = void 0;
+  }
+  return { node, update, dispose, editing: () => !!edit };
+}
+var queueCss = `
+.queue .queue-header{flex-wrap:wrap;row-gap:3px}
+.queue .queue-resume,.queue .queue-clear{height:24px;padding:0 7px}
+.queue .queue-resume{background:var(--fg);color:var(--bg)}
+.queue .queue-clear{color:var(--muted)}
+.queue{margin:0 0 8px;flex:none;background:color-mix(in srgb,var(--orca-muted,var(--hover)) 50%,transparent);border:1px solid var(--line);border-radius:10px;font:min(var(--chat-size),calc(var(--chat-ui-size,14px)*12/14))/calc(4 / 3) var(--chat-font);letter-spacing:0;-webkit-font-smoothing:antialiased;color:var(--muted);box-shadow:0 1px 2px #0000000d}
+.queue svg{height:14px;width:14px;stroke-width:2}
+.queue-header{display:flex;align-items:center;padding:4px 6px;gap:4px}
+.queue .queue-fold{display:flex;justify-content:flex-start;height:24px;min-width:0;flex:1;padding:0 6px;gap:8px;font-weight:500;color:var(--fg);border-radius:8px}
+.queue:has(.queue-helper:not([hidden])) .queue-header{padding-top:0}
+.queue .queue-send,.queue .queue-send-all{flex:none;height:24px;padding:0 6px;gap:4px;border-radius:8px;font-weight:500}
+.queue .queue-send svg,.queue .queue-send-all svg{width:12px;height:12px}
+.queue .queue-send svg{margin-left:-1px}
+.queue .queue-send-all:disabled{opacity:.5}
+@container(max-width:220px){.queue .queue-send{font-size:0;gap:0}}
+.queue-helper{padding:1px 12px 5px}
+.queue-fold .clip{padding-top:2px}
+.queue .queue-fold svg{height:12px;width:12px}
+.queue [aria-expanded=true] svg{transform:rotate(180deg)}
+.queue-list{position:relative;list-style:none;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;max-height:min(160px,38cqh);padding:0 6px 6px;margin:0}
+.queue[data-editing] .queue-list{max-height:min(288px,52cqh)}
+.queue li{padding:6px 10px}
+.queue-row{display:flex;align-items:center;gap:4px;min-height:36px;outline:none}
+.queue-grip{flex:none;cursor:grab;width:20px;height:28px;padding:0;margin:-2px -3px;touch-action:none}
+.queue-grip:is([aria-disabled=true],:disabled){cursor:default;opacity:1}
+.queue-grip svg:last-child{display:none;stroke-width:4}
+.queue-row:is(:hover,:focus-within) .queue-grip[aria-disabled=false] svg:first-child,.queue-grip[data-dragging] svg:first-child{display:none}
+.queue-row:is(:hover,:focus-within) .queue-grip[aria-disabled=false] svg:last-child,.queue-grip[data-dragging] svg:last-child{display:block}
+.queue-grip[data-dragging]{cursor:grabbing;color:var(--fg)}
+.queue-row[data-drop=before]{box-shadow:inset 0 2px var(--accent)}
+.queue-row[data-drop=after]{box-shadow:inset 0 -2px var(--accent)}
+.queue-body{min-width:0;flex:1;position:relative}
+.queue .reply-chip{margin-bottom:0;font:inherit}
+.queue .reply-chip svg{width:12px;height:12px}
+.queue-expanded .reply-chip{align-items:flex-start;padding-right:var(--tool-space)}
+.queue-expanded .reply-chip span:last-child{white-space:pre-wrap;overflow-wrap:anywhere}
+.queue-text{font-size:var(--chat-size);line-height:var(--chat-line);color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.queue-tools{position:absolute;right:0;top:50%;transform:translateY(-50%);display:flex;gap:1px;opacity:0;pointer-events:none}
+.queue-tools button,.queue-expand{width:24px;height:24px;padding:0;flex:none}
+.queue .queue-expand svg{width:16px;height:16px}
+.queue-row:is(:hover,:focus-within,[aria-busy=true]) .queue-tools{opacity:1;pointer-events:auto}
+.queue-row:not(.queue-expanded):is(:hover,:focus-within,[aria-busy=true]) .queue-body:has(button) :is(.queue-text,.reply-chip){mask-image:linear-gradient(to left,transparent var(--tool-space),#000 calc(var(--tool-space) + 16px))}
+.queue-expanded{align-items:flex-start}
+.queue-expanded .queue-text{padding-right:var(--tool-space);overflow-y:auto;max-height:240px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px}
+.queue-expanded .queue-tools{top:0;transform:none}
+.queue-images,.queue-heading,.queue-actions,.queue-notice{display:flex;align-items:center;gap:4px}
+.queue-images{gap:2px}
+.queue-heading{min-height:28px;flex-wrap:wrap}
+.queue-compose{border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--orca-card,var(--bg));box-shadow:0 1px 2px #0000000d}
+.queue-compose textarea{font:var(--chat-size)/var(--chat-line) var(--chat-font);padding:4px 8px;min-height:28px;max-height:min(calc(8lh + 8px),23cqh);overflow-y:auto}
+.queue-actions{justify-content:flex-end;margin-top:4px;gap:6px}
+.queue-actions .attachment-trigger{margin-right:auto}
+.queue-actions button:not(.attachment-trigger){height:32px;padding:0 10px;font-weight:500}
+.queue-actions .queue-save,.queue-actions .queue-copy{background:var(--accent);color:var(--bg)}
+.queue-actions .queue-save:enabled:hover,.queue-actions .queue-copy:enabled:hover{background:color-mix(in srgb,var(--accent) 85%,var(--bg));color:var(--bg)}
+.queue-notice,.queue-warning{font-size:12px;line-height:16px;padding:4px 8px;color:var(--danger)}
+.queue-notice{justify-content:space-between}
+.queue .queue-more{display:none;justify-content:flex-start;margin:0 4px;padding:4px 6px;width:calc(100% - 8px);font-weight:500}
+@container(max-height:659px){
+ .queue:not(.queue-all):not([data-editing]) .queue-row:not(:first-child){display:none}
+ .queue .queue-more:not([hidden]){display:flex}
+}
+@container(max-height:340px){
+ .queue .queue-helper{display:none}
+ .queue[data-editing] .queue-list{max-height:42cqh}
+ .queue .queue-list{max-height:25cqh}
+ .queue li{padding:3px 6px}
+ .queue-heading{min-height:20px}
+ .queue-actions button{height:24px}
+}
+`;
+
+// editor/connection.ts
+var issues = /* @__PURE__ */ new Map([
+  ["invalid_params", "‘이 컴퓨터’ 전용 액세스 링크 전체를 붙여넣으세요."],
+  ["not_permitted", "Orca가 연결을 허용하지 않았어요. 링크와 기기 권한을 확인하세요."],
+  ["unavailable", "Orca에 연결할 수 없어요. 설정에서 이 컴퓨터의 공유 상태를 확인하세요."],
+  [
+    "restore_failed",
+    "저장된 연결을 복원하지 못했어요. 잠시 후 다시 시도하거나 연결을 해제한 뒤 새로 연결하세요."
+  ],
+  ["reconnecting", "실시간 연결을 다시 시도하고 있어요."],
+  ["conflict", "연결 상태가 바뀌었어요. 창을 다시 열어 확인하세요."],
+  [
+    "not_trusted",
+    "자동 연결을 사용하려면 Mac의 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 Orca 권한을 확인하세요. 아래에 링크를 직접 입력해도 돼요."
+  ],
+  ["busy", "이미 연결을 확인하고 있어요. 잠시 후 다시 시도하세요."],
+  ["not_available", "여기서는 자동 연결을 사용할 수 없어요."],
+  [
+    "pending_link",
+    "아직 사용하지 않은 링크가 있어 새로 만들지 않았어요. Orca 설정에서 먼저 확인하세요."
+  ],
+  ["wrong_window", "현재 Orca 창을 확인할 수 없어요. Grid가 열린 창에서 다시 시도하세요."],
+  [
+    "existing_link",
+    "Orca 설정에 기존 링크가 표시되어 있어요. 공유 상태를 확인한 후 직접 연결하세요."
+  ],
+  [
+    "check_link",
+    "새 링크의 연결을 확인하지 못했어요. Orca 설정에서 이 컴퓨터의 링크와 연결된 기기를 확인하세요."
+  ],
+  ["ui_changed", "Orca 설정 화면을 확인할 수 없어 자동 연결을 멈췄어요."],
+  [
+    "share_control",
+    "‘이 컴퓨터’의 공유 또는 관리 버튼을 찾지 못했어요. 설정에서 직접 링크를 만들어 연결하세요."
+  ],
+  ["not_local", "이 컴퓨터에서만 사용할 수 있는 링크인지 확인하지 못했어요."],
+  ["timeout", "연결 확인 시간이 지났어요. Orca 설정에서 연결 상태를 확인하세요."],
+  ["already_linked", "기존 연결이 있어요. Orca 설정에서 연결 상태를 확인하세요."],
+  ["cancelled", "자동 연결이 취소됐어요."],
+  ["pending", "Orca 설정에서 연결 중이에요. 완료될 때까지 창을 그대로 두세요."]
+]);
+function connectionDialog(welcome2) {
+  if (document.querySelector(".stream-dialog[open]")) return false;
+  const dialog = element("dialog", "stream-dialog");
+  if (welcome2) dialog.classList.add("stream-welcome");
+  const title2 = element("div", "stream-title");
+  const close2 = button("닫기", "icon", "close");
+  const heading = element("strong", "", welcome2 ? "실시간 연결" : "실시간 응답");
+  heading.id = "stream-heading";
+  dialog.setAttribute("aria-labelledby", heading.id);
+  if (welcome2) {
+    heading.tabIndex = -1;
+    heading.autofocus = true;
+    title2.append(icon("activity"));
+  }
+  title2.append(heading, close2);
+  const field = element("input");
+  field.type = "password";
+  field.setAttribute("aria-label", "이 컴퓨터 전용 페어링 링크");
+  field.placeholder = "orca://pair?…";
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  const hint = element("p");
+  const feedback = element("div", "stream-feedback");
+  feedback.setAttribute("role", "status");
+  const auto = button(welcome2 ? "실시간 연결" : "자동 연결", "stream-auto");
+  const manual = button("링크 직접 입력", "stream-manual");
+  const action2 = button("연결", "stream-submit");
+  const extra = button("연결 해제", "stream-remove");
+  const later = button("나중에", "stream-later");
+  const done = button("확인", "stream-done");
+  later.title = "나중에 ‘분할 및 배치 → 실시간 응답 연결’에서 설정";
+  later.onclick = done.onclick = () => dialog.close();
+  done.hidden = later.hidden = true;
+  const form = element("form");
+  action2.type = "submit";
+  const detail = element("small");
+  const usage = element(
+    "small",
+    "stream-usage",
+    "추천 프롬프트를 켜면 추천 한 건마다 에이전트 요청이 하나 추가돼요."
+  );
+  const remember = element("input");
+  remember.type = "checkbox";
+  const choice = element("label", "stream-remember");
+  choice.append(remember, element("span", "", "이 컴퓨터에서 연결 기억"));
+  if (welcome2) choice.append(element("small", "", "암호화 저장"));
+  usage.hidden = !!welcome2;
+  const row = element("div", "stream-actions");
+  row.append(extra, manual, later, auto, action2, done);
+  form.append(hint, field, detail, usage, choice, row);
+  form.hidden = true;
+  dialog.append(title2, feedback, form);
+  close2.onclick = () => dialog.close();
+  dialog.onkeydown = (e) => e.stopPropagation();
+  dialog.addEventListener("paste", (e) => e.stopPropagation());
+  let mode = "manual";
+  let busy = false;
+  let poll2;
+  let until = 0;
+  function refreshStatus() {
+    if (poll2 !== void 0 && !document.hidden && dialog.open) {
+      clearTimeout(poll2);
+      poll2 = void 0;
+      void run({ action: "status" });
+    }
+  }
+  let restoring = false;
+  function onChange() {
+    if (restoring && !busy && dialog.open && !document.hidden) {
+      restoring = false;
+      void run({ action: "status" });
+    }
+  }
+  let subscription;
+  document.addEventListener("visibilitychange", refreshStatus);
+  document.addEventListener("visibilitychange", onChange);
+  dialog.onclose = () => {
+    clearTimeout(poll2);
+    subscription?.dispose();
+    document.removeEventListener("visibilitychange", refreshStatus);
+    document.removeEventListener("visibilitychange", onChange);
+    field.value = "";
+    dialog.remove();
+  };
+  function show(next) {
+    mode = next;
+    field.value = "";
+    field.hidden = action2.hidden = mode !== "manual";
+    auto.hidden = mode !== "auto";
+    later.hidden = !welcome2 || mode === "connected";
+    done.hidden = !welcome2 || mode !== "connected";
+    if (welcome2 && mode === "connected") extra.hidden = true;
+    const label2 = mode === "auto" ? "링크 직접 입력" : "자동 연결로 돌아가기";
+    manual.textContent = manual.title = label2;
+    manual.setAttribute("aria-label", label2);
+    if (mode === "connected") return;
+    if (welcome2 && mode === "auto") {
+      hint.textContent = "답변을 더 빨리 보려면 실시간으로 연결하세요.";
+      detail.textContent = "macOS 손쉬운 사용으로 연결하면 Grid가 이 Mac에서 Orca를 제어할 수 있어요." + (choice.hidden ? " 연결은 현재 실행 중에만 유지돼요." : "");
+      return;
+    }
+    hint.textContent = mode === "auto" ? "macOS 손쉬운 사용으로 Orca 설정을 열어 ‘이 컴퓨터’ 전용 링크를 만들고 연결해요. 설정이 닫힐 때까지 Orca 창을 그대로 두세요." : "Orca 설정 → 원격 Orca 서버 → 공유 또는 관리 → 이 컴퓨터에서 ‘링크 만들기’를 누른 뒤 액세스 링크를 붙여넣으세요.";
+    const privacy = mode === "auto" ? "LAN 공유를 켜지 않고 링크를 클립보드나 로그에 남기지 않아요." : "링크를 채팅에 보내거나 다른 사람과 공유하지 마세요.";
+    detail.textContent = "연결된 기기는 Orca를 제어할 수 있어요. " + privacy + (choice.hidden ? " 연결 정보는 메모리에만 유지돼요." : " 연결 기억을 선택하면 Orca가 연결 정보를 암호화해 보관해요.");
+  }
+  async function run(input, first) {
+    if (busy || !dialog.open) return;
+    busy = true;
+    field.value = "";
+    for (const control of [field, auto, manual, action2, extra, remember, later])
+      control.disabled = true;
+    const checking = input.action === "auto" || until !== 0;
+    feedback.textContent = checking ? issues.get("pending") : "연결 확인 중…";
+    try {
+      const state = first ? { ...first, connected: false, saved: false, configured: false, issue: void 0 } : await orca.plugin.request("grid.stream", input, { timeoutMs: 6e4 });
+      if (!dialog.open) return;
+      if (state.issue === "pending") {
+        until ||= Date.now() + 6e4;
+        if (Date.now() < until) {
+          feedback.textContent = issues.get("pending");
+          poll2 = window.setTimeout(refreshStatus, 1e3);
+          return;
+        }
+      }
+      const issue = state.issue === "pending" ? "timeout" : state.issue ?? (checking ? "not_available" : void 0);
+      until = 0;
+      form.hidden = false;
+      extra.hidden = !state.configured;
+      choice.hidden = state.connected || !state.canSave;
+      if (input.action === "disconnect" || !state.canSave) remember.checked = false;
+      const available = !!state.auto && !state.connected && !state.configured;
+      manual.hidden = !available || !!(first && available);
+      feedback.textContent = state.connected || !issue ? "" : issues.get(issue) ?? "자동 연결을 확인하지 못했어요.";
+      restoring = state.issue === "reconnecting";
+      if (restoring) subscription ??= orca.plugin.on?.("grid.changed", onChange);
+      if ((state.issue === "restore_failed" || restoring) && state.configured && !state.connected) {
+        mode = "manual";
+        field.hidden = auto.hidden = manual.hidden = action2.hidden = choice.hidden = done.hidden = true;
+        extra.hidden = false;
+        later.hidden = !welcome2;
+        hint.textContent = restoring ? "다시 연결될 때까지 저장된 대화를 표시합니다." : "연결을 해제해도 기존 대화와 배치는 유지돼요.";
+        detail.textContent = "Orca에 등록된 기기 권한은 원본 설정에서 별도로 취소할 수 있어요.";
+      } else if (state.connected) {
+        show("connected");
+        hint.textContent = "이 컴퓨터의 Orca에 연결됐어요. 보이는 채팅의 실시간 응답을 표시합니다.";
+        detail.textContent = (state.saved ? "연결 정보는 Orca 비밀 저장소에 암호화되어 있어요." : "현재 실행 중인 워커의 메모리에서만 연결을 유지해요.") + " 기기 권한을 취소하려면 Orca 설정에서 연결된 기기를 제거하세요.";
+        if (welcome2) {
+          heading.textContent = "실시간 응답이 연결됐어요";
+          hint.textContent = "‘분할 및 배치’에서 연결을 변경할 수 있어요.";
+          done.focus();
+        }
+      } else {
+        show(available && !issue && input.action !== "connect" ? "auto" : "manual");
+      }
+    } catch (error) {
+      if (!dialog.open) return;
+      until = 0;
+      const code = error?.code;
+      feedback.textContent = issues.get(code ?? "") ?? "연결 상태를 확인하지 못했어요. 다시 열어 확인하세요.";
+      if (form.hidden) {
+        choice.hidden = manual.hidden = extra.hidden = true;
+        form.hidden = false;
+      }
+      if (input.action !== "disconnect") show("manual");
+    } finally {
+      busy = false;
+      if (poll2 === void 0) {
+        for (const control of [field, auto, manual, action2, extra, remember, later])
+          control.disabled = false;
+      }
+    }
+  }
+  manual.onclick = (e) => {
+    if (!e.isTrusted || busy || manual.disabled || manual.hidden) return;
+    show(mode === "auto" ? "manual" : "auto");
+    (field.hidden ? auto : field).focus();
+  };
+  auto.onclick = (e) => {
+    if (!e.isTrusted || e.detail > 1 || busy || auto.disabled || mode !== "auto") return;
+    void run({ action: "auto", remember: !choice.hidden && remember.checked });
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (e.isTrusted && mode === "manual" && !action2.disabled && field.value.trim())
+      void run({
+        action: "connect",
+        code: field.value.trim(),
+        remember: !choice.hidden && remember.checked
+      });
+  };
+  extra.onclick = (e) => {
+    if (e.isTrusted && !extra.hidden && !extra.disabled) void run({ action: "disconnect" });
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  void run({ action: "status" }, welcome2);
+  return true;
+}
+var connectionCss = `
+.stream-dialog{width:min(402px,calc(100vw - 20px));max-height:calc(100vh - 20px);overflow:auto;padding:16px;border:1px solid var(--line);color:var(--fg);background:var(--orca-popover,var(--bg));border-radius:12px;box-shadow:0 8px 36px #0002;word-break:keep-all;overflow-wrap:anywhere}
+.stream-dialog::backdrop{background:rgb(0 0 0/.27)}
+.stream-title,.stream-actions{display:flex;align-items:center;gap:8px}
+.stream-title{justify-content:space-between;font-size:14px}
+.stream-dialog p{font-size:13px;line-height:1.6;margin:12px 0 8px}
+.stream-dialog small{display:block;color:var(--muted);font-size:12px;line-height:1.55}
+.stream-dialog .stream-usage{margin-top:6px}
+.stream-dialog input[type=password]{width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin-bottom:8px}
+.stream-remember{display:flex;align-items:center;gap:7px;margin:12px 0 0;cursor:pointer}
+.stream-remember input{appearance:auto;width:14px;height:14px;margin:0;accent-color:var(--fg)}
+.stream-dialog input:focus{border-color:var(--muted)}
+.stream-feedback:not(:empty){font-size:12px;color:var(--fg);margin-top:10px;padding:8px 10px;border-radius:8px;background:var(--orca-muted,var(--hover))}
+.stream-actions{margin-top:16px;justify-content:flex-end;flex-wrap:wrap}
+.stream-dialog :is(.stream-submit,.stream-auto,.stream-done){color:var(--bg);background:var(--fg);padding:6px 14px}
+.stream-dialog :is(.stream-submit,.stream-auto,.stream-done):enabled:hover{color:var(--bg);background:color-mix(in srgb,var(--fg) 88%,var(--bg))}
+.stream-welcome .stream-title strong{flex:1;outline:none}
+.stream-welcome .stream-title>svg{width:17px;height:17px}
+.stream-welcome .stream-actions{margin-top:18px}
+.stream-welcome .stream-manual{margin-right:auto;color:var(--muted)}
+.stream-welcome .stream-remember{font-size:12px}
+.stream-welcome .stream-remember small{font-size:11px}
+.stream-remove{color:var(--danger)}
+`;
+
+// editor/welcome.ts
+function offerStreamWelcome(eligible) {
+  let checked = false;
+  const ready = () => eligible() && !document.activeElement?.matches("textarea,input,[contenteditable=true]");
+  return async () => {
+    if (checked || !ready()) return;
+    checked = true;
+    try {
+      const offer = await orca.plugin.request("grid.welcome", { action: "claim" });
+      if (!offer.show) return;
+      const shown = ready() && connectionDialog(offer);
+      if (!shown && document.hidden) checked = false;
+      await orca.plugin.request("grid.welcome", { action: shown ? "shown" : "release" });
+    } catch {
+    }
+  };
+}
+
+// editor/model-picker.ts
+import { mountPicker } from "./native-picker.mjs";
+import pickerStyles from "./native-picker-style.mjs";
+
+// editor/picker-data.ts
+import { unlistedModelLabel } from "./native-picker.mjs";
+function descriptors(settings2, writable, catalog) {
+  const { model, fallbackModel, effort, speed, models } = settings2;
+  const active3 = models.find((row) => row.id === (fallbackModel || model));
+  const shown = fallbackModel || model;
+  const placeholder = shown && (catalog?.models?.find((row) => row.id === shown)?.label ?? unlistedModelLabel(settings2.agent, shown));
+  const base = { settable: writable, transport: "agent-session" };
+  const rows = [
+    {
+      ...base,
+      id: "model",
+      label: "Model",
+      category: "model",
+      valueSource: model ? "reported" : "unknown",
+      fallbackModel,
+      kind: {
+        type: "select",
+        currentValue: model,
+        placeholder,
+        choices: models.map(({ id, label: label2 }) => ({ value: id, label: label2 }))
+      }
+    }
+  ];
+  if (effort || active3?.efforts.length)
+    rows.push({
+      ...base,
+      id: "effort",
+      label: "Effort",
+      category: "thought_level",
+      valueSource: effort ? "reported" : "unknown",
+      kind: { type: "select", currentValue: effort, choices: active3?.efforts ?? [] }
+    });
+  if (speed)
+    rows.push({
+      ...base,
+      id: speed.key,
+      label: "Speed",
+      category: "model_config",
+      valueSource: speed.value ? "reported" : "unknown",
+      kind: speed.key === "fastMode" ? { type: "boolean", currentValue: speed.value === "true" } : { type: "select", currentValue: speed.value, choices: speed.choices }
+    });
+  return rows;
+}
+function activeCatalog(settings2) {
+  const { models, model, speed } = settings2;
+  if (!models.length && model) {
+    return {
+      origin: "live-session",
+      fetchedAt: 0,
+      models: [
+        {
+          id: model,
+          label: unlistedModelLabel(settings2.agent, model),
+          efforts: [],
+          isDefault: false,
+          hidden: true
+        }
+      ]
+    };
+  }
+  return {
+    origin: "live-session",
+    fetchedAt: 0,
+    models: models.map((row) => ({
+      ...row,
+      isDefault: row.id === model,
+      ...row.id === model && speed?.key === "serviceTier" ? { serviceTiers: speed.choices.filter((t) => t.value !== "default") } : {},
+      ...row.id === model && speed?.key === "fastMode" ? { supportsFastMode: true, defaultFastMode: speed.value === "true" } : {}
+    }))
+  };
+}
+function pickerEntry(row, settings2, loaded, state) {
+  const current = row.agent === settings2.agent;
+  const fresh = loaded?.catalog;
+  const catalog = current && !fresh?.models?.length && !fresh?.unavailable ? activeCatalog(settings2) : fresh ?? { origin: "unknown" };
+  return {
+    ...row,
+    rows: [{ agent: row.agent, kind: "chat" }],
+    surfaces: ["chat"],
+    defaultSurface: "chat",
+    terminal: {},
+    structured: current ? { ...loaded?.structured, model: settings2.model } : loaded?.structured ?? {},
+    catalog,
+    coherentCatalog: true,
+    catalogRead: state ?? (catalog.origin === "unknown" ? "pending" : "settled")
+  };
+}
+
+// editor/model-picker.ts
+function ensureStyle() {
+  if (document.querySelector("style[data-native-models]")) return;
+  const sheet = element("style");
+  sheet.dataset.nativeModels = "";
+  sheet.textContent = pickerStyles;
+  document.head.append(sheet);
+}
+function createModelPicker(actions) {
+  ensureStyle();
+  const model = element("div", "model-trigger");
+  model.hidden = true;
+  let current;
+  let open;
+  let agentSwitch;
+  let agents = /* @__PURE__ */ new Map();
+  let applying = false;
+  function close2() {
+    open?.abort();
+    open = void 0;
+    for (const item of agents.values()) item.request?.abort();
+  }
+  function render() {
+    if (!current) return picker2.update(void 0);
+    const { id, scope, settings: settings2, working, writable, pick, queuedAgent } = current;
+    const active3 = settings2.agent;
+    const rows = [...agents.values()];
+    for (const agent of [active3, pick?.agent]) {
+      if (agent && !agents.has(agent)) rows.push({ row: { agent, label: agent } });
+    }
+    picker2.update({
+      session: JSON.stringify([id, scope, active3]),
+      activeAgent: active3,
+      version: settings2.version,
+      snapshot: descriptors(settings2, writable, agents.get(active3)?.reply?.catalog),
+      entries: agentSwitch === false && !pick ? void 0 : rows.map(({ row, reply, state }) => pickerEntry(row, settings2, reply, state)),
+      switching: !writable || applying,
+      isWorking: working,
+      pendingSwitch: pick && { agent: pick.agent, ...pick.options },
+      targetModelLabel: pick?.modelLabel,
+      queuedSwitch: queuedAgent ? { agent: queuedAgent } : void 0
+    });
+  }
+  async function load5(item, fresh, selectedModel) {
+    if (!current || !open) return;
+    const { id, settings: settings2 } = current;
+    const { agent } = item.row;
+    item.request?.abort();
+    item.request = new AbortController();
+    const signal = AbortSignal.any([open.signal, item.request.signal]);
+    item.state = "pending";
+    try {
+      for (const delay of [0, 350, 800, 1600]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (signal.aborted) return;
+        await requestSlot();
+        signal.throwIfAborted();
+        const result = await orca.plugin.request(
+          "grid.picker",
+          {
+            id,
+            action: "models",
+            agent,
+            ...selectedModel ? { selectedModel } : fresh && !delay ? { relist: true } : {}
+          },
+          { signal }
+        );
+        if (signal.aborted) return;
+        if (!("catalog" in result) || result.agent !== agent || result.activeAgent !== settings2.agent)
+          throw Error("stale agent");
+        if (result.catalog.listingInProgress && !result.catalog.models?.length) continue;
+        item.reply = result;
+        if (!result.catalog.listingInProgress) {
+          item.state = result.catalog.origin === "unknown" && !result.catalog.unavailable ? "failed" : "settled";
+          return;
+        }
+      }
+      item.state = "failed";
+    } catch {
+      if (!signal.aborted) item.state = "failed";
+    } finally {
+      if (!signal.aborted) {
+        item.request = void 0;
+        render();
+      }
+    }
+  }
+  function refreshAgent(agent, selectedModel) {
+    const item = agents.get(agent);
+    if (!item || !open || !current || applying) return;
+    if (selectedModel) {
+      const requested = item.requestedEfforts ??= /* @__PURE__ */ new Set();
+      if (requested.has(selectedModel)) return;
+      requested.add(selectedModel);
+    } else {
+      item.requestedEfforts?.clear();
+    }
+    void load5(item, true, selectedModel);
+    if (current.settings.agent === agent) void actions.load(open.signal).catch(() => {
+    });
+    render();
+  }
+  async function discover() {
+    if (!current) return;
+    close2();
+    open = new AbortController();
+    const { signal } = open;
+    const { id, settings: settings2 } = current;
+    const active3 = settings2.agent;
+    if (!settings2.models.length) void actions.load(signal).catch(() => {
+    });
+    try {
+      await requestSlot();
+      signal.throwIfAborted();
+      const menu = await orca.plugin.request("grid.picker", { id, action: "agents" }, { signal });
+      if (signal.aborted || !("agents" in menu) || menu.activeAgent !== active3) return;
+      agentSwitch = menu.canSwitch;
+      agents = new Map(menu.agents.map((row) => [row.agent, { row, state: "pending" }]));
+      render();
+      const items = [...agents.values()];
+      const priority2 = current?.pick?.agent ?? active3;
+      items.sort((a, b) => Number(b.row.agent === priority2) - Number(a.row.agent === priority2));
+      async function next() {
+        while (items.length && !signal.aborted) await load5(items.shift(), false);
+      }
+      await Promise.all([next(), next(), next()]);
+    } catch {
+      if (signal.aborted) return;
+      agents = /* @__PURE__ */ new Map([[active3, { row: { agent: active3, label: active3 }, state: "failed" }]]);
+      render();
+    }
+  }
+  async function apply(choice, version) {
+    const ctx = current;
+    if (!ctx?.writable || applying || ctx.settings.version !== version) return false;
+    const { agent, options, modelLabel } = choice;
+    const active3 = ctx.settings.agent;
+    if (choice.kind === "switch") {
+      const item = agents.get(agent);
+      if (!agentSwitch || !item) return false;
+      const catalog = item.reply?.catalog;
+      if (catalog?.unavailable || options?.model && !catalog?.models?.some((m) => m.id === options.model)) {
+        actions.error("이 에이전트에서 사용할 수 있는 모델을 다시 확인하세요.");
+        return false;
+      }
+      const pick = restorePick({
+        agent,
+        pickedFromAgent: active3,
+        modelLabel,
+        ...options && Object.keys(options).length ? { options } : {}
+      });
+      if (!pick) return false;
+      actions.select(pick);
+      return true;
+    }
+    if (agent !== active3) return false;
+    applying = true;
+    try {
+      if (options && Object.keys(options).length) {
+        if (!ctx.settings.models.length && open) {
+          const fresh = await actions.load(open.signal);
+          if (fresh.agent !== active3 || fresh.model !== ctx.settings.model || !fresh.models.length)
+            return false;
+          version = fresh.version;
+        }
+        await actions.change(options, version);
+      }
+      if (current?.scope !== ctx.scope || current?.id !== ctx.id || current?.settings.agent !== active3)
+        return false;
+      if (ctx.pick) actions.select(void 0);
+      return true;
+    } catch {
+      if (current?.scope === ctx.scope && current.id === ctx.id) {
+        actions.error("모델 설정을 다시 확인하세요.");
+        if (open) void actions.load(open.signal).catch(() => {
+        });
+      }
+      return false;
+    } finally {
+      applying = false;
+      render();
+    }
+  }
+  const picker2 = mountPicker(model, {
+    pick: apply,
+    onOpen: discover,
+    onClose: close2,
+    onDemand: refreshAgent,
+    focusComposer: actions.focus,
+    onError: () => actions.error("모델 설정을 확인하지 못했어요.")
+  });
+  function update(next) {
+    const prev = current;
+    if (prev === next) return;
+    if (prev && next && prev.id === next.id && prev.scope === next.scope && prev.settings.agent === next.settings.agent) {
+      if (prev.settings.version === next.settings.version && prev.pick === next.pick && prev.queuedAgent === next.queuedAgent && prev.working === next.working && prev.writable === next.writable)
+        return;
+    } else {
+      close2();
+      agents.clear();
+      agentSwitch = void 0;
+    }
+    current = next;
+    render();
+  }
+  return {
+    model,
+    update,
+    picking: picker2.picking,
+    supportsSwitch: () => agentSwitch === true,
+    openModel: (id) => picker2.open(id),
+    dispose() {
+      close2();
+      current = void 0;
+      picker2.dispose();
+    }
+  };
+}
+
+// editor/options.ts
+var shield = "M12 2 4 5v7q0 7 8 10 8-3 8-10V5z";
+var modes = /* @__PURE__ */ new Map([
+  [
+    "ask",
+    [
+      "승인 요청",
+      "M18 11V6a2 2 0 0 0-4 0v5-7a2 2 0 0 0-4 0v7-5a2 2 0 0 0-4 0v8l-1-1a2 2 0 0 0-3 3l4 4q2 2 5 2h4a7 7 0 0 0 7-7V9a2 2 0 0 0-4 0z"
+    ]
+  ],
+  [
+    "accept-edits",
+    [
+      "편집 허용",
+      "M12 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l5 5v2 M14 2v6h5 M20 12l2 2-6 6-3 1 1-3z"
+    ]
+  ],
+  ["auto", ["대신 승인", shield + " M8 12l3 3 5-6"]],
+  ["full-access", ["전체 액세스", shield + " M12 8v4m0 4h.01"]],
+  ["plan", ["계획 모드", "M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"]],
+  ["read-only", ["읽기 전용", shield]]
+]);
+function permissionSummary(options) {
+  switch (options.permission) {
+    case "ask":
+      return "미리 허용된 작업 외에는 실행 전에 승인을 요청합니다.";
+    case "accept-edits":
+      return "파일 편집은 허용하고 그 밖의 작업은 승인을 요청합니다.";
+    case "auto":
+      return "에이전트가 승인 요청을 검토합니다.";
+    case "full-access":
+      return "파일 편집과 명령 실행에 별도 승인을 요청하지 않습니다.";
+    default:
+      return "";
+  }
+}
+function createOptions(actions) {
+  const native = createModelPicker(actions);
+  const permission = button("권한", "permission-trigger");
+  permission.hidden = true;
+  permission.setAttribute("aria-haspopup", "dialog");
+  let close2;
+  let current;
+  let revealable = false;
+  function open() {
+    if (close2) return close2();
+    if (!current || permission.hidden) return;
+    const events = new AbortController();
+    const { signal } = events;
+    const popup = element("section", "session-options permission-options");
+    popup.setAttribute("role", "dialog");
+    popup.setAttribute("aria-label", "권한");
+    const [title2, hint] = permission.title.split("\n");
+    const go = button("원본 채팅 열기", "option-reveal");
+    go.disabled = !revealable;
+    go.append(glyph("M14 3h7v7m0-7L10 14m0-9H4v16h15v-7"));
+    const notice2 = element("div", "option-notice");
+    notice2.setAttribute("role", "status");
+    popup.append(
+      element("strong", "option-title", title2),
+      element("p", "", [hint, permissionSummary(current)].filter(Boolean).join(" ")),
+      element("p", "", "권한 변경과 도구 승인은 원본 채팅에서 진행하세요."),
+      go,
+      notice2
+    );
+    const place = () => {
+      const r = permission.getBoundingClientRect();
+      popup.style.left = Math.max(6, Math.min(r.left, innerWidth - popup.offsetWidth - 6)) + "px";
+      popup.style.top = Math.max(6, r.top - 4 - popup.offsetHeight) + "px";
+    };
+    const observer = new ResizeObserver(place);
+    close2 = (restore2 = true) => {
+      events.abort();
+      observer.disconnect();
+      close2 = void 0;
+      popup.remove();
+      permission.setAttribute("aria-expanded", "false");
+      if (restore2 && !permission.hidden) permission.focus({ preventScroll: true });
+    };
+    go.onclick = async (e) => {
+      if (!e.isTrusted || !revealable || go.disabled) return;
+      go.disabled = true;
+      try {
+        await actions.reveal();
+        if (!signal.aborted) close2?.(false);
+      } catch {
+        go.disabled = !revealable;
+        notice2.textContent = "원본 채팅을 열 수 없어요.";
+      }
+    };
+    const outside = (e) => {
+      if (!popup.contains(e.target) && !permission.contains(e.target))
+        close2?.(false);
+    };
+    document.addEventListener("pointerdown", outside, { capture: true, signal });
+    document.addEventListener("focusin", outside, { signal });
+    window.addEventListener("resize", place, { signal });
+    popup.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape" && !e.isComposing) close2?.();
+    };
+    document.body.append(popup);
+    observer.observe(popup);
+    place();
+    popup.tabIndex = -1;
+    permission.setAttribute("aria-expanded", "true");
+    (go.disabled ? popup : go).focus({ preventScroll: true });
+  }
+  permission.onclick = (e) => {
+    if (e.isTrusted) open();
+  };
+  permission.onkeydown = (e) => {
+    if (e.key === "ArrowDown" && !e.isComposing) {
+      e.preventDefault();
+      open();
+    }
+  };
+  function update(ctx, canReveal) {
+    native.update(ctx);
+    const data = ctx?.settings;
+    if (current?.version === data?.version && canReveal === revealable) return;
+    close2?.(false);
+    current = data;
+    revealable = canReveal;
+    permission.hidden = !data?.permissionSource && !data?.permission;
+    if (!data) return;
+    const { agent, permissionSource } = data;
+    const agentName = agent === "codex" ? "Codex" : agent === "claude" ? "Claude" : agent;
+    const mode = modes.get(data.permission ?? "");
+    const permissionName = mode?.[0] ?? (permissionSource === "own" ? agentName + " 설정" : "확인할 수 없음");
+    const source = permissionSource === "own" ? agentName + " 권한 설정을 사용합니다." : "이 채팅의 권한 설정입니다.";
+    permission.hidden = !permissionSource && !data.permission;
+    permission.setAttribute("aria-label", "권한 · " + permissionName);
+    permission.title = "권한 · " + permissionName + "\n" + source;
+    permission.replaceChildren(glyph(mode?.[1] ?? shield));
+  }
+  return {
+    ...native,
+    permission,
+    update,
+    dispose() {
+      close2?.(false);
+      native.dispose();
+    }
+  };
+}
+var optionsCss = `
+.compose .permission-trigger{width:28px;height:28px;padding:0;flex:none;color:var(--composer-faint)}
+.compose .permission-trigger svg{width:14px;height:14px;stroke-width:2}
+.compose .permission-trigger[aria-expanded=true]{background:var(--hover)}
+@container(max-width:340px){.compose .permission-trigger{width:26px;height:26px}}
+.session-options{position:fixed;z-index:95;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;max-height:calc(100vh - 12px);width:min(384px,calc(100vw - 12px));padding:0;border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));font:13px/1.5 var(--app-font);border:1px solid var(--line);box-shadow:0 4px 12px #0002,0 1px 3px #0001}
+.permission-options{width:min(278px,calc(100vw - 12px));padding:10px;gap:6px}
+.permission-options p,.option-description,.option-notice{margin:0;font-size:12px;color:var(--muted);white-space:normal;overflow-wrap:anywhere}
+.permission-options p,.option-title{padding:1px 5px}
+.option-description,.option-notice{padding:8px 12px}
+.option-notice{color:var(--danger)}
+.option-notice:empty{display:none}
+.option-reveal{justify-content:space-between;min-height:29px;white-space:normal;text-align:left}
+.option-reveal svg{height:13px;width:13px;color:var(--muted)}
+`;
+
+// editor/suggestion.ts
+var idle = "무엇이든 물어보세요.";
+function acceptsSuggestionKey(e) {
+  return (e.key === "Tab" || e.key === "ArrowRight") && !e.isComposing && e.keyCode !== 229 && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !e.repeat;
+}
+function suggestionField(input) {
+  const node = element("div", "suggestion-field");
+  const hint = element("div", "prompt-suggestion");
+  hint.dir = "auto";
+  hint.hidden = true;
+  const mirror = element("span");
+  mirror.setAttribute("aria-hidden", "true");
+  const badge = button("추천 문구 사용", "suggestion-tab");
+  badge.tabIndex = -1;
+  badge.textContent = "Tab";
+  hint.append(mirror, badge);
+  node.append(input, hint);
+  let shown;
+  let pressed;
+  function update(next) {
+    if (input.value !== "" || input.disabled || input.readOnly) next = void 0;
+    if (shown?.id === next?.id && shown?.text === next?.text && input.placeholder === (next?.text ?? idle))
+      return;
+    shown = next;
+    input.placeholder = next?.text ?? idle;
+    mirror.textContent = next?.text ?? "";
+    hint.hidden = !next;
+    if (next) input.setAttribute("aria-keyshortcuts", "Tab ArrowRight");
+    else input.removeAttribute("aria-keyshortcuts");
+  }
+  function accept() {
+    const suggestion = shown;
+    if (!suggestion || input.value !== "" || input.disabled || input.readOnly || !input.isConnected || document.hidden)
+      return false;
+    input.focus({ preventScroll: true });
+    if (document.activeElement !== input || shown !== suggestion || input.value !== "")
+      return false;
+    if (!document.execCommand?.("insertText", false, suggestion.text) && !input.value) {
+      input.setRangeText(suggestion.text, 0, 0, "end");
+      input.dispatchEvent(
+        new InputEvent("input", { bubbles: true, inputType: "insertText", data: suggestion.text })
+      );
+    }
+    return true;
+  }
+  badge.onpointerdown = () => {
+    pressed = shown?.id;
+  };
+  badge.onmousedown = (e) => e.preventDefault();
+  badge.onclick = (e) => {
+    if (e.isTrusted && (e.detail === 0 || pressed === shown?.id)) accept();
+    pressed = void 0;
+  };
+  function keydown(e) {
+    if (!e.isTrusted || !acceptsSuggestionKey(e) || !accept()) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+  return { node, update, keydown };
+}
+var suggestionCss = `
+.suggestion-field{position:relative;min-width:0}
+.compose .suggestion-field textarea{white-space:break-spaces;overflow-wrap:break-word}
+.prompt-suggestion{position:absolute;inset:4px 8px;overflow:hidden;pointer-events:none;white-space:break-spaces;overflow-wrap:break-word;user-select:none;font-family:var(--chat-font);font-size:var(--chat-size);line-height:var(--chat-line)}
+.prompt-suggestion>span{visibility:hidden}
+.compose .suggestion-tab{margin-inline-start:calc(var(--chat-ui-size)*3/7);vertical-align:middle;pointer-events:auto;border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:4px;background:color-mix(in srgb,var(--orca-secondary,var(--hover)) 70%,transparent);color:var(--muted);font-size:calc(var(--chat-ui-size)*11/14);line-height:calc(var(--chat-ui-size)*8/7);font-weight:500;opacity:.8;padding:0 calc(var(--chat-ui-size)/3.5)}
+.compose .suggestion-tab:enabled:hover{opacity:1}
+`;
+
+// editor/grid-shortcut.ts
+function isGridShortcut(event) {
+  return event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey && event.code === "KeyG" && !event.isComposing && event.keyCode !== 229;
+}
+function registerGridShortcut(onError) {
+  let pending = false;
+  document.addEventListener("keydown", async (event) => {
+    if (!event.isTrusted || event.defaultPrevented || !isGridShortcut(event) || document.hidden || document.querySelector("dialog[open],.picker,.layout-menu,.session-options,.file-menu"))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat || pending) return;
+    pending = true;
+    try {
+      const { outcome } = await orca.plugin.request("grid.toggle", {}, { timeoutMs: 3e4 });
+      if (!["opened", "returned", "busy"].includes(outcome)) onError(outcome);
+    } catch {
+      if (!document.hidden) onError("Grid 전환을 확인할 수 없어요. 하단 Grid 버튼을 확인하세요.");
+    } finally {
+      pending = false;
+    }
+  });
+}
+
+// editor/session-actions.ts
+function workspaceGroup(s) {
+  return JSON.stringify([s.projectId || s.project || "", s.workspaceId || s.workspace || ""]);
+}
+var valid = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{8,128}$/.test(id) && !id.startsWith("term_");
+function readPinned(raw) {
+  if (typeof raw === "string") {
+    try {
+      const ids2 = JSON.parse(raw);
+      if (Array.isArray(ids2)) return new Set(ids2.filter(valid).slice(0, 128));
+    } catch {
+    }
+  }
+  return /* @__PURE__ */ new Set();
+}
+function byPin(sessions3, pinned2) {
+  if (!pinned2.size) return sessions3;
+  return [
+    ...sessions3.filter((s) => pinned2.has(s.id)),
+    ...sessions3.filter((s) => !pinned2.has(s.id))
+  ];
+}
+var pinKey = "grid.sessions.pinned.v1";
+var pinned = /* @__PURE__ */ new Set();
+var icons = {
+  pin: "M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z",
+  edit: "M12 20h9M4 16 17 3l4 4L8 20H4z",
+  new: "M8 12h8M12 8v8M6 3h12a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H9l-6 2V6a3 3 0 0 1 3-3",
+  open: "M14 3h7v7m0-7L10 14m0-9H4v16h15v-7"
+};
+function sessionMenu(anchor, session, events) {
+  if (document.querySelector("dialog[open]")) return;
+  const id = session.id;
+  const dialog = element("dialog", "session-menu");
+  dialog.setAttribute("aria-label", title(session) + " 세션 메뉴");
+  const rect = anchor.getBoundingClientRect();
+  function dismiss() {
+    dialog.close();
+    if (anchor.isConnected) anchor.focus({ preventScroll: true });
+  }
+  dialog.onclose = () => dialog.remove();
+  dialog.addEventListener("pointerdown", (e) => {
+    if (e.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+      dismiss();
+  });
+  dialog.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      dismiss();
+      return;
+    }
+    if (!dialog.classList.contains("renaming") && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      const choices2 = Array.from(dialog.querySelectorAll("button"));
+      const i = choices2.indexOf(document.activeElement);
+      choices2[(i + (e.key === "ArrowUp" ? -1 : 1) + choices2.length) % choices2.length]?.focus();
+    }
+  });
+  let pending = false;
+  async function perform(kind, name2) {
+    if (pending || !dialog.open) return;
+    if (!events.canRun()) {
+      dismiss();
+      events.notify("세션이 바뀌었어요. 다시 선택하세요.");
+      return;
+    }
+    pending = true;
+    dismiss();
+    try {
+      if (kind === "pin") {
+        await events.pin();
+        return;
+      }
+      const info = await orca.plugin.request("grid.sessionAction", { action: "info", id });
+      if (!("token" in info) || !events.canRun() || info.agent !== session.agent)
+        throw { code: "conflict" };
+      if (kind === "open") {
+        await orca.plugin.request("grid.reveal", { id, key: info.key });
+      } else if (kind === "rename") {
+        const result = await orca.plugin.request("grid.sessionAction", {
+          action: "rename",
+          id,
+          token: info.token,
+          name: name2
+        });
+        if (!("renamed" in result)) throw Error();
+        await events.refresh();
+      } else {
+        const result = await orca.plugin.request("grid.sessionAction", {
+          action: "create",
+          id,
+          token: info.token
+        });
+        if (!("created" in result)) throw Error();
+        await events.refresh(events.canRun() ? result.created : void 0);
+      }
+    } catch (error) {
+      const code = error?.code;
+      events.notify(
+        code === "conflict" ? "세션이 바뀌었어요. 다시 선택하세요." : code === "not_permitted" ? "이 작업은 지원되는 로컬 채팅에서만 가능해요." : kind === "create" ? "새 채팅을 확인할 수 없어요. 다시 만들기 전에 원본 탭을 확인하세요." : kind === "pin" ? "고정 상태를 저장할 수 없어요." : kind === "rename" ? "이름 변경을 확인할 수 없어요. 원본 채팅을 확인하세요." : "원본 채팅을 열 수 없어요."
+      );
+    }
+  }
+  function rename() {
+    dialog.classList.add("renaming");
+    const label2 = element("label", "", "채팅 이름 변경");
+    const input = element("input");
+    input.autocomplete = "off";
+    input.type = "text";
+    input.maxLength = 128;
+    input.value = session.title;
+    label2.append(input);
+    const actions = element("div", "session-name-actions");
+    const cancel = element("button", "", "취소");
+    const apply = element("button", "", "변경");
+    cancel.type = apply.type = "button";
+    cancel.onclick = dismiss;
+    const validate = () => {
+      apply.disabled = !input.value.trim() || input.value.trim() === session.title || input.value.trim().length > 128;
+    };
+    input.oninput = validate;
+    const commit = (e) => {
+      validate();
+      if (e.isTrusted && !apply.disabled) void perform("rename", input.value.trim());
+    };
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.repeat && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        commit(e);
+      }
+    };
+    apply.onclick = commit;
+    actions.append(cancel, apply);
+    validate();
+    dialog.replaceChildren(label2, actions);
+    input.focus();
+    input.select();
+  }
+  function add(label2, icon2, fn) {
+    const button2 = element("button");
+    button2.type = "button";
+    button2.append(glyph(icons[icon2]), element("span", "clip", label2));
+    button2.onclick = (e) => {
+      if (e.isTrusted && e.detail < 2) fn();
+    };
+    dialog.append(button2);
+  }
+  add("원본 채팅 열기", "open", () => void perform("open"));
+  add("새 채팅 · " + session.agent, "new", () => void perform("create"));
+  add("채팅 이름 변경", "edit", rename);
+  add(pinned.has(id) ? "Grid 고정 해제" : "Grid에 고정", "pin", () => void perform("pin"));
+  document.body.append(dialog);
+  dialog.showModal();
+  const width = dialog.offsetWidth, height = dialog.offsetHeight;
+  dialog.style.left = Math.max(6, Math.min(rect.right - width, innerWidth - width - 6)) + "px";
+  dialog.style.top = Math.max(6, rect.bottom + height + 8 <= innerHeight ? rect.bottom + 3 : rect.top - height - 3) + "px";
+}
+var sessionCss = `
+.session-menu{width:max-content;min-width:min(194px,calc(100vw - 12px));max-width:min(336px,calc(100vw - 12px));max-height:calc(100vh - 12px);position:fixed;inset:auto;margin:0;padding:4px;color:var(--fg);background:var(--orca-popover,var(--bg));box-shadow:0 12px 36px #0002;border:1px solid var(--line);border-radius:9px;font:13px/20px var(--app-font)}
+.session-menu::backdrop{background:transparent}
+.session-menu>button{display:flex;width:100%;height:30px;justify-content:flex-start;gap:8px;text-align:left}
+.session-menu>button svg{color:var(--muted);width:14px;height:14px}
+.session-menu.renaming{width:min(330px,calc(100vw - 24px));padding:16px;inset:0!important;margin:auto}
+.session-menu.renaming label{display:block;font-weight:600}
+.session-menu.renaming input{margin:10px 0;display:block;width:100%;font-weight:400;border:1px solid var(--line);padding:6px 8px;border-radius:6px}
+.session-menu.renaming input:focus{border-color:var(--muted)}
+.session-name-actions{display:flex;justify-content:flex-end;gap:8px}
+.session-name-actions button:last-child{background:var(--fg);color:var(--bg)}
+`;
+
+// editor/picker.ts
+function label(s) {
+  const base = [s.project, s.workspace].filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") || "기타 작업 공간";
+  return s.disambiguator ? base + " · " + s.disambiguator : base;
+}
+function ago(ts) {
+  if (!ts) return "";
+  const mins = Math.floor((Date.now() - ts) / 6e4);
+  if (mins < 1) return "방금";
+  if (mins < 60) return mins + "분 전";
+  if (mins < 1440) return Math.floor(mins / 60) + "시간 전";
+  if (mins < 10080) return Math.floor(mins / 1440) + "일 전";
+  return new Date(ts).toLocaleDateString("ko-KR", { month: "short", day: "numeric" });
+}
+function picker(sessions3, selected, pick, origin, partial2 = false) {
+  const pane = origin.closest("[data-slot]");
+  const anchor = pane?.querySelector(".choose") ?? origin;
+  const current = selected[Number(pane?.dataset.slot)];
+  const active3 = sessions3.find((s) => s.id === current);
+  const groups = /* @__PURE__ */ new Map();
+  if (active3) groups.set(workspaceGroup(active3), []);
+  for (const s of byPin(
+    [...sessions3].sort((a, b) => b.updatedAt - a.updatedAt),
+    pinned
+  )) {
+    const key2 = workspaceGroup(s);
+    if (!groups.has(key2)) groups.set(key2, []);
+    groups.get(key2).push(s);
+  }
+  const box = element("section", "picker");
+  box.setAttribute("aria-label", "세션 선택");
+  const header2 = element("div", "picker-search");
+  const input = element("input");
+  input.placeholder = "작업 공간, 세션 또는 에이전트 검색";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-label", "세션 검색");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "true");
+  const close2 = button("닫기", "icon", "close");
+  const list = element("div", "picker-list");
+  list.id = "grid-session-options";
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "세션 목록");
+  input.setAttribute("aria-controls", list.id);
+  header2.append(icon("search"), input, close2);
+  box.append(header2, list);
+  if (partial2)
+    box.append(element("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요."));
+  let cursor = -1;
+  const choices2 = [];
+  const events = new AbortController();
+  const { signal } = events;
+  const dismiss = (restore2 = true) => {
+    if (signal.aborted) return;
+    events.abort();
+    box.remove();
+    origin.setAttribute("aria-expanded", "false");
+    if (restore2 && origin.isConnected) origin.focus({ preventScroll: true });
+  };
+  function choose2(s) {
+    if (signal.aborted) return;
+    dismiss();
+    pick(s);
+  }
+  function position2() {
+    if (!anchor.isConnected) return dismiss(false);
+    const rect = anchor.getBoundingClientRect();
+    const margin = 6;
+    const below = window.innerHeight - rect.bottom - 4 - margin;
+    const above = rect.top - 4 - margin;
+    const flip = below < 340 && above > below;
+    const height = Math.min(
+      430,
+      Math.max(150, flip ? above : below),
+      window.innerHeight - 2 * margin
+    );
+    const width = Math.min(398, window.innerWidth - 2 * margin);
+    box.style.width = width + "px";
+    box.style.maxHeight = height + "px";
+    box.style.left = Math.max(margin, Math.min(rect.left, window.innerWidth - margin - width)) + "px";
+    const offset = Math.max(
+      margin,
+      Math.min(
+        flip ? window.innerHeight - rect.top + 4 : rect.bottom + 4,
+        window.innerHeight - height - margin
+      )
+    );
+    box.style.top = flip ? "auto" : offset + "px";
+    box.style.bottom = flip ? offset + "px" : "auto";
+  }
+  function highlight2(index, scroll) {
+    if (!choices2.length) return;
+    choices2[cursor]?.row.setAttribute("aria-selected", "false");
+    cursor = (index + choices2.length) % choices2.length;
+    const row = choices2[cursor].row;
+    row.setAttribute("aria-selected", "true");
+    input.setAttribute("aria-activedescendant", row.id);
+    if (scroll) {
+      const bounds = list.getBoundingClientRect();
+      const position3 = row.getBoundingClientRect();
+      if (position3.top < bounds.top) list.scrollTop -= bounds.top - position3.top + 4;
+      else if (position3.bottom > bounds.bottom)
+        list.scrollTop += position3.bottom - bounds.bottom + 4;
+    }
+  }
+  function draw2() {
+    const words = input.value.toLowerCase().trim().split(/\s+/);
+    choices2.length = 0;
+    cursor = -1;
+    list.replaceChildren();
+    input.removeAttribute("aria-activedescendant");
+    for (const group of groups.values()) {
+      if (!group.length) continue;
+      const name2 = label(group[0]);
+      const section = element("div", "picker-group");
+      section.setAttribute("role", "group");
+      section.setAttribute("aria-label", name2);
+      const heading = element("div", "clip picker-heading", name2);
+      heading.setAttribute("aria-hidden", "true");
+      section.append(heading);
+      for (const s of group) {
+        const text = [title(s), subtitle(s), name2, s.id].join(" ").toLowerCase();
+        if (!words.every((term) => text.includes(term))) continue;
+        const row = element("div", "result");
+        const index = choices2.length;
+        row.id = list.id + "-" + index;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", "false");
+        const content = element("div", "picker-content");
+        const caption = [
+          pinned.has(s.id) ? "고정" : "",
+          s.agent,
+          statusLabel(s.state),
+          ago(s.updatedAt)
+        ].filter(Boolean).join(" · ");
+        content.append(
+          element("div", "clip picker-name", title(s)),
+          element("div", "clip picker-caption", caption)
+        );
+        row.title = title(s) + "\n" + name2 + " · " + caption;
+        row.append(dot(s.state), content);
+        const where = selected.indexOf(s.id);
+        if (where >= 0)
+          row.append(element("span", "picker-open", current === s.id ? "현재" : where + 1 + "번 칸"));
+        if (s.id === current) row.dataset.current = "true";
+        row.onpointermove = () => {
+          if (cursor !== index) highlight2(index, false);
+        };
+        row.onmousedown = (e) => e.preventDefault();
+        row.onclick = () => choose2(s);
+        section.append(row);
+        choices2.push({ row, session: s });
+      }
+      if (section.childElementCount > 1) list.append(section);
+    }
+    if (!choices2.length) {
+      const empty = element(
+        "div",
+        "picker-empty",
+        sessions3.length ? "검색 결과가 없습니다." : "Orca에서 채팅을 먼저 시작하세요."
+      );
+      empty.setAttribute("role", "status");
+      list.append(empty);
+    }
+    list.scrollTop = 0;
+    highlight2(0, false);
+  }
+  close2.onclick = () => dismiss();
+  input.oninput = draw2;
+  box.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      dismiss();
+      return;
+    }
+    if (e.target !== input) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      highlight2(cursor + (e.key === "ArrowDown" ? 1 : -1), true);
+    } else if (e.key === "Enter" && choices2[cursor]) {
+      e.preventDefault();
+      choose2(choices2[cursor].session);
+    }
+  };
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!box.contains(e.target) && !origin.contains(e.target)) dismiss(false);
+    },
+    { capture: true, signal }
+  );
+  document.addEventListener(
+    "focusin",
+    (e) => {
+      if (!box.contains(e.target) && !origin.contains(e.target)) dismiss(false);
+    },
+    { capture: true, signal }
+  );
+  window.addEventListener("resize", position2, { signal });
+  document.addEventListener(
+    "scroll",
+    (e) => {
+      if (e.target !== list) position2();
+    },
+    { capture: true, signal }
+  );
+  origin.setAttribute("aria-haspopup", "listbox");
+  origin.setAttribute("aria-expanded", "true");
+  document.body.append(box);
+  position2();
+  draw2();
+  input.focus({ preventScroll: true });
+  return () => dismiss();
+}
+var pickerCss = `
+.picker{position:fixed;z-index:90;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001;font:13px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+.picker-search{display:flex;align-items:center;gap:7px;flex:none;padding:6px 8px 6px 12px;border-bottom:1px solid var(--line);color:var(--muted)}
+.picker-search input{min-width:0;flex:1;height:26px;padding:0;background:transparent;color:var(--fg);border:0;outline:none;font:inherit}
+.picker-list{overflow-y:auto;min-height:0;padding:4px;overscroll-behavior:contain;scrollbar-width:thin}
+.picker-heading,.picker-caption,.picker-open{color:var(--muted);font-size:11px}
+.picker-heading{padding:7px 8px 3px;font-weight:550}
+.picker-group+.picker-group{border-top:1px solid var(--line);margin-top:4px}
+.picker .result{display:flex;align-items:center;gap:9px;cursor:pointer;user-select:none;padding:5px 9px;line-height:1.5;border-radius:6px}
+.picker .result[data-current=true]{background:var(--hover)}
+.picker .result[aria-selected=true]{background:color-mix(in srgb,currentColor 8%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 11%,transparent)}
+.picker-content{flex:1;min-width:0}
+.picker-name{font-size:12px;font-weight:500}
+.picker-open{white-space:nowrap}
+.picker-partial{padding:6px 10px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+.picker-empty{padding:26px 10px;text-align:center;color:var(--muted);font-size:12px}
+`;
+
+// editor/rail.ts
+function createRail(pick, close2, refresh) {
+  const node = element("aside", "session-rail");
+  node.setAttribute("aria-label", "그리드 세션");
+  const header2 = element("div", "rail-head");
+  const target = element("span", "rail-target");
+  target.setAttribute("aria-live", "polite");
+  const collapse = button("세션 목록 접기", "icon", "close");
+  collapse.onclick = close2;
+  const reopenButton = button("최근에 뺀 채팅 다시 열기 (⌘⇧T)", "icon rail-reopen");
+  reopenButton.replaceChildren(glyph("M3 12a9 9 0 1 1 3 7M3 5v7h6M12 7v5l4 2"));
+  reopenButton.hidden = true;
+  reopenButton.onclick = (e) => {
+    if (e.isTrusted) reopen();
+  };
+  header2.append(icon("grid"), element("span", "", "그리드"), target, reopenButton, collapse);
+  const field = element("div", "rail-search");
+  const search = element("input");
+  search.autocomplete = "off";
+  search.spellcheck = false;
+  search.placeholder = "세션 검색";
+  search.setAttribute("aria-label", "그리드 세션 검색");
+  const list = element("div", "rail-list");
+  list.id = "grid-rail-list";
+  search.setAttribute("aria-controls", list.id);
+  field.append(icon("search"), search);
+  const notice2 = element("div", "rail-notice");
+  notice2.setAttribute("role", "status");
+  notice2.hidden = true;
+  node.append(header2, field, list, notice2);
+  let partial2 = false;
+  let timer;
+  function notify(message = "") {
+    clearTimeout(timer);
+    notice2.textContent = message || (partial2 ? "일부 작업 공간의 세션이 목록에서 빠졌어요." : "");
+    notice2.hidden = !notice2.textContent;
+    if (message) timer = setTimeout(() => notify(), 5500);
+  }
+  let sessions3 = [];
+  let slots = [];
+  let active3 = 0;
+  let writable = false;
+  const rows = /* @__PURE__ */ new Map();
+  let sending2 = /* @__PURE__ */ new Set();
+  let dirty2 = false;
+  let loadingPins = true;
+  let pinning = Promise.resolve();
+  const removed = [];
+  function remember(id) {
+    const index = removed.indexOf(id);
+    if (index >= 0) removed.splice(index, 1);
+    removed.unshift(id);
+    if (removed.length > 32) removed.pop();
+  }
+  function recoverable() {
+    for (const id of removed) {
+      if (!slots.includes(id)) {
+        const s = sessions3.find((row) => row.id === id);
+        if (s) return s;
+      }
+    }
+  }
+  function busy() {
+    const id = slots[active3];
+    return !!id && sending2.has(id);
+  }
+  function reopen() {
+    const s = recoverable();
+    if (!s || !writable || busy()) return false;
+    pick(s);
+    return true;
+  }
+  function refreshPins(value) {
+    pinned.clear();
+    for (const id of readPinned(value)) pinned.add(id);
+    dirty2 = true;
+    if (!node.hidden) draw2();
+  }
+  void orca.storage.get(pinKey).then(refreshPins).catch(() => {
+  }).finally(() => {
+    loadingPins = false;
+  });
+  async function togglePin(id) {
+    if (loadingPins) throw Error("busy");
+    const next = readPinned(await orca.storage.get(pinKey));
+    if (next.has(id)) next.delete(id);
+    else if (next.size >= 128) {
+      notify("Grid에 고정한 채팅을 먼저 해제하세요.");
+      return;
+    } else next.add(id);
+    const data = JSON.stringify([...next]);
+    await orca.storage.set(pinKey, data);
+    refreshPins(data);
+  }
+  function markSlots() {
+    const text = active3 + 1 + "번 칸";
+    if (target.textContent !== text) target.textContent = text;
+    reopenButton.hidden = !recoverable();
+    reopenButton.disabled = !writable || busy();
+    for (const [id, { row, mark, more }] of rows) {
+      const index = slots.indexOf(id);
+      const current = index === active3;
+      row.setAttribute("aria-current", String(current));
+      row.disabled = !writable || busy() && index === -1;
+      more.disabled = !writable || sending2.has(id);
+      mark.hidden = index < 0;
+      mark.textContent = index < 0 ? "" : current ? "현재" : index + 1 + "번 칸";
+    }
+  }
+  function draw2(reset = false) {
+    dirty2 = false;
+    const focus2 = document.activeElement;
+    const focused = [...rows].find(([, item]) => item.row === focus2)?.[0];
+    const top = reset ? 0 : list.scrollTop;
+    const terms = search.value.trim().toLowerCase().split(/\s+/);
+    const groups = /* @__PURE__ */ new Map();
+    rows.clear();
+    for (const s of byPin(sessions3, pinned)) {
+      let menu = function() {
+        if (!writable || sending2.has(s.id)) return;
+        const index = active3, prior = slots[active3];
+        const canRun = () => writable && !sending2.has(s.id) && sessions3.some(
+          (next) => next.id === s.id && workspaceGroup(next) === key2 && next.agent === s.agent && next.title === s.title
+        );
+        sessionMenu(more, s, {
+          canRun,
+          pin: () => {
+            const write2 = pinning.then(() => togglePin(s.id));
+            pinning = write2.catch(() => {
+            });
+            return write2;
+          },
+          notify,
+          refresh: async (id) => {
+            const replace = id && index === active3 && slots[active3] === prior && !busy();
+            await refresh(replace ? id : void 0);
+            if (id && !slots.includes(id))
+              notify("새 채팅을 만들었어요. 세션 목록에서 선택하세요.");
+          }
+        });
+      };
+      const text = [title(s), subtitle(s), label(s), s.id].join(" ").toLowerCase();
+      if (!terms.every((term) => text.includes(term))) continue;
+      const name2 = label(s);
+      const key2 = workspaceGroup(s);
+      let group = groups.get(key2);
+      if (!group) {
+        group = element("section", "rail-group");
+        group.setAttribute("aria-label", name2);
+        const heading = element("div", "rail-heading clip", name2);
+        heading.title = name2;
+        group.append(heading);
+        groups.set(key2, group);
+      }
+      const row = button(title(s), "rail-session");
+      const state = statusLabel(s.state);
+      row.title = [title(s), name2, s.agent, state].filter(Boolean).join(" · ");
+      row.removeAttribute("aria-label");
+      const mark = element("span", "rail-mark");
+      const indicator = dot(s.state);
+      indicator.setAttribute("role", "img");
+      indicator.setAttribute("aria-label", state);
+      row.replaceChildren(indicator, element("span", "clip", title(s)), mark);
+      if (pinned.has(s.id)) {
+        const pin = glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z");
+        pin.classList.add("rail-pin");
+        row.insertBefore(pin, mark);
+        row.title += " · Grid에 고정";
+      }
+      row.onclick = () => {
+        if (writable && !row.disabled) pick(s);
+      };
+      const more = button(title(s) + " 세션 메뉴", "icon rail-more");
+      more.replaceChildren(glyph("M5 12h.01M12 12h.01M19 12h.01"));
+      more.setAttribute("aria-haspopup", "dialog");
+      more.onclick = (e) => {
+        if (e.isTrusted) menu();
+      };
+      row.oncontextmenu = (e) => {
+        if (e.isTrusted) {
+          e.preventDefault();
+          menu();
+        }
+      };
+      const wrap = element("div", "rail-row");
+      wrap.append(row, more);
+      group.append(wrap);
+      rows.set(s.id, { row, mark, more });
+    }
+    list.replaceChildren(...groups.values());
+    if (!rows.size) {
+      const empty = element(
+        "div",
+        "picker-empty",
+        sessions3.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다."
+      );
+      empty.setAttribute("role", "status");
+      list.append(empty);
+    }
+    markSlots();
+    list.scrollTop = top;
+    if (focused) (rows.get(focused)?.row ?? search).focus({ preventScroll: true });
+  }
+  search.oninput = () => draw2(true);
+  node.onkeydown = (e) => {
+    if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!search.value) return close2();
+      search.value = "";
+      draw2(true);
+      search.focus();
+      return;
+    }
+    if (!writable || !rows.size || e.target === collapse) return;
+    const items = [...rows.values()].map(({ row }) => row).filter((row) => !row.disabled);
+    if (!items.length || !(e.target === search || items.includes(e.target)))
+      return;
+    if (e.key === "Enter" && e.target === search) {
+      e.preventDefault();
+      if (!e.repeat) items[0].click();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const i = items.indexOf(e.target);
+      const next = e.key === "ArrowDown" ? i + 1 : i < 0 ? items.length - 1 : i - 1;
+      (items[next] ?? search).focus();
+    }
+  };
+  function update(next, selected, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set()) {
+    if (incomplete !== partial2) {
+      partial2 = incomplete;
+      notify();
+    }
+    sending2 = inFlight;
+    const changed = next.length !== sessions3.length || next.some((s, i) => {
+      const prev = sessions3[i];
+      return s.id !== prev.id || s.title !== prev.title || s.project !== prev.project || s.workspace !== prev.workspace || s.projectId !== prev.projectId || s.workspaceId !== prev.workspaceId || s.disambiguator !== prev.disambiguator || s.agent !== prev.agent || s.state !== prev.state;
+    });
+    sessions3 = next;
+    slots = selected;
+    active3 = index;
+    writable = enabled;
+    if (node.hidden) {
+      dirty2 = dirty2 || changed;
+      return;
+    }
+    if (changed || dirty2 || !list.childElementCount) draw2();
+    else markSlots();
+  }
+  return { node, search, update, remember, reopen };
+}
+var railCss = sessionCss + `
+.session-rail{display:flex;flex-direction:column;flex:none;width:clamp(180px,23vw,226px);min-height:0;height:100%;border-right:1px solid var(--line);background:var(--orca-sidebar,var(--bg));color:var(--orca-sidebar-foreground,var(--fg))}
+.rail-head,.rail-search{display:flex;align-items:center;gap:7px;flex:none;padding:0 8px 0 12px}
+.rail-head{height:36px;white-space:nowrap;font-size:12px;font-weight:550;border-bottom:1px solid var(--line)}
+.rail-target,.rail-mark,.rail-heading{font-size:11px;color:var(--muted)}
+.rail-target,.rail-mark{margin-left:auto;font-weight:400}
+.rail-mark{flex:none}
+.rail-search{height:34px;color:var(--muted);border-bottom:1px solid var(--line)}
+.rail-search input{min-width:0;flex:1;color:var(--fg);font-size:12px}
+.rail-search:focus-within{color:var(--fg);border-color:var(--muted)}
+.rail-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 5px 8px}
+.rail-heading{padding:11px 7px 3px;font-weight:550}
+.rail-row{display:flex;align-items:center;position:relative}
+.rail-row .rail-more{position:absolute;right:2px;opacity:0;pointer-events:none;padding:3px;flex:none}
+.rail-row .rail-more svg{stroke-width:4;stroke-linecap:round}
+.rail-row:is(:hover,:focus-within) .rail-more{opacity:1;pointer-events:auto}
+.rail-row:is(:hover,:focus-within) .rail-session{padding-right:24px}
+.rail-row .rail-pin{width:12px;height:12px;color:var(--muted);flex:none}
+.rail-notice{font-size:11px;color:var(--muted);padding:6px 9px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.rail-head .rail-reopen{padding:1px}
+@media(max-width:890px){.rail-head:has(.rail-reopen:not([hidden]))>svg{display:none}}
+.rail-session .clip{min-width:0}
+.rail-session{display:flex;min-width:0;justify-content:flex-start;width:100%;gap:7px;text-align:left;min-height:28px;font-size:13px}
+.rail-session[aria-current=true]{background:color-mix(in srgb,var(--fg) 9%,var(--bg));font-weight:500}
+.rail-session[aria-current=true] .rail-mark{color:inherit}
+`;
+
+// editor/menu.ts
+var presetsKey = "grid.presets.v1";
+var fontKey = "grid.font.v1";
+var font = 13;
+function setTypography() {
+  const css = document.documentElement.style;
+  css.setProperty("--chat-size", font + "px");
+  css.setProperty("--chat-ui-size", (font === 13 ? 14 : Math.min(20, font)) + "px");
+  css.setProperty("--chat-line", Math.round(font * 20 / 13) + "px");
+}
+async function appearance() {
+  const update = (s) => {
+    updateTypography(s);
+    if (s.cssFontFamily) document.documentElement.style.setProperty("--code-font", s.cssFontFamily);
+    const family = getComputedStyle(document.documentElement).getPropertyValue("--orca-font-sans").trim();
+    if (family && !/^["']?Geist["']?(,|$)/i.test(family))
+      document.documentElement.style.setProperty("--chat-font", family);
+    setTypography();
+  };
+  if (orca.host?.has?.("editor.readTypography")) {
+    orca.on("editor.typography.changed", update);
+    void orca.host.call("editor.readTypography").then(update).catch(() => {
+    });
+  }
+  try {
+    const size = await orca.storage.get(fontKey);
+    if (typeof size === "number" && size >= 12 && size <= 28) font = size;
+  } catch {
+  }
+  setTypography();
+}
+function glyph2(n) {
+  const svg = icon("grid");
+  const paths3 = [
+    "",
+    "M3 4h18v16H3z",
+    "M12 4v16",
+    "M9 4v16M15 4v16",
+    "M12 4v16",
+    "M9 4v8M15 4v8M12 12v8",
+    "M9 4v16M15 4v16"
+  ];
+  svg.querySelector("path").setAttribute("d", "M3 4h18v16H3z " + (n >= 4 ? "M3 12h18 " : "") + paths3[n]);
+  return svg;
+}
+function openLayout(anchor, options) {
+  const pop = element("section", "layout-menu");
+  pop.setAttribute("aria-label", "레이아웃 설정");
+  pop.setAttribute("role", "dialog");
+  const events = new AbortController(), { signal } = events;
+  const close2 = (restore2 = true) => {
+    if (signal.aborted) return;
+    events.abort();
+    pop.remove();
+    anchor.setAttribute("aria-expanded", "false");
+    if (restore2 && anchor.isConnected) anchor.focus({ preventScroll: true });
+  };
+  function place() {
+    if (!anchor.isConnected) return close2(false);
+    const r = anchor.getBoundingClientRect();
+    const x = Math.max(5, Math.min(innerWidth - pop.offsetWidth - 5, r.right - pop.offsetWidth));
+    const top = r.bottom + 4;
+    pop.style.left = x + "px";
+    pop.style.top = Math.max(5, Math.min(innerHeight - pop.offsetHeight - 5, top)) + "px";
+  }
+  const list = element("div", "layout-list");
+  for (let n = 1; n <= 6; n++) {
+    const b = button(n + "분할", "count");
+    b.dataset.count = String(n);
+    b.setAttribute("aria-pressed", String(n === options.board.slots.length));
+    b.replaceChildren(glyph2(n), element("span", "", String(n)));
+    b.disabled = !options.writable;
+    b.onclick = () => {
+      close2();
+      options.resize(n);
+    };
+    list.append(b);
+  }
+  const fill = button("최근 채팅 열기", "menu-action");
+  fill.dataset.recent = "";
+  fill.prepend(icon("plus"));
+  fill.disabled = !options.recent;
+  fill.onclick = () => {
+    close2();
+    options.fill();
+  };
+  const reset = button("균등하게 나누기", "menu-action");
+  reset.prepend(icon("reset"));
+  reset.disabled = !options.writable || options.board.slots.length === 1;
+  reset.onclick = () => {
+    close2();
+    options.reset();
+  };
+  const text = element("div", "text-settings");
+  const value = button(font + "px", "font-reset");
+  value.title = "기본 크기 복원";
+  function size(n) {
+    font = Math.min(28, Math.max(12, n));
+    setTypography();
+    value.textContent = font + "px";
+    void orca.storage.set(fontKey, font).catch(() => issue("글자 크기를 저장하지 못했어요."));
+  }
+  value.onclick = () => size(13);
+  const minus = button("글자 작게", "font-control");
+  minus.textContent = "−";
+  minus.onclick = () => size(font - 1);
+  const plus = button("글자 크게", "font-control");
+  plus.textContent = "+";
+  plus.onclick = () => size(font + 1);
+  text.append(element("span", "", "글자 크기"), minus, value, plus);
+  const presets = element("div", "presets");
+  const row = element("form", "preset-edit");
+  const input = element("input", "preset-input");
+  input.placeholder = "현재 배치 이름";
+  input.maxLength = 32;
+  input.setAttribute("aria-label", input.placeholder);
+  const save = button("저장", "save-preset");
+  save.type = "submit";
+  save.disabled = true;
+  row.append(input, save);
+  const message = element("div", "menu-error");
+  message.setAttribute("role", "status");
+  const issue = (reason) => {
+    message.textContent = reason;
+    place();
+  };
+  let all = null;
+  let saving2 = false;
+  async function store2(items) {
+    if (!all || saving2) return;
+    saving2 = true;
+    save.disabled = true;
+    try {
+      await orca.storage.set(presetsKey, JSON.stringify(items));
+      all = items;
+      input.value = "";
+      issue("");
+      draw2();
+    } catch {
+      issue("배치 목록을 저장할 수 없어요.");
+    } finally {
+      saving2 = false;
+      save.disabled = !all || !input.value.trim();
+    }
+  }
+  function draw2() {
+    presets.replaceChildren();
+    for (const [i, item] of (all ?? []).entries()) {
+      const saved = readSnapshot(item.layout);
+      if (!saved) continue;
+      const apply = button(item.name, "apply-preset");
+      apply.replaceChildren(glyph2(saved.slots.length), element("span", "clip", item.name));
+      apply.disabled = !options.writable;
+      apply.onclick = () => {
+        close2();
+        options.apply(saved, item.active);
+      };
+      const del = button(item.name + " 삭제", "remove-preset icon", "close");
+      del.onclick = () => {
+        if (!all) return;
+        if (del.textContent === "삭제") {
+          void store2(all.filter((_, j) => j !== i));
+          return;
+        }
+        del.textContent = "삭제";
+        del.classList.add("error");
+        del.onblur = () => {
+          del.replaceChildren(icon("close"));
+          del.classList.remove("error");
+        };
+      };
+      const line = element("div", "preset-row");
+      line.append(apply, del);
+      presets.append(line);
+    }
+    place();
+  }
+  input.oninput = () => {
+    save.disabled = !input.value.trim() || !all || saving2;
+    issue("");
+  };
+  row.onsubmit = (e) => {
+    e.preventDefault();
+    const name2 = input.value.trim();
+    if (!name2 || !all || saving2) return;
+    if (all.length >= 12) return issue("저장한 배치가 12개예요. 하나를 지우고 저장하세요.");
+    if (all.some((p) => p.name === name2)) return issue("이미 사용 중인 이름이에요.");
+    void store2([...all, { name: name2, layout: snapshot(options.board), active: options.active }]);
+  };
+  const connection = button("실시간 응답 연결", "menu-action stream-connection");
+  connection.prepend(icon("sync"));
+  connection.onclick = () => {
+    close2();
+    connectionDialog();
+  };
+  pop.append(
+    element("div", "section-title", "분할"),
+    list,
+    fill,
+    reset,
+    connection,
+    text,
+    element("div", "section-title", "저장한 배치"),
+    presets,
+    row,
+    message,
+    element(
+      "div",
+      "hints",
+      "탭 드래그로 위치 교환 · 빈 곳 두 번 클릭으로 확대\n⌃⌥ 방향키  칸 이동　⌃⌥ K  세션 선택\n⌃⌥ Enter  확대　Esc  복원　⌃⌥ L  배치"
+    )
+  );
+  anchor.setAttribute("aria-expanded", "true");
+  document.body.append(pop);
+  place();
+  list.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
+  void orca.storage.get(presetsKey).then((raw) => {
+    if (signal.aborted) return;
+    const data = raw === null ? [] : JSON.parse(String(raw));
+    if (!Array.isArray(data) || !data.every(
+      (x) => x && typeof x.name === "string" && readSnapshot(x.layout) && Number.isInteger(x.active)
+    ))
+      throw Error();
+    all = data;
+    draw2();
+    save.disabled = !input.value.trim();
+  }).catch(() => issue("배치 목록을 읽지 못했어요."));
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!pop.contains(e.target) && !anchor.contains(e.target)) close2(false);
+    },
+    { signal, capture: true }
+  );
+  document.addEventListener(
+    "focusin",
+    (e) => {
+      if (!pop.contains(e.target) && !anchor.contains(e.target)) close2(false);
+    },
+    { signal }
+  );
+  pop.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close2();
+    }
+    if (e.target !== input && e.key.match(/^[1-6]$/))
+      list.querySelector('[data-count="' + e.key + '"]')?.click();
+  };
+  window.addEventListener("resize", place, { signal });
+  return () => close2();
+}
+var menuCss = `
+.layout-menu{position:fixed;z-index:80;max-height:calc(100vh - 10px);overflow:auto;overscroll-behavior:contain;width:min(294px,calc(100vw - 10px));border:1px solid var(--line);border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001;font-size:12px;padding:5px;scrollbar-width:thin}
+.layout-menu .section-title{padding:5px 8px;color:var(--muted);font-size:11px;font-weight:550}
+.layout-list{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;margin:0 5px 6px}
+.count{flex-direction:column;gap:1px;color:var(--muted);padding:4px 0;font-size:11px}
+.count svg{width:23px;height:23px;stroke-width:1.5}
+.count[aria-pressed=true]{color:var(--fg);background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
+.layout-menu .menu-action,.apply-preset{width:100%;justify-content:flex-start;padding:6px 8px;gap:9px}
+.preset-row,.preset-edit,.text-settings{display:flex;gap:4px;align-items:center}
+.text-settings{border-block:1px solid var(--line);margin:4px 0;padding:4px 8px}
+.text-settings span{flex:1}
+.font-control{font-size:15px}
+.preset-edit{margin:4px 5px}
+.preset-input{flex:1;min-width:0;padding:5px 7px;border:1px solid var(--line);border-radius:6px}
+.preset-input:focus{border-color:var(--muted)}
+.apply-preset{flex:1;min-width:0}
+.save-preset{background:var(--hover)}
+.menu-error{font-size:11px;color:var(--danger);padding-inline:6px}
+.hints{border-top:1px solid var(--line);padding:7px 7px 3px;white-space:pre-line;font-size:11px;color:var(--muted);line-height:1.7;margin-top:7px}
+`;
+
+// editor/interaction.ts
+function neighbor(index, count, direction) {
+  if (count < 2) return index;
+  const top = count < 4 ? count : count === 4 ? 2 : 3;
+  const first = index < top;
+  const offset = first ? 0 : top;
+  const width = first ? top : count - top;
+  const col = index - offset;
+  if (direction === "ArrowLeft") return offset + (col + width - 1) % width;
+  if (direction === "ArrowRight") return offset + (col + 1) % width;
+  if (count === top || direction === "ArrowUp" === first) return index;
+  const other = first ? count - top : top;
+  return (first ? top : 0) + Math.floor((col + 0.5) * other / width);
+}
+function received(row) {
+  return row.role !== "user" || row.recallable === false && !row.steering;
+}
+function grew(before, after) {
+  return (after.text?.length ?? 0) > (before.text?.length ?? 0) || (after.output?.length ?? 0) > (before.output?.length ?? 0) || (after.detail?.length ?? 0) > (before.detail?.length ?? 0) || (after.images?.length ?? 0) > (before.images?.length ?? 0);
+}
+function firstNew(previous, next, missed) {
+  if (!previous.length || !next.length) return void 0;
+  const anchor = missed === void 0 ? void 0 : previous[missed];
+  const first = (at) => {
+    const idx2 = next.findIndex((row, i) => i >= at && received(row));
+    return idx2 < 0 ? void 0 : idx2;
+  };
+  if (next[0].itemId && previous[0].itemId) {
+    if (anchor?.itemId) {
+      const index = next.findIndex((row) => row.itemId === anchor.itemId);
+      if (index >= 0) return index;
+      if (anchor.sequence != null) {
+        const at = next.findIndex(
+          (row) => row.sequence != null && row.sequence >= anchor.sequence
+        );
+        if (at >= 0) return first(at);
+      }
+      return first(0);
+    }
+    const known = new Map(previous.map((row) => [row.itemId, row]));
+    const end = previous.at(-1)?.sequence;
+    const idx2 = next.findIndex((row) => {
+      if (!received(row)) return false;
+      const prior2 = known.get(row.itemId);
+      if (prior2) return grew(prior2, row);
+      return row.sequence == null || end == null || row.sequence >= end;
+    });
+    return idx2 < 0 ? void 0 : idx2;
+  }
+  const prior = previous.map((v) => JSON.stringify(v)), incoming = next.map((v) => JSON.stringify(v));
+  for (let n = Math.min(prior.length, incoming.length); n > 0; n--) {
+    if (incoming[0] !== prior[prior.length - n]) continue;
+    if (incoming.slice(0, n).every((v, i) => v === prior[prior.length - n + i]))
+      return first(missed === void 0 ? n : Math.max(0, missed + n - prior.length));
+  }
+  if (anchor) return first(0);
+  const idx = next.findIndex(
+    (row, i) => received(row) && (row.kind !== "tool" ? incoming[i] !== prior[i] : !!previous[i] && grew(previous[i], row))
+  );
+  return idx < 0 ? void 0 : idx;
+}
+function dragTitle(handle, owner, exchange) {
+  let drag;
+  let ignoreClick = false;
+  const clear = () => {
+    drag?.target?.classList.remove("drag-over");
+    owner.classList.remove("drag-origin");
+    owner.parentElement?.classList.remove("dragging");
+    drag = void 0;
+  };
+  handle.addEventListener("pointerdown", (e) => {
+    ignoreClick = false;
+    if (e.button !== 0 || !e.isPrimary || handle.disabled || owner.classList.contains("zoomed"))
+      return;
+    drag = { pointer: e.pointerId, x: e.clientX, y: e.clientY, started: false };
+    handle.setPointerCapture(e.pointerId);
+  });
+  handle.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    if (!drag.started && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    drag.started = true;
+    owner.classList.add("drag-origin");
+    owner.parentElement?.classList.add("dragging");
+    const to = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-slot]");
+    if (to !== drag.target) {
+      drag.target?.classList.remove("drag-over");
+      drag.target = to && to !== owner ? to : void 0;
+      drag.target?.classList.add("drag-over");
+    }
+  });
+  handle.addEventListener("pointerup", (e) => {
+    if (drag?.pointer !== e.pointerId) return;
+    const target = drag.target;
+    ignoreClick = drag.started;
+    clear();
+    if (target?.isConnected) exchange(Number(target.dataset.slot));
+  });
+  handle.addEventListener(
+    "click",
+    (e) => {
+      if (ignoreClick && e.detail) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      ignoreClick = false;
+    },
+    true
+  );
+  handle.addEventListener("lostpointercapture", clear);
+  handle.addEventListener("pointercancel", clear);
+  return clear;
+}
+
+// editor/main.ts
+setImageLoader(loadChatImage);
+style(
+  pickerCss + menuCss + railCss + queueCss + workerDockCss + questionCss + slashCss + findCss + markdownCss + imagesCss + fileMenuCss + filePaneCss + previewStyles + attachmentsCss + connectionCss + replyCss + suggestionCss + optionsCss
+);
+void appearance();
+void loadFilePreference();
+document.documentElement.lang = "ko";
+var sync = button("다시 시도", "icon", "sync");
+var notice = element("div", "status");
+var noticeText = element("span");
+notice.append(noticeText, sync);
+notice.setAttribute("role", "status");
+notice.hidden = true;
+var stage2 = element("div", "stage");
+var root = element("main", "grid");
+var frame = element("div", "grid-frame");
+var railButton = button("그리드 세션 목록 열기", "icon grid-toggle", "grid");
+var compact = matchMedia("(max-width: 759px)");
+var railKey = "grid.rail.open.v1";
+var partial = false;
+var rail = createRail(
+  (s) => {
+    if (!writeable() || !lookup.has(s.id)) return;
+    if (compact.matches) showRail(false);
+    select(active2, s);
+  },
+  closeRail,
+  async (id) => {
+    const cell = cells2[active2];
+    for (const ms of [0, 240, 620, 1e3]) {
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+      await poll(true);
+      if (!id || cell !== cells2[active2] || !writeable()) return;
+      const session = lookup.get(id);
+      if (session) {
+        if (compact.matches) showRail(false);
+        select(active2, session);
+        return;
+      }
+    }
+  }
+);
+rail.node.id = "grid-sessions";
+rail.node.hidden = true;
+railButton.title = "그리드 세션 목록 열기 (⌃⌥B)";
+railButton.setAttribute("aria-controls", rail.node.id);
+railButton.setAttribute("aria-expanded", "false");
+railButton.onpointerdown = (e) => e.stopPropagation();
+railButton.addEventListener("focusin", (e) => e.stopPropagation());
+railButton.onclick = () => showRail(true);
+compact.addEventListener("change", () => {
+  if (compact.matches && !rail.node.hidden) showRail(false, false);
+});
+stage2.append(root);
+frame.append(rail.node, stage2);
+document.body.replaceChildren(notice, frame);
+var filesPane = createFilePane(
+  frame,
+  () => {
+    requestAnimationFrame(
+      () => cells2[active2]?.node.scrollIntoView({ block: "nearest", inline: "nearest" })
+    );
+  },
+  () => valid2 && !doc.readOnly && !muted
+);
+var doc = await start();
+var board = { version: 1, slots: [null], splits: {} };
+var valid2 = false;
+var muted = false;
+var storageKey = "";
+var write = createWriter(orca.storage);
+var sharedLayout;
+var saving = false;
+var saveNumber = 0;
+var revision = 0;
+var active2 = 0;
+var zoomed = false;
+var wantFocus;
+var menuClose;
+var focusKey = () => storageKey + ".focus";
+var menuOpen = () => !!document.querySelector(
+  '.layout-menu,.picker,.session-options,.file-menu,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]'
+);
+function filesPaneFocused() {
+  return !!document.activeElement?.closest(".file-pane");
+}
+function rememberFocus() {
+  if (valid2 && !doc.readOnly && storageKey)
+    void orca.storage.set(focusKey(), active2).catch(() => {
+    });
+}
+var disposeLayout = () => {
+};
+var dismissPicker;
+var sessions2 = [];
+var lookup = /* @__PURE__ */ new Map();
+var lastList = 0;
+var online = false;
+var listFlight;
+var cells2 = [];
+var draftFor = createDraftStore();
+var sending = /* @__PURE__ */ new Set();
+var ids = () => board.slots;
+var writeable = () => valid2 && !doc.readOnly;
+function updateRail() {
+  rail.update(sessions2, ids(), active2, writeable(), partial, sending);
+}
+function closeRail() {
+  showRail(false);
+  giveFocus(active2);
+}
+function showRail(open, interactive = true) {
+  rail.node.hidden = !open;
+  railButton.hidden = open;
+  railButton.setAttribute("aria-expanded", String(open));
+  updateRail();
+  if (!interactive) return;
+  if (!compact.matches) void orca.storage.set(railKey, open).catch(() => {
+  });
+  if (open) rail.search.focus({ preventScroll: true });
+}
+var saveError2 = "";
+var connectionError = "";
+var operationError = "";
+function announce() {
+  const text = saveError2 || connectionError || operationError || (cells2.some((c) => c.stale) ? "일부 대화를 갱신하지 못했어요." : "") || (!valid2 ? "잘못된 그리드 파일입니다. Source에서 내용을 확인하세요." : doc.readOnly ? "읽기 전용입니다. 변경하려면 편집 가능한 파일로 여세요." : "");
+  noticeText.textContent = text;
+  sync.hidden = !(saveError2 || connectionError || cells2.some((c) => c.stale));
+  notice.hidden = !text;
+}
+function controls2() {
+  sync.disabled = !!listFlight;
+  for (const cell of cells2) cell.update();
+  updateRail();
+  announce();
+}
+function focus(index) {
+  if (index < 0 || index >= cells2.length) return;
+  const changed = active2 !== index;
+  active2 = index;
+  if (changed) {
+    rememberFocus();
+    updateRail();
+  }
+  const current = cells2[index];
+  if (current.following && current.unreadFrom !== void 0 && !document.hidden)
+    current.clearUnread();
+  cells2.forEach((c, i) => c.node.classList.toggle("selected", i === index));
+}
+function persist() {
+  if (!valid2 || doc.readOnly) return;
+  const gen = revision;
+  const seq = ++saveNumber;
+  saving = true;
+  void write(storageKey, board).then(
+    () => {
+      if (gen === revision && seq === saveNumber) {
+        saving = false;
+        saveError2 = "";
+        sharedLayout?.refresh();
+        announce();
+      }
+    },
+    () => {
+      if (gen === revision && seq === saveNumber) {
+        saving = false;
+        saveError2 = "배치 자동 저장 실패 · 새로고침 버튼으로 다시 시도하세요.";
+        announce();
+      }
+    }
+  );
+}
+function assign(changes, index) {
+  if (!writeable()) return;
+  const slots = board.slots.slice();
+  for (const [pos, s] of changes) {
+    if (!lookup.has(s.id) || pos >= slots.length) return;
+    slots[pos] = s.id;
+  }
+  setSlots(slots, index);
+}
+function giveFocus(index) {
+  const c = cells2[index];
+  if (!c) return;
+  if (zoomed && index !== active2) {
+    zoomed = false;
+    position();
+  }
+  focus(index);
+  c.node.scrollIntoView({ block: "nearest", inline: "nearest" });
+  wantFocus = void 0;
+  if (!c.id || !lookup.has(c.id)) {
+    c.change.focus({ preventScroll: true });
+    return;
+  }
+  if (c.questions.blocking()) {
+    c.questions.node.focus({ preventScroll: true });
+    return;
+  }
+  if (c.input.disabled) {
+    wantFocus = c;
+    c.change.focus({ preventScroll: true });
+    return;
+  }
+  c.input.focus({ preventScroll: true });
+  const pos = c.draft.position;
+  if (pos) c.input.setSelectionRange(...pos);
+}
+function select(index, session) {
+  const other = ids().indexOf(session.id);
+  if (other !== -1) {
+    giveFocus(other);
+    return;
+  }
+  assign(/* @__PURE__ */ new Map([[index, session]]), index);
+  if (ids()[index] === session.id) giveFocus(index);
+}
+function choose(index, anchor) {
+  if (!writeable()) return;
+  const toggle = anchor.getAttribute("aria-expanded") === "true";
+  dismissPicker?.();
+  menuClose?.();
+  if (toggle) return;
+  const gen = revision;
+  dismissPicker = picker(
+    sessions2,
+    ids(),
+    (s) => {
+      if (gen === revision && writeable()) select(index, s);
+    },
+    anchor,
+    partial
+  );
+}
+function fillRecent() {
+  if (!writeable()) return;
+  const available = recent(sessions2, ids());
+  const picks = /* @__PURE__ */ new Map();
+  board.slots.forEach((ref, i) => {
+    if (!ref && available.length) picks.set(i, available.shift());
+  });
+  if (picks.size) assign(picks, active2);
+  else {
+    operationError = "더 불러올 채팅이 없어요. Orca에서 새 채팅을 열어 주세요.";
+    announce();
+  }
+}
+function setSlots(slots, index, splits = board.splits) {
+  if (!writeable()) return;
+  if ([...sending].some((id) => board.slots.includes(id) && !slots.includes(id))) {
+    operationError = "전송 중인 칸은 전송이 끝나면 닫을 수 있어요.";
+    announce();
+    position();
+    return;
+  }
+  if (cells2.some((c) => c.queue.editing() && !slots.includes(c.id))) {
+    operationError = "편집 중인 대기 메시지를 저장하거나 취소한 뒤 칸을 바꾸세요.";
+    announce();
+    position();
+    return;
+  }
+  board.splits = splits;
+  board.slots = slots;
+  active2 = Math.max(0, Math.min(index, slots.length - 1));
+  operationError = "";
+  draw();
+  persist();
+  rememberFocus();
+}
+function close(index) {
+  if (!writeable()) return;
+  const id = board.slots[index];
+  if (id && sending.has(id)) return;
+  if (id && !cells2[index].queue.editing()) rail.remember(id);
+  zoomed = false;
+  const slots = board.slots.slice();
+  slots.splice(index, 1);
+  setSlots(slots.length ? slots : [null], index < active2 ? active2 - 1 : active2);
+}
+function changeCount(count) {
+  if (!writeable()) return;
+  zoomed = false;
+  if (count === board.slots.length) {
+    position();
+    return;
+  }
+  const next = resize(board.slots, count, active2);
+  const selected = board.slots[active2];
+  setSlots(next, selected ? next.indexOf(selected) : active2);
+}
+function toggleZoom(index) {
+  if (cells2.length < 2) return;
+  dismissPicker?.();
+  menuClose?.();
+  focus(index);
+  zoomed = !zoomed;
+  position();
+  const cell = cells2[index];
+  cell.node.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (!cell.input.disabled) giveFocus(index);
+}
+function layoutMenu(cell) {
+  const trigger = cell.layout;
+  const toggle = trigger.getAttribute("aria-expanded") === "true";
+  dismissPicker?.();
+  menuClose?.();
+  if (toggle) return;
+  menuClose = openLayout(trigger, {
+    board,
+    active: active2,
+    writable: writeable(),
+    recent: writeable() && online && !!sessions2.length && board.slots.includes(null),
+    resize: changeCount,
+    fill: fillRecent,
+    reset: () => {
+      if (writeable()) {
+        zoomed = false;
+        delete board.splits[cells2.length];
+        position();
+        persist();
+      }
+    },
+    apply: (saved, index) => {
+      if (writeable()) {
+        zoomed = false;
+        setSlots(saved.slots, index, saved.splits);
+      }
+    }
+  });
+}
+function swap(from, to) {
+  if (zoomed || !writeable() || from === to || !cells2[to]) return;
+  const slots = board.slots.slice();
+  [slots[from], slots[to]] = [slots[to], slots[from]];
+  setSlots(slots, to);
+  giveFocus(to);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229 || menuOpen() || !cells2[active2]) return;
+  if (e.key === "Escape" && cells2[active2].reply.active() && !cells2[active2].input.disabled) {
+    e.preventDefault();
+    cells2[active2].reply.clear();
+    cells2[active2].input.focus({ preventScroll: true });
+    return;
+  }
+  if (e.key === "Escape" && zoomed) {
+    e.preventDefault();
+    toggleZoom(active2);
+    return;
+  }
+  if (e.isTrusted && e.metaKey && e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyT" && !e.repeat && writeable() && !filesPaneFocused()) {
+    e.preventDefault();
+    void rail.reopen();
+    return;
+  }
+  if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) return;
+  if (e.code.startsWith("Arrow")) giveFocus(neighbor(active2, cells2.length, e.code));
+  else if (e.code === "KeyB") {
+    if (rail.node.hidden) showRail(true);
+    else closeRail();
+  } else if (e.code === "Enter") toggleZoom(active2);
+  else if (e.code === "KeyK") choose(active2, cells2[active2].change);
+  else if (e.code === "KeyL") layoutMenu(cells2[active2]);
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+});
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    wantFocus = void 0;
+    if (compact.matches && !rail.node.hidden && !rail.node.contains(e.target))
+      showRail(false);
+  },
+  true
+);
+var Cell = class {
+  constructor(index, id) {
+    this.id = id;
+    this.index = index;
+    this.node.dataset.slot = String(index);
+    this.node.onpointerdown = () => focus(this.index);
+    this.node.addEventListener("focusin", () => focus(this.index));
+    this.change.onclick = () => choose(this.index, this.change);
+    this.remove.onclick = () => close(this.index);
+    this.pick.onclick = () => choose(this.index, this.pick);
+    this.pick.prepend(icon("plus"));
+    this.cancelDrag = dragTitle(this.change, this.node, (target) => swap(this.index, target));
+    this.head.title = "빈 곳을 두 번 클릭해 확대 또는 복원";
+    this.head.ondblclick = (e) => {
+      if (e.target === this.head) toggleZoom(this.index);
+    };
+    this.zoom.onclick = () => toggleZoom(this.index);
+    this.layout.onclick = () => layoutMenu(this);
+    this.layout.setAttribute("aria-haspopup", "dialog");
+    this.layout.title = "분할 및 배치 (⌃⌥L)";
+    this.head.append(this.change, this.finder.button, this.zoom, this.layout, this.remove);
+    const inner = element("div", "empty-inner");
+    this.recentButton.onclick = fillRecent;
+    inner.append(this.pick, this.recentButton);
+    this.empty.append(inner);
+    this.historyStatus.setAttribute("role", "status");
+    this.historyStatus.hidden = true;
+    this.body.append(
+      this.finder.bar,
+      this.stream,
+      this.bottom,
+      this.workerDock.node,
+      this.historyStatus
+    );
+    this.stream.tabIndex = 0;
+    this.node.addEventListener(
+      "keydown",
+      (event) => {
+        if (!fileShortcut(event)) return;
+        this.openDraft(event);
+        if (!event.defaultPrevented) this.openFile(event);
+      },
+      true
+    );
+    for (const type of ["click", "auxclick", "contextmenu"]) {
+      this.node.addEventListener(type, (event) => this.openDraft(event), true);
+      this.node.addEventListener(type, (event) => this.openFile(event));
+    }
+    this.stream.addEventListener("grid-image-size", () => this.end());
+    this.stream.setAttribute("aria-label", "대화 기록");
+    this.stream.addEventListener(
+      "wheel",
+      (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || event.deltaY >= 0 || Math.abs(event.deltaX) > Math.abs(event.deltaY) || this.stream.scrollTop > (this.historyStatus.hidden ? 1 : 600) || !this.older)
+          return;
+        for (let node = event.target; node && node !== this.stream; node = node.parentElement) {
+          if (node.scrollHeight <= node.clientHeight) continue;
+          const style2 = getComputedStyle(node);
+          if (/^(auto|scroll)$/.test(style2.overflowY) && (node.scrollTop > 0 || style2.overscrollBehaviorY !== "auto"))
+            return;
+        }
+        void this.fetchOlder();
+      },
+      { passive: true }
+    );
+    this.stream.addEventListener("keydown", (event) => {
+      if (event.target === this.stream && this.stream.scrollTop <= 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && ["PageUp", "ArrowUp", "Home"].includes(event.key))
+        void this.fetchOlder();
+    });
+    this.stream.onscroll = () => {
+      if (this.node.hidden || !this.stream.clientHeight) return;
+      const top = this.stream.scrollTop;
+      const gap = this.stream.scrollHeight - this.stream.clientHeight - top;
+      if (gap <= 4) this.following = true;
+      else if (top < this.previousTop) this.following = false;
+      this.bottom.hidden = gap < 48 && this.unreadFrom === void 0;
+      if (this.historyStatus.hidden && top < this.previousTop && top < 600 && (!this.following || top <= 1))
+        void this.fetchOlder();
+      if (!this.olderRequest && (top > 600 || this.following)) this.historyStatus.hidden = true;
+      this.previousTop = top;
+      if (this.following && this.unreadFrom !== void 0 && !this.node.hidden && active2 === this.index && !document.hidden) {
+        this.clearUnread();
+      }
+    };
+    this.bottom.hidden = true;
+    this.bottom.onclick = () => {
+      this.following = true;
+      this.clearUnread();
+      this.end();
+    };
+    this.observer = new ResizeObserver(() => this.end());
+    this.observer.observe(this.stream);
+    this.node.addEventListener("keydown", this.questions.keydown);
+    const compose = this.compose;
+    const meta = element("div", "meta");
+    this.note.setAttribute("role", "status");
+    this.attachments = createAttachments(this.input, this.node, () => {
+      if (!this.id) return;
+      this.draft.files = this.attachments.items();
+      this.backup();
+      if (!this.draft.uncertain) this.draft.note = void 0;
+      this.update();
+      this.end();
+    });
+    meta.append(
+      this.attachments.button,
+      this.options.permission,
+      this.where,
+      this.state,
+      this.options.model,
+      this.send,
+      this.stop
+    );
+    compose.append(this.reply.node, this.attachments.node, this.suggestion.node, meta);
+    this.workspaceButton.append(this.workspaceLabel);
+    this.workspaceButton.onclick = (e) => {
+      if (!e.isTrusted || e.detail > 1 || this.disposed || !this.id) return;
+      const draft = this.draft;
+      void this.openOriginal().catch(() => {
+        if (!this.disposed && draft === this.draft) {
+          draft.note = "원본 채팅을 열지 못했어요.";
+          this.update();
+        }
+      });
+    };
+    this.streamButton.onclick = (e) => {
+      if (e.isTrusted) connectionDialog();
+    };
+    this.context.append(this.workspaceButton, this.streamButton);
+    this.foot.append(this.questions.node, this.queue.node, this.note, compose, this.context);
+    this.node.append(this.head, this.empty, this.body, this.foot);
+    this.input.rows = 1;
+    const remember = () => {
+      if (this.loaded) this.draft.position = [this.input.selectionStart, this.input.selectionEnd];
+    };
+    const syncInput = () => {
+      this.recalled = void 0;
+      remember();
+      if (this.id) {
+        this.draft.text = this.input.value;
+        if (!this.draft.uncertain) this.draft.note = void 0;
+        this.backup();
+        this.update();
+        this.grow();
+      }
+    };
+    this.input.addEventListener("compositionstart", () => {
+      this.editing = true;
+      this.suggestion.update();
+    });
+    const finishComposition = () => {
+      if (!this.editing) return;
+      this.editing = false;
+      syncInput();
+      if (this.stale) void this.refresh(true);
+    };
+    this.input.addEventListener("compositionend", finishComposition);
+    this.input.onblur = () => {
+      finishComposition();
+      remember();
+      void flushChat(this.draft);
+    };
+    this.input.onselect = remember;
+    this.input.oninput = syncInput;
+    this.input.onkeydown = (e) => {
+      if (this.slash.keydown(e)) return;
+      if (e.isTrusted && !this.editing && !e.isComposing && e.keyCode !== 229 && !e.altKey && !menuOpen()) {
+        if (e.key === "Escape" && this.turnKey && !this.reply.active() && !zoomed && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) void this.interrupt(true);
+          return;
+        }
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) {
+            if (e.shiftKey || !this.input.value.trim() && !this.attachments.items().length)
+              void this.steerHead();
+            else void this.submit(true);
+          }
+          return;
+        }
+      }
+      if (!this.editing && !menuOpen() && this.suggestion.keydown(e)) return;
+      if (!this.editing && !e.isComposing && e.keyCode !== 229 && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !this.attachments.items().length && (e.key === "ArrowUp" || e.key === "ArrowDown") && (this.recalled || !this.input.value && e.key === "ArrowUp") && visualEdge(this.input, e.key === "ArrowUp" ? "start" : "end")) {
+        const items = this.recalled?.items ?? recallItems(this.entries);
+        if (items.length) {
+          e.preventDefault();
+          const index2 = Math.min(
+            items.length - 1,
+            (this.recalled?.index ?? -1) + (e.key === "ArrowUp" ? 1 : -1)
+          );
+          this.input.value = items[index2] ?? "";
+          this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+          this.input.dispatchEvent(new InputEvent("input"));
+          if (index2 >= 0) this.recalled = { items, index: index2 };
+          return;
+        }
+      }
+      if (this.editing || e.isComposing || e.keyCode === 229 || e.key !== "Enter" || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey)
+        return;
+      e.preventDefault();
+      if (e.isTrusted && !e.repeat) void this.submit();
+    };
+    this.send.onclick = (e) => {
+      if (e.isTrusted && e.detail < 2) void this.submit();
+    };
+    this.stop.onclick = (e) => {
+      if (e.isTrusted && e.detail < 2) void this.interrupt();
+    };
+    this.send.title = "Enter로 전송 · Shift+Enter로 줄바꿈";
+    this.update();
+  }
+  id;
+  node = element("section", "pane");
+  draft = { text: "", files: [] };
+  input = element("textarea");
+  suggestion = suggestionField(this.input);
+  promptSuggestion;
+  question;
+  compose = element("div", "compose");
+  questions = createQuestions(
+    () => !this.disposed && active2 === this.index && !this.node.hidden && !menuOpen(),
+    async (answer) => {
+      const id = this.id;
+      if (!id || !valid2 || !online || doc.readOnly || this.stale || this.disposed || this.question?.key !== answer.key || sending.has(id))
+        throw { code: "conflict" };
+      sending.add(id);
+      this.update();
+      try {
+        const result = await orca.plugin.request("grid.answer", { id, ...answer });
+        if (result.accepted !== true) throw Error("unconfirmed");
+      } finally {
+        sending.delete(id);
+        if (!this.disposed) this.update();
+      }
+    },
+    () => {
+      if (!this.disposed) {
+        this.version = void 0;
+        this.update();
+        void this.refresh(true);
+      }
+    },
+    () => this.id
+  );
+  slash = createSlash(
+    this.input,
+    () => this.openOriginal(),
+    (id) => this.options.openModel(id),
+    () => {
+      this.optionsRead = 0;
+      void this.refresh(true);
+    },
+    async (signal, requireChoices) => !this.settings || requireChoices && !this.settings.models.length ? this.loadModels(signal) : this.settings,
+    async (key2, value, version) => {
+      await this.changeOptions({ [key2]: value }, version);
+      if (this.draft.pick) this.selectAgent(void 0);
+    }
+  );
+  submittedSuggestion;
+  head = element("div", "pane-head");
+  change = button("세션 변경", "choose");
+  zoom = button("확대", "icon maximize", "zoom");
+  layout = button("분할 및 배치", "icon layout-trigger", "panels");
+  recentButton = button("최근 채팅 열기", "recent");
+  cancelDrag;
+  version;
+  liveRevision;
+  entries = [];
+  scope;
+  older;
+  olderRequest;
+  historyStatus = element("div", "history-status");
+  expandedHistory = false;
+  renderState = { state: "", truncated: false };
+  settings;
+  optionsRead = 0;
+  context = element("div", "chat-context");
+  workspaceLabel = element("span", "clip");
+  workspaceButton = button("원본 채팅 열기", "context-workspace", "branch");
+  streamButton = button("실시간 응답 연결", "context-stream", "activity");
+  optionRevision = 0;
+  changingOption = false;
+  options = createOptions({
+    change: (values, version) => this.changeOptions(values, version),
+    select: (pick) => this.selectAgent(pick),
+    reveal: () => this.openOriginal(),
+    load: (signal) => this.loadModels(signal),
+    focus: () => {
+      if (!this.disposed && !this.node.hidden && active2 === this.index && !this.input.disabled)
+        this.input.focus({ preventScroll: true });
+    },
+    error: (note) => {
+      if (this.disposed || this.draft.uncertain) return;
+      this.draft.note = note;
+      this.update();
+    }
+  });
+  selectAgent(pick) {
+    const id = this.id;
+    if (!id || this.disposed || !this.scope || this.scope !== this.draft.scope || doc.readOnly || !valid2 || !online || this.stale || sending.has(id) || pick && (pick.pickedFromAgent !== lookup.get(id)?.agent || !this.queueView?.key))
+      throw { code: "conflict" };
+    this.draft.pick = pick;
+    if (!this.draft.uncertain) this.draft.note = void 0;
+    this.backup();
+    this.update();
+  }
+  async loadModels(life) {
+    const { id, scope } = this;
+    if (!id || this.changingOption) throw { code: "conflict" };
+    const revision2 = ++this.optionRevision;
+    const signal = AbortSignal.any([life, AbortSignal.timeout(6500)]);
+    const check4 = () => {
+      signal.throwIfAborted();
+      if (this.disposed || this.node.hidden || !online || this.stale || !lookup.has(id) || this.id !== id || this.scope !== scope || revision2 !== this.optionRevision)
+        throw { code: "conflict" };
+    };
+    for (const delay of [0, 350, 800, 1600]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      check4();
+      await requestSlot();
+      check4();
+      const result = await orca.plugin.request(
+        "grid.options",
+        { id, action: "catalog" },
+        { signal }
+      );
+      check4();
+      if (result.listingInProgress) continue;
+      this.settings = result;
+      this.optionsRead = Date.now();
+      this.update();
+      return result;
+    }
+    throw { code: "unavailable" };
+  }
+  async changeOptions(values, version) {
+    const id = this.id;
+    if (!id || this.disposed || doc.readOnly || !online || !valid2 || this.stale || !lookup.has(id) || this.changingOption || this.settings?.version !== version || sending.has(id))
+      throw { code: "conflict" };
+    this.changingOption = true;
+    const revision2 = ++this.optionRevision;
+    this.optionsRead = 0;
+    this.update();
+    try {
+      for (const key2 of ["model", "effort", "serviceTier", "fastMode"]) {
+        const value = values[key2];
+        if (value === void 0) continue;
+        const settings2 = this.settings;
+        if (!settings2 || settings2.agent !== lookup.get(id)?.agent || this.stale || this.id !== id)
+          throw { code: "conflict" };
+        const selected = key2 === "model" || key2 === "effort" ? settings2[key2] : settings2.speed?.key === key2 ? settings2.speed.value : void 0;
+        if (selected === value) continue;
+        const result = await orca.plugin.request("grid.options", {
+          id,
+          action: "set",
+          key: key2,
+          value,
+          version: settings2.version
+        });
+        if (this.disposed || revision2 !== this.optionRevision || this.id !== id)
+          throw { code: "conflict" };
+        this.settings = result;
+      }
+      this.optionsRead = Date.now();
+    } finally {
+      this.changingOption = false;
+      if (!this.disposed) this.update();
+    }
+  }
+  async openOriginal() {
+    if (!this.id || !this.queueView?.key || this.disposed || !online) throw Error("unavailable");
+    await orca.plugin.request("grid.reveal", { id: this.id, key: this.queueView.key });
+  }
+  fileNotice = "";
+  openDraft(event) {
+    if (!event.isTrusted || this.disposed || !(event.target instanceof Element)) return;
+    const button2 = event.target.closest(
+      "button.attachment-file,button.attachment-thumb"
+    );
+    const draft = button2 && draftFiles.get(button2);
+    const { id, scope } = this;
+    if (!button2 || !draft || !id || !scope || button2.disabled) return;
+    if (button2.classList.contains("attachment-thumb") && !event.shiftKey && event.type === "click")
+      return;
+    const currentLink = () => !this.disposed && this.id === id && this.scope === scope && this.node.contains(button2) ? button2 : void 0;
+    activateFile(
+      event,
+      button2,
+      { id, scope, draft: draft.file },
+      {
+        currentLink,
+        editor: (_anchor, openCopy) => draft.show(openCopy),
+        fail: (error) => {
+          if (currentLink()) this.showFileNotice(openFileError(error));
+        }
+      }
+    );
+  }
+  showFileNotice(message) {
+    this.fileNotice = message;
+    this.update();
+    setTimeout(() => {
+      if (!this.disposed && this.fileNotice === message) {
+        this.fileNotice = "";
+        this.update();
+      }
+    }, 5e3);
+  }
+  openFile(event) {
+    if (!event.isTrusted || this.disposed || !(event.target instanceof Element)) return;
+    if ("button" in event && event.type === "auxclick" && event.button !== 1) return;
+    const selector = "button[data-file-href],button[data-attachment-key]";
+    const button2 = event.target.closest(selector);
+    const { id, scope } = this;
+    if (!button2 || !id) return;
+    const container = [this.stream, this.questions.node, this.queue.node].find(
+      (node) => node.contains(button2)
+    );
+    if (!container) return;
+    event.preventDefault();
+    const { fileHref: href, attachmentKey: key2, attachmentName: name2 } = button2.dataset;
+    const changedRow = ".changed-files .file-row";
+    const fromChange = container === this.stream && href?.startsWith("/") && button2.matches(changedRow);
+    const source = href && scope ? { id, scope, href, ...fromChange ? { fromChange: true } : {} } : void 0;
+    const currentLink = () => {
+      if (this.disposed || this.id !== id || this.scope !== scope) return;
+      if (container.contains(button2) && (!fromChange || button2.matches(changedRow))) return button2;
+      return Array.from(container.querySelectorAll(selector)).find(
+        (candidate) => href ? candidate.dataset.fileHref === href && (!fromChange || candidate.matches(changedRow)) : !!key2 && candidate.dataset.attachmentKey === key2
+      );
+    };
+    const fail2 = (error) => {
+      if (!currentLink()) return;
+      const message = scope ? openFileError(error) : "로컬 채팅에 연결된 뒤 파일을 열 수 있어요.";
+      this.showFileNotice(message);
+    };
+    if (this.fileNotice) {
+      this.fileNotice = "";
+      this.update();
+    }
+    const target = source ?? (key2 && name2 ? { key: key2, name: name2 } : void 0);
+    if (!scope || !target) return fail2(Error("unavailable"));
+    activateFile(event, button2, target, {
+      direct: button2.classList.contains("file-row"),
+      currentLink,
+      editor: (anchor) => {
+        if (key2?.startsWith("image:") && anchor instanceof HTMLButtonElement) preview(anchor);
+        else void filesPane.open(target, anchor);
+      },
+      fail: fail2
+    });
+  }
+  recalled;
+  unreadFrom;
+  editing = false;
+  remove = button("분할에서 빼기", "icon close", "close");
+  pick = button("세션 선택", "pick");
+  empty = element("div", "empty");
+  body = element("div", "body");
+  stream = element("div", "transcript");
+  workerDock = createWorkerDock(this.stream);
+  finder = createFind(
+    this.stream,
+    () => ({
+      id: this.id,
+      scope: this.scope,
+      entries: this.entries,
+      older: !!this.older,
+      active: active2 === this.index && !this.node.hidden
+    }),
+    () => {
+      this.following = false;
+    }
+  );
+  restoring = false;
+  backupWarning = "";
+  backup(owner = this.draft) {
+    if (this.restoring || !valid2 || doc.readOnly) return;
+    backUpChat(owner, (message) => {
+      if (!this.disposed && owner === this.draft && this.backupWarning !== message) {
+        this.backupWarning = message;
+        this.update();
+      }
+    });
+  }
+  bottom = button("최신 메시지", "latest", "down");
+  foot = element("div", "foot");
+  queueView;
+  queueOffline = false;
+  queueRevision = 0;
+  queueKeys = /* @__PURE__ */ new Map();
+  attachments;
+  reply = createReply(
+    () => {
+      const agent = this.id && lookup.get(this.id)?.agent;
+      return agent ? agent[0].toUpperCase() + agent.slice(1) : "Agent";
+    },
+    () => {
+      if (!this.id || this.disposed) return;
+      this.draft.reply = this.reply.snapshot() ?? void 0;
+      this.backup();
+    }
+  );
+  queue = createQueue(
+    (action2, card, editId, text, files, move) => this.queueAction(action2, card, editId, text, files, move),
+    () => {
+      if (!this.disposed && !this.input.disabled && active2 === this.index && !this.node.hidden)
+        this.input.focus({ preventScroll: true });
+    }
+  );
+  where = element("span", "where clip");
+  state = element("span", "state clip");
+  send = button("메시지 전송", "send", "send");
+  stop = button("에이전트 중지", "stop", "stop");
+  stopping = false;
+  turnKey;
+  live = false;
+  observedState;
+  note = element("div", "note");
+  index;
+  stale = "";
+  stamp = "";
+  lastRead = 0;
+  readPending = false;
+  again = false;
+  loaded = false;
+  following = true;
+  previousTop = 0;
+  disposed = false;
+  lastLabel = "";
+  observer;
+  grow() {
+    this.input.style.height = "auto";
+    this.input.style.height = this.input.scrollHeight + "px";
+  }
+  refreshSuggestion() {
+    const allowed = this.id && this.live && online && !this.stale && !this.disposed && !this.editing && !this.changingOption && this.questions.node.hidden && !this.queue.editing() && !this.queueView?.cards.length && !this.queueView?.pause && !this.attachments.items().length && !this.draft.uncertain && !sending.has(this.id) && this.observedState === "done" && this.promptSuggestion?.id !== this.submittedSuggestion;
+    this.suggestion.update(allowed ? this.promptSuggestion : void 0);
+  }
+  end() {
+    if (this.following && !this.disposed) {
+      this.stream.scrollTop = this.stream.scrollHeight;
+      this.previousTop = this.stream.scrollTop;
+      this.bottom.hidden = true;
+    }
+  }
+  clearUnread() {
+    this.unreadFrom = void 0;
+    this.node.removeAttribute("data-unread");
+    this.bottom.classList.remove("has-unread");
+    this.bottom.replaceChildren(icon("down"));
+    this.stream.querySelector(".unread")?.remove();
+  }
+  rememberDraft() {
+    if (!this.loaded) return;
+    this.draft.position = [this.input.selectionStart, this.input.selectionEnd];
+    if (!this.node.hidden)
+      this.draft.scroll = { following: this.following, top: this.stream.scrollTop };
+  }
+  restoreDraft(next) {
+    this.rememberDraft();
+    if (hasDraft(this.draft) && !hasDraft(next) && !next.note)
+      next.note = "대화가 바뀌어 이전 초안을 분리했어요.";
+    this.restoring = true;
+    this.backupWarning = "";
+    this.draft = next;
+    this.input.value = next.text;
+    if (next.position) this.input.setSelectionRange(...next.position);
+    this.attachments.reset(next.files);
+    if (next.reply) this.reply.set(next.reply.author, next.reply.text);
+    else this.reply.clear();
+    this.restoring = false;
+    this.following = next.scroll?.following ?? true;
+    this.previousTop = next.scroll?.top ?? 0;
+    this.grow();
+  }
+  dispose() {
+    this.rememberDraft();
+    void flushChat(this.draft);
+    this.slash.dispose();
+    this.finder.dispose();
+    this.workerDock.dispose();
+    this.cancelOlder();
+    this.options.dispose();
+    this.attachments.dispose();
+    this.queue.dispose();
+    this.questions.dispose();
+    this.cancelDrag();
+    if (wantFocus === this) wantFocus = void 0;
+    this.disposed = true;
+    this.observer.disconnect();
+    this.node.remove();
+  }
+  update() {
+    const id = this.id;
+    const s = id && lookup.get(id);
+    const info = s ? title(s) : this.id ? "세션 다시 선택" : "세션 선택";
+    const label2 = info + "\n" + (s ? subtitle(s) + " · 드래그로 위치 교환" : "");
+    const signature = label2 + (s ? s.state : "");
+    if (signature !== this.lastLabel) {
+      this.lastLabel = signature;
+      this.change.title = label2;
+      this.change.replaceChildren(
+        ...s ? [dot(s.state)] : [],
+        element("span", "clip", info),
+        icon("swap")
+      );
+      this.input.setAttribute("aria-label", info + " 메시지 입력");
+      this.where.textContent = s ? subtitle(s) : "";
+      this.where.title = label2;
+      this.workspaceLabel.textContent = s ? [s.project, s.workspace].filter((name2, i, parts) => name2 && parts.indexOf(name2) === i).join(" · ") : "";
+      this.workspaceButton.title = this.workspaceLabel.textContent + " · 원본 채팅 열기";
+    }
+    const working = s && (this.observedState ?? s.state) === "working";
+    this.state.textContent = s && !this.loaded && !this.stale ? "불러오는 중…" : s && (this.observedState ?? s.state) !== "done" && (this.observedState ?? s.state) !== "idle" ? statusLabel(this.observedState ?? s.state) : "";
+    this.state.title = this.live ? "실시간 응답 연결됨" : "저장된 대화 자동 갱신";
+    this.context.hidden = !this.settings;
+    this.workspaceButton.disabled = !this.queueView?.key || !online;
+    this.streamButton.setAttribute("aria-pressed", String(this.live));
+    this.streamButton.title = this.state.title + " · 연결 설정";
+    this.streamButton.setAttribute("aria-label", this.streamButton.title);
+    this.recentButton.hidden = this.index !== board.slots.indexOf(null) || !online || !sessions2.length;
+    this.recentButton.disabled = !writeable();
+    this.send.title = working ? "대기열에 추가 (Enter)" : "전송 (Enter) · 줄바꿈 (Shift+Enter)";
+    const mode = working ? "queued" : "send";
+    if (this.send.dataset.mode !== mode) {
+      this.send.dataset.mode = mode;
+      this.send.setAttribute("aria-label", working ? "대기열에 추가" : "메시지 전송");
+      this.send.replaceChildren(icon("send"));
+    }
+    this.finder.button.hidden = !s;
+    this.change.disabled = this.remove.disabled = this.pick.disabled = !writeable() || !!(id && sending.has(id));
+    this.remove.hidden = board.slots.length === 1 && !this.id;
+    this.empty.hidden = !!s;
+    this.body.hidden = this.foot.hidden = !s;
+    const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
+    this.questions.update(
+      this.question,
+      !blocked && online && valid2 && !this.stale && !!this.scope
+    );
+    this.compose.hidden = this.questions.blocking();
+    this.input.disabled = blocked || this.questions.blocking();
+    this.reply.setDisabled(this.input.disabled);
+    this.where.hidden = !!this.settings;
+    this.state.hidden = !!this.settings && !this.stale;
+    if (s && this.draft.pick && s.agent !== this.draft.pick.pickedFromAgent) {
+      this.draft.pick = void 0;
+      this.backup();
+    }
+    if (s && this.settings && this.settings.agent !== s.agent) {
+      this.settings = void 0;
+      ++this.optionRevision;
+      this.optionsRead = 0;
+    }
+    const queuedAgent = this.queueView?.cards.find(
+      (card) => card.targetAgent && s && card.targetAgent !== s.agent
+    )?.targetAgent;
+    this.options.update(
+      this.settings && id && s ? {
+        id,
+        scope: this.scope ?? "",
+        settings: this.settings,
+        pick: this.draft.pick,
+        queuedAgent,
+        working: !!working,
+        writable: !this.input.disabled && online && !this.stale && !this.changingOption && !!this.scope
+      } : void 0,
+      !!this.queueView?.key && online && !!s
+    );
+    const hasFiles = this.attachments.items().length > 0;
+    this.refreshSuggestion();
+    this.attachments.setDisabled(
+      this.input.disabled || !this.queueView?.key || !!this.stale || !online
+    );
+    this.send.disabled = this.input.value.length > TEXT_LIMIT || this.changingOption || this.input.disabled || !online || !!this.stale || !this.input.value.trim() && !hasFiles || sendRoute(this.draft, this.queueView?.key) === "blocked" || !!this.draft.uncertain;
+    this.stop.hidden = !working || !this.turnKey || hasFiles || !!this.input.value.trim() || !!this.draft.uncertain;
+    this.stop.disabled = this.input.disabled || !online || !!this.stale || this.stopping;
+    this.send.hidden = !this.stop.hidden || !!this.draft.uncertain;
+    if (wantFocus === this && !this.input.disabled) {
+      wantFocus = void 0;
+      if (this.index === active2 && !menuOpen() && document.activeElement === this.change)
+        giveFocus(this.index);
+    }
+    this.note.replaceChildren();
+    const warning = this.stale || this.draft.uncertain && this.draft.note || this.backupWarning || this.fileNotice || this.draft.note || (this.queueOffline && this.draft.scope ? "대화 연결을 확인 중이에요. 초안은 그대로 유지돼요." : this.queueOffline ? "기본 대화 모드 · 대기열 연결 중" : "") || (this.queueView?.cards.length ? "" : this.waitNotice) || "";
+    this.note.hidden = !warning;
+    this.note.classList.toggle("error", !!this.stale || !!this.draft.uncertain);
+    if (warning) this.note.textContent = warning;
+    if (id && this.draft.uncertain) {
+      const acknowledge = button("기록 확인함", "ack");
+      acknowledge.onclick = () => {
+        this.draft.uncertain = false;
+        this.backup();
+        this.draft.note = void 0;
+        this.update();
+      };
+      this.note.append(acknowledge);
+    }
+  }
+  async queueAction(action2, card, editId, text, files, move) {
+    const id = this.id;
+    const key2 = this.queueKeys.get(editId) ?? this.queueView?.key;
+    if (!id || !key2) throw Error("unavailable");
+    if (action2 !== "release" && (this.disposed || doc.readOnly || !valid2 || !online || this.queueOffline || this.stale || !lookup.has(id)))
+      throw Error("unavailable");
+    if (action2 === "acquire") this.queueKeys.set(editId, key2);
+    try {
+      const execute = (attachments) => orca.plugin.request(
+        "grid.queue",
+        {
+          id,
+          key: key2,
+          action: action2,
+          editId,
+          messageId: card.id,
+          fingerprint: card.fingerprint,
+          ...move ? { move } : {},
+          ...attachments !== void 0 ? { attachments } : {},
+          ...action2 === "sendAll" ? { batchKey: card.batchKey } : {},
+          ...action2 === "resume" ? { batchKey: card.pauseKey } : {},
+          ...text === void 0 ? {} : { text }
+        },
+        { timeoutMs: 3e4 }
+      );
+      if (!files) return await execute();
+      let renewed = 0;
+      return await withUploads(id, files, execute, async () => {
+        if (this.disposed || !online || key2 !== this.queueView?.key || doc.readOnly || !valid2)
+          throw Error("session changed");
+        if (Date.now() - renewed > 25e3) {
+          await this.queueAction("renew", card, editId);
+          renewed = Date.now();
+        }
+      });
+    } finally {
+      if (action2 === "release") this.queueKeys.delete(editId);
+      if (!this.disposed && action2 !== "acquire" && action2 !== "renew") {
+        this.queueRevision++;
+        this.version = void 0;
+        if (!cells2.some((c) => c.queue.editing())) operationError = "";
+        void this.refresh(true);
+      }
+    }
+  }
+  appendReply(patch) {
+    if (this.disposed || !this.live || this.readPending || this.stale || this.id !== patch.id || !this.liveRevision || this.liveRevision !== patch.from || !this.scope)
+      return false;
+    const index = this.entries.findIndex((entry) => entry.itemId === patch.itemId);
+    const item = this.entries[index];
+    if (!item || item.kind !== "message" || item.role !== patch.role || item.shortened || !item.text || item.text.length !== patch.offset || typeof patch.text !== "string" || patch.offset + patch.text.length > 1e5)
+      return false;
+    this.liveRevision = patch.to;
+    if (!patch.text) return true;
+    this.version = void 0;
+    this.entries[index] = { ...item, text: item.text + patch.text };
+    const scroll = this.stream.scrollTop;
+    this.renderHistory();
+    if (this.following) this.end();
+    else this.stream.scrollTop = scroll;
+    return true;
+  }
+  async refresh(force = false) {
+    const id = this.id;
+    const s = id && lookup.get(id);
+    if (!id || !s || this.disposed || !online || this.node.hidden) return;
+    if (!this.changingOption && !this.options.picking() && !this.slash.busy() && Date.now() - this.optionsRead > 8e3) {
+      this.optionsRead = Date.now();
+      const generation = ++this.optionRevision;
+      void requestSlot().then(() => {
+        if (this.disposed || generation !== this.optionRevision) return;
+        return orca.plugin.request("grid.options", { id, action: "get" });
+      }).then(
+        (settings2) => {
+          if (!this.disposed && generation === this.optionRevision) {
+            this.settings = settings2;
+            this.update();
+          }
+        },
+        () => {
+          if (!this.disposed && generation === this.optionRevision) {
+            this.settings = void 0;
+            this.update();
+          }
+        }
+      );
+    }
+    if (this.readPending) {
+      this.again = this.again || force;
+      return;
+    }
+    const stamp = s.updatedAt + "-" + s.state;
+    const age = Date.now() - this.lastRead;
+    if (!force && this.loaded && stamp === this.stamp && age < (this.question?.pending ? 800 : this.queueView?.pause && this.queueView.cards.length ? 350 : this.live ? 5e3 : s.state === "working" || this.observedState === "working" || this.queueView?.cards.length ? 440 : this.queueOffline ? 5e3 : 12500))
+      return;
+    if (!force && this.stale && age < 6500) return;
+    this.readPending = true;
+    const revision2 = this.queueRevision;
+    try {
+      const data = await readWithRetry(async () => {
+        await requestSlot();
+        if (this.disposed || this.id !== id || !lookup.has(id)) throw { code: "cancelled" };
+        this.again = false;
+        return orca.plugin.request(
+          "grid.read",
+          { id, limit: 100, ...this.version ? { ifVersion: this.version } : {} },
+          { timeoutMs: 3e4 }
+        );
+      });
+      if (this.disposed || data.id !== this.id || !lookup.has(id)) return;
+      if (revision2 !== this.queueRevision) {
+        this.again = true;
+        return;
+      }
+      this.lastRead = Date.now();
+      this.stamp = stamp;
+      this.stale = "";
+      if (data.unchanged) {
+        this.liveRevision = data.liveRevision;
+        return;
+      }
+      if (this.editing && data.scope && this.draft.scope !== data.scope) {
+        this.stale = "대화가 바뀌었어요. 입력 조합을 마치면 새 대화를 불러와요.";
+        this.version = void 0;
+        return;
+      }
+      const nextDraft = draftFor(id, data.scope);
+      const first = !this.loaded || this.draft !== nextDraft;
+      if (first && data.scope && data.draftKey && !doc.readOnly) {
+        await restoreChat(nextDraft, JSON.stringify([storageKey, id, data.draftKey]));
+        if (this.disposed || revision2 !== this.queueRevision || !lookup.has(id)) {
+          this.again = true;
+          return;
+        }
+      }
+      if (this.scope !== data.scope) {
+        if (this.loaded) {
+          ++this.optionRevision;
+          this.settings = void 0;
+          this.optionsRead = 0;
+        }
+        this.fileNotice = "";
+        this.expandedHistory = false;
+        this.cancelOlder();
+        this.unreadFrom = void 0;
+        this.recalled = void 0;
+      }
+      if (first) {
+        this.receipt = void 0;
+        this.waitNotice = "";
+        this.clearUnread();
+        this.restoreDraft(nextDraft);
+      }
+      this.scope = data.scope;
+      if (data.scope) void filesPane.resume(id, data.scope);
+      if (this.expandedHistory && data.entries.length) {
+        const firstId = data.entries[0].itemId;
+        const overlap = firstId ? this.entries.findIndex((row) => row.itemId === firstId) : -1;
+        if (overlap >= 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
+        else this.expandedHistory = false;
+      }
+      if (!this.expandedHistory) this.older = data.older;
+      const scroll = this.stream.scrollTop;
+      const edge = this.stream.getBoundingClientRect().top;
+      const anchor = !this.following && !first ? Array.from(this.stream.children).find(
+        (n) => n.getBoundingClientRect().bottom > edge + 1
+      ) : void 0;
+      const offset = anchor?.getBoundingClientRect().top;
+      const away = !this.following || document.hidden || this.node.hidden || active2 !== this.index;
+      if (away && !first) {
+        const before = this.unreadFrom;
+        this.unreadFrom = firstNew(this.entries, data.entries, before);
+        if (before !== void 0 && this.unreadFrom === void 0) this.clearUnread();
+        if (this.unreadFrom !== void 0) {
+          this.node.dataset.unread = "true";
+          this.bottom.classList.add("has-unread");
+          this.bottom.replaceChildren(icon("down"), document.createTextNode("새 메시지"));
+        }
+      }
+      this.entries = data.entries;
+      this.live = !!data.live;
+      this.promptSuggestion = data.promptSuggestion;
+      this.question = data.question;
+      this.turnKey = data.turnKey;
+      this.observedState = data.state;
+      this.queueOffline = !data.queue;
+      this.queueView = data.queue;
+      this.queue.update(
+        this.queueView?.cards ?? [],
+        !!data.queue && valid2 && !doc.readOnly,
+        this.queueView?.pause,
+        (data.state ?? s.state) === "working"
+      );
+      this.version = data.version;
+      this.liveRevision = data.liveRevision;
+      this.loaded = true;
+      this.renderState = {
+        state: data.state ?? s.state,
+        activeTurn: data.activeTurn,
+        truncated: data.truncated && !this.expandedHistory,
+        startedAt: data.startedAt,
+        activity: data.activity
+      };
+      this.renderHistory();
+      this.workerDock.update(data.workers ?? [], data.scope);
+      if (!this.following) {
+        if (anchor?.isConnected && offset !== void 0) {
+          this.stream.scrollTop += anchor.getBoundingClientRect().top - offset;
+        } else this.stream.scrollTop = first ? this.draft.scroll?.top ?? 0 : scroll;
+        this.bottom.hidden = this.unreadFrom === void 0 && this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
+      } else this.end();
+    } catch (e) {
+      if (this.disposed) return;
+      this.lastRead = Date.now();
+      if (errorCode(e) === "cancelled" || errorCode(e) === "rate_limited" && this.loaded) return;
+      if (errorCode(e) === "conflict" && !this.stale) this.again = true;
+      this.stale = describeError(e);
+      this.queue.update(
+        this.queueView?.cards ?? [],
+        false,
+        this.queueView?.pause,
+        s.state === "working"
+      );
+      this.version = void 0;
+      announce();
+    } finally {
+      this.readPending = false;
+      if (!this.disposed) {
+        this.update();
+        if (!this.stale) announce();
+        if (this.again) {
+          this.again = false;
+          void this.refresh(true);
+        }
+      }
+    }
+  }
+  renderHistory() {
+    renderTranscript(this.stream, this.entries, {
+      ...this.renderState,
+      context: this.id && this.scope ? { id: this.id, scope: this.scope } : void 0,
+      onReply: doc.readOnly || !this.queueView?.key || !this.scope ? void 0 : (author, text, row) => {
+        if (this.disposed || this.input.disabled || !this.id || !online || this.stale || !valid2)
+          return;
+        this.reply.set(author, text, row);
+        this.input.focus({ preventScroll: true });
+      },
+      unreadFrom: this.unreadFrom,
+      older: !!this.older
+    });
+    this.finder.update();
+    this.observer.disconnect();
+    this.observer.observe(this.stream);
+    for (const row of Array.from(this.stream.children)) this.observer.observe(row);
+  }
+  cancelOlder() {
+    this.olderRequest?.abort();
+    this.olderRequest = void 0;
+    this.historyStatus.hidden = true;
+  }
+  prependHistory(entries) {
+    const stream = this.stream;
+    const edge = stream.getBoundingClientRect().top;
+    const anchor = Array.from(stream.children).find(
+      (node) => !node.hasAttribute("hidden") && node.getBoundingClientRect().bottom > edge
+    );
+    const offset = anchor?.getBoundingClientRect().top;
+    const height = stream.scrollHeight, top = stream.scrollTop;
+    this.entries = [...entries, ...this.entries];
+    this.expandedHistory = true;
+    this.renderState.truncated = false;
+    if (this.unreadFrom !== void 0) this.unreadFrom += entries.length;
+    this.renderHistory();
+    if (this.following) this.end();
+    else {
+      if (anchor?.isConnected && offset !== void 0)
+        stream.scrollTop += anchor.getBoundingClientRect().top - offset;
+      else stream.scrollTop = top + stream.scrollHeight - height;
+      this.previousTop = stream.scrollTop;
+      this.bottom.hidden = this.unreadFrom === void 0 && stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
+    }
+  }
+  async fetchOlder() {
+    const id = this.id, scope = this.scope;
+    if (!id || !scope || !this.older || this.olderRequest || this.disposed || this.node.hidden || !online || document.hidden || muted)
+      return;
+    const controller = new AbortController();
+    this.olderRequest = controller;
+    const active3 = () => !controller.signal.aborted && !this.disposed && !this.node.hidden && !document.hidden && !muted && this.scope === scope && this.id === id;
+    this.following = false;
+    this.historyStatus.textContent = "이전 대화 불러오는 중…";
+    this.historyStatus.hidden = false;
+    let failed = false;
+    const seen = /* @__PURE__ */ new Set();
+    try {
+      while (active3() && this.older && seen.size < 8) {
+        const token = this.older;
+        if (seen.has(token)) {
+          this.older = void 0;
+          break;
+        }
+        seen.add(token);
+        const result = await readWithRetry(
+          async () => {
+            await requestSlot();
+            if (!active3() || this.older !== token) return;
+            return orca.plugin.request("grid.older", { id, token }, { signal: controller.signal });
+          }
+        );
+        if (!active3()) return;
+        if (this.older !== token) continue;
+        if (!result || result.id !== id || result.scope !== scope) return;
+        const ids2 = new Set(this.entries.map((entry) => entry.itemId));
+        const rows = result.entries.filter(({ itemId }) => {
+          if (!itemId || ids2.has(itemId)) return false;
+          ids2.add(itemId);
+          return true;
+        });
+        this.older = result.older && !seen.has(result.older) ? result.older : void 0;
+        if (rows.length || !this.older) {
+          this.prependHistory(rows);
+          break;
+        }
+        this.expandedHistory = true;
+        if (this.following) break;
+      }
+    } catch {
+      if (active3() && this.older && seen.has(this.older)) {
+        failed = true;
+        this.historyStatus.textContent = "이전 대화를 불러오지 못했어요. 위로 스크롤하면 다시 시도합니다.";
+      }
+    } finally {
+      if (this.olderRequest === controller) {
+        this.olderRequest = void 0;
+        this.historyStatus.hidden = !failed;
+        if (this.stream.scrollHeight <= this.stream.clientHeight) this.following = true;
+      }
+    }
+  }
+  receipt;
+  waitNotice = "";
+  async followTurn(id, requestId) {
+    this.receipt = requestId;
+    try {
+      while (!this.disposed && !this.node.hidden && !document.hidden && this.receipt === requestId) {
+        const status2 = await orca.plugin.request(
+          "grid.wait",
+          { id, requestId },
+          { timeoutMs: 15e3 }
+        );
+        if (this.disposed || this.node.hidden || document.hidden || this.receipt !== requestId || status2.id !== id)
+          return;
+        if (status2.done) {
+          this.receipt = void 0;
+          if (!sending.has(id) && !this.draft.uncertain) {
+            this.draft.note = status2.outcome === "success" ? void 0 : status2.outcome === "failure" ? "작업 실패 · 원본 채팅을 확인하세요." : "작업이 취소됐어요.";
+          }
+          void this.refresh(true);
+          void poll(true);
+          return;
+        }
+        if (!sending.has(id) && !this.draft.uncertain) {
+          const note = status2.blockedOn ? "원본 채팅에서 응답이 필요해요." : status2.stage === "queued" ? "대기열에서 기다리는 중" : "";
+          this.waitNotice = note;
+          this.update();
+        }
+      }
+    } catch {
+    } finally {
+      if (!this.disposed && (!this.receipt || this.receipt === requestId)) {
+        this.waitNotice = "";
+        this.update();
+      }
+    }
+  }
+  steering = false;
+  async steerHead() {
+    const head = this.queueView?.cards[0];
+    if (!head?.sendable || head.status || this.queueView?.pause || this.queue.editing() || this.steering || this.input.disabled || this.queue.node.querySelector("[aria-busy=true]"))
+      return;
+    this.steering = true;
+    try {
+      await this.queueAction("send", head, newId());
+    } catch (e) {
+      if (!this.disposed) {
+        this.draft.note = describeError(e);
+        this.update();
+      }
+    } finally {
+      this.steering = false;
+    }
+  }
+  async interrupt(shortcut = false) {
+    const id = this.id, turnKey = this.turnKey;
+    if (!id || !turnKey || !shortcut && this.stop.hidden || this.stop.disabled || doc.readOnly || this.disposed || this.stopping)
+      return;
+    const draft = this.draft;
+    this.stopping = true;
+    this.update();
+    try {
+      await orca.plugin.request("grid.stop", { id, turnKey });
+    } catch {
+      draft.note = "작업 상태가 바뀌었을 수 있어요. 원본 채팅에서 확인하세요.";
+    } finally {
+      this.stopping = false;
+      if (!this.disposed) {
+        this.update();
+        void this.refresh(true);
+      }
+    }
+  }
+  async submit(steer = false) {
+    if (this.slash.busy()) return;
+    const id = this.id;
+    const owner = this.draft;
+    const draft = this.input.value;
+    const files = this.attachments.items();
+    const key2 = this.queueView?.key;
+    const route = sendRoute(owner, key2);
+    if (!id || this.disposed || this.send.disabled || doc.readOnly || !online || !lookup.has(id) || sending.has(id) || !draft.trim() && !files.length || route === "blocked" || owner.uncertain)
+      return;
+    if (draft.trimStart().startsWith("/")) {
+      const canRun = () => !this.disposed && this.id === id && owner === this.draft && key2 === this.queueView?.key && this.input.value === draft && !this.changingOption && !this.stale && lookup.has(id) && online && valid2 && !doc.readOnly && !sending.has(id);
+      const command = await this.slash.submit({
+        id,
+        key: key2,
+        text: draft,
+        attached: !!(files.length || owner.reply),
+        canRun
+      });
+      if (command) {
+        if (command.accepted && owner === this.draft && this.input.value === draft) {
+          this.input.value = "";
+          this.input.dispatchEvent(new Event("input"));
+        }
+        if (command.note && owner === this.draft) owner.note = command.note;
+        if (!this.disposed) this.update();
+        return;
+      }
+      if (!canRun()) return;
+    }
+    if (steer && !key2) {
+      owner.note = "이 채팅에서 즉시 전달하려면 로컬 연결이 필요해요.";
+      this.update();
+      return;
+    }
+    const text = this.reply.value(draft);
+    const sendingAgent = lookup.get(id)?.agent;
+    const pick = owner.pick;
+    const suggestionAtSend = this.promptSuggestion?.id;
+    if (text.length > 16e3) {
+      owner.note = "인용문을 포함한 메시지가 16,000자를 넘어요. 내용을 줄인 뒤 보내세요.";
+      this.update();
+      return;
+    }
+    const wasFocused = this.input === document.activeElement || this.send === document.activeElement;
+    this.receipt = void 0;
+    this.waitNotice = "";
+    sending.add(id);
+    let dispatched = false;
+    owner.note = files.length ? "첨부파일 업로드 중…" : "전송 중…";
+    controls2();
+    try {
+      const nonce = newId();
+      const dispatch = async (parts) => {
+        if (this.disposed || owner !== this.draft || !online || doc.readOnly || !valid2 || !lookup.has(id))
+          throw Error("session changed");
+        if (owner.pick !== pick || sendingAgent !== lookup.get(id)?.agent)
+          throw Error("agent changed");
+        if (parts) {
+          if (!key2 || key2 !== this.queueView?.key || !parts.every((p) => typeof p === "string"))
+            throw Error("session changed");
+          const pinCurrent = this.options.supportsSwitch() || !!this.queueView.cards.some((card) => card.targetAgent);
+          const selection = deliveredPick(pick, sendingAgent, pinCurrent);
+          dispatched = true;
+          return orca.plugin.request(
+            "grid.sendFiles",
+            {
+              id,
+              text,
+              nonce,
+              attachments: parts,
+              key: key2,
+              ...selection,
+              ...steer && !pick ? { steer: true } : {}
+            },
+            { timeoutMs: 32e3 }
+          );
+        }
+        if (pick) throw Error("agent selection requires native delivery");
+        dispatched = true;
+        return orca.plugin.request("grid.send", { id, text, nonce }, { timeoutMs: 32e3 });
+      };
+      const response = files.length ? await withUploads(id, files, dispatch, async () => {
+        if (this.disposed || owner !== this.draft || key2 !== this.queueView?.key || !online)
+          throw Error("session changed");
+      }) : await dispatch(route === "native" ? [] : void 0);
+      if (!response.accepted || response.id !== id) throw Error();
+      owner.text = "";
+      owner.files = [];
+      owner.reply = void 0;
+      owner.note = void 0;
+      owner.position = void 0;
+      this.backup(owner);
+      if (owner !== this.draft || this.disposed) return;
+      this.submittedSuggestion = suggestionAtSend;
+      if (this.promptSuggestion?.id === suggestionAtSend) this.promptSuggestion = void 0;
+      this.reply.clear();
+      this.recalled = void 0;
+      if (files.length) this.attachments.reset([]);
+      if (this.input.value === draft) this.input.value = "";
+      const receipt = response.delivery === "admitted_queued" ? steer && !pick ? "전달 요청됨" : "대기열에 추가했어요." : "전송됨";
+      owner.note = receipt;
+      if (response.requestId) void this.followTurn(id, response.requestId);
+      this.clearUnread();
+      this.following = true;
+      setTimeout(() => {
+        if (owner.note === receipt) {
+          owner.note = void 0;
+          controls2();
+        }
+      }, 3500);
+    } catch (e) {
+      const code = e.code;
+      if (!dispatched) owner.note = "전송을 준비하지 못했어요. 초안을 유지했어요.";
+      else if (["invalid_params", "not_permitted", "too_large"].includes(code || ""))
+        owner.note = describeError(e);
+      else {
+        owner.uncertain = true;
+        this.backup(owner);
+        owner.note = "전송 여부가 불확실해요. 기록을 확인한 후 다시 보내세요. ";
+      }
+    } finally {
+      sending.delete(id);
+      controls2();
+      if (!this.disposed) {
+        this.grow();
+        if (wasFocused && owner === this.draft && !this.queue.editing() && active2 === this.index && !menuOpen() && !rail.node.contains(document.activeElement))
+          this.input.focus({ preventScroll: true });
+      }
+      void poll(true);
+    }
+  }
+};
+var visibleKey;
+var visibleAt = 0;
+function reportVisible() {
+  const ids2 = muted || document.hidden ? [] : cells2.flatMap((c) => c.id && !c.node.hidden ? [c.id] : []);
+  const key2 = JSON.stringify(ids2);
+  const now = performance.now();
+  if (key2 === visibleKey && now - visibleAt < 1e4) return;
+  visibleKey = key2;
+  visibleAt = now;
+  void orca.plugin.request("grid.visible", { ids: ids2 }).catch(() => {
+    if (visibleKey === key2 && visibleAt === now) visibleKey = void 0;
+  });
+}
+orca.plugin.on("grid.changed", ({ ids: ids2, appends }) => {
+  if (muted || document.hidden || !Array.isArray(ids2)) return;
+  for (const c of cells2) {
+    if (!c.id || !ids2.includes(c.id) || c.node.hidden) continue;
+    const patch = appends?.find((item) => item.id === c.id);
+    if (!patch || !c.appendReply(patch)) void c.refresh(true);
+  }
+});
+function position() {
+  disposeLayout();
+  cells2.forEach((cell, i) => {
+    const hidden = cell.node.hidden;
+    cell.node.hidden = zoomed && i !== active2;
+    if (hidden && !cell.node.hidden) void cell.refresh(true);
+    cell.node.classList.toggle("zoomed", zoomed && i === active2);
+    cell.zoom.hidden = cells2.length === 1;
+    const name2 = zoomed ? "원래 크기로 복원" : "확대";
+    cell.zoom.setAttribute("aria-label", name2);
+    cell.zoom.title = name2 + " (⌃⌥Enter)";
+    cell.zoom.replaceChildren(icon(zoomed ? "shrink" : "zoom"));
+  });
+  const shown = cells2.filter((c) => !c.node.hidden);
+  reportVisible();
+  const n = shown.length;
+  if (!n) return;
+  if (railButton.parentElement !== shown[0].head) shown[0].head.prepend(railButton);
+  root.style.minWidth = (n === 4 ? 2 : Math.min(3, n)) * 190 + "px";
+  root.style.minHeight = (n > 3 ? 2 : 1) * 185 + "px";
+  disposeLayout = layoutGrid(
+    root,
+    shown.map((c) => c.node),
+    validSplits(n, board.splits[n]),
+    (cuts) => {
+      if (!valid2 || doc.readOnly) return;
+      board.splits[n] = cuts;
+      persist();
+    }
+  );
+}
+function draw() {
+  menuClose?.();
+  dismissPicker?.();
+  dismissPicker = void 0;
+  const previous = new Set(cells2);
+  cells2 = board.slots.map((ref, index) => {
+    const old = Array.from(previous).find((c) => c.id === ref);
+    const cell = old ?? new Cell(index, ref);
+    previous.delete(cell);
+    cell.node.dataset.slot = String(index);
+    cell.index = index;
+    if (!old) root.append(cell.node);
+    return cell;
+  });
+  previous.forEach((c) => c.dispose());
+  position();
+  focus(Math.min(active2, cells2.length - 1));
+  controls2();
+  for (const c of cells2) {
+    c.grow();
+    void c.refresh();
+  }
+}
+function receiveLayout(next) {
+  const selected = cells2[active2];
+  const index = selected?.id ? next.slots.indexOf(selected.id) : -1;
+  if (index < 0 && selected && document.hasFocus() && selected.input === document.activeElement)
+    return false;
+  if (index < 0) zoomed = false;
+  active2 = index >= 0 ? index : Math.min(active2, next.slots.length - 1);
+  board = next;
+  draw();
+  return true;
+}
+function canReceiveLayout() {
+  return valid2 && !muted && !saving && !saveError2 && !document.hidden && !sending.size && !menuOpen() && !root.matches(".dragging") && !root.querySelector("[data-grid-divider]:active, .choose:active") && !cells2.some((c) => c.editing || c.queue.editing() || c.changingOption);
+}
+async function load4(text) {
+  const gen = ++revision;
+  sharedLayout?.dispose();
+  sharedLayout = void 0;
+  saving = false;
+  zoomed = false;
+  menuClose?.();
+  valid2 = false;
+  dismissPicker?.();
+  dismissPicker = void 0;
+  disposeLayout();
+  cells2.forEach((c) => c.dispose());
+  cells2 = [];
+  saveError2 = "";
+  operationError = "";
+  const seed = parseBoard(text);
+  if (!seed) {
+    controls2();
+    return;
+  }
+  try {
+    const restored = await restore(orca.storage, seed);
+    if (gen !== revision) return;
+    storageKey = layoutKey(seed);
+    board = restored;
+    const index = await orca.storage.get(focusKey()).catch(() => null);
+    if (gen !== revision) return;
+    active2 = typeof index === "number" && Number.isInteger(index) && index >= 0 && index < board.slots.length ? index : 0;
+  } catch {
+    if (gen !== revision) return;
+    saveError2 = "저장된 배치를 읽지 못했어요. 새로고침 버튼으로 다시 시도하세요.";
+    controls2();
+    return;
+  }
+  valid2 = true;
+  if (!doc.readOnly) void filesPane.restore(storageKey);
+  draw();
+  if (!seed.slots.some(Boolean)) {
+    sharedLayout = followLayout(
+      orca.storage,
+      storageKey,
+      canReceiveLayout,
+      () => board,
+      receiveLayout
+    );
+    sharedLayout.refresh();
+  }
+}
+var welcome = offerStreamWelcome(
+  () => !muted && online && writeable() && !menuOpen() && !document.hidden && board.slots.every((slot) => !slot)
+);
+function poll(force = false) {
+  if (listFlight) return listFlight;
+  reportVisible();
+  listFlight = (async () => {
+    try {
+      const data = await readWithRetry(async () => {
+        await requestSlot();
+        return orca.plugin.request("grid.list", force ? { fresh: true } : {}, {
+          timeoutMs: 16e3
+        });
+      });
+      partial = !!data.partial;
+      sessions2 = data.sessions;
+      lookup = new Map(sessions2.map((x) => [x.id, x]));
+      online = true;
+      lastList = Date.now();
+      connectionError = "";
+    } catch (e) {
+      lastList = Date.now();
+      if (online && errorCode(e) === "rate_limited") return;
+      online = false;
+      connectionError = describeError(e);
+    } finally {
+      listFlight = void 0;
+      controls2();
+    }
+    for (const c of cells2) void c.refresh(force);
+    void welcome();
+  })();
+  return listFlight;
+}
+sync.onclick = () => {
+  if (saveError2) {
+    if (valid2) persist();
+    else void load4(doc.value);
+  }
+  void poll(true);
+};
+registerGridShortcut((message) => {
+  operationError = message;
+  announce();
+  setTimeout(() => {
+    if (operationError === message) {
+      operationError = "";
+      announce();
+    }
+  }, 6e3);
+});
+doc.onReplace((value) => void load4(value));
+async function tick() {
+  if (muted) return;
+  if (!document.hidden && valid2) {
+    sharedLayout?.resume();
+    for (const c of cells2) {
+      if (c.node.hidden) continue;
+      refreshElapsed(c.stream);
+      refreshWorkerClocks(c.body);
+    }
+    if (Date.now() - lastList >= (online ? 3500 : 12e3)) void poll();
+    else for (const c of cells2) void c.refresh();
+  }
+  if (!muted)
+    setTimeout(
+      tick,
+      document.hidden ? 4500 : cells2.some(
+        (c) => c.id && !c.node.hidden && ((c.observedState ?? lookup.get(c.id)?.state) === "working" || !!(c.queueView?.pause && c.queueView.cards.length))
+      ) ? 450 : 1850
+    );
+}
+async function flushDrafts() {
+  await Promise.allSettled([filesPane.flush(), ...cells2.map((c) => flushChat(c.draft))]);
+}
+var draftFlush = orca.on?.("editor.flush", flushDrafts);
+window.addEventListener("blur", () => void flushDrafts());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) void flushDrafts();
+  reportVisible();
+  if (!document.hidden) {
+    sharedLayout?.refresh();
+    void poll(true);
+  }
+});
+window.addEventListener("focus", () => sharedLayout?.refresh());
+window.addEventListener(
+  "pagehide",
+  () => {
+    void flushDrafts();
+    draftFlush?.dispose();
+    muted = true;
+    sharedLayout?.dispose();
+    reportVisible();
+    disposeLayout();
+    cells2.forEach((c) => c.dispose());
+    filesPane.dispose();
+    doc.dispose();
+  },
+  { once: true }
+);
+if (!compact.matches && await orca.storage.get(railKey).catch(() => null) === true)
+  showRail(true, false);
+await load4(doc.value);
+await poll();
+void tick();

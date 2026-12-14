@@ -59,6 +59,18 @@ class ReleaseTests(unittest.TestCase):
             ]:
                 self.assertIn(name, files.namelist())
 
+    def test_file_actions_and_offline_viewers_travel_with_the_entry(self):
+        self.write("tools/browser/package.json", "{}")
+        release.build(self.root)
+        with zipfile.ZipFile(self.root / "dist/Workspace-Grid-Plugin-1.0.2.zip") as archive:
+            for name in (
+                "editor/entry.ts", "editor/runtime.mjs", "editor/native-file-links.mjs",
+                "editor/pdf-local.mjs", "PDF-NOTICES.txt", "worker/file-policy.mjs",
+                "worker/file-media.mjs",
+            ):
+                self.assertIn(name, archive.namelist())
+            self.assertNotIn("tools/browser/package.json", archive.namelist())
+
     def test_invalid_name_template_or_missing_source(self):
         for name, contents in [
             ("orca-plugin.json", '{"id":"workspace-grid","version":"../../outside"}'),

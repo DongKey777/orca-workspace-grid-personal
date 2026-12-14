@@ -1,0 +1,476 @@
+"use strict";
+const assert = require("node:assert/strict");
+const { existsSync } = require("node:fs");
+const { realpath, writeFile, mkdir, mkdtemp, rm } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { chromium } = require("playwright");
+const { build } = require("esbuild");
+const { mockOrca } = require("./ui-smoke.cjs");
+
+async function run() {
+  const { openChatFile, resolveChatFile } = await import("../worker/file-open.mjs");
+  const { createPreviews } = await import("../worker/attachment-preview.mjs");
+  const { createUploads } = await import("../worker/uploads.mjs");
+  const { createFileMedia } = await import("../worker/file-media.mjs");
+  const { imageService } = await import("../worker/images.mjs");
+  const { chatScope } = await import("../worker/native-chat.mjs");
+  const { formatFile } = await import("../worker/file-refs.mjs");
+  const id = "example-chat-0",
+    sessionId = "example-session",
+    epoch = "fixture-epoch",
+    caller = "grid";
+  const base = await realpath(await mkdtemp(join(tmpdir(), "grid-actions-")));
+  const previous = process.env.ORCA_USER_DATA_PATH;
+  const root = join(base, "project"),
+    profile = join(base, "profile");
+  process.env.ORCA_USER_DATA_PATH = profile;
+  let browser;
+  try {
+    await mkdir(root);
+    const worktreeId = "main::" + root;
+    const target = { runtimeId: "runtime", sessionId, worktreeId };
+    const scope = chatScope(target, epoch);
+    const targetFor = async (slot) => (assert.equal(slot, id), target);
+    const doc = "학습 자료 (최종).docx";
+    const files = [
+      "manual.txt",
+      "archive.zip",
+      "new.scene",
+      "movie.webm",
+      "code.ts",
+      "page.html",
+      doc,
+      "table.ods",
+      "voice.wav",
+      "without-extension",
+    ];
+    for (const file of files)
+      await writeFile(join(root, file), file === doc ? "PK\u0003\u0004\u0000" : "Example");
+    await writeFile(join(root, "readme.md"), "[문서](<./" + doc + ">)\n");
+    const calls = [],
+      tabs = [],
+      launches = [],
+      staged = new Map();
+    const store = async (name, bytes, uploadId = randomUUID()) => {
+      const dir = join(profile, "agent-session-attachments", uploadId);
+      await mkdir(dir, { recursive: true });
+      const path = join(dir, name);
+      await writeFile(path, bytes);
+      return path;
+    };
+    const pixel =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X1XcAAAAASUVORK5CYII=";
+    const rpc = async (runtime, method, args) => {
+      assert.equal(runtime, target.runtimeId);
+      calls.push(method);
+      if (method === "files.readChatImage" || method === "agentSessionAttachment.read")
+        return { isBinary: true, isImage: true, content: pixel, mimeType: "image/png" };
+      if (method === "agentSession.history") return { ok: true, page: { sessionId, epoch } };
+      if (method === "agentSessionAttachment.uploadStart") {
+        const uploadId = randomUUID();
+        staged.set(uploadId, { ...args, bytes: Buffer.alloc(0) });
+        return { uploadId };
+      }
+      const entry = staged.get(args.uploadId);
+      if (method === "agentSessionAttachment.uploadAppend") {
+        entry.bytes = Buffer.concat([entry.bytes, Buffer.from(args.contentBase64, "base64")]);
+        return { receivedBytes: entry.bytes.length };
+      }
+      if (method === "agentSessionAttachment.uploadCommit") {
+        entry.path = await store(entry.name, entry.bytes, args.uploadId);
+        return entry;
+      }
+      if (method === "agentSessionAttachment.uploadAbort") return {};
+      throw Error("Unexpected host method: " + method);
+    };
+    const cli = async (args) => {
+      if (args[0] === "worktree")
+        return { worktree: { id: worktreeId, hostId: "local", path: root } };
+      if (args[0] === "tab") {
+        tabs.push(args);
+        return { browserPageId: "opened" };
+      }
+      throw Error("Unexpected CLI command");
+    };
+    const launch = async (args) => {
+      launches.push(args);
+      if (args[0].endsWith("new.scene")) throw Error("No handler");
+    };
+    const gridWorkspace = async () => "grid";
+    const pictures = imageService(rpc, targetFor);
+    const previews = createPreviews(rpc, targetFor, launch, {
+      gridWorkspace,
+      cli,
+      imageFile: pictures.file,
+    });
+    const uploads = createUploads(rpc, targetFor);
+    const media = createFileMedia(async (source, signal, panel) => {
+      if (source.key) return previews.storedFile(source.key, signal, panel);
+      const { file } = await resolveChatFile(source, signal, targetFor, rpc, cli, panel);
+      return { path: file, attachment: false };
+    });
+    const stored = await store("보낸 문서.docx", "PK\u0003\u0004\u0000");
+    const queued = await store("대기 중.pptx", "PK\u0003\u0004\u0000");
+    const html = await store("첨부.html", "<h1>safe</h1>");
+    const bind = previews.bind(target, id, epoch);
+    const card = {
+      kind: "message",
+      role: "user",
+      ...bind([stored, html].map(formatFile).join(" ")),
+    };
+    const [queueFile] = bind(formatFile(queued)).files;
+    const imagePath = join(root, "figure (1).png");
+    await writeFile(imagePath, Buffer.from(pixel, "base64"));
+    const picture = await store("photo.png", Buffer.from(pixel, "base64"));
+    card.images = [picture, imagePath].map((path) =>
+      pictures.bind(target, id, epoch)({ path }, { itemId: "picture" }),
+    );
+    const entries = [
+      card,
+      {
+        kind: "message",
+        role: "assistant",
+        text:
+          ':codex-file-citation{path="' +
+          join(root, doc) +
+          '" purpose="output"}\n\n' +
+          [
+            "[원본](<./" + doc + ">)",
+            "[파일 URI](file://" + encodeURI(join(root, doc)) + ")",
+            "[문서 내부](readme.md)",
+            "[자료 미리보기](manual.pdf)",
+            ...files.filter((f) => f !== doc).map((f) => "[" + f + "](./" + f + ")"),
+          ].join(" · "),
+      },
+      {
+        kind: "tool",
+        name: "Diff",
+        state: "completed",
+        changed: [{ path: join(root, doc), deleted: false }],
+      },
+    ];
+    const queue = {
+      key: "a".repeat(64),
+      cards: [
+        {
+          id: "item-1",
+          fingerprint: "b".repeat(64),
+          editable: true,
+          removable: true,
+          text: "대기",
+          files: [queueFile.name],
+          fileKeys: [queueFile.key],
+        },
+      ],
+    };
+    pictures.grant(caller, { id, scope, entries, queue });
+    previews.grant(caller, { id, scope, entries, queue });
+    const handlers = {
+      "grid.image": (a) => pictures.read(a, undefined, caller),
+      "grid.openFile": (a) =>
+        openChatFile(a, undefined, targetFor, rpc, cli, { gridWorkspace, launch, caller }),
+      "grid.attachmentAction": (a) => previews.action(a, undefined, caller),
+      "grid.fileMedia": (a) => media(a, undefined, caller),
+      "grid.preview": (a) => previews.read(a, undefined, caller),
+      "grid.draftAction": (a) => previews.draftAction(a, undefined, caller, uploads.resolve),
+      "grid.upload": (a) => uploads.upload(a, undefined, caller),
+    };
+    const bundle =
+      process.env.GRID_SOURCE &&
+      (await build({
+        entryPoints: [join(__dirname, "../editor/main.ts")],
+        bundle: true,
+        write: false,
+        platform: "browser",
+        format: "esm",
+      }));
+    const executablePath = [
+      process.env.CHROME_PATH,
+      chromium.executablePath(),
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ].find((f) => f && existsSync(f));
+    browser = await chromium.launch({
+      executablePath,
+      headless: true,
+      args: [
+        "--use-mock-keychain",
+        "--password-store=basic",
+        "--disable-background-networking",
+        "--disable-extensions",
+        "--no-first-run",
+      ],
+    });
+    const page = await browser.newPage({
+      offline: true,
+      serviceWorkers: "block",
+      viewport: { width: 1280, height: 850 },
+    });
+    const errors = [];
+    page.setDefaultTimeout(6500);
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.setContent(
+      '<style>@page{size:A4;margin:24mm}body{font:18px sans-serif}</style><h1>Project notes</h1><p>한글 미리보기</p><p style="break-before:page">Review</p>',
+    );
+    await writeFile(join(root, "manual.pdf"), await page.pdf({ preferCSSPageSize: true }));
+    const wav = Buffer.alloc(16044);
+    wav.write("RIFF");
+    wav.writeUInt32LE(wav.length - 8, 4);
+    wav.write("WAVEfmt ", 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(8000, 24);
+    wav.writeUInt32LE(16000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write("data", 36);
+    wav.writeUInt32LE(wav.length - 44, 40);
+    await writeFile(join(root, "voice.wav"), wav);
+    const webm = await page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext("2d");
+      const stream = canvas.captureStream(10);
+      const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8" });
+      const chunks = [];
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      const stopped = new Promise((resolve) => (recorder.onstop = resolve));
+      recorder.start();
+      for (const fill of ["orange", "blue", "white"]) {
+        ctx.fillStyle = fill;
+        ctx.fillRect(0, 0, 16, 16);
+        await new Promise((resolve) => setTimeout(resolve, 130));
+      }
+      recorder.stop();
+      await stopped;
+      stream.getTracks().forEach((track) => track.stop());
+      return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()));
+    });
+    await writeFile(join(root, "movie.webm"), Buffer.from(webm));
+    const origin = "https://grid.invalid";
+    const csp =
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+    await page.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) {
+        errors.push("Unexpected external URL");
+        return route.abort();
+      }
+      const headers = { "Content-Security-Policy": csp };
+      if (url.pathname === "/editor/index.html")
+        return route.fulfill({
+          headers,
+          contentType: "text/html",
+          body: "<!doctype html><html lang=ko><body></body></html>",
+        });
+      if (!/^\/editor\/[\w-]+\.(?:woff2|mjs)$/.test(url.pathname)) return route.abort();
+      return route.fulfill({
+        headers,
+        path: join(process.env.GRID_TEST_ROOT || join(__dirname, ".."), url.pathname),
+        contentType: url.pathname.endsWith(".mjs") ? "text/javascript" : "font/woff2",
+      });
+    });
+    const capture = async (name, element) => {
+      if (process.env.GRID_CAPTURE)
+        await element.screenshot({
+          path: join(process.env.GRID_CAPTURE, name + ".png"),
+          animations: "disabled",
+        });
+    };
+    await page.exposeFunction("gridFileTest", async (method, payload) => {
+      try {
+        return { result: await handlers[method](payload) };
+      } catch (e) {
+        return { error: { code: e.code, message: e.message } };
+      }
+    });
+    await page.goto(origin + "/editor/index.html");
+    await page.evaluate(mockOrca, { saved: { seen: true }, backups: {} });
+    await page.evaluate(
+      ({ timeline, id, methods }) => {
+        const request = orca.plugin.request;
+        testGrid.liveId = id;
+        testGrid.timeline = timeline;
+        testGrid.waiting = 0;
+        orca.plugin.request = async (method, input) => {
+          if (!methods.includes(method)) return request(method, input);
+          testGrid.waiting++;
+          try {
+            const response = await window.gridFileTest(method, input);
+            if (response.error) throw response.error;
+            return response.result;
+          } finally {
+            testGrid.waiting--;
+          }
+        };
+      },
+      {
+        timeline: { scope, version: "file-actions", entries, queue, state: "done" },
+        id,
+        methods: Object.keys(handlers),
+      },
+    );
+    if (bundle) await page.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
+    else await page.addScriptTag({ type: "module", url: origin + "/editor/runtime.mjs" });
+    const pane = page.locator('[data-slot="0"]');
+    await pane.locator(".pick").click();
+    await page.locator(".picker .result").filter({ hasText: "First" }).click();
+    const input = pane.locator(".compose textarea");
+    await input.fill("유지할 초안");
+    const text = (name) => pane.getByText(name, { exact: true }).first();
+    const original = text("원본");
+    const pressed = { modifiers: ["Shift", "Meta"] };
+    const done = () =>
+      page.waitForFunction(
+        () => testGrid.waiting === 0 && !document.querySelector("[data-opening-file]"),
+      );
+    const check = async (node, expected) => {
+      const before = launches.length;
+      await node.click(pressed);
+      await done();
+      assert.equal(launches.length, before + 1);
+      assert.deepEqual(
+        launches.at(-1).map((v) => v.normalize()),
+        expected,
+      );
+    };
+    await original.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(launches.length, 0);
+    await original.evaluate((node) => node.click());
+    await done();
+    assert.equal(calls.filter((name) => name === "agentSession.history").length, 0);
+    const path = join(root, doc);
+    await check(text(path), [path]);
+    await check(original, [path]);
+    await check(text("파일 URI"), [path]);
+    await check(pane.locator(".file-row").first(), [path]);
+    await check(text("보낸 문서.docx"), [stored]);
+    await check(text(queueFile.name), [queued]);
+    const imageTiles = pane.locator(".image-tile");
+    for (const [index, file] of [picture, imagePath].entries()) {
+      const tile = imageTiles.nth(index);
+      await tile.locator("img").waitFor();
+      await check(tile, [file]);
+      assert.equal(await page.locator(".image-viewer[open]").count(), 0);
+    }
+    await imageTiles.first().click();
+    await page.locator(".image-viewer[open]").waitFor();
+    await page.keyboard.press("Escape");
+    const keyboardStart = launches.length;
+    await original.press("Shift+Meta+Enter");
+    await done();
+    assert.deepEqual(
+      launches.at(-1).map((v) => v.normalize()),
+      [path],
+    );
+    assert.equal(launches.length, keyboardStart + 1);
+    console.log(
+      "PASS image attachment and workspace screenshot keep the gallery and honor the system shortcut",
+    );
+    console.log(
+      "PASS Cmd+Shift+click on quoted output, Markdown, file URI, changed row, upload and queue",
+    );
+    for (const file of files.filter((f) => f !== doc)) {
+      const reveal = file === "archive.zip" || file === "code.ts";
+      await check(text(file), [...(reveal ? ["-R"] : []), join(root, file)]);
+    }
+    await page.locator(".file-tab.active").filter({ hasText: "new.scene" }).waitFor();
+    console.log(
+      "PASS media, unknown and extensionless files, Finder for scripts/archives, fallback on OS failure",
+    );
+    const menu = page.locator("[data-link-action-popover]");
+    const side = page.locator(".file-pane");
+    await original.click();
+    await menu.locator('[data-destination="editor"]').click();
+    const fallback = side.getByRole("button", { name: "기본 앱으로 열기", exact: true });
+    await capture("document", side);
+    await fallback.click();
+    await done();
+    assert.equal(launches.at(-1)[0].normalize(), path);
+    await original.click({ button: "right" });
+    await menu.locator('[data-destination="finder"]').click();
+    await done();
+    assert.deepEqual(
+      launches.at(-1).map((v) => v.normalize()),
+      ["-R", path],
+    );
+    await text("보낸 문서.docx").click({ modifiers: ["Meta"] });
+    await side.locator(".file-tab.active").filter({ hasText: "보낸 문서.docx" }).waitFor();
+    await fallback.click();
+    await done();
+    assert.equal(launches.at(-1)[0].normalize(), stored);
+    await text("첨부.html").click({ modifiers: ["Meta"] });
+    await done();
+    assert.equal(tabs.length, 1);
+    assert.equal(decodeURI(tabs[0][4]).normalize(), "--url=file://" + html);
+    await text("문서 내부").click({ modifiers: ["Meta"] });
+    await side.locator('[data-mode="preview"]').click();
+    await check(side.getByText("문서", { exact: true }), [path]);
+    await side.getByRole("button", { name: "파일 옵션" }).click();
+    await side.getByRole("menuitem", { name: "기본 앱으로 열기" }).click();
+    await done();
+    assert.deepEqual(launches.at(-1), [join(root, "readme.md")]);
+    await text("자료 미리보기").click({ modifiers: ["Meta"] });
+    await side.locator(".grid-pdf canvas").first().waitFor();
+    await side.getByText("미리보기", { exact: true }).last().waitFor();
+    await capture("pdf", side);
+    await text("voice.wav").click({ modifiers: ["Meta"] });
+    await page.waitForFunction(() => document.querySelector(".file-pane audio")?.duration === 1);
+    await text("movie.webm").click({ modifiers: ["Meta"] });
+    await page.waitForFunction(() => document.querySelector(".file-pane video")?.videoWidth === 16);
+    console.log(
+      "PASS offline plugin CSP, two-page PDF, PCM audio and recorded VP8 video via the worker",
+    );
+    assert.equal(await input.inputValue(), "유지할 초안");
+    console.log(
+      "PASS ordinary and context menu, binary preview actions, stored HTML, nested Markdown and intact draft",
+    );
+    const picker = page.waitForEvent("filechooser");
+    await pane.locator(".compose .attachment-trigger").click();
+    await (
+      await picker
+    ).setFiles({
+      name: doc,
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      buffer: Buffer.from("PK\x03\x04"),
+    });
+    const chip = pane.locator(".compose .attachment-file");
+    await chip.click();
+    await menu.waitFor();
+    await capture("draft-menu", menu);
+    assert.equal(staged.size, 0);
+    await menu.locator('[data-destination="editor"]').click();
+    const button = page.locator("dialog[open] .attachment-open");
+    await button.waitFor();
+    assert.equal(staged.size, 0);
+    await page.keyboard.press("Escape");
+    await chip.click(pressed);
+    await done();
+    assert.equal(staged.size, 1);
+    assert.equal(launches.at(-1)[0].normalize(), [...staged.values()][0].path);
+    await chip.click({ modifiers: ["Meta"] });
+    await button.click();
+    await button.waitFor({ state: "hidden" });
+    await done();
+    assert.equal(staged.size, 1, "duplicate draft copy");
+    assert.equal(launches.at(-1)[0].normalize(), [...staged.values()].at(-1).path);
+    assert.equal(await input.inputValue(), "유지할 초안");
+    assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS explicit local draft open, no message sent, no staging when showing the menu",
+    );
+  } finally {
+    await browser?.close();
+    if (previous === undefined) delete process.env.ORCA_USER_DATA_PATH;
+    else process.env.ORCA_USER_DATA_PATH = previous;
+    await rm(base, { recursive: true, force: true });
+  }
+}
+run().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

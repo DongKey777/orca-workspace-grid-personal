@@ -1072,7 +1072,9 @@ async function editableFiles(page) {
 
 async function run() {
   const bundle = await build({
-    entryPoints: [join(__dirname, "../editor/main.ts")],
+    entryPoints: [
+      join(__dirname, process.env.GRID_SOURCE ? "../editor/main.ts" : "../editor/entry.ts"),
+    ],
     platform: "browser",
     format: "esm",
     bundle: true,
@@ -1411,7 +1413,9 @@ async function run() {
   }
 }
 
-run().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+module.exports = { mockOrca };
+if (require.main === module)
+  run().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
