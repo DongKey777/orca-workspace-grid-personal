@@ -9,7 +9,7 @@ const id = "session_A",
     agent: "codex",
   };
 
-function fixture() {
+function fixture(readCatalog = (response) => response) {
   const target = { ...owner };
   const page = { sessionId: target.sessionId, epoch: "epoch_A", fence: 2 };
   const raw = {
@@ -36,6 +36,7 @@ function fixture() {
   };
   const calls = [],
     writes = [];
+  const catalog = { origin: "unknown" };
   const opts = createOptions(
     async (rid, method, params) => {
       assert.equal(rid, target.runtimeId);
@@ -44,6 +45,9 @@ function fixture() {
         case "agentSession.options":
           assert.deepEqual(params, { sessionId: target.sessionId });
           return raw;
+        case "agentSession.modelCatalog":
+          assert.deepEqual(params, { agent: target.agent, sessionId: target.sessionId });
+          return readCatalog(catalog, writes);
         case "agentSession.history":
           assert.deepEqual(params, { sessionId: target.sessionId, direction: "tail", limit: 1 });
           return { ok: true, page };
@@ -62,9 +66,141 @@ function fixture() {
     async (key) => (key === id ? target : null),
   );
   const get = () => opts({ id, action: "get" });
+  const load = () => opts({ id, action: "catalog" });
   const set = (version, key, value) => opts({ id, action: "set", key, value, version });
-  return { get, set, calls, writes, target, page, raw, opts };
+  return { get, load, set, calls, writes, target, page, raw, catalog, opts };
 }
+
+test("opening the picker fills unknown options from this chat's catalog and rechecks each pick", async () => {
+  const { raw, catalog, get, load, set, calls, writes } = fixture();
+  Object.assign(catalog, { origin: "probe", models: raw.models, fetchedAt: 1 });
+  raw.modelsKnown = false;
+  raw.models = [{ id: "unverified" }];
+  const initial = await get();
+  assert.equal(initial.model, "alpha");
+  assert.deepEqual(initial.models, []);
+  assert.ok(!calls.includes("agentSession.modelCatalog"));
+  const view = await load();
+  assert.deepEqual(
+    view.models.map((m) => m.id),
+    ["alpha", "beta"],
+  );
+  const next = await set(view.version, "model", "beta");
+  assert.equal(next.model, "beta");
+  assert.deepEqual(next.models, view.models);
+  const selected = await set(next.version, "effort", "low");
+  assert.equal(selected.effort, "low");
+  assert.deepEqual(
+    writes.map((w) => w.envelope.sessionId),
+    [owner.sessionId, owner.sessionId],
+  );
+});
+
+test("an empty model list can settle on a fresh per-session read without leaking catalog data", async () => {
+  for (const rows of [[], undefined]) {
+    const { get, load, raw, catalog, opts } = fixture();
+    Object.assign(catalog, {
+      origin: "live-session",
+      listingInProgress: true,
+      models: [...raw.models, { id: " ", label: "private" }, { id: "alpha", label: "private" }],
+      current: { model: "private" },
+      accountId: "private",
+      fetchedAt: 1,
+    });
+    raw.models = rows;
+    assert.deepEqual((await get()).models, []);
+    const pending = await load();
+    assert.deepEqual(pending.models, []);
+    assert.equal(pending.listingInProgress, true);
+    delete catalog.listingInProgress;
+    const ready = await load();
+    assert.equal(ready.model, "alpha");
+    assert.deepEqual(
+      ready.models.map((m) => m.label),
+      ["Alpha", "Beta"],
+    );
+    assert.doesNotMatch(JSON.stringify(ready), /private|session_A|epoch_A|runtime_A|019abb88/);
+    for (const extra of [
+      { agent: "claude" },
+      { sessionId: "other_chat" },
+      { waitForListing: true },
+    ])
+      await assert.rejects(opts({ id, action: "catalog", ...extra }), { code: "invalid_params" });
+  }
+});
+
+test("unverified, unavailable or pending catalogs cannot authorize a pick", async () => {
+  for (const change of [
+    { origin: "unknown" },
+    { origin: "seed" },
+    { unavailable: { reason: "notSignedIn" } },
+    { listingInProgress: true },
+    { waitExpired: true },
+    { models: null },
+    { models: [] },
+  ]) {
+    const { raw, catalog, load, set, writes } = fixture();
+    Object.assign(catalog, { origin: "probe", models: raw.models, fetchedAt: 1 });
+    raw.modelsKnown = false;
+    const { version } = await load();
+    Object.assign(catalog, change);
+    await assert.rejects(set(version, "model", "beta"), { code: "conflict" });
+    const fresh = await load();
+    assert.deepEqual(fresh.models, []);
+    await assert.rejects(set(fresh.version, "model", "beta"), { code: "not_permitted" });
+    assert.equal(writes.length, 0);
+  }
+});
+
+test("catalog picks respect the session, fence and model-specific effort choices", async () => {
+  const { raw, catalog, load, set, writes, target, page } = fixture();
+  Object.assign(catalog, { origin: "probe", models: raw.models, fetchedAt: 1 });
+  raw.models = [];
+  const { version } = await load();
+  await assert.rejects(set(version, "effort", "low"), { code: "not_permitted" });
+  await assert.rejects(set(version, "model", "hidden"), { code: "not_permitted" });
+  catalog.models[1].label = "Updated";
+  await assert.rejects(set(version, "model", "beta"), { code: "conflict" });
+  catalog.models[1].label = "Beta";
+  page.fence++;
+  await assert.rejects(set(version, "model", "beta"), { code: "conflict" });
+  const fresh = await load();
+  target.sessionId = page.sessionId = "replacement";
+  await assert.rejects(set(fresh.version, "model", "beta"), { code: "conflict" });
+  assert.equal(writes.length, 0);
+});
+
+test("a tab replaced during catalog revalidation cannot change the previous chat", async () => {
+  let replace = false;
+  const { raw, catalog, target, load, set, writes } = fixture((response) => {
+    if (replace) target.sessionId = "replacement";
+    return response;
+  });
+  Object.assign(catalog, { origin: "probe", models: raw.models, fetchedAt: 1 });
+  raw.modelsKnown = false;
+  const { version } = await load();
+  replace = true;
+  await assert.rejects(set(version, "model", "beta"), { code: "conflict" });
+  assert.equal(writes.length, 0);
+});
+
+test("a provisional read after the write cannot confirm or replay the pick", async () => {
+  const { raw, catalog, load, set, writes } = fixture((response, sent) =>
+    sent.length ? { ...response, listingInProgress: true } : response,
+  );
+  Object.assign(catalog, { origin: "probe", models: raw.models, fetchedAt: 1 });
+  raw.modelsKnown = false;
+  await assert.rejects(set((await load()).version, "model", "beta"), { code: "conflict" });
+  assert.equal(writes.length, 1);
+});
+
+test("complete session options need no catalog lookup", async () => {
+  const { calls, load, get, set } = fixture();
+  const known = await get();
+  assert.deepEqual(await load(), known);
+  await set(known.version, "model", "beta");
+  assert.ok(!calls.includes("agentSession.modelCatalog"));
+});
 
 test("option reads are cached per conversation, combine chat efforts and expose only display fields", async () => {
   const { get, calls, target, raw } = fixture();
