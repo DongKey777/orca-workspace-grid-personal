@@ -1221,3 +1221,229 @@ test("an unregistered, archived, remote or changed owner cannot route a cross-wo
     await assert.rejects(open(doc, "editor"), /not_permitted/);
     assert.equal(opens.length, 0);
   }));
+async function outsideLinks(run) {
+  return fixture(async ({ base, root, agents, page, worktree }) => {
+    const remote = join(base, "문서 (모의 면접)");
+    await mkdir(remote);
+    const owner = { path: remote, id: "project::" + remote, hostId: "local" };
+    const doc = join(remote, "자료 (최종).md"),
+      html = join(remote, "자료 (최종).html"),
+      pdf = join(remote, "자료 (최종).pdf");
+    const outside = join(base, "외부 파일.md");
+    const neighbor = join(remote, "neighbor.md");
+    await writeFile(doc, "# First");
+    await writeFile(html, "<h1>Two</h1>" + " ".repeat(2800000));
+    await writeFile(pdf, "%PDF-1.7\n");
+    await writeFile(outside, "# Other");
+    await writeFile(neighbor, "untouched");
+    const item = {
+      itemId: "message-with-citations",
+      revision: 2,
+      sequence: 1,
+      body: {
+        kind: "message",
+        role: "assistant",
+        blocks: [
+          {
+            type: "text",
+            text: [
+              "[문서](" + doc + ")",
+              "[자료](" + html + ")",
+              "[휴대용](" + pathToFileURL(pdf).href + ")",
+              "[별도](" + outside + ")",
+              "[같은 문서](../문서 (모의 면접)/자료 (최종).md)",
+            ].join("\n\n"),
+          },
+        ],
+      },
+    };
+    page.items.push(item);
+    const calls = [],
+      writes = [],
+      tabs = [];
+    const env = { owner, source: worktree, readonly: false };
+    const native = async (_, method, args) => {
+      calls.push(method);
+      if (method === "agentSession.history") return { ok: true, page };
+      if (method === "agentSession.item")
+        return { item: args.itemId === item.itemId ? item : undefined };
+      if (method === "files.resolveTerminalPath") {
+        assert.equal(args.worktree, "id:" + worktree.id);
+        assert.equal(args.crossWorkspace, true);
+        const p = args.pathText,
+          grant = p === outside;
+        if (env.resolution) return env.resolution;
+        const absolutePath = p,
+          relativePath = grant ? null : p.slice(remote.length + 1);
+        return {
+          exists: true,
+          isDirectory: false,
+          absolutePath,
+          relativePath,
+          worktree: grant ? worktree.id : owner.id,
+          openTarget: {
+            absolutePath,
+            provider: "local",
+            ...(grant
+              ? {
+                  kind: "absolute-file",
+                  grantId: "host-only",
+                  readOnly: env.readonly,
+                  byteLength: 7,
+                }
+              : { kind: "worktree-file", relativePath }),
+          },
+        };
+      }
+      if (method === "files.writeIfUnchanged") {
+        assert.equal(args.worktree, "id:" + owner.id);
+        assert.equal(args.relativePath, "자료 (최종).md");
+        await writeFile(doc, args.content);
+      } else if (method === "files.writeTerminalArtifact") {
+        assert.equal(args.worktree, "identity:wt2:local:checkout");
+        assert.equal(args.absolutePath, outside);
+        assert.equal(args.grantId, "host-only");
+        await writeFile(outside, args.content);
+      } else throw Error("Unexpected method " + method);
+      writes.push(method);
+      return { ok: true };
+    };
+    const cli = async (args) => {
+      if (args[0] === "worktree")
+        return { worktree: args[3] === "id:" + worktree.id ? worktree : env.owner };
+      if (args[0] === "tab") {
+        tabs.push(args);
+        return { browserPageId: "file-demo" };
+      }
+      throw Error("Unexpected action");
+    };
+    const grid = createGrid(
+      async () => ({ agents, runtimeId: "runtime" }),
+      native,
+      undefined,
+      cli,
+      async () => "folder:grid",
+    );
+    const panel = "chat-panel";
+    const { scope } = await grid.read({ id }, undefined, panel);
+    const source = (href) => ({ id, scope, href, fromMessage: item.itemId });
+    const open = (href, destination = "side", extra = {}, caller = panel) =>
+      grid.openFile({ ...source(href), destination, ...extra }, undefined, caller);
+    const save = async (href, revision) => {
+      const data = Buffer.from("# Saved");
+      return grid.saveFile(
+        {
+          ...source(href),
+          revision,
+          nonce: randomUUID(),
+          size: data.length,
+          offset: 0,
+          content: data.toString("base64"),
+        },
+        undefined,
+        panel,
+      );
+    };
+    await run({
+      root,
+      owner,
+      doc,
+      html,
+      pdf,
+      outside,
+      neighbor,
+      env,
+      item,
+      grid,
+      source,
+      open,
+      save,
+      calls,
+      tabs,
+      writes,
+      panel,
+      page,
+    });
+  });
+}
+
+test("Markdown, large HTML and PDF in a chat resolve through Orca to their own workspace", () =>
+  outsideLinks(async ({ open, doc, html, pdf, grid, panel, source, save, tabs, writes }) => {
+    assert.equal((await open(doc, "info")).path.normalize(), doc);
+    const file = await open(doc);
+    assert.equal(file.text, "# First");
+    assert.ok(file.revision);
+    await save(doc, file.revision);
+    assert.deepEqual(writes, ["files.writeIfUnchanged"]);
+    assert.equal(await readFile(doc, "utf8"), "# Saved");
+    await assert.rejects(save(doc, file.revision), { code: "conflict" });
+    assert.equal((await open("../문서 (모의 면접)/자료 (최종).md")).text, "# Saved");
+    assert.equal((await open(html, "browser")).opened, true);
+    assert.deepEqual(tabs[0], [
+      "tab",
+      "create",
+      "--worktree",
+      "id:folder:grid",
+      "--url=" + pathToFileURL(await realpath(html)).href,
+      "--split",
+      "right",
+    ]);
+    const uri = pathToFileURL(pdf).href;
+    assert.equal((await open(uri)).pdf, true);
+    assert.equal(
+      Buffer.from(
+        (await grid.fileMedia({ source: source(uri) }, undefined, panel)).content,
+        "base64",
+      ).toString(),
+      "%PDF-1.7\n",
+    );
+  }));
+
+test("a file outside all projects uses the host grant only inside the worker", () =>
+  outsideLinks(async ({ open, outside, save, writes, env }) => {
+    const file = await open(outside);
+    assert.equal(file.text, "# Other");
+    assert.equal(JSON.stringify(file).includes("host-only"), false);
+    await save(outside, file.revision);
+    assert.deepEqual(writes, ["files.writeTerminalArtifact"]);
+    assert.equal(await readFile(outside, "utf8"), "# Saved");
+    env.readonly = true;
+    assert.equal((await open(outside)).revision, undefined);
+    await assert.rejects(save(outside, file.revision), { code: "not_permitted" });
+  }));
+
+test("only a cited path from the same panel, current chat and local host may cross the workspace", () =>
+  outsideLinks(async ({ open, source, doc, neighbor, item, env, owner, calls }) => {
+    for (const fields of [
+      { fromMessage: undefined },
+      { fromMessage: "other" },
+      { fromChange: true },
+    ])
+      await assert.rejects(open(doc, "info", fields));
+    await assert.rejects(open(neighbor, "info"));
+    await assert.rejects(open(doc, "info", {}, "foreign-panel"));
+    assert.equal(calls.includes("files.resolveTerminalPath"), false);
+    env.owner = { ...owner, hostId: "remote" };
+    await assert.rejects(open(doc));
+    env.owner = { ...owner, isArchived: true };
+    await assert.rejects(open(doc));
+    env.owner = owner;
+    env.resolution = {
+      exists: true,
+      isDirectory: false,
+      worktree: owner.id,
+      relativePath: "neighbor.md",
+      absolutePath: neighbor,
+      openTarget: {
+        provider: "local",
+        kind: "worktree-file",
+        relativePath: "neighbor.md",
+        absolutePath: neighbor,
+      },
+    };
+    await assert.rejects(open(doc));
+    delete env.resolution;
+    item.revision++;
+    item.body.blocks[0].text = "Removed";
+    await assert.rejects(open(doc));
+  }));

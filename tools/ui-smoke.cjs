@@ -1208,6 +1208,9 @@ async function run() {
     });
     await refs.first().click();
     await page.waitForFunction(() => !!testGrid.resumeInfo);
+    await refs
+      .first()
+      .evaluate((link) => link.closest(".transcript").dispatchEvent(new Event("scroll")));
     await page.evaluate(() => {
       testGrid.update = "업데이트됨 ";
       testGrid.changed({ ids: ["example-chat-2"] });

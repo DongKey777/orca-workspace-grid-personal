@@ -10,6 +10,7 @@ const { build } = require("esbuild");
 const { mockOrca } = require("./ui-smoke.cjs");
 
 async function run() {
+  const { createChatLinks } = await import("../worker/chat-links.mjs");
   const { openChatFile, resolveChatFile } = await import("../worker/file-open.mjs");
   const { createPreviews } = await import("../worker/attachment-preview.mjs");
   const { createUploads } = await import("../worker/uploads.mjs");
@@ -49,6 +50,11 @@ async function run() {
     for (const file of files)
       await writeFile(join(root, file), file === doc ? "PK\u0003\u0004\u0000" : "Example");
     await writeFile(join(root, "readme.md"), "[문서](<./" + doc + ">)\n");
+    const outside = join(base, "다른 프로젝트 (실습)");
+    const outsideDoc = join(outside, "보고서 (초안 (최종)).docx");
+    await mkdir(outside);
+    await writeFile(outsideDoc, "PK\x03\x04\0");
+    const otherTree = { id: "other::" + outside, path: outside, hostId: "local" };
     const calls = [],
       tabs = [],
       launches = [],
@@ -65,6 +71,37 @@ async function run() {
     const rpc = async (runtime, method, args) => {
       assert.equal(runtime, target.runtimeId);
       calls.push(method);
+      if (method === "agentSession.item") {
+        const entry = entries.find((e) => e.itemId === args.itemId);
+        return {
+          item: {
+            itemId: entry.itemId,
+            revision: entry.revision,
+            body: {
+              kind: "message",
+              role: entry.role,
+              blocks: [{ type: "text", text: entry.text }],
+            },
+          },
+        };
+      }
+      if (method === "files.resolveTerminalPath") {
+        assert.equal(args.pathText, outsideDoc);
+        const relativePath = outsideDoc.slice(outside.length + 1);
+        return {
+          worktree: otherTree.id,
+          isDirectory: false,
+          exists: true,
+          absolutePath: outsideDoc,
+          relativePath,
+          openTarget: {
+            provider: "local",
+            kind: "worktree-file",
+            absolutePath: outsideDoc,
+            relativePath,
+          },
+        };
+      }
       if (method === "files.readChatImage" || method === "agentSessionAttachment.read")
         return { isBinary: true, isImage: true, content: pixel, mimeType: "image/png" };
       if (method === "agentSession.history") return { ok: true, page: { sessionId, epoch } };
@@ -86,6 +123,7 @@ async function run() {
       throw Error("Unexpected host method: " + method);
     };
     const cli = async (args) => {
+      if (args[3] === "id:" + otherTree.id) return { worktree: otherTree };
       if (args[0] === "worktree")
         return { worktree: { id: worktreeId, hostId: "local", path: root } };
       if (args[0] === "tab") {
@@ -132,6 +170,8 @@ async function run() {
       {
         kind: "message",
         role: "assistant",
+        itemId: "sample-answer",
+        revision: 1,
         text:
           ':codex-file-citation{path="' +
           join(root, doc) +
@@ -141,6 +181,7 @@ async function run() {
             "[파일 URI](file://" + encodeURI(join(root, doc)) + ")",
             "[문서 내부](readme.md)",
             "[자료 미리보기](manual.pdf)",
+            "[다른 프로젝트](" + outsideDoc + ")",
             ...files.filter((f) => f !== doc).map((f) => "[" + f + "](./" + f + ")"),
           ].join(" · "),
       },
@@ -167,10 +208,12 @@ async function run() {
     };
     pictures.grant(caller, { id, scope, entries, queue });
     previews.grant(caller, { id, scope, entries, queue });
+    const changes = { messages: createChatLinks(rpc) };
+    changes.messages.grant(caller, { id, scope, entries });
     const handlers = {
       "grid.image": (a) => pictures.read(a, undefined, caller),
       "grid.openFile": (a) =>
-        openChatFile(a, undefined, targetFor, rpc, cli, { gridWorkspace, launch, caller }),
+        openChatFile(a, undefined, targetFor, rpc, cli, { gridWorkspace, launch, caller, changes }),
       "grid.attachmentAction": (a) => previews.action(a, undefined, caller),
       "grid.fileMedia": (a) => media(a, undefined, caller),
       "grid.preview": (a) => previews.read(a, undefined, caller),
@@ -343,6 +386,10 @@ async function run() {
     await done();
     assert.equal(calls.filter((name) => name === "agentSession.history").length, 0);
     const path = join(root, doc);
+    await check(text("다른 프로젝트"), [outsideDoc]);
+    console.log(
+      "PASS cross-workspace document opens from an actual message anchor with nested parentheses",
+    );
     await check(text(path), [path]);
     await check(original, [path]);
     await check(text("파일 URI"), [path]);

@@ -111,3 +111,23 @@ test("notebook preview shows saved sources and plain text, omits active outputs"
   assert.equal(many?.clipped, true);
   assert.equal(many?.cells.length, 200);
 });
+
+test("a document from another project keeps its own directory and original message for rechecking", () => {
+  for (const prefix of [
+    "/external/자료/",
+    "file:///external/자료/",
+    "~/external/자료/",
+    "../external/자료/",
+  ]) {
+    const file = {
+      id: "test_chat",
+      scope: "scope",
+      href: prefix + "main.md",
+      fromMessage: "answer",
+    };
+    assert.deepEqual(documentLink(file, "자료/main.md", "file.pdf"), {
+      ...file,
+      href: prefix + "file.pdf",
+    });
+  }
+});
