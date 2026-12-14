@@ -43,7 +43,20 @@ export function parseDraft(metadata: string | undefined, text: string): FileDraf
         (typeof data.original === "string" && /^[a-f0-9]{64}$/.test(data.original)))
     )
       // Neither a prior panel's revision token nor a stale chat scope authorizes a write.
-      return { text, source: { id: data.id, href: data.href, scope: "" }, original: data.original };
+      return {
+        text,
+        source: {
+          id: data.id,
+          href: data.href,
+          scope: "",
+          ...(typeof data.fromMessage === "string" && data.fromMessage
+            ? { fromMessage: data.fromMessage }
+            : data.fromChange === true
+              ? { fromChange: true as const }
+              : {}),
+        },
+        original: data.original,
+      };
   } catch {}
 }
 
@@ -110,6 +123,8 @@ export class FileRecovery {
     const metadata = JSON.stringify({
       id: copy.source.id,
       href: copy.source.href,
+      fromMessage: copy.source.fromMessage,
+      fromChange: copy.source.fromChange,
       original: copy.conflict ? undefined : copy.base.contentHash,
     });
     if (copy.text === this.last && this.metadata === metadata) return;

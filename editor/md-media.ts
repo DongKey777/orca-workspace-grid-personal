@@ -54,10 +54,12 @@ export function imageReference(button: HTMLButtonElement, href: string) {
       owners.get(container)?.scope === scope;
     button.setAttribute("aria-busy", "true");
     try {
+      const fromMessage = button.closest<HTMLElement>("[data-message-id]")?.dataset.messageId;
       const result = await orca.plugin.request("grid.openFile", {
         id,
         scope,
         href,
+        ...(fromMessage ? { fromMessage } : {}),
         destination: "side",
       });
       if (!current()) return;

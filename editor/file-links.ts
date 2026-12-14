@@ -32,7 +32,15 @@ export function fileHref(raw: string, source: "link" | "code" | "prose" | "tool"
   if (
     !path ||
     /[:\\\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]|\/\/|\/$/.test(path) ||
-    path.split("/").includes("..") ||
+    (path.split("/").includes("..") &&
+      !(
+        source === "link" &&
+        href.startsWith("../") &&
+        !path
+          .replace(/^(?:\.\.\/)+/, "")
+          .split("/")
+          .includes("..")
+      )) ||
     path.includes("/agent-session-attachments/")
   )
     return;

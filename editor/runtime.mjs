@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 8bf8c7a7efb0f569e70ca2aedd218c7287ee343ceee275d428970704b23d159c
-// Payload SHA-256 87e5f855a49330450f201d4eb0f9c886a3ba896508ddd13ea5d437878203a6bc
+// Sources SHA-256 8f2d4eae39eb9f84f51b5ce9e586f1737a9e7200b77917c2a0d027c1d0401779
+// Payload SHA-256 ef445483e9cd92ea915988d376732b8184859e232174b0fe83a4dcce58839224
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -101,7 +101,7 @@ function fileHref(raw, source) {
   } catch {
     return;
   }
-  if (!path || /[:\\\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]|\/\/|\/$/.test(path) || path.split("/").includes("..") || path.includes("/agent-session-attachments/"))
+  if (!path || /[:\\\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]|\/\/|\/$/.test(path) || path.split("/").includes("..") && !(source === "link" && href.startsWith("../") && !path.replace(/^(?:\.\.\/)+/, "").split("/").includes("..")) || path.includes("/agent-session-attachments/"))
     return;
   const leaf = path.split("/").at(-1);
   if (!leaf || leaf === "." || leaf === "~") return;
@@ -188,10 +188,12 @@ function imageReference(button2, href) {
     const current = () => button2.isConnected && container.contains(button2) && owners.get(container)?.id === id && owners.get(container)?.scope === scope;
     button2.setAttribute("aria-busy", "true");
     try {
+      const fromMessage = button2.closest("[data-message-id]")?.dataset.messageId;
       const result = await orca.plugin.request("grid.openFile", {
         id,
         scope,
         href,
+        ...fromMessage ? { fromMessage } : {},
         destination: "side"
       });
       if (!current()) return;
@@ -497,7 +499,7 @@ function prose(el, text) {
     el.append(part.href ? fileButton(part.text, part.href) : part.text);
 }
 function inline(el, text) {
-  const patterns = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|!?\[([^\]\n]{0,300})\]\(((?:[^()\n]|\([^()\n]*\)){1,4096})\)|\*([^*\n]+)\*|(\bhttps?:\/\/[^\s<>"'\x60]+)|((?<![\\$])(?:\$\$[^$\n]+\$\$|\$(?![\s$])(?:\\.|[^$\\\n])+(?<!\s)\$(?![\d$]))|(?<!\\)\\\([^\n]+?\\\)|(?<!\\)\\\[[^\n]+?\\\])/gi;
+  const patterns = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|!?\[([^\]\n]{0,300})\]\(((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\)){1,4096})\)|\*([^*\n]+)\*|(\bhttps?:\/\/[^\s<>"'\x60]+)|((?<![\\$])(?:\$\$[^$\n]+\$\$|\$(?![\s$])(?:\\.|[^$\\\n])+(?<!\s)\$(?![\d$]))|(?<!\\)\\\([^\n]+?\\\)|(?<!\\)\\\[[^\n]+?\\\])/gi;
   let cursor = 0;
   for (const match of text.matchAll(patterns)) {
     prose(el, text.slice(cursor, match.index));
@@ -508,7 +510,8 @@ function inline(el, text) {
       el.append(linkLabel(target, target), plain.slice(target.length));
     } else if (url !== void 0) {
       const name2 = label2.replace(/^\x60([^\x60]+)\x60$/, "$1");
-      const link = linkLabel(name2 || url.split("/").at(-1) || "이미지", url);
+      const destination = url.trim().replace(/\s+(?:"[^"]*"|'[^']*')$/, "");
+      const link = linkLabel(name2 || destination.split("/").at(-1) || "이미지", destination);
       if (raw.startsWith("!") && link instanceof HTMLButtonElement && link.dataset.fileHref)
         imageReference(link, link.dataset.fileHref);
       el.append(link);
@@ -1485,7 +1488,10 @@ function fileMenu(event, anchor, options) {
   document.addEventListener(
     "scroll",
     (e) => {
-      if (e.target instanceof Node && e.target.contains(anchor)) close2();
+      if (!(e.target instanceof Node) || !e.target.contains(anchor)) return;
+      const link = options.currentLink();
+      const now = link?.getBoundingClientRect();
+      if (!now || Math.abs(now.left - rect.left) > 1 || Math.abs(now.top - rect.top) > 1) close2();
     },
     { capture: true, signal }
   );
@@ -1657,10 +1663,11 @@ function fileName(source) {
 }
 function documentLink(source, relative, href) {
   if ("key" in source) return;
-  const { id, scope } = source;
-  if (/^(?:file:\/\/\/|\/|~\/)/i.test(href)) return { id, scope, href };
+  const { id, scope, fromMessage } = source;
+  const origin = fromMessage ? { id, scope, fromMessage } : { id, scope };
+  if (/^(?:file:\/\/\/|\/|~\/)/i.test(href)) return { ...origin, href };
   const parts = relative.split("/").slice(0, -1);
-  const dir = source.fromChange ? source.href.split("/").slice(0, -1) : parts.map(encodeURIComponent);
+  const dir = source.fromChange || fromMessage && /^(?:file:\/\/\/|\/|~\/|\.\.\/)/i.test(source.href) ? source.href.split("/").slice(0, -1) : parts.map(encodeURIComponent);
   let depth = parts.length;
   while (href.startsWith("../")) {
     if (depth-- === 0 || !dir.length) return;
@@ -1668,7 +1675,7 @@ function documentLink(source, relative, href) {
     href = href.slice(3);
   }
   if (!href || /^(?:\/|~|file:)/i.test(href) || !fileHref(href, "link")) return;
-  return { id, scope, href: [...dir, href].join("/") };
+  return { ...origin, href: [...dir, href].join("/") };
 }
 function isMarkdown(path) {
   return /\.(?:md|markdown|mdown|mdx)$/i.test(path);
@@ -6809,7 +6816,16 @@ function parseDraft(metadata, text) {
   try {
     const data = JSON.parse(metadata ?? "");
     if (data && typeof data.id === "string" && data.id && typeof data.href === "string" && data.href && (data.original === void 0 || typeof data.original === "string" && /^[a-f0-9]{64}$/.test(data.original)))
-      return { text, source: { id: data.id, href: data.href, scope: "" }, original: data.original };
+      return {
+        text,
+        source: {
+          id: data.id,
+          href: data.href,
+          scope: "",
+          ...typeof data.fromMessage === "string" && data.fromMessage ? { fromMessage: data.fromMessage } : data.fromChange === true ? { fromChange: true } : {}
+        },
+        original: data.original
+      };
   } catch {
   }
 }
@@ -6861,6 +6877,8 @@ var FileRecovery = class {
     const metadata = JSON.stringify({
       id: copy2.source.id,
       href: copy2.source.href,
+      fromMessage: copy2.source.fromMessage,
+      fromChange: copy2.source.fromChange,
       original: copy2.conflict ? void 0 : copy2.base.contentHash
     });
     if (copy2.text === this.last && this.metadata === metadata) return;
@@ -11752,12 +11770,20 @@ var Cell = class {
     const { fileHref: href, attachmentKey: key2, attachmentName: name2 } = button2.dataset;
     const changedRow = ".changed-files .file-row";
     const fromChange = container === this.stream && href?.startsWith("/") && button2.matches(changedRow);
-    const source = href && scope ? { id, scope, href, ...fromChange ? { fromChange: true } : {} } : void 0;
+    const messageId = (node) => node.closest("[data-tool-id]")?.dataset.toolId ?? node.closest("[data-message-id]")?.dataset.messageId;
+    const fromMessage = !fromChange && container === this.stream && href && messageId(button2);
+    const source = href && scope ? {
+      id,
+      scope,
+      href,
+      ...fromChange ? { fromChange: true } : fromMessage ? { fromMessage } : {}
+    } : void 0;
     const currentLink = () => {
       if (this.disposed || this.id !== id || this.scope !== scope) return;
-      if (container.contains(button2) && (!fromChange || button2.matches(changedRow))) return button2;
+      if (container.contains(button2) && (!fromChange || button2.matches(changedRow)) && (!fromMessage || messageId(button2) === fromMessage))
+        return button2;
       return Array.from(container.querySelectorAll(selector)).find(
-        (candidate) => href ? candidate.dataset.fileHref === href && (!fromChange || candidate.matches(changedRow)) : !!key2 && candidate.dataset.attachmentKey === key2
+        (candidate) => href ? candidate.dataset.fileHref === href && (!fromChange || candidate.matches(changedRow)) && (!fromMessage || messageId(candidate) === fromMessage) : !!key2 && candidate.dataset.attachmentKey === key2
       );
     };
     const fail2 = (error) => {

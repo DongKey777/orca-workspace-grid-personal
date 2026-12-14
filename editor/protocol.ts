@@ -99,6 +99,7 @@ declare module "orca" {
         scope: string;
         href: string;
         fromChange?: true;
+        fromMessage?: string;
         revision: string;
         nonce: string;
         size: number;
@@ -113,6 +114,7 @@ declare module "orca" {
         scope: string;
         href: string;
         fromChange?: true;
+        fromMessage?: string;
         destination: FileDestination | "info" | "side" | "head";
       };
       output:

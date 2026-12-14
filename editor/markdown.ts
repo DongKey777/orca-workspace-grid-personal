@@ -67,7 +67,7 @@ function prose(el: HTMLElement, text: string) {
 
 function inline(el: HTMLElement, text: string) {
   const patterns =
-    /`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|!?\[([^\]\n]{0,300})\]\(((?:[^()\n]|\([^()\n]*\)){1,4096})\)|\*([^*\n]+)\*|(\bhttps?:\/\/[^\s<>"'\x60]+)|((?<![\\$])(?:\$\$[^$\n]+\$\$|\$(?![\s$])(?:\\.|[^$\\\n])+(?<!\s)\$(?![\d$]))|(?<!\\)\\\([^\n]+?\\\)|(?<!\\)\\\[[^\n]+?\\\])/gi;
+    /`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|!?\[([^\]\n]{0,300})\]\(((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\)){1,4096})\)|\*([^*\n]+)\*|(\bhttps?:\/\/[^\s<>"'\x60]+)|((?<![\\$])(?:\$\$[^$\n]+\$\$|\$(?![\s$])(?:\\.|[^$\\\n])+(?<!\s)\$(?![\d$]))|(?<!\\)\\\([^\n]+?\\\)|(?<!\\)\\\[[^\n]+?\\\])/gi;
   let cursor = 0;
   for (const match of text.matchAll(patterns)) {
     prose(el, text.slice(cursor, match.index));
@@ -80,7 +80,8 @@ function inline(el: HTMLElement, text: string) {
       el.append(linkLabel(target, target), plain.slice(target.length));
     } else if (url !== undefined) {
       const name = label.replace(/^\x60([^\x60]+)\x60$/, "$1");
-      const link = linkLabel(name || url.split("/").at(-1) || "이미지", url);
+      const destination = url.trim().replace(/\s+(?:"[^"]*"|'[^']*')$/, "");
+      const link = linkLabel(name || destination.split("/").at(-1) || "이미지", destination);
       if (raw.startsWith("!") && link instanceof HTMLButtonElement && link.dataset.fileHref)
         imageReference(link, link.dataset.fileHref);
       el.append(link);

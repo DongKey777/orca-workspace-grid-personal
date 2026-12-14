@@ -189,7 +189,10 @@ function fileMenu(
   document.addEventListener(
     "scroll",
     (e) => {
-      if (e.target instanceof Node && e.target.contains(anchor)) close();
+      if (!(e.target instanceof Node) || !e.target.contains(anchor)) return;
+      const link = options.currentLink();
+      const now = link?.getBoundingClientRect();
+      if (!now || Math.abs(now.left - rect.left) > 1 || Math.abs(now.top - rect.top) > 1) close();
     },
     { capture: true, signal },
   );

@@ -746,17 +746,33 @@ class Cell {
     const changedRow = ".changed-files .file-row";
     const fromChange =
       container === this.stream && href?.startsWith("/") && button.matches(changedRow);
+    const messageId = (node: Element) =>
+      node.closest<HTMLElement>("[data-tool-id]")?.dataset.toolId ??
+      node.closest<HTMLElement>("[data-message-id]")?.dataset.messageId;
+    const fromMessage = !fromChange && container === this.stream && href && messageId(button);
     const source =
       href && scope
-        ? { id, scope, href, ...(fromChange ? { fromChange: true as const } : {}) }
+        ? {
+            id,
+            scope,
+            href,
+            ...(fromChange ? { fromChange: true as const } : fromMessage ? { fromMessage } : {}),
+          }
         : undefined;
     // A streaming update can replace the message DOM while file metadata is in flight.
     const currentLink = () => {
       if (this.disposed || this.id !== id || this.scope !== scope) return;
-      if (container.contains(button) && (!fromChange || button.matches(changedRow))) return button;
+      if (
+        container.contains(button) &&
+        (!fromChange || button.matches(changedRow)) &&
+        (!fromMessage || messageId(button) === fromMessage)
+      )
+        return button;
       return Array.from(container.querySelectorAll<HTMLButtonElement>(selector)).find((candidate) =>
         href
-          ? candidate.dataset.fileHref === href && (!fromChange || candidate.matches(changedRow))
+          ? candidate.dataset.fileHref === href &&
+            (!fromChange || candidate.matches(changedRow)) &&
+            (!fromMessage || messageId(candidate) === fromMessage)
           : !!key && candidate.dataset.attachmentKey === key,
       );
     };
