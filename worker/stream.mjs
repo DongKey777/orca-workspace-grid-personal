@@ -9,6 +9,9 @@ import { createWelcome } from "./welcome.mjs";
 
 const secretKey = "local-chat-v1";
 const rememberKey = "grid.live.remember";
+const gatherMs = 12;
+const postIntervalMs = 56;
+const refreshIntervalMs = 134;
 const failure = (code) => Object.assign(new Error(code), { code });
 
 // A live edit can use the current journal revision and sequence. Transport order
@@ -155,6 +158,9 @@ export function createLive(
     clock = Date.now,
     setTimer = setTimeout,
     clearTimer = clearTimeout,
+    postClock = () => performance.now(),
+    setPostTimer = setTimeout,
+    clearPostTimer = clearTimeout,
   } = {},
 ) {
   const visible = new Map(),
@@ -168,7 +174,6 @@ export function createLive(
     offline = false,
     disposed = false,
     inventory,
-    timer,
     generation = 0,
     saved = false;
   function isShown(id) {
@@ -181,44 +186,107 @@ export function createLive(
   });
   function confirm(id, panel, frame) {
     const lease = visible.get(panel);
+    const sub = subscriptions.get(id);
     if (
-      lease?.ids.has(id) &&
-      lease.until > clock() &&
-      frame?.liveRevision &&
-      subscriptions.get(id)?.page === frame
+      disposed ||
+      offline ||
+      !lease?.ids.has(id) ||
+      lease.until <= clock() ||
+      !frame?.liveRevision ||
+      sub?.page !== frame ||
+      lease.confirmed.get(id) === frame.liveRevision ||
+      (inventory &&
+        (inventory.runtimeId !== runtime || !sameTarget(inventory.targets.get(id), sub)))
     )
-      lease.confirmed.set(id, frame.liveRevision);
+      return;
+    lease.confirmed.set(id, frame.liveRevision);
+    if (visible.size === 1 && dirty.get(id)?.revision === frame.liveRevision) {
+      dirty.delete(id);
+      if (!dirty.size) cancelPost();
+    }
   }
-  function wake(id, append) {
+  let availableAt = -Infinity;
+  let pendingPost;
+  function cancelPost() {
+    if (!pendingPost) return;
+    const { handle } = pendingPost;
+    pendingPost = undefined;
+    clearPostTimer(handle);
+  }
+  function schedule(at) {
+    const due = Math.max(availableAt, at);
+    if (disposed || (pendingPost && pendingPost.due <= due)) return;
+    cancelPost();
+    const pending = { due };
+    pendingPost = pending;
+    pending.handle = setPostTimer(
+      () => {
+        if (pendingPost !== pending) return;
+        pendingPost = undefined;
+        const now = postClock();
+        if (now < due) return schedule(due);
+        publish(now);
+      },
+      Math.max(1, Math.ceil(due - postClock())),
+    );
+    pending.handle?.unref?.();
+  }
+  function wake(id, append, revision) {
     if (disposed) return;
-    dirty.set(id, dirty.has(id) ? joinAppend(dirty.get(id), append) : append);
-    if (timer) return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      const ids = [...dirty.keys()];
-      // Never broadcast text. A single visible editor can receive small appends
-      // based on a confirmed read. Multiple viewers share an ID-only notification.
-      const [panel, lease] = visible.size === 1 ? visible.entries().next().value : [];
-      const appends = [];
-      if (!offline && lease && lease.until > clock()) {
-        for (const [id, patch] of dirty) {
-          if (
-            patch &&
-            lease.ids.has(id) &&
-            lease.confirmed.get(id) === patch.from &&
-            subscriptions.get(id)?.page?.liveRevision === patch.to
-          )
-            appends.push({ id, ...patch });
+    const previous = dirty.get(id);
+    const patch = previous ? joinAppend(previous.patch, append) : append;
+    dirty.set(id, { patch, revision });
+    const after = patch ? -Infinity : (subscriptions.get(id)?.readAfter ?? -Infinity);
+    schedule(Math.max(postClock() + gatherMs, after));
+  }
+  function publish(now) {
+    const [panel, lease] = visible.size === 1 ? visible.entries().next().value : [];
+    const allowText = !offline && lease && lease.until > clock() && orca.panels?.post;
+    const ids = [];
+    const appends = [];
+    const refresh = [];
+    let next = Infinity;
+    let room =
+      240 * 1024 - Buffer.byteLength(JSON.stringify({ ids: [...dirty.keys()], appends: [] }));
+    for (const [id, update] of dirty) {
+      const sub = subscriptions.get(id);
+      const { patch } = update;
+      if (
+        allowText &&
+        patch &&
+        lease.ids.has(id) &&
+        lease.confirmed.get(id) === patch.from &&
+        sub?.page?.liveRevision === patch.to
+      ) {
+        const candidate = { id, ...patch };
+        const bytes = Buffer.byteLength(JSON.stringify(candidate)) + (appends.length ? 1 : 0);
+        if (bytes < room) {
+          room -= bytes;
+          appends.push(candidate);
+          ids.push(id);
+          dirty.delete(id);
+          continue;
         }
       }
-      dirty.clear();
-      if (disposed || !ids.length) return;
-      if (appends.length && Buffer.byteLength(JSON.stringify({ ids, appends })) < 240 * 1024) {
-        orca.panels?.post("grid.changed", { ids, appends }, { panel });
+      if (sub?.readAfter > now) {
+        update.patch = undefined;
+        next = Math.min(next, sub.readAfter);
+        continue;
+      }
+      if (sub) refresh.push(sub);
+      ids.push(id);
+      dirty.delete(id);
+    }
+    if (ids.length) {
+      const postedAt = postClock();
+      availableAt = postedAt + postIntervalMs;
+      for (const sub of refresh) sub.readAfter = postedAt + refreshIntervalMs;
+      if (appends.length) {
+        orca.panels.post("grid.changed", { ids, appends }, { panel });
         for (const { id, to } of appends) lease.confirmed.set(id, to);
       } else orca.panels?.post("grid.changed", { ids });
-    }, 90);
-    timer.unref?.();
+    }
+    if (next < Infinity) schedule(next);
   }
   function stop(id) {
     const sub = subscriptions.get(id);
@@ -438,7 +506,7 @@ export function createLive(
             next.liveRevision = randomUUID();
             const append = replyAppend(sub.page, next, event);
             sub.page = next;
-            wake(id, append);
+            wake(id, append, next.liveRevision);
           } catch {
             lost();
           }
@@ -593,7 +661,7 @@ export function createLive(
       attempt?.controller.abort();
       clearInterval(cleanup);
       shutdown();
-      clearTimeout(timer);
+      cancelPost();
       credential = null;
     },
   };
