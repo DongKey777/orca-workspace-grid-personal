@@ -1,28 +1,37 @@
-# Orca Workspace Grid
+# Orca Workspace Grid (Personal)
 
-여러 프로젝트의 Orca 채팅을 한 화면에서 최대 6개까지 열고 답할 수 있습니다.
+I use this build of [Orca Workspace Grid](https://github.com/DongKey777/orca-workspace-grid) for **real-time streaming**. I can follow replies as they're written in up to six chats across different projects and worktrees.
 
-![세 프로젝트의 채팅을 나란히 연 화면](docs/grid.png)
+Streaming is optional. You can skip pairing and read messages as Orca saves them. The [community edition](https://orca.dev/plugins/dongkey777/orca-workspace-grid) uses saved history and requires no pairing.
 
-## 설치
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/grid-dark.png">
+  <img src="docs/grid.png" alt="Three Orca chats about search results, duplicate orders, and a quickstart guide. Each has a different draft reply.">
+</picture>
 
-macOS용 비공식 플러그인입니다. Orca 1.4.305 이상과 Orca CLI가 필요합니다.
+## Before you connect
 
-[최신 릴리스](https://github.com/DongKey777/orca-workspace-grid/releases/latest)에서 `Workspace-Grid-Plugin-버전.zip`을 내려받아 압축을 푸세요. `orca-plugin.json`이 있는 폴더에서 터미널을 열고 실행하세요.
+Pairing gives the registered device **full control of Orca**. The stream connects to Orca on this Mac. Keep pairing links private. Automatic pairing uses macOS Accessibility to open Orca's sharing settings.
+
+Grid runs a Node.js worker with your macOS account's permissions. This build also uses private Orca APIs to send messages, edit the queue, and save files. See the [permissions and data handling notes](SECURITY.md) before installing.
+
+## Install
+
+You'll need macOS, Orca 1.4.305 or later, and the Orca CLI. [Download the Personal ZIP](https://github.com/DongKey777/orca-workspace-grid-personal/archive/refs/heads/main.zip), extract it into a new folder, and run these commands from the folder containing `orca-plugin.json`.
 
 ```sh
 orca plugin inspect .
 orca plugin install .
 ```
 
-Grid는 이 Mac의 사용자 계정 권한으로 실행됩니다. [요청 권한](SECURITY.md)을 확인한 뒤 Orca가 안내하는 승인 명령을 실행하세요.
+Review the requested permissions and run the approval command Orca prints. Both editions use the same Grid shortcut. Save your drafts and disable the other edition before switching.
 
-## 사용
+## Open Grid
 
-1. 상태바의 **⊞ Grid**를 누르거나 **⌘⌥G**를 누릅니다.
-2. **최근 채팅 열기**를 누르거나 빈 칸에서 **세션 선택**을 누릅니다.
-3. **⌘⌥G**를 다시 누르면 원래 작업으로 돌아갑니다.
+Click **⊞ Grid** in the status bar or press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>G</kbd>. Choose a chat in each pane or open your recent chats. Press the shortcut again to return to your previous workspace.
 
-처음 열 때 **실시간 연결**을 켜면 답변이 작성되는 동안 바로 볼 수 있습니다. **나중에**를 눌러도 바로 채팅할 수 있습니다.
+The controls are in Korean. On first launch, choose **실시간 연결** to set up streaming or **나중에** to skip it. You can change this later under **분할 및 배치 → 실시간 응답 연결**.
 
-[사용법과 업데이트](docs/guide.md) · [연결 방식](STREAMING.md) · [라이선스](LICENSE)
+To turn off streaming, disconnect in Grid and revoke the paired device in **Orca Settings → Remote Orca Servers → This computer → Manage**. Uninstalling the plugin alone leaves the device authorized.
+
+[Streaming guide (Korean)](STREAMING.md) · [User guide (Korean)](docs/guide.md) · [MIT license](LICENSE)
