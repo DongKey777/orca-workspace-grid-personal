@@ -91,6 +91,47 @@ async function run() {
     await page.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
     await page.waitForFunction(() => window.test);
     await page.evaluate(() => {
+      const text = [
+        "# 문서",
+        "<!-- hidden -->",
+        "<details>",
+        "<summary>접을 **내용**</summary>",
+        "",
+        "둘째 줄",
+        "",
+        "<details open><summary>예시</summary>",
+        "~~~html",
+        "<details><summary>literal</summary>",
+        "~~~",
+        "</details>",
+        "</details>",
+        "",
+        "## 끝",
+        '<details onclick="window.injected=true">',
+      ].join("\n");
+      const doc = { kind: "text", relative: "guide.md", path: "guide.md", text };
+      const rendered = test.renderSideFile(
+        doc,
+        true,
+        { key: "stored", name: doc.relative },
+        false,
+        () => {},
+      );
+      const outer = rendered.querySelector(":scope > details");
+      if (!outer || outer.open || outer.querySelector("summary strong")?.textContent !== "내용")
+        throw Error("Markdown disclosure was shown as markup");
+      outer.querySelector("summary").click();
+      if (
+        !outer.open ||
+        !outer.querySelector("details[open]") ||
+        outer.querySelector("code")?.textContent !== "<details><summary>literal</summary>" ||
+        rendered.querySelector(":scope > h2")?.textContent !== "끝" ||
+        rendered.querySelector("[onclick]") ||
+        rendered.textContent.includes("hidden")
+      )
+        throw Error("Unsafe or misplaced disclosure");
+    });
+    await page.evaluate(() => {
       for (const body of [
         "본문\n".repeat(1650),
         ("paragraph ".repeat(500) + "\n\n").repeat(22),
