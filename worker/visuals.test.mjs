@@ -212,3 +212,15 @@ test("streamed directives require fresh projection while ordinary text still app
   assert.equal(patch("도표:\n" + directive, " trailing text"), undefined);
   assert.equal(patch("일반 문장", "\n::orca-webhook{hook=\"wh_x\"}").text.startsWith("\n"), true);
 });
+
+test("a streaming tail becomes a visual only at a line boundary or when the reply finishes", async () => {
+  for (const [suffix, ready] of [["::orca-vis", false], [directive, false], [directive + "\n", true]]) {
+    const { state, read } = fixture([row("Intro\n\n" + suffix)]);
+    state.page.working = true;
+    const { entries } = await read();
+    assert.equal(entries[0].text, ready ? "Intro\n\n" + directive : "Intro");
+    assert.equal(!!entries[0].visuals, ready);
+  }
+  const { read } = fixture([row("Intro\n\n" + directive)]);
+  assert.equal((await read()).entries[0].visuals[0].line, 2);
+});
