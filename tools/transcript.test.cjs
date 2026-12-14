@@ -112,6 +112,46 @@ async function run() {
         ["첫 줄\n\nA | B\n", "-- | --", "\n1 | 2"],
         ["첫 줄\n\n" + "a".repeat(9999), "a", "a", "\n다음"],
         ["a\n\n" + "b\n".repeat(1596), "c", "\nd", "\ne"],
+        ["```", "t", "s", "\nconst fn", "(", ") {", "\nreturn 4", "2;", "\n}\n``", "`"],
+        ["````ts\nconst a = 1;", "\n```", "\nconst b = 2;\n````", "\n첫 문단", "\n\n끝"],
+        ["```ts\nconst x = 0;", "\n```", "\n다음", " *텍스트*", "\n```py\ndef x", "()", "\n```"],
+        ["~~~js\nconst a", " = 12", ".3", "x", " + fn", "(42)", " // hello", "\n~~", "~"],
+        [
+          "~~~ts\r",
+          "\nconst x = 1\r",
+          "\n/* open\r",
+          "\nend */",
+          " return 2;\r\n~~~",
+          "\r",
+          "\nnext",
+        ],
+        ["```js\n/* first", "\nstill a", " comment *", "/ const s = '", "text';", "\n```"],
+        [
+          '```js\nconst s = "a',
+          "\\",
+          '"b"; const a',
+          "bc",
+          "(0x",
+          "f)",
+          "\n  ```",
+          "rest",
+          "\nmore",
+        ],
+        ["```custom\na", "bc", "\n\n", "x", "\n``", "`\n- end"],
+        ["```math\nx", "+1", "\n```", "\n\n평문", "\n추가"],
+        ["$$\nx\n\n```ts\nlet n", " = 1;", "\n$$", "\n\n평문", "\n새 줄"],
+        ["\\[\nx\n~~~js\n123", "4", "\n\\]", "\n다음", "\n\n끝"],
+        ["```ts\n" + "const a = 1;\n".repeat(599), "true", " 1", " false", "\n```"],
+        ["```ts\n" + "const a = 1;\n".repeat(600), "true", " 1", "\n```", "\n이어서"],
+        [
+          "```ts\n" + "const x = 1;\n".repeat(10) + ("a".repeat(7966) + "\n").repeat(4),
+          "ab",
+          "c",
+          "\n```",
+        ],
+        ["```ts\nconst " + "x".repeat(9993), "a", "b", "\n```\n일반 텍스트"],
+        ["```ts\n" + "x\n".repeat(1598), "a", "\n", "```", "\nend"],
+        ["```ts\n" + ("x".repeat(9998) + "\n").repeat(10), "abc", "d", "e", "\n```"],
       ]) {
         const incremental = document.createElement("div");
         const opts = { state: "working", truncated: false };
@@ -196,6 +236,51 @@ async function run() {
       text: updated,
     });
     assert.equal(await page.evaluate(() => window.copied), updated);
+    await page.addStyleTag({ content: "#code-stream pre { width: 180px; overflow: auto }" });
+    const codeText = await page.evaluate(() => {
+      const { appendTranscript, renderTranscript } = window.transcript;
+      const stream = document.createElement("div");
+      stream.id = "code-stream";
+      document.body.append(stream);
+      const initial = 'const name = "' + "value".repeat(80) + '";\n// next';
+      let item = { itemId: "code", kind: "message", role: "assistant", text: "```ts\n" + initial };
+      renderTranscript(stream, [item], { state: "working", truncated: false });
+      const pre = stream.querySelector("pre");
+      const first = pre.querySelector(".syntax-key");
+      const comment = pre.querySelector(".syntax-comment");
+      const range = document.createRange();
+      range.selectNodeContents(first);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      pre.scrollLeft = 90;
+      window.extendFence = (delta) => {
+        const next = { ...item, text: item.text + delta };
+        if (!appendTranscript(stream, item, next)) throw Error("code append rejected");
+        item = next;
+        if (!first.isConnected || getSelection().toString() !== "const" || pre.scrollLeft !== 90)
+          throw Error("code selection or horizontal scroll lost");
+      };
+      window.extendFence(" line");
+      if (comment.textContent !== "// next line" || !comment.isConnected)
+        throw Error("replaced growing comment");
+      const delta = "\nconst answer = 42;";
+      window.extendFence(delta);
+      return initial + " line" + delta;
+    });
+    await page.locator("#code-stream .md-bar button").click();
+    assert.equal(await page.evaluate(() => window.copied), codeText);
+    await page.evaluate(() => {
+      window.extendFence("\n``");
+      window.extendFence("`");
+      window.extendFence("\n다음 문단");
+      window.extendFence("\n\n~~~js\nlet second");
+      window.extendFence(" = 2;\n~~~");
+    });
+    const copies = page.locator("#code-stream .md-bar button");
+    await copies.first().click();
+    assert.equal(await page.evaluate(() => window.copied), codeText);
+    await copies.last().click();
+    assert.equal(await page.evaluate(() => window.copied), "let second = 2;");
     assert.deepEqual(errors, []);
     console.log(
       "PASS transcript appends, Markdown parity, selection, controls and row observation",

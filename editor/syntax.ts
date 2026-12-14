@@ -12,30 +12,82 @@ const keywords = new Set(
 const tokens =
   /(?:\/\/|#|--)[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\\n])*`?|\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?)\b|[a-zA-Z_$][\w$]*/g;
 
+function tokenClass(word: string, next: string) {
+  if (/^(?:\/\/|#|--|\/\*)/.test(word)) return "syntax-comment";
+  if (/^["'`]/.test(word)) return "syntax-string";
+  if (/^\d/.test(word)) return "syntax-number";
+  if (keywords.has(word.toLowerCase())) return "syntax-key";
+  if (next === "(" || /^[A-Z]/.test(word)) return "syntax-name";
+}
+
+// Appending data keeps any selected range in a growing string or comment.
+function extendText(node: ChildNode | null, value: string) {
+  if (!(node instanceof Text) || !value.startsWith(node.data)) return false;
+  if (node.length < value.length) node.appendData(value.slice(node.length));
+  return true;
+}
+
+type Checkpoint = { span: HTMLSpanElement; offset: number; count: number };
+
+// The returned writer accepts the growing contents of the same open fence.
 export function highlight(code: HTMLElement, source: string, language: string) {
-  const lang = language.toLowerCase();
-  if (!languages.has(lang) || source.length > 32000) {
-    code.textContent = source;
-    return;
+  const supported = languages.has(language.toLowerCase());
+  let stable: Checkpoint | undefined;
+
+  function draw(text: string) {
+    const enabled = supported && text.length <= 32000;
+    if (!enabled) stable = undefined;
+    let cursor = stable?.offset ?? 0;
+    let count = stable?.count ?? 0;
+    let node = stable ? stable.span.nextSibling : code.firstChild;
+    function discardTail() {
+      while (node) {
+        const following = node.nextSibling;
+        node.remove();
+        node = following;
+      }
+    }
+
+    if (enabled) {
+      const lastBreak = text.lastIndexOf("\n");
+      const scan = new RegExp(tokens);
+      scan.lastIndex = cursor;
+      for (const match of text.matchAll(scan)) {
+        const word = match[0];
+        const offset = match.index!;
+        const token = tokenClass(word, text[offset + word.length]);
+        if (!token) continue;
+        if (++count > 1200) break;
+        const gap = text.slice(cursor, offset);
+        const old = node?.nextSibling;
+        let span: HTMLSpanElement;
+        if (
+          node instanceof Text &&
+          node.data === gap &&
+          old instanceof HTMLSpanElement &&
+          old.className === token &&
+          extendText(old.firstChild, word)
+        ) {
+          span = old;
+          node = span.nextSibling;
+        } else {
+          discardTail();
+          span = document.createElement("span");
+          span.className = token;
+          span.textContent = word;
+          code.append(gap, span);
+        }
+        cursor = offset + word.length;
+        if (cursor <= lastBreak) stable = { span, offset: cursor, count };
+      }
+    }
+    const rest = text.slice(cursor);
+    if (node?.nextSibling || !extendText(node, rest)) {
+      discardTail();
+      code.append(rest);
+    }
   }
-  let cursor = 0,
-    count = 0;
-  for (const match of source.matchAll(tokens)) {
-    const word = match[0];
-    const offset = match.index!;
-    let token = "";
-    if (/^(?:\/\/|#|--|\/\*)/.test(word)) token = "comment";
-    else if (/^["'`]/.test(word)) token = "string";
-    else if (/^\d/.test(word)) token = "number";
-    else if (keywords.has(word.toLowerCase())) token = "key";
-    else if (source[offset + word.length] === "(" || /^[A-Z]/.test(word)) token = "name";
-    if (!token) continue;
-    if (++count > 1200) break;
-    const span = document.createElement("span");
-    span.className = "syntax-" + token;
-    span.textContent = word;
-    code.append(source.slice(cursor, offset), span);
-    cursor = offset + word.length;
-  }
-  code.append(source.slice(cursor));
+
+  draw(source);
+  return draw;
 }

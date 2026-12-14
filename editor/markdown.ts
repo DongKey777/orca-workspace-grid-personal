@@ -100,7 +100,8 @@ function inline(el: HTMLElement, text: string) {
 }
 
 function codeBlock(text: string, language: string, closed: boolean) {
-  if (closed && language.toLowerCase() === "math") return formula("$$" + text + "$$", true);
+  const kind = language.toLowerCase();
+  if (closed && kind === "math") return { node: formula("$$" + text + "$$", true) };
   const section = element("div", "md-block");
   const bar = element("div", "md-bar");
   const copy = element("button", "", "복사");
@@ -108,11 +109,11 @@ function codeBlock(text: string, language: string, closed: boolean) {
   copy.setAttribute("aria-label", "코드 복사");
   const pre = element("pre");
   const code = element("code");
-  highlight(code, text, language);
+  const update = highlight(code, text, language);
   copy.onmousedown = (e) => e.preventDefault();
   copy.onclick = (e) => {
     if (!e.isTrusted) return;
-    if (copyText(text)) {
+    if (copyText(code.textContent ?? "")) {
       copy.textContent = "복사됨";
     } else {
       const selection = window.getSelection();
@@ -126,11 +127,16 @@ function codeBlock(text: string, language: string, closed: boolean) {
   bar.append(element("span", "", language || "코드"), copy);
   pre.append(code);
   section.append(bar, pre);
-  if (closed && language.toLowerCase() === "mermaid")
+  if (closed && kind === "mermaid")
     void diagram(section, bar, pre, text).catch(() => {
       /* Keep invalid diagrams in source mode. */
     });
-  return section;
+  return { node: section, update: kind === "math" || kind === "mermaid" ? undefined : update };
+}
+
+function fenceEnd(lines: string[], index: number, marker: string) {
+  while (index < lines.length && !lines[index].trimStart().startsWith(marker)) index++;
+  return index;
 }
 
 function cells(line: string) {
@@ -169,7 +175,11 @@ function table(lines: string[], index: number) {
 
 const maxMarkdownLength = 100000;
 const maxLineLength = 10000;
-type BlockStart = { line: number; children: number };
+type BlockStart = {
+  line: number;
+  children: number;
+  fence?: { marker: string; update: (text: string) => void };
+};
 const resumeAt = new WeakMap<HTMLElement, BlockStart>();
 
 function canExtendParagraph(previous: string, line: string) {
@@ -219,6 +229,13 @@ function renderBlocks(el: HTMLElement, text: string, start?: BlockStart) {
   }
   let i = start?.line ?? 0;
   if (start) while (el.childNodes.length > start.children) el.lastChild!.remove();
+  if (start?.fence) {
+    const end = fenceEnd(lines, i, start.fence.marker);
+    start.fence.update(lines.slice(i, end).join("\n"));
+    if (end === lines.length) return;
+    i = end + 1;
+    resumeAt.set(el, { line: i, children: el.childNodes.length });
+  }
   let openMath = false;
   while (i < lines.length) {
     const line = lines[i++];
@@ -229,10 +246,18 @@ function renderBlocks(el: HTMLElement, text: string, start?: BlockStart) {
     }
     const fence = line.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s]*)/);
     if (fence) {
-      const start = i;
-      while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) i++;
-      el.append(codeBlock(lines.slice(start, i).join("\n"), fence[2], i < lines.length));
-      i++;
+      const end = fenceEnd(lines, i, fence[1]);
+      const closed = end < lines.length;
+      const block = codeBlock(lines.slice(i, end).join("\n"), fence[2], closed);
+      el.append(block.node);
+      if (!openMath && closed) resumeAt.set(el, { line: end + 1, children: el.childNodes.length });
+      else if (!openMath && i < end && block.update)
+        resumeAt.set(el, {
+          line: i,
+          children: el.childNodes.length,
+          fence: { marker: fence[1], update: block.update },
+        });
+      i = end + 1;
       continue;
     }
     const mathOpener = /^ {0,3}(\$\$|\\\[)/.exec(line)?.[1];

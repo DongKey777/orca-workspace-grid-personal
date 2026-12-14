@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 2b6912a25927d4a8307b05708704236423f1f8985fd5512069cb44168081f085
-// Payload SHA-256 429f982c361a4a71e2a3fbeef4e6af93e226181ebe3eb868b9bfe083d49c74f1
+// Sources SHA-256 fa09095508788941cd4831f42e9d68b6f4169f00f12b42c49a872e85b5c53880
+// Payload SHA-256 925e0db9661b5670cf34a2288648c5f6aeba4c0107546aa7e21f24aef7d08ff3
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -418,31 +418,69 @@ var keywords = new Set(
   )
 );
 var tokens = /(?:\/\/|#|--)[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\\n])*`?|\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?)\b|[a-zA-Z_$][\w$]*/g;
+function tokenClass(word, next) {
+  if (/^(?:\/\/|#|--|\/\*)/.test(word)) return "syntax-comment";
+  if (/^["'`]/.test(word)) return "syntax-string";
+  if (/^\d/.test(word)) return "syntax-number";
+  if (keywords.has(word.toLowerCase())) return "syntax-key";
+  if (next === "(" || /^[A-Z]/.test(word)) return "syntax-name";
+}
+function extendText(node, value) {
+  if (!(node instanceof Text) || !value.startsWith(node.data)) return false;
+  if (node.length < value.length) node.appendData(value.slice(node.length));
+  return true;
+}
 function highlight(code, source, language) {
-  const lang = language.toLowerCase();
-  if (!languages.has(lang) || source.length > 32e3) {
-    code.textContent = source;
-    return;
+  const supported = languages.has(language.toLowerCase());
+  let stable;
+  function draw2(text) {
+    const enabled = supported && text.length <= 32e3;
+    if (!enabled) stable = void 0;
+    let cursor = stable?.offset ?? 0;
+    let count = stable?.count ?? 0;
+    let node = stable ? stable.span.nextSibling : code.firstChild;
+    function discardTail() {
+      while (node) {
+        const following = node.nextSibling;
+        node.remove();
+        node = following;
+      }
+    }
+    if (enabled) {
+      const lastBreak = text.lastIndexOf("\n");
+      const scan2 = new RegExp(tokens);
+      scan2.lastIndex = cursor;
+      for (const match of text.matchAll(scan2)) {
+        const word = match[0];
+        const offset = match.index;
+        const token = tokenClass(word, text[offset + word.length]);
+        if (!token) continue;
+        if (++count > 1200) break;
+        const gap = text.slice(cursor, offset);
+        const old = node?.nextSibling;
+        let span;
+        if (node instanceof Text && node.data === gap && old instanceof HTMLSpanElement && old.className === token && extendText(old.firstChild, word)) {
+          span = old;
+          node = span.nextSibling;
+        } else {
+          discardTail();
+          span = document.createElement("span");
+          span.className = token;
+          span.textContent = word;
+          code.append(gap, span);
+        }
+        cursor = offset + word.length;
+        if (cursor <= lastBreak) stable = { span, offset: cursor, count };
+      }
+    }
+    const rest = text.slice(cursor);
+    if (node?.nextSibling || !extendText(node, rest)) {
+      discardTail();
+      code.append(rest);
+    }
   }
-  let cursor = 0, count = 0;
-  for (const match of source.matchAll(tokens)) {
-    const word = match[0];
-    const offset = match.index;
-    let token = "";
-    if (/^(?:\/\/|#|--|\/\*)/.test(word)) token = "comment";
-    else if (/^["'`]/.test(word)) token = "string";
-    else if (/^\d/.test(word)) token = "number";
-    else if (keywords.has(word.toLowerCase())) token = "key";
-    else if (source[offset + word.length] === "(" || /^[A-Z]/.test(word)) token = "name";
-    if (!token) continue;
-    if (++count > 1200) break;
-    const span = document.createElement("span");
-    span.className = "syntax-" + token;
-    span.textContent = word;
-    code.append(source.slice(cursor, offset), span);
-    cursor = offset + word.length;
-  }
-  code.append(source.slice(cursor));
+  draw2(source);
+  return draw2;
 }
 
 // editor/markdown.ts
@@ -529,7 +567,8 @@ function inline(el, text) {
   prose(el, text.slice(cursor));
 }
 function codeBlock(text, language, closed) {
-  if (closed && language.toLowerCase() === "math") return formula("$$" + text + "$$", true);
+  const kind = language.toLowerCase();
+  if (closed && kind === "math") return { node: formula("$$" + text + "$$", true) };
   const section = element("div", "md-block");
   const bar = element("div", "md-bar");
   const copy2 = element("button", "", "복사");
@@ -537,11 +576,11 @@ function codeBlock(text, language, closed) {
   copy2.setAttribute("aria-label", "코드 복사");
   const pre = element("pre");
   const code = element("code");
-  highlight(code, text, language);
+  const update = highlight(code, text, language);
   copy2.onmousedown = (e) => e.preventDefault();
   copy2.onclick = (e) => {
     if (!e.isTrusted) return;
-    if (copyText(text)) {
+    if (copyText(code.textContent ?? "")) {
       copy2.textContent = "복사됨";
     } else {
       const selection = window.getSelection();
@@ -555,10 +594,14 @@ function codeBlock(text, language, closed) {
   bar.append(element("span", "", language || "코드"), copy2);
   pre.append(code);
   section.append(bar, pre);
-  if (closed && language.toLowerCase() === "mermaid")
+  if (closed && kind === "mermaid")
     void diagram(section, bar, pre, text).catch(() => {
     });
-  return section;
+  return { node: section, update: kind === "math" || kind === "mermaid" ? void 0 : update };
+}
+function fenceEnd(lines3, index, marker) {
+  while (index < lines3.length && !lines3[index].trimStart().startsWith(marker)) index++;
+  return index;
 }
 function cells(line) {
   return line.trim().replace(/^\||\|$/g, "").split("|").map((s) => s.trim());
@@ -622,6 +665,13 @@ function renderBlocks(el, text, start2) {
   }
   let i = start2?.line ?? 0;
   if (start2) while (el.childNodes.length > start2.children) el.lastChild.remove();
+  if (start2?.fence) {
+    const end = fenceEnd(lines3, i, start2.fence.marker);
+    start2.fence.update(lines3.slice(i, end).join("\n"));
+    if (end === lines3.length) return;
+    i = end + 1;
+    resumeAt.set(el, { line: i, children: el.childNodes.length });
+  }
   let openMath = false;
   while (i < lines3.length) {
     const line = lines3[i++];
@@ -632,10 +682,18 @@ function renderBlocks(el, text, start2) {
     }
     const fence = line.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s]*)/);
     if (fence) {
-      const start3 = i;
-      while (i < lines3.length && !lines3[i].trimStart().startsWith(fence[1])) i++;
-      el.append(codeBlock(lines3.slice(start3, i).join("\n"), fence[2], i < lines3.length));
-      i++;
+      const end = fenceEnd(lines3, i, fence[1]);
+      const closed = end < lines3.length;
+      const block = codeBlock(lines3.slice(i, end).join("\n"), fence[2], closed);
+      el.append(block.node);
+      if (!openMath && closed) resumeAt.set(el, { line: end + 1, children: el.childNodes.length });
+      else if (!openMath && i < end && block.update)
+        resumeAt.set(el, {
+          line: i,
+          children: el.childNodes.length,
+          fence: { marker: fence[1], update: block.update }
+        });
+      i = end + 1;
       continue;
     }
     const mathOpener = /^ {0,3}(\$\$|\\\[)/.exec(line)?.[1];
