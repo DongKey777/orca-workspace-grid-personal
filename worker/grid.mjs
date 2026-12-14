@@ -1,3 +1,4 @@
+import { createChatLinks } from "./chat-links.mjs";
 import { createChangedAccess } from "./changed-access.mjs";
 import { createFind } from "./find.mjs";
 import { createSessionActions } from "./session-actions.mjs";
@@ -354,7 +355,10 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
   });
   const pages = createOlder(native, targetFor);
   const checkLive = liveContext(native);
-  const changes = createChangedAccess(native);
+  const changes = {
+    ...createChangedAccess(native),
+    messages: createChatLinks(native, live?.confirmedFrame),
+  };
   const fileMedia = createFileMedia(async (source, signal, caller) => {
     if ("key" in source) return previews.storedFile(source.key, signal, caller);
     const { file } = await resolveChatFile(source, signal, targetFor, native, cli, caller, changes);
@@ -367,6 +371,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
       "scope",
       "href",
       "fromChange",
+      "fromMessage",
       "revision",
       "nonce",
       "offset",
@@ -377,7 +382,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     return save(input, signal, caller);
   }
   async function openFile(input, signal, caller) {
-    validate(input, ["id", "scope", "href", "fromChange", "destination"]);
+    validate(input, ["id", "scope", "href", "fromChange", "fromMessage", "destination"]);
     check(signal);
     return openChatFile(input, signal, targetFor, native, cli, { gridWorkspace, caller, changes });
   }
@@ -487,7 +492,10 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
         : undefined;
     images.grant(caller, data, earlier);
     details.grant(caller, data, earlier);
-    if (target) changes.grant(caller, data);
+    if (target) {
+      changes.grant(caller, data);
+      changes.messages.grant(caller, data, earlier);
+    }
     previews.grant(caller, data, earlier);
     if (earlier)
       return { id: data.id, entries: data.entries, scope: data.scope, ...(older ? { older } : {}) };

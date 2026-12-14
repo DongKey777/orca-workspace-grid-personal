@@ -126,6 +126,8 @@ export function createPreviews(call, targetFor, launch, { gridWorkspace, cli, im
         call,
         cli,
         caller,
+        undefined,
+        check,
       );
       if (!direct) fail();
       check();

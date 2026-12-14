@@ -562,6 +562,21 @@ export function createLive(
     welcome: welcome.request,
     watch,
     confirm,
+    confirmedFrame(id, target, panel) {
+      const lease = visible.get(panel);
+      const sub = subscriptions.get(id);
+      if (
+        !disposed &&
+        !offline &&
+        sub?.page?.liveRevision &&
+        runtime === target.runtimeId &&
+        sameTarget(sub, target) &&
+        lease?.until > clock() &&
+        lease.ids.has(id) &&
+        lease.confirmed.get(id) === sub.page.liveRevision
+      )
+        return sub.page;
+    },
     reconcile,
     offline: hostUnavailable,
     configure,

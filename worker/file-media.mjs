@@ -28,6 +28,9 @@ function validSource(source) {
   const keys = ["id", "scope", "href"];
   return (
     (fields(source, keys) ||
+      (fields(source, [...keys, "fromMessage"]) &&
+        typeof source.fromMessage === "string" &&
+        source.fromMessage.length > 0) ||
       (fields(source, [...keys, "fromChange"]) && source.fromChange === true)) &&
     keys.every((key) => typeof source[key] === "string" && source[key].length > 0)
   );

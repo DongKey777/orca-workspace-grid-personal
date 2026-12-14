@@ -35,8 +35,8 @@
     "src/shared/validation/positive-safe-integer.ts": "224b621cfe237390dcf2f81db66eab5c5c0886320dbde484c038edc9ccfdb871"
   },
   "output": {
-    "tools/vendor/file-policy.mjs": "dafb979f75b124663d229204631bfc993b2e659cdfa91edfd20f7b6d2814c167",
-    "worker/file-policy.mjs": "2899cf67ec064ce2b58d7143c769035fed7f5038a3a7f794912d810a8a0d0199",
+    "tools/vendor/file-policy.mjs": "a9f010973180390631cb0354c110ef01d590e9fd539ddd1a05a04e235914b892",
+    "worker/file-policy.mjs": "e7e5f3f1781156329ff6ef02840033d944a0f60f5c023fed1c8930313b2582f7",
     "editor/native-file-links.mjs": "206dc02ff7e9c947d50fcac90bf1cefa5af2890cd31e0a1489f2912936141d85"
   }
 }

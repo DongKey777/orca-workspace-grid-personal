@@ -25,7 +25,7 @@ function check(signal) {
 const unsafe = /[\\\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 
-export function parseFileLink(href, home = homedir()) {
+export function parseFileLink(href, home = homedir(), allowParent = false) {
   if (
     typeof href !== "string" ||
     !href ||
@@ -55,7 +55,18 @@ export function parseFileLink(href, home = homedir()) {
     (path.startsWith("~") && !path.startsWith("~/"))
   )
     refuse("invalid_params");
-  if (path.split("/").includes("..")) refuse("not_permitted", "file_outside");
+  if (
+    path.split("/").includes("..") &&
+    !(
+      allowParent &&
+      encoded.startsWith("../") &&
+      !path
+        .replace(/^(?:\.\.\/)+/, "")
+        .split("/")
+        .includes("..")
+    )
+  )
+    refuse("not_permitted", "file_outside");
   if (path.startsWith("~/")) path = join(home, path.slice(2));
   if (!mark) return { path };
   const line = Number(mark[1] ?? mark[4]);
@@ -324,22 +335,123 @@ async function changedOwner(path, cli, signal) {
   if (worktree.isArchived || resolve(worktree.path).normalize() !== resolve(owner.path).normalize())
     refuse("conflict");
   const result = await localFile(worktree.path, path);
+  return externalFile(result, selector, owner.id);
+}
+
+async function externalFile(result, selector, worktreeId, artifact) {
   if (!result.direct) refuse("not_permitted", "file_outside");
   const stat = await lstat(result.file).catch(fileError);
   if (!stat.isFile() || stat.nlink !== 1) refuse("not_permitted", "file_unsupported");
   const readOnlyChange =
     !!(stat.mode & 0o111) ||
     bundle.test(result.file) ||
-    !crossWorkspaceEditorTypes.has(extname(result.file).toLowerCase());
-  return { ...result, selector, worktreeId: owner.id, external: true, readOnlyChange };
+    !crossWorkspaceEditorTypes.has(extname(result.file).toLowerCase()) ||
+    !!(artifact && (artifact.readOnly || artifact.binary || stat.size > 256 * 1024));
+  return { ...result, selector, worktreeId, external: true, readOnlyChange, artifact };
 }
 
-export async function resolveChatFile(input, signal, targetFor, native, cli, caller, changes) {
+function equivalent(a, b) {
+  return typeof a === "string" && typeof b === "string" && a.normalize() === b.normalize();
+}
+
+async function citedOwner(path, origin, target, native, cli, signal) {
+  const absolute = resolve(origin.path, path);
+  if (await privatePaths([absolute])) refuse("not_permitted", "file_unsupported");
+  const owner = await native(
+    target.runtimeId,
+    "files.resolveTerminalPath",
+    {
+      worktree: "id:" + target.worktreeId,
+      pathText: absolute,
+      crossWorkspace: true,
+    },
+    signal,
+  );
+  check(signal);
+  if (owner?.exists === false) refuse("action_failed", "file_missing");
+  const approved = owner?.openTarget;
+  if (
+    !owner?.exists ||
+    owner.isDirectory !== false ||
+    !approved ||
+    approved.provider !== "local" ||
+    !equivalent(approved.absolutePath, owner.absolutePath) ||
+    !isAbsolute(owner.absolutePath) ||
+    unsafe.test(owner.absolutePath)
+  )
+    refuse("not_permitted", "file_outside");
+  const canonical = await realpath(absolute).catch(fileError);
+  if (
+    !equivalent(canonical, owner.absolutePath) ||
+    !equivalent(
+      resolve(await realpath(dirname(absolute)).catch(fileError), basename(absolute)),
+      canonical,
+    ) ||
+    (await privatePaths([canonical]))
+  )
+    refuse("not_permitted", "file_outside");
+  if (approved.kind === "worktree-file") {
+    const id = owner.worktree;
+    if (
+      typeof id !== "string" ||
+      !id ||
+      unsafe.test(id) ||
+      typeof owner.relativePath !== "string" ||
+      !owner.relativePath ||
+      !equivalent(approved.relativePath, owner.relativePath) ||
+      isAbsolute(owner.relativePath) ||
+      owner.relativePath.split("/").includes("..")
+    )
+      refuse("conflict");
+    const { worktree } = await cli(["worktree", "show", "--worktree", "id:" + id], signal);
+    const selector = selectorFor(worktree, id);
+    if (
+      worktree.hostId !== "local" ||
+      worktree.isArchived ||
+      !equivalent(resolve(worktree.path, owner.relativePath), absolute)
+    )
+      refuse("conflict");
+    const file = await localFile(worktree.path, absolute);
+    if (!equivalent(file.file, canonical)) refuse("conflict");
+    check(signal);
+    return externalFile(file, selector, id);
+  }
+  if (
+    approved.kind !== "absolute-file" ||
+    owner.worktree !== target.worktreeId ||
+    typeof approved.grantId !== "string" ||
+    !approved.grantId ||
+    owner.relativePath !== null
+  )
+    refuse("not_permitted", "file_outside");
+  const file = await localFile(dirname(canonical), canonical);
+  return externalFile(file, selectorFor(origin, origin.id), origin.id, approved);
+}
+
+export async function resolveChatFile(
+  input,
+  signal,
+  targetFor,
+  native,
+  cli,
+  caller,
+  changes,
+  imageGrant,
+) {
   const { id, scope, href } = input;
   if (input.fromChange !== undefined && input.fromChange !== true) refuse("invalid_params");
   check(signal);
   if (typeof scope !== "string" || !/^[a-f0-9]{64}$/.test(scope)) refuse("invalid_params");
-  const { path, line, column } = parseFileLink(href);
+  const cited = input.fromMessage !== undefined;
+  if (
+    cited &&
+    (input.fromChange ||
+      typeof input.fromMessage !== "string" ||
+      !input.fromMessage ||
+      input.fromMessage.length > 512)
+  )
+    refuse("invalid_params");
+  const { path, line, column } = parseFileLink(href, undefined, cited);
   const target = await targetFor(id, signal, true);
   const worktreeId = target?.worktreeId;
   if (!native || !cli || typeof worktreeId !== "string" || !worktreeId || unsafe.test(worktreeId))
@@ -368,19 +480,32 @@ export async function resolveChatFile(input, signal, targetFor, native, cli, cal
   try {
     local = await localFile(shown.worktree.path, path);
   } catch (error) {
-    // Only a direct, exact change path can leave this root. Never retry a
-    // workspace symlink, an encoded alias or a link from document content.
-    if (
-      error.message !== "file_outside" ||
-      !isAbsolute(path) ||
-      path !== href ||
-      resolve(path) !== path ||
-      inside(shown.worktree.path, path) ||
-      !(await changes?.verify(caller, input, target, signal))
-    )
+    const candidate = resolve(shown.worktree.path, path);
+    if (error.message !== "file_outside" || !caller || inside(shown.worktree.path, candidate))
       throw error;
-    check(signal);
-    const owner = await changedOwner(path, cli, signal);
+    const lookup = () => citedOwner(path, shown.worktree, target, native, cli, signal);
+    let owner;
+    if (imageGrant || (cited && (await changes?.messages?.verify(caller, input, target, signal)))) {
+      imageGrant?.();
+      check(signal);
+      owner = await lookup();
+      imageGrant?.();
+    } else if (
+      input.fromChange &&
+      isAbsolute(path) &&
+      path === href &&
+      resolve(path) === path &&
+      (await changes?.verify(caller, input, target, signal))
+    ) {
+      check(signal);
+      try {
+        owner = await changedOwner(path, cli, signal);
+      } catch (missing) {
+        if (missing.message !== "file_unregistered" || input.destination === "editor")
+          throw missing;
+        owner = await lookup();
+      }
+    } else throw error;
     check(signal);
     return { ...owner, runtimeId, line, column };
   }
@@ -388,7 +513,7 @@ export async function resolveChatFile(input, signal, targetFor, native, cli, cal
 }
 
 export async function readChatSide(input, signal, targetFor, native, cli, caller, changes) {
-  const { file, name, direct, selector, runtimeId, line, column, root, readOnlyChange } =
+  const { file, name, direct, selector, runtimeId, line, column, root, readOnlyChange, artifact } =
     await resolveChatFile(input, signal, targetFor, native, cli, caller, changes);
   if (unsafe.test(file)) refuse("invalid_params");
   const target = {
@@ -400,13 +525,22 @@ export async function readChatSide(input, signal, targetFor, native, cli, caller
   const grant = !readOnlyChange &&
     direct &&
     typeof caller === "string" &&
-    caller && [caller, input.id, input.scope, input.href, selector, runtimeId];
+    caller && [
+      caller,
+      input.id,
+      input.scope,
+      input.href,
+      input.fromMessage,
+      input.fromChange,
+      selector,
+      runtimeId,
+    ];
   const snapshot = await readSideFile(target, signal, grant).catch((error) => {
     check(signal);
     fileError(error);
   });
   check(signal);
-  return { ...snapshot, selector, runtimeId, root, direct, readOnlyChange };
+  return { ...snapshot, selector, runtimeId, root, direct, readOnlyChange, artifact };
 }
 
 export async function openFileBrowser(file, source, gridWorkspace, cli, signal) {
@@ -459,12 +593,23 @@ export async function openChatFile(
   if (!["editor", "system", "finder", "browser", "info"].includes(destination))
     refuse("invalid_params");
   const source = destination === "browser" ? await gridWorkspace?.() : undefined;
-  const { name, file, names, selector, line, column, worktreeId, external, readOnlyChange } =
-    await resolveChatFile(input, signal, targetFor, native, cli, caller, changes);
+  const {
+    name,
+    file,
+    names,
+    selector,
+    line,
+    column,
+    worktreeId,
+    external,
+    readOnlyChange,
+    artifact,
+  } = await resolveChatFile(input, signal, targetFor, native, cli, caller, changes);
   if (destination !== "browser" && destination !== "editor")
     return fileSystemAction(file, destination, signal, launch, { names, line, column });
-  if (readOnlyChange) refuse("not_permitted", "file_unsupported");
-  if (external) {
+  if ((readOnlyChange || artifact) && !(artifact && destination === "browser"))
+    refuse("not_permitted", "file_unsupported");
+  if (external && destination === "editor") {
     const { preview } = await readSideFile({ path: file, relative: name }, signal).catch(fileError);
     if (preview.kind === "unsupported" && !preview.pdf) refuse("not_permitted", "file_unsupported");
     check(signal);

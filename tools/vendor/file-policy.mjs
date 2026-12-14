@@ -19,6 +19,8 @@ const read = (name, folder = root) => {
 
 const outputs = {
   [worker]: [
+    ["linkNativeChatFilePaths", "shared/native-chat/file-access/native-chat-file-link-tree"],
+    ["routeNativeChatHref", "shared/native-chat/file-access/native-chat-href-routing"],
     ["classifyLinkedFile", "main/ipc/shell/launchable-file-type"],
     ["hasBinaryFileExtension", "shared/file-preview/binary-file-extensions"],
     ["filePreviewForPath", "shared/file-preview/file-preview-kind"],

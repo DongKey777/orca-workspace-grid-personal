@@ -73,7 +73,15 @@ export function createFileSaves(targetFor, native, cli, changes) {
     )
       fail("invalid_params");
     const key = JSON.stringify([caller, nonce]);
-    const identity = JSON.stringify([input.id, scope, href, input.fromChange, revision, size]);
+    const identity = JSON.stringify([
+      input.id,
+      scope,
+      href,
+      input.fromChange,
+      input.fromMessage,
+      revision,
+      size,
+    ]);
     let state = partial.get(key);
     if (!state) {
       if (offset !== 0) fail("conflict");
@@ -102,7 +110,7 @@ export function createFileSaves(targetFor, native, cli, changes) {
         if (error.message === "file_missing") fail("conflict");
         throw error;
       });
-    const { preview, disk, selector, runtimeId } = await inspect();
+    const { preview, disk, selector, runtimeId, artifact } = await inspect();
     if (!preview.revision) fail("not_permitted");
     if (input.revision !== preview.revision || writing.has(preview.path)) fail("conflict");
     const content = encodeEdit(bytes, disk, preview);
@@ -110,18 +118,33 @@ export function createFileSaves(targetFor, native, cli, changes) {
     writing.add(preview.path);
     try {
       // Never fall back to an unconditional write, even on an older host.
-      const result = await native(
-        runtimeId,
-        "files.writeIfUnchanged",
-        {
-          worktree: selector,
-          relativePath: preview.relative,
-          content,
-          expectedExecutionHostId: "local",
-          diskPrecondition: { expectedSignature: diskSignature(disk), requireLosslessUtf8: true },
-        },
-        signal,
-      );
+      const result = artifact
+        ? await native(
+            runtimeId,
+            "files.writeTerminalArtifact",
+            {
+              worktree: selector,
+              grantId: artifact.grantId,
+              absolutePath: preview.path,
+              content,
+            },
+            signal,
+          )
+        : await native(
+            runtimeId,
+            "files.writeIfUnchanged",
+            {
+              worktree: selector,
+              relativePath: preview.relative,
+              content,
+              expectedExecutionHostId: "local",
+              diskPrecondition: {
+                expectedSignature: diskSignature(disk),
+                requireLosslessUtf8: true,
+              },
+            },
+            signal,
+          );
       if (result?.diskConflict) fail("conflict");
       if (result?.ok !== true) fail("action_failed");
       const after = await inspect();
