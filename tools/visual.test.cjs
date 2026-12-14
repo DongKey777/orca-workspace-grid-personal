@@ -70,8 +70,21 @@ async function test() {
       '<script>const b=document.querySelector("button");b.onclick=()=>{b.textContent++;' +
       'document.querySelector("main").style.height="260px"}</script></html>';
     const revision = "ab".repeat(16);
+    let failNext = true;
     await page.exposeFunction("readVisual", (name, input) => {
       calls.push({ name, input });
+      if (input.file === "local.html") {
+        const content =
+          '<img alt="local" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=">' +
+          '<script>document.body.dataset.executed = "yes"<\/script>';
+        return { revision, offset: 0, total: content.length, content, isolated: true };
+      }
+      if (input.file === "inconsistent.html" && failNext) {
+        if (!input.offset)
+          return { revision, offset: 0, total: html.length, content: html.slice(0, 40), isolated: true };
+        failNext = false;
+        return { revision, offset: 40, total: html.length, content: html.slice(40) };
+      }
       const end = input.file === "two.html" && !input.offset ? 90 : html.length;
       return { revision, offset: input.offset, total: html.length, content: html.slice(input.offset, end) };
     });
@@ -126,8 +139,26 @@ async function test() {
     assert.equal(await page.locator("iframe").count(), 0);
     assert.match(await page.locator(".reply").innerText(), /::orca-visual/);
     assert.equal(calls.length, 3);
+    async function single(file) {
+      await page.evaluate(({reply, file}) => window.draw({
+        ...reply,
+        text: '::orca-visual{file="' + file + '"}',
+        visuals: [{line: 0, file, title: null}],
+      }), {reply, file});
+    }
+    await single("local.html");
+    const local = frames.first().contentFrame();
+    await local.locator("img").waitFor({timeout: 2000});
+    assert.equal(await local.locator("img").evaluate((img) => img.naturalWidth), 1);
+    assert.equal(await local.locator("body").getAttribute("data-executed"), null);
+    await single("inconsistent.html");
+    const retry = page.locator("workspace-grid-visual button");
+    await retry.waitFor({ timeout: 2500 });
+    assert.equal(await frames.count(), 0);
+    await retry.click();
+    await frames.first().contentFrame().locator("button").waitFor({timeout: 2000});
     assert.deepEqual(errors, []);
-    console.log("PASS two interactive visuals, chunked read, isolation, theme and literal text");
+    console.log("PASS two interactive visuals, chunked read, isolation, theme, local images and retry");
   } finally {
     await browser.close();
   }
