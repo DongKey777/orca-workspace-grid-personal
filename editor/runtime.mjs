@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 1e47a0f91fefdd7fdc191194ee520fdafbd3aec73ce8c2d9c99b6229d1d4fabb
-// Payload SHA-256 07a992c28e9ecb115b858b64f96049a74923dea574f2784cc3d78b4b979e60fb
+// Sources SHA-256 49df5b45933e6497c188c895b5ab5077506bb0503aa8251ea8a3b27b026c54b4
+// Payload SHA-256 04e12346301bba16105dca499e75341a1a7ee74ec6008f664692eb01be71d381
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -7523,18 +7523,26 @@ function resizePane(panel, frame2) {
     if (e.button !== 0 || drag) return;
     e.preventDefault();
     divider.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth };
+    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth, x: e.clientX };
     divider.classList.add("drag");
   };
+  const dragWidth = (current, x) => (current.px + current.start - x) * 100 / (frame2.clientWidth || 1);
   divider.onpointermove = (e) => {
-    if (drag?.id === e.pointerId)
-      size((drag.px + drag.start - e.clientX) * 100 / frame2.clientWidth);
+    if (drag?.id !== e.pointerId) return;
+    drag.x = e.clientX;
+    drag.frame ??= requestAnimationFrame(() => {
+      if (!drag) return;
+      drag.frame = void 0;
+      size(dragWidth(drag, drag.x));
+    });
   };
   const finish = (event, commit) => {
     if (drag?.id !== event.pointerId) return;
+    if (drag.frame !== void 0) cancelAnimationFrame(drag.frame);
+    const value = commit ? dragWidth(drag, event.clientX) : width;
     drag = void 0;
     divider.classList.remove("drag");
-    size(commit ? panel.offsetWidth * 100 / frame2.clientWidth : width, commit);
+    size(value, commit);
   };
   divider.onpointerup = (e) => finish(e, true);
   divider.onpointercancel = divider.onlostpointercapture = (e) => finish(e, false);

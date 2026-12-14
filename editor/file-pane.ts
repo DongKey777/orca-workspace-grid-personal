@@ -54,7 +54,7 @@ function resizePane(panel: HTMLElement, frame: HTMLElement) {
   divider.title = "드래그 또는 방향키로 조절 · 더블클릭으로 초기화";
   let width = initialWidth;
   let touched = false;
-  let drag: { id: number; start: number; px: number } | undefined;
+  let drag: { id: number; start: number; px: number; x: number; frame?: number } | undefined;
   function size(value: number, save = false) {
     const total = frame.clientWidth || 1;
     const rail = frame.querySelector<HTMLElement>(".session-rail");
@@ -92,18 +92,27 @@ function resizePane(panel: HTMLElement, frame: HTMLElement) {
     if (e.button !== 0 || drag) return;
     e.preventDefault();
     divider.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth };
+    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth, x: e.clientX };
     divider.classList.add("drag");
   };
+  const dragWidth = (current: NonNullable<typeof drag>, x: number) =>
+    ((current.px + current.start - x) * 100) / (frame.clientWidth || 1);
   divider.onpointermove = (e) => {
-    if (drag?.id === e.pointerId)
-      size(((drag.px + drag.start - e.clientX) * 100) / frame.clientWidth);
+    if (drag?.id !== e.pointerId) return;
+    drag.x = e.clientX;
+    drag.frame ??= requestAnimationFrame(() => {
+      if (!drag) return;
+      drag.frame = undefined;
+      size(dragWidth(drag, drag.x));
+    });
   };
   const finish = (event: PointerEvent, commit: boolean) => {
     if (drag?.id !== event.pointerId) return;
+    if (drag.frame !== undefined) cancelAnimationFrame(drag.frame);
+    const value = commit ? dragWidth(drag, event.clientX) : width;
     drag = undefined;
     divider.classList.remove("drag");
-    size(commit ? (panel.offsetWidth * 100) / frame.clientWidth : width, commit);
+    size(value, commit);
   };
   divider.onpointerup = (e) => finish(e, true);
   divider.onpointercancel = divider.onlostpointercapture = (e) => finish(e, false);

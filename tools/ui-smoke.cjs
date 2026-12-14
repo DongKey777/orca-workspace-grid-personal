@@ -1258,6 +1258,42 @@ async function run() {
     assert.equal(await at(".grid .pane:visible").count(), 3);
     assert.equal(await input.inputValue(), "보관할 초안");
     const grip = pane.locator(".file-divider");
+    const resize = async (cancel) => {
+      const rect = await grip.boundingBox();
+      const x = Math.round(rect.x + rect.width / 2);
+      const y = Math.round(rect.y + rect.height / 2);
+      await grip.evaluate((node) =>
+        node.addEventListener(
+          "pointerdown",
+          (event) => {
+            testGrid.dragPointer = event.pointerId;
+          },
+          { once: true },
+        ),
+      );
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await grip.evaluate(
+        async (node, { x, cancel }) => {
+          const dispatch = (type, clientX) =>
+            node.dispatchEvent(
+              new PointerEvent(type, { pointerId: testGrid.dragPointer, clientX }),
+            );
+          for (let i = 1; i <= 15; i++) dispatch("pointermove", x - i);
+          dispatch(cancel ? "pointercancel" : "pointerup", x - 30);
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        },
+        { x, cancel },
+      );
+      await page.mouse.up();
+    };
+    await resize(false);
+    assert.ok(Math.abs((await pane.boundingBox()).width - right.width - 30) < 2);
+    const chosenWidth = await page.evaluate(() => testGrid.storage["grid.side.width.v1"]);
+    await resize(true);
+    assert.ok(Math.abs((await pane.boundingBox()).width - right.width - 30) < 2);
+    assert.equal(await page.evaluate(() => testGrid.storage["grid.side.width.v1"]), chosenWidth);
+    await grip.dblclick();
     await grip.press("ArrowLeft");
     assert.ok((await pane.boundingBox()).width > right.width);
     await grip.dblclick();
