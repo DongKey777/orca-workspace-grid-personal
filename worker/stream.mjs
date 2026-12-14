@@ -1,6 +1,6 @@
 import { retainedRoster } from "./history-detail.mjs";
 import { randomUUID } from "node:crypto";
-import { replyAppend, joinAppend } from "./live-append.mjs";
+import { replyAppend, joinAppend, unchangedBatch } from "./live-append.mjs";
 import { connectLocal } from "./stream-client.mjs";
 import { createAgentSessionTextAppendReader } from "./stream-text.mjs";
 import { localEndpoint } from "./local.mjs";
@@ -425,14 +425,19 @@ export function createLive(
           if (!current() || sub.stream !== stream) return;
           try {
             const event = decode(wire);
-            const next =
-              event && event.sessionId === target.sessionId && mergeEvent(sub.page, event);
+            if (!event || event.sessionId !== target.sessionId) return lost();
+            const unchanged = unchangedBatch(sub.page, event);
+            const next = unchanged ? sub.page : mergeEvent(sub.page, event);
             if (!next) return lost();
+            hostRetry.delivered();
+            sub.retry.delivered();
+            if (unchanged) {
+              if (event.hostNow !== undefined) next.hostNow = event.hostNow;
+              return;
+            }
             next.liveRevision = randomUUID();
             const append = replyAppend(sub.page, next, event);
             sub.page = next;
-            hostRetry.delivered();
-            sub.retry.delivered();
             wake(id, append);
           } catch {
             lost();

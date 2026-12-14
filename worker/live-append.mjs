@@ -1,5 +1,47 @@
 import { isDeepStrictEqual } from "node:util";
 
+const frameFields = new Set([
+  "fence",
+  "working",
+  "activity",
+  "backgroundTasks",
+  "latestTurn",
+  "queuedMessages",
+  "queuePause",
+  "promptSuggestion",
+  "actionablePromptIds",
+  "asyncQuestionsSkippedThrough",
+]);
+const empty = (rows) => Array.isArray(rows) && rows.length === 0;
+
+export function unchangedBatch(page, event) {
+  if (event.type !== "batch" || !page?.liveRevision || event.sessionId !== page.sessionId)
+    return false;
+  const batch = event.batch;
+  const cursor = batch?.cursor;
+  if (
+    !empty(batch?.items) ||
+    !empty(batch.removedItemIds) ||
+    !empty(batch.submissions) ||
+    Object.keys(batch).length !== 4 ||
+    !cursor ||
+    typeof cursor.epoch !== "string" ||
+    !cursor.epoch ||
+    cursor.epoch !== page.epoch ||
+    !Number.isSafeInteger(cursor.sequence) ||
+    cursor.sequence < 0 ||
+    Object.keys(cursor).length !== 2 ||
+    !isDeepStrictEqual(cursor, page.liveCursor)
+  )
+    return false;
+  for (const key of Object.keys(event)) {
+    if (key === "type" || key === "sessionId" || key === "batch") continue;
+    if (key === "hostNow" && Number.isFinite(event.hostNow)) continue;
+    if (!frameFields.has(key) || !isDeepStrictEqual(page[key], event[key])) return false;
+  }
+  return true;
+}
+
 // Match native-chat.projectItem. Everything except a single growing plain reply
 // needs the regular projection (including fresh grants for actions and files).
 function plain(row) {
@@ -35,19 +77,7 @@ export function replyAppend(before, after, event) {
     before.sessionId !== after.sessionId
   )
     return;
-  for (const field of [
-    "fence",
-    "working",
-    "activity",
-    "backgroundTasks",
-    "latestTurn",
-    "queuedMessages",
-    "queuePause",
-    "promptSuggestion",
-    "actionablePromptIds",
-    "asyncQuestionsSkippedThrough",
-  ])
-    if (!isDeepStrictEqual(before[field], after[field])) return;
+  for (const field of frameFields) if (!isDeepStrictEqual(before[field], after[field])) return;
   const item = batch.items[0];
   const prior = before.items.find((row) => row.itemId === item.itemId);
   const prev = plain(prior);
