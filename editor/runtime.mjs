@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 c566e229aed6bff7559418efa5e40584d7f23460eec29e38afbeaf9f1e0d5292
-// Payload SHA-256 a5d2c9bb98e54635988f996b5859ad1c3affe533b898c85e404bcfe12b9d0dbb
+// Sources SHA-256 07c04d599f6f2e8383fd35ddfc042861f17062f09d13cc0946760a2c8f69a73c
+// Payload SHA-256 ecb687657dbce7e467d8725d730f51e09d69bf3b1a7a90afa76cbbdf201f32bc
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -12646,7 +12646,6 @@ var Cell = class {
             this.draft.note = status2.outcome === "success" ? void 0 : status2.outcome === "failure" ? "작업 실패 · 원본 채팅을 확인하세요." : "작업이 취소됐어요.";
           }
           void this.refresh(true);
-          void poll(true);
           return;
         }
         if (!sending.has(id) && !this.draft.uncertain) {
@@ -12828,7 +12827,15 @@ var Cell = class {
         if (wasFocused && owner === this.draft && !this.queue.editing() && active2 === this.index && !menuOpen() && !rail.node.contains(document.activeElement))
           this.input.focus({ preventScroll: true });
       }
-      void poll(true);
+      if (dispatched && !this.disposed && owner === this.draft) {
+        const refreshed = this.refresh(true);
+        if (pick) {
+          await refreshed;
+          if (listFlight) await listFlight;
+          if (!this.disposed && online && lookup.get(id)?.agent === sendingAgent)
+            void poll(true, this);
+        }
+      }
     }
   }
 };
@@ -12988,7 +12995,7 @@ async function load4(text) {
 var welcome = offerStreamWelcome(
   () => !muted && online && writeable() && !menuOpen() && !document.hidden && board.slots.every((slot) => !slot)
 );
-function poll(force = false) {
+function poll(force = false, changedAgent) {
   if (listFlight) return listFlight;
   reportVisible();
   listFlight = (async () => {
@@ -13001,7 +13008,7 @@ function poll(force = false) {
         });
       });
       partial = !!data.partial;
-      if (online && !force) previous = lookup;
+      if (online && (!force || changedAgent)) previous = lookup;
       sessions2 = data.sessions;
       lookup = new Map(sessions2.map((x) => [x.id, x]));
       online = true;
@@ -13016,7 +13023,8 @@ function poll(force = false) {
       listFlight = void 0;
       controls2(previous);
     }
-    for (const c of cells2) void c.refresh(force);
+    if (changedAgent) void changedAgent.refresh();
+    else for (const c of cells2) void c.refresh(force);
     void welcome();
   })();
   return listFlight;

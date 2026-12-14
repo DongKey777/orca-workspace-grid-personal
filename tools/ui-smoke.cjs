@@ -334,6 +334,11 @@ async function agentPicker(page, mount) {
       testGrid.optionsSaved = [];
       testGrid.effortReads = [];
       orca.plugin.request = async (method, input, options) => {
+        if (method === "grid.list" && testGrid.switched) {
+          const view = structuredClone(await request(method, input, options));
+          view.sessions[0].agent = "claude";
+          return view;
+        }
         if (method === "grid.picker") {
           if (input.action === "agents") return { activeAgent: "codex", canSwitch: true, agents };
           if (input.selectedModel) testGrid.effortReads.push(input.selectedModel);
@@ -347,11 +352,13 @@ async function agentPicker(page, mount) {
         }
         if (method === "grid.options") {
           if (input.action === "set") testGrid.optionsSaved.push(input);
+          const switched = testGrid.switched && input.id === "example-chat-0";
+          const agent = switched ? "claude" : "codex";
           return {
-            version: input.id,
-            agent: "codex",
-            model: lists.codex[0].id,
-            models: lists.codex,
+            version: input.id + agent,
+            agent,
+            model: switched ? "opus" : lists[agent][0].id,
+            models: lists[agent],
             effort: "medium",
           };
         }
@@ -420,8 +427,17 @@ async function agentPicker(page, mount) {
   assert.equal(requests[0].text, "Review the migration");
   assert.deepEqual(requests[0].attachments, []);
   assert.equal(await sibling.inputValue(), "Another project");
-  await page.evaluate(() => testGrid.finish());
-  await page.waitForFunction(() => !document.querySelector('[data-slot="0"] textarea').value);
+  await page.evaluate(() => {
+    testGrid.reads.length = 0;
+    testGrid.switched = true;
+    testGrid.finish();
+  });
+  await page.waitForFunction(() =>
+    document.querySelector('[data-slot="0"] .choose')?.title.includes("claude"),
+  );
+  assert.equal(await input.inputValue(), "");
+  assert.match(await trigger.textContent(), /Opus/);
+  assert.deepEqual(await page.evaluate(() => testGrid.reads), ["example-chat-0"]);
   console.log(
     "PASS native agent tabs, legacy rows, global search, cancellation and draft-bound delivery",
   );
@@ -1196,6 +1212,105 @@ async function quietPanes(page, mount) {
   );
 }
 
+async function deliveryRefresh(page, mount) {
+  const slots = ["example-chat-0", "example-chat-1"];
+  await mount({
+    seen: true,
+    "grid.layout.v2.default": JSON.stringify({ version: 2, slots, splits: {} }),
+  });
+  await page.clock.runFor(500);
+  const first = page.locator('[data-slot="0"]');
+  const input = first.locator(".compose textarea");
+  const neighbor = page.locator('[data-slot="1"]');
+  await page.evaluate(() => {
+    testGrid.liveId = "example-chat-1";
+    testGrid.liveText = "첫 문장";
+    testGrid.changed({ ids: [testGrid.liveId] });
+  });
+  await page.clock.runFor(50);
+  await page.evaluate(() => {
+    const request = orca.plugin.request;
+    testGrid.reads.length = 0;
+    testGrid.lists = [];
+    orca.plugin.request = async (method, args) => {
+      if (method === "grid.list") {
+        testGrid.lists.push(args);
+        if (testGrid.lists.length === 1) await new Promise((done) => (testGrid.resumeList = done));
+        const data = structuredClone(await request(method, args));
+        data.sessions[0].title = "Updated title";
+        return data;
+      }
+      if (method === "grid.sendFiles") {
+        if (testGrid.failSend) throw { code: "timeout" };
+        const receipt = await request(method, args);
+        testGrid.update = "전송 확인 ";
+        return { ...receipt, requestId: "turn" };
+      }
+      if (method === "grid.wait") {
+        await new Promise((done) => (testGrid.complete = done));
+        testGrid.update = "작업 완료 ";
+        return { id: args.id, done: true, outcome: "success" };
+      }
+      return request(method, args);
+    };
+  });
+  await page.clock.runFor(3600);
+  assert.ok(await page.evaluate(() => !!testGrid.resumeList));
+  await input.fill("목록 대기 중 전송");
+  await input.press("Enter");
+  await page.evaluate(() => testGrid.finish());
+  await page.clock.runFor(50);
+  const received = await first.locator(".transcript").textContent();
+  const readsBeforeList = await page.evaluate(() => testGrid.reads.slice());
+  await page.evaluate(() => testGrid.resumeList());
+  await page.clock.runFor(50);
+  assert.match(await first.locator(".choose").textContent(), /Updated title/);
+  await page.evaluate(() => testGrid.complete());
+  await page.clock.runFor(50);
+  await page.evaluate(() =>
+    testGrid.changed({
+      ids: [testGrid.liveId],
+      appends: [
+        {
+          id: testGrid.liveId,
+          itemId: "reply",
+          from: "base",
+          to: "next",
+          offset: 4,
+          role: "assistant",
+          text: " 추가",
+        },
+      ],
+    }),
+  );
+  const calls = await page.evaluate(() => ({
+    reads: testGrid.reads.slice(),
+    lists: testGrid.lists,
+  }));
+  assert.deepEqual(
+    { readsBeforeList, ...calls },
+    {
+      readsBeforeList: [slots[0]],
+      reads: [slots[0], slots[0]],
+      lists: [{}],
+    },
+  );
+  assert.match(received, /전송 확인/);
+  assert.match(await first.locator(".transcript").textContent(), /작업 완료/);
+  assert.match(await neighbor.locator(".transcript").textContent(), /첫 문장 추가/);
+  await page.evaluate(() => (testGrid.failSend = true));
+  await input.fill("불확실한 전송 초안");
+  await input.press("Enter");
+  await page.clock.runFor(50);
+  assert.equal(await input.inputValue(), "불확실한 전송 초안");
+  assert.ok(await first.locator(".send").isDisabled());
+  assert.match(await first.locator(".note").textContent(), /전송 여부가 불확실/);
+  assert.deepEqual(await page.evaluate(() => testGrid.reads), [slots[0], slots[0], slots[0]]);
+  console.log(
+    "PASS send and receipt refresh only their pane during a slow inventory, uncertain drafts stay locked",
+  );
+}
+
 async function run() {
   const bundle = await build({
     entryPoints: [
@@ -1573,6 +1688,7 @@ async function run() {
     assert.deepEqual(await actions(), ["status", "disconnect"]);
     await switchPane(page, mount);
     await quietPanes(page, mount);
+    await deliveryRefresh(page, mount);
     assert.deepEqual(errors, []);
     console.log("PASS saved layout, remembered connection and recovery without re-pairing");
   } finally {

@@ -1897,7 +1897,6 @@ class Cell {
                   : "작업이 취소됐어요.";
           }
           void this.refresh(true);
-          void poll(true);
           return;
         }
         if (!sending.has(id) && !this.draft.uncertain) {
@@ -2152,7 +2151,15 @@ class Cell {
         )
           this.input.focus({ preventScroll: true });
       }
-      void poll(true);
+      if (dispatched && !this.disposed && owner === this.draft) {
+        const refreshed = this.refresh(true);
+        if (pick) {
+          await refreshed;
+          if (listFlight) await listFlight;
+          if (!this.disposed && online && lookup.get(id)?.agent === sendingAgent)
+            void poll(true, this);
+        }
+      }
     }
   }
 }
@@ -2340,7 +2347,7 @@ const welcome = offerStreamWelcome(
     !document.hidden &&
     board.slots.every((slot) => !slot),
 );
-function poll(force = false): Promise<void> {
+function poll(force = false, changedAgent?: Cell): Promise<void> {
   if (listFlight) return listFlight;
   reportVisible();
   listFlight = (async () => {
@@ -2353,7 +2360,7 @@ function poll(force = false): Promise<void> {
         });
       });
       partial = !!data.partial;
-      if (online && !force) previous = lookup;
+      if (online && (!force || changedAgent)) previous = lookup;
       sessions = data.sessions;
       lookup = new Map(sessions.map((x) => [x.id, x]));
       online = true;
@@ -2368,7 +2375,8 @@ function poll(force = false): Promise<void> {
       listFlight = undefined;
       controls(previous);
     }
-    for (const c of cells) void c.refresh(force);
+    if (changedAgent) void changedAgent.refresh();
+    else for (const c of cells) void c.refresh(force);
     void welcome();
   })();
   return listFlight;
