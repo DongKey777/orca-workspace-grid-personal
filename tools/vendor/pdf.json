@@ -1,0 +1,8 @@
+{
+  "version": "6.3.289",
+  "files": {
+    "tools/vendor/pdf.mjs": "7adeab13435e35a78bffab5bae518f07365797c64c0365368dd33555cd4dd711",
+    "editor/pdf-local.mjs": "0761b597416c4c4e68aa0bfd7a8cc72c1bdb98c04384aa6215387ce219852c4e",
+    "PDF-NOTICES.txt": "3cb794e901c058ed0f829f4b91a0c9b3ce62aece01db8075f4d7b92692c8bafd"
+  }
+}
