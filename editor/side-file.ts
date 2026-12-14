@@ -520,7 +520,7 @@ export function markdownPreview(
   context?: { source: FileSource; relative: string; follow: FollowFile },
 ) {
   const prose = el("div", "prose side-markdown");
-  markdown(prose, text);
+  markdown(prose, text, "file");
   if (!context || "key" in context.source) {
     for (const button of prose.querySelectorAll("button[data-file-href]"))
       button.replaceWith(button.textContent ?? "");

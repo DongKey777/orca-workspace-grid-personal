@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 74179208fa3d96b53a9ab2ddcb6e6c42b77a420195f501963c8a004a9469f4df
-// Payload SHA-256 a0f638867d821e9e10e4bd51f541e947eddb3a188b0371a1ff47bc8656e59bdf
+// Sources SHA-256 01f5523f3d5dab3285b3e756fbaa78abba9eb109dc0b243ba6b38017a6fc02e1
+// Payload SHA-256 9e7088b51dbc8904e8b3a0cb374fa97a7c679eba81404ff8783daa7abcf40984
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -621,7 +621,7 @@ function table(lines3, index) {
   add(node.createTHead(), "th", lines3[index]);
   index += 2;
   const body = node.createTBody();
-  while (index < lines3.length && lines3[index].includes("|") && !/^\s*(?:```|~~~)/.test(lines3[index])) {
+  while (index < lines3.length && lines3[index].length <= maxLineLength && lines3[index].includes("|") && !/^\s*(?:```|~~~)/.test(lines3[index])) {
     add(body, "td", lines3[index++]);
   }
   wrap.append(node);
@@ -629,6 +629,8 @@ function table(lines3, index) {
 }
 var maxMarkdownLength = 1e5;
 var maxLineLength = 1e4;
+var previewMaxLength = 1024 * 1024;
+var previewMaxLines = 16384;
 var resumeAt = /* @__PURE__ */ new WeakMap();
 function canExtendParagraph(previous, line) {
   return line.length <= maxLineLength && /^\s*\p{L}/u.test(previous) && !/[\r\n|$\\]/.test(line);
@@ -652,12 +654,13 @@ function appendMarkdown(body, before, after) {
   }
   renderBlocks(body, after, resumeAt.get(body) ?? { line: 0, children: 0 });
 }
-function markdown(el, text) {
-  renderBlocks(el, text);
+function markdown(el, text, surface = "chat") {
+  renderBlocks(el, text, void 0, surface);
 }
-function renderBlocks(el, text, start2) {
+function renderBlocks(el, text, start2, surface = "chat") {
   const lines3 = text.replace(/\r\n?/g, "\n").split("\n");
-  if (text.length > maxMarkdownLength || lines3.length > 1600 || lines3.some((line) => line.length > maxLineLength)) {
+  const tooLarge = surface === "file" ? text.length > previewMaxLength || lines3.length > previewMaxLines : text.length > maxMarkdownLength || lines3.length > 1600 || lines3.some((line) => line.length > maxLineLength);
+  if (tooLarge) {
     resumeAt.delete(el);
     if (start2) el.replaceChildren();
     el.append(element("p", "plain-block", text));
@@ -675,6 +678,10 @@ function renderBlocks(el, text, start2) {
   let openMath = false;
   while (i < lines3.length) {
     const line = lines3[i++];
+    if (line.length > maxLineLength) {
+      el.append(element("p", "plain-block", line));
+      continue;
+    }
     if (!line.trim()) {
       if (!openMath && i < lines3.length)
         resumeAt.set(el, { line: i, children: el.childNodes.length });
@@ -727,7 +734,7 @@ function renderBlocks(el, text, start2) {
       el.append(element("hr"));
       continue;
     }
-    if (line.includes("|") && lines3[i]?.includes("|") && cells(lines3[i]).every((v) => /^:?-{2,}:?$/.test(v))) {
+    if (line.includes("|") && lines3[i]?.includes("|") && lines3[i].length <= maxLineLength && cells(lines3[i]).every((v) => /^:?-{2,}:?$/.test(v))) {
       const result = table(lines3, i - 1);
       el.append(result.wrap);
       i = result.index;
@@ -2147,7 +2154,7 @@ function renderSideFile(file, formatted, source, jump, follow) {
 }
 function markdownPreview(text, context) {
   const prose2 = element("div", "prose side-markdown");
-  markdown(prose2, text);
+  markdown(prose2, text, "file");
   if (!context || "key" in context.source) {
     for (const button2 of prose2.querySelectorAll("button[data-file-href]"))
       button2.replaceWith(button2.textContent ?? "");

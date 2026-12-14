@@ -164,6 +164,7 @@ function table(lines: string[], index: number) {
   const body = node.createTBody();
   while (
     index < lines.length &&
+    lines[index].length <= maxLineLength &&
     lines[index].includes("|") &&
     !/^\s*(?:```|~~~)/.test(lines[index])
   ) {
@@ -175,6 +176,8 @@ function table(lines: string[], index: number) {
 
 const maxMarkdownLength = 100000;
 const maxLineLength = 10000;
+const previewMaxLength = 1024 * 1024;
+const previewMaxLines = 16384;
 type BlockStart = {
   line: number;
   children: number;
@@ -211,17 +214,24 @@ export function appendMarkdown(body: HTMLElement, before: string, after: string)
   renderBlocks(body, after, resumeAt.get(body) ?? { line: 0, children: 0 });
 }
 
-export function markdown(el: HTMLElement, text: string) {
-  renderBlocks(el, text);
+export function markdown(el: HTMLElement, text: string, surface: "chat" | "file" = "chat") {
+  renderBlocks(el, text, undefined, surface);
 }
 
-function renderBlocks(el: HTMLElement, text: string, start?: BlockStart) {
+function renderBlocks(
+  el: HTMLElement,
+  text: string,
+  start?: BlockStart,
+  surface: "chat" | "file" = "chat",
+) {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  if (
-    text.length > maxMarkdownLength ||
-    lines.length > 1600 ||
-    lines.some((line) => line.length > maxLineLength)
-  ) {
+  const tooLarge =
+    surface === "file"
+      ? text.length > previewMaxLength || lines.length > previewMaxLines
+      : text.length > maxMarkdownLength ||
+        lines.length > 1600 ||
+        lines.some((line) => line.length > maxLineLength);
+  if (tooLarge) {
     resumeAt.delete(el);
     if (start) el.replaceChildren();
     el.append(element("p", "plain-block", text));
@@ -239,6 +249,10 @@ function renderBlocks(el: HTMLElement, text: string, start?: BlockStart) {
   let openMath = false;
   while (i < lines.length) {
     const line = lines[i++];
+    if (line.length > maxLineLength) {
+      el.append(element("p", "plain-block", line));
+      continue;
+    }
     if (!line.trim()) {
       if (!openMath && i < lines.length)
         resumeAt.set(el, { line: i, children: el.childNodes.length });
@@ -297,6 +311,7 @@ function renderBlocks(el: HTMLElement, text: string, start?: BlockStart) {
     if (
       line.includes("|") &&
       lines[i]?.includes("|") &&
+      lines[i].length <= maxLineLength &&
       cells(lines[i]).every((v) => /^:?-{2,}:?$/.test(v))
     ) {
       const result = table(lines, i - 1);
