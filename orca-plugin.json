@@ -2,10 +2,10 @@
   "manifestVersion": 2,
   "id": "workspace-grid",
   "name": "Workspace Grid",
-  "version": "0.18.16",
+  "version": "0.18.17",
   "description": "View and reply to up to six Orca chats across projects in one window. Unofficial macOS plugin with optional live streaming.",
   "engines": {
-    "orca": ">=1.4.305"
+    "orca": ">=1.4.310"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,

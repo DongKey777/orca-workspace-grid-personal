@@ -13,11 +13,11 @@ Streaming is optional. You can skip pairing and read messages as Orca saves them
 
 Pairing gives the registered device **full control of Orca**. The stream connects to Orca on this Mac. Keep pairing links private. Automatic pairing uses macOS Accessibility to open Orca's sharing settings.
 
-Grid runs a Node.js worker with your macOS account's permissions. This build also uses private Orca APIs to send messages, edit the queue, and save files. See the [permissions and data handling notes](SECURITY.md) before installing.
+Grid runs a Node.js worker with your macOS account's permissions. This build also uses private Orca APIs to send messages, edit the queue, save files, and mute notifications for the worktrees you're viewing. See the [permissions and data handling notes](SECURITY.md) before installing.
 
 ## Install
 
-You'll need macOS, Orca 1.4.305 or later, and the Orca CLI. [Download the Personal ZIP](https://github.com/DongKey777/orca-workspace-grid-personal/archive/refs/heads/main.zip), extract it into a new folder, and run these commands from the folder containing `orca-plugin.json`.
+You'll need macOS, Orca 1.4.310 or later, and the Orca CLI. [Download the Personal ZIP](https://github.com/DongKey777/orca-workspace-grid-personal/archive/refs/heads/main.zip), extract it into a new folder, and run these commands from the folder containing `orca-plugin.json`.
 
 ```sh
 orca plugin inspect .
@@ -32,8 +32,12 @@ Click **⊞ Grid** in the status bar or press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd
 
 To switch models, click the model name next to the send button. Search for a model and press Enter to select it. The change applies to the next message in that chat. Your draft stays in the composer.
 
+While Orca is in front and a chat is visible in Grid, Grid mutes notifications for that chat's worktree. This is on by default. It also mutes other chats, terminals, approval requests, and phone notifications from the same worktree. Notifications come back when you hide Grid, switch apps, or leave your Mac idle for 3 minutes. Grid mutes them again within a few seconds of your return, without a click. To turn this off, use **분할 및 배치 → 보이는 워크트리 알림 끄기**.
+
 The controls are in Korean. On first launch, choose **실시간 연결** to set up streaming or **나중에** to skip it. You can change this later under **분할 및 배치 → 실시간 응답 연결**.
 
 To turn off streaming, disconnect in Grid and revoke the paired device in **Orca Settings → Remote Orca Servers → This computer → Manage**. Uninstalling the plugin alone leaves the device authorized.
+
+Before uninstalling, turn off **보이는 워크트리 알림 끄기** so Grid can restore what it muted. If a worktree in Orca's sidebar still has the crossed-out bell icon (**알림 음소거됨**, or Notifications muted in English) afterwards, right-click it and choose **알림 음소거 해제** (Unmute Notifications).
 
 [Streaming guide (Korean)](STREAMING.md) · [User guide (Korean)](docs/guide.md) · [MIT license](LICENSE)
