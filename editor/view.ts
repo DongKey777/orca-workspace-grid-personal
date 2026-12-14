@@ -34,6 +34,18 @@ export function button(label: string, css: string, glyph?: keyof typeof paths) {
   else b.textContent = label;
   return b;
 }
+export function sameSessionLabels(a: Session, b: Session) {
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.project === b.project &&
+    a.workspace === b.workspace &&
+    a.projectId === b.projectId &&
+    a.workspaceId === b.workspaceId &&
+    a.disambiguator === b.disambiguator &&
+    a.agent === b.agent
+  );
+}
 export function title(s: Session) {
   return s.title || s.workspace || s.agent || "채팅";
 }

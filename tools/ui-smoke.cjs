@@ -1070,6 +1070,95 @@ async function editableFiles(page) {
   console.log("PASS conflict comparison and cancel/discard preserve the external version");
 }
 
+async function quietPanes(page, mount) {
+  const now = new Date("2026-01-05T12:00:00Z");
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 5000));
+  const slots = ["example-chat-0", "example-chat-1"];
+  await mount({
+    seen: true,
+    "grid.layout.v2.default": JSON.stringify({ version: 2, slots, splits: {} }),
+  });
+  await page.clock.runFor(500);
+  const first = page.locator('[data-slot="0"]');
+  const second = page.locator('[data-slot="1"]');
+  assert.equal(await first.locator(".compose textarea").isEnabled(), true);
+  await page.evaluate(() => {
+    const request = orca.plugin.request;
+    const state = (window.refreshProbe = { attrs: [0, 0], lists: 0, options: 0, checks: 0 });
+    orca.plugin.request = async (method, args) => {
+      if (method === "grid.list") {
+        state.lists++;
+        if (state.offline) throw { code: "not_permitted" };
+        const view = structuredClone(await request(method, args));
+        if (state.title) view.sessions[0].title = state.title;
+        return view;
+      }
+      if (method === "grid.options") {
+        state.options++;
+        if (state.model && args.id.endsWith("-1"))
+          return {
+            agent: "codex",
+            version: state.model,
+            model: state.model,
+            effort: "high",
+            models: [{ id: state.model, label: state.model, efforts: [] }],
+          };
+      }
+      if (
+        method === "grid.read" &&
+        args.ifVersion === "1" &&
+        !(state.update && args.id.endsWith("-1"))
+      ) {
+        state.checks++;
+        return { id: args.id, version: "1", unchanged: true };
+      }
+      return request(method, args);
+    };
+    document.querySelectorAll(".pane .compose").forEach((target, i) => {
+      new MutationObserver((events) => (state.attrs[i] += events.length)).observe(target, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+      });
+    });
+  });
+  await page.clock.runFor(15000);
+  const counts = await page.evaluate(() => window.refreshProbe);
+  assert.ok(counts.lists >= 3 && counts.options >= 2 && counts.checks >= 2, JSON.stringify(counts));
+  assert.deepEqual(counts.attrs, [0, 0]);
+  await page.evaluate(() => (window.refreshProbe.title = "Renamed"));
+  await page.clock.runFor(4000);
+  assert.match(await first.locator(".choose").textContent(), /Renamed/);
+  assert.equal(await page.evaluate(() => window.refreshProbe.attrs[1]), 0);
+  await page.evaluate(() => {
+    window.refreshProbe.model = "Delta";
+    window.refreshProbe.update = true;
+    testGrid.update = "New content ";
+    testGrid.changed({ ids: ["example-chat-1"] });
+  });
+  await page.clock.runFor(10000);
+  assert.match(await second.locator(".transcript").textContent(), /New content/);
+  assert.doesNotMatch(await first.locator(".transcript").textContent(), /New content/);
+  assert.match(await second.locator(".model-trigger").textContent(), /Delta/);
+  const field = first.locator(".compose textarea");
+  await field.evaluate((input) => {
+    input.value = "저장할 초안";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    window.refreshProbe.offline = true;
+  });
+  await page.clock.runFor(4400);
+  assert.ok(await first.locator(".send").isDisabled());
+  await page.evaluate(() => (window.refreshProbe.offline = false));
+  await page.clock.runFor(15000);
+  assert.ok(await first.locator(".send").isEnabled());
+  assert.equal(await field.inputValue(), "저장할 초안");
+  assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+  console.log(
+    "PASS quiet polls, isolated session and model refresh, offline lock and draft recovery",
+  );
+}
+
 async function run() {
   const bundle = await build({
     entryPoints: [
@@ -1445,6 +1534,7 @@ async function run() {
     await at(".stream-remove").click();
     await at(".stream-auto").waitFor();
     assert.deepEqual(await actions(), ["status", "disconnect"]);
+    await quietPanes(page, mount);
     assert.deepEqual(errors, []);
     console.log("PASS saved layout, remembered connection and recovery without re-pairing");
   } finally {

@@ -11,7 +11,7 @@ import { glyph } from "./glyph";
 import { element as el } from "./markdown";
 import { label } from "./picker";
 import { statusLabel, type Session } from "./protocol";
-import { button, icon, subtitle, title } from "./view";
+import { button, icon, sameSessionLabels, subtitle, title } from "./view";
 
 export function createRail(
   pick: (s: Session) => void,
@@ -382,15 +382,7 @@ export function createRail(
       for (let i = 0; !dirty && i < next.length; i++) {
         const s = next[i],
           prev = sessions[i];
-        dirty =
-          s.id !== prev.id ||
-          s.title !== prev.title ||
-          s.project !== prev.project ||
-          s.workspace !== prev.workspace ||
-          s.projectId !== prev.projectId ||
-          s.workspaceId !== prev.workspaceId ||
-          s.disambiguator !== prev.disambiguator ||
-          s.agent !== prev.agent;
+        dirty = !sameSessionLabels(s, prev);
         if (!dirty && s.state !== prev.state) {
           if (node.hidden) dirty = true;
           else updateStatus(rows.get(s.id)!, s);

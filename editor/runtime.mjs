@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 6ae53654c11c41e3a4a77dfa94b4bb267e1a770b6f4735f0d1e7202d4257cf52
-// Payload SHA-256 4f10441b9d864240fe0cc821d38b59edc6d9feca0e1ffd6a9ea3c915fbf6bc03
+// Sources SHA-256 91732809a4481c38790d5ffbf2dad61ca7ae0ba294bb6f97c896ef5f0e862af5
+// Payload SHA-256 1e1b7531d42acb7e9f33956e6a7b5ec5b663f19161dcf5765b589a78d2062f49
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -4933,6 +4933,9 @@ function button(label2, css, glyph3) {
   if (glyph3) b.append(icon(glyph3));
   else b.textContent = label2;
   return b;
+}
+function sameSessionLabels(a, b) {
+  return a.id === b.id && a.title === b.title && a.project === b.project && a.workspace === b.workspace && a.projectId === b.projectId && a.workspaceId === b.workspaceId && a.disambiguator === b.disambiguator && a.agent === b.agent;
 }
 function title(s) {
   return s.title || s.workspace || s.agent || "채팅";
@@ -10721,7 +10724,7 @@ function createRail(pick, close2, refresh) {
       dirty2 = next.length !== sessions3.length;
       for (let i = 0; !dirty2 && i < next.length; i++) {
         const s = next[i], prev = sessions3[i];
-        dirty2 = s.id !== prev.id || s.title !== prev.title || s.project !== prev.project || s.workspace !== prev.workspace || s.projectId !== prev.projectId || s.workspaceId !== prev.workspaceId || s.disambiguator !== prev.disambiguator || s.agent !== prev.agent;
+        dirty2 = !sameSessionLabels(s, prev);
         if (!dirty2 && s.state !== prev.state) {
           if (node.hidden) dirty2 = true;
           else updateStatus(rows.get(s.id), s);
@@ -11280,14 +11283,24 @@ var saveError2 = "";
 var connectionError = "";
 var operationError = "";
 function announce() {
-  const text = saveError2 || connectionError || operationError || (cells2.some((c) => c.stale) ? "일부 대화를 갱신하지 못했어요." : "") || (!valid2 ? "잘못된 그리드 파일입니다. Source에서 내용을 확인하세요." : doc.readOnly ? "읽기 전용입니다. 변경하려면 편집 가능한 파일로 여세요." : "");
-  noticeText.textContent = text;
-  sync.hidden = !(saveError2 || connectionError || cells2.some((c) => c.stale));
-  notice.hidden = !text;
+  const stale = cells2.some((c) => c.stale);
+  const text = saveError2 || connectionError || operationError || (stale ? "일부 대화를 갱신하지 못했어요." : "") || (!valid2 ? "잘못된 그리드 파일입니다. Source에서 내용을 확인하세요." : doc.readOnly ? "읽기 전용입니다. 변경하려면 편집 가능한 파일로 여세요." : "");
+  if (noticeText.textContent !== text) noticeText.textContent = text;
+  const hideSync = !(saveError2 || connectionError || stale);
+  if (sync.hidden !== hideSync) sync.hidden = hideSync;
+  if (notice.hidden !== !text) notice.hidden = !text;
 }
-function controls2() {
-  sync.disabled = !!listFlight;
-  for (const cell of cells2) cell.update();
+function controls2(previous) {
+  if (sync.disabled !== !!listFlight) sync.disabled = !!listFlight;
+  for (const cell of cells2) {
+    if (previous && cell.id) {
+      const before = previous.get(cell.id);
+      const after = lookup.get(cell.id);
+      if (before && after && before.state === after.state && sameSessionLabels(before, after))
+        continue;
+    }
+    cell.update();
+  }
   updateRail();
   announce();
 }
@@ -12088,7 +12101,7 @@ var Cell = class {
     if (this.following && !this.disposed) {
       this.stream.scrollTop = this.stream.scrollHeight;
       this.previousTop = this.stream.scrollTop;
-      this.bottom.hidden = true;
+      if (!this.bottom.hidden) this.bottom.hidden = true;
     }
   }
   clearUnread() {
@@ -12329,12 +12342,13 @@ var Cell = class {
       }).then(
         (settings2) => {
           if (!this.disposed && generation === this.optionRevision) {
+            if (this.settings?.version === settings2?.version) return;
             this.settings = settings2;
             this.update();
           }
         },
         () => {
-          if (!this.disposed && generation === this.optionRevision) {
+          if (!this.disposed && generation === this.optionRevision && this.settings) {
             this.settings = void 0;
             this.update();
           }
@@ -12351,6 +12365,7 @@ var Cell = class {
       return;
     if (!force && this.stale && age < 6500) return;
     this.readPending = true;
+    let redraw = true;
     const revision2 = this.queueRevision;
     try {
       const data = await readWithRetry(async () => {
@@ -12370,6 +12385,7 @@ var Cell = class {
       }
       this.lastRead = Date.now();
       this.stamp = stamp;
+      redraw = !data.unchanged || !!this.stale;
       this.stale = "";
       if (data.unchanged) {
         this.liveRevision = data.liveRevision;
@@ -12482,8 +12498,10 @@ var Cell = class {
     } finally {
       this.readPending = false;
       if (!this.disposed) {
-        this.update();
-        if (!this.stale) announce();
+        if (redraw) {
+          this.update();
+          if (!this.stale) announce();
+        }
         if (this.again) {
           this.again = false;
           void this.refresh(true);
@@ -12952,6 +12970,7 @@ function poll(force = false) {
   if (listFlight) return listFlight;
   reportVisible();
   listFlight = (async () => {
+    let previous;
     try {
       const data = await readWithRetry(async () => {
         await requestSlot();
@@ -12960,6 +12979,7 @@ function poll(force = false) {
         });
       });
       partial = !!data.partial;
+      if (online && !force) previous = lookup;
       sessions2 = data.sessions;
       lookup = new Map(sessions2.map((x) => [x.id, x]));
       online = true;
@@ -12972,7 +12992,7 @@ function poll(force = false) {
       connectionError = describeError(e);
     } finally {
       listFlight = void 0;
-      controls2();
+      controls2(previous);
     }
     for (const c of cells2) void c.refresh(force);
     void welcome();

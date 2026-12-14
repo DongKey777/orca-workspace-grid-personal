@@ -50,7 +50,7 @@ import {
   createWriter,
   followLayout,
 } from "./sync";
-import { button, dot, icon, style, subtitle, title } from "./view";
+import { button, dot, icon, sameSessionLabels, style, subtitle, title } from "./view";
 import { picker, pickerCss } from "./picker";
 import { createRail, railCss } from "./rail";
 import { appearance, openLayout, menuCss } from "./menu";
@@ -210,23 +210,33 @@ let saveError = "",
   connectionError = "",
   operationError = "";
 function announce() {
+  const stale = cells.some((c) => c.stale);
   const text =
     saveError ||
     connectionError ||
     operationError ||
-    (cells.some((c) => c.stale) ? "일부 대화를 갱신하지 못했어요." : "") ||
+    (stale ? "일부 대화를 갱신하지 못했어요." : "") ||
     (!valid
       ? "잘못된 그리드 파일입니다. Source에서 내용을 확인하세요."
       : doc.readOnly
         ? "읽기 전용입니다. 변경하려면 편집 가능한 파일로 여세요."
         : "");
-  noticeText.textContent = text;
-  sync.hidden = !(saveError || connectionError || cells.some((c) => c.stale));
-  notice.hidden = !text;
+  if (noticeText.textContent !== text) noticeText.textContent = text;
+  const hideSync = !(saveError || connectionError || stale);
+  if (sync.hidden !== hideSync) sync.hidden = hideSync;
+  if (notice.hidden !== !text) notice.hidden = !text;
 }
-function controls() {
-  sync.disabled = !!listFlight;
-  for (const cell of cells) cell.update();
+function controls(previous?: ReadonlyMap<string, Session>) {
+  if (sync.disabled !== !!listFlight) sync.disabled = !!listFlight;
+  for (const cell of cells) {
+    if (previous && cell.id) {
+      const before = previous.get(cell.id);
+      const after = lookup.get(cell.id);
+      if (before && after && before.state === after.state && sameSessionLabels(before, after))
+        continue;
+    }
+    cell.update();
+  }
   updateRail();
   announce();
 }
@@ -1198,7 +1208,7 @@ class Cell {
     if (this.following && !this.disposed) {
       this.stream.scrollTop = this.stream.scrollHeight;
       this.previousTop = this.stream.scrollTop;
-      this.bottom.hidden = true;
+      if (!this.bottom.hidden) this.bottom.hidden = true;
     }
   }
   clearUnread() {
@@ -1520,12 +1530,13 @@ class Cell {
         .then(
           (settings) => {
             if (!this.disposed && generation === this.optionRevision) {
+              if (this.settings?.version === settings?.version) return;
               this.settings = settings;
               this.update();
             }
           },
           () => {
-            if (!this.disposed && generation === this.optionRevision) {
+            if (!this.disposed && generation === this.optionRevision && this.settings) {
               this.settings = undefined;
               this.update();
             }
@@ -1560,6 +1571,7 @@ class Cell {
       return;
     if (!force && this.stale && age < 6500) return;
     this.readPending = true;
+    let redraw = true;
     const revision = this.queueRevision;
     try {
       const data = await readWithRetry(async () => {
@@ -1580,6 +1592,7 @@ class Cell {
       }
       this.lastRead = Date.now();
       this.stamp = stamp;
+      redraw = !data.unchanged || !!this.stale;
       this.stale = "";
       if (data.unchanged) {
         this.liveRevision = data.liveRevision;
@@ -1698,8 +1711,10 @@ class Cell {
     } finally {
       this.readPending = false;
       if (!this.disposed) {
-        this.update();
-        if (!this.stale) announce();
+        if (redraw) {
+          this.update();
+          if (!this.stale) announce();
+        }
         if (this.again) {
           this.again = false;
           void this.refresh(true);
@@ -2321,6 +2336,7 @@ function poll(force = false): Promise<void> {
   if (listFlight) return listFlight;
   reportVisible();
   listFlight = (async () => {
+    let previous: ReadonlyMap<string, Session> | undefined;
     try {
       const data = await readWithRetry(async () => {
         await requestSlot();
@@ -2329,6 +2345,7 @@ function poll(force = false): Promise<void> {
         });
       });
       partial = !!data.partial;
+      if (online && !force) previous = lookup;
       sessions = data.sessions;
       lookup = new Map(sessions.map((x) => [x.id, x]));
       online = true;
@@ -2341,7 +2358,7 @@ function poll(force = false): Promise<void> {
       connectionError = describeError(e);
     } finally {
       listFlight = undefined;
-      controls();
+      controls(previous);
     }
     for (const c of cells) void c.refresh(force);
     void welcome();
