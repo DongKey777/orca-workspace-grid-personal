@@ -25,6 +25,10 @@ export type WorkspaceInfo = {
   sortOrder?: number;
   lastActivityAt?: number;
   sleeping?: boolean;
+  unread?: boolean;
+  manualRank?: number;
+  projectRank?: number;
+  collapsed?: boolean;
 };
 export type Session = {
   id: string;

@@ -8,9 +8,18 @@ import {
   workspaceGroup,
 } from "./session-actions";
 import { glyph } from "./glyph";
+import {
+  lineageCss,
+  branchFolds,
+  projectLines,
+  projectMark,
+  terms,
+  workspaceCard,
+} from "./lineage";
 import { element as el } from "./markdown";
 import { label } from "./picker";
-import { statusLabel, type Session } from "./protocol";
+import { statusLabel, type Session, type WorkspaceInfo } from "./protocol";
+import { sessionTree, type Project } from "./session-tree";
 import { button, icon, sameSessionLabels, subtitle, title } from "./view";
 
 export function createRail(
@@ -58,6 +67,10 @@ export function createRail(
   }
 
   let sessions: Session[] = [];
+  let worktrees: readonly WorkspaceInfo[] = [];
+  let tree: Project[] = [];
+  const collapsed = branchFolds();
+  const temporary = new Set<string>();
   let slots: (string | null)[] = [];
   let active = 0;
   let writable = false;
@@ -253,7 +266,7 @@ export function createRail(
       const fixed = pinned.has(s.id);
       item.name = label(s);
       item.key = workspaceGroup(s);
-      item.text = [name, subtitle(s), item.name, s.id].join(" ").toLowerCase();
+      item.text = [name, subtitle(s), item.name, s.id].join(" ").normalize().toLowerCase();
       if (caption.textContent !== name) caption.textContent = name;
       const menuName = name + " 세션 메뉴";
       if (more.title !== menuName) {
@@ -265,7 +278,7 @@ export function createRail(
       if (fixed && !pin)
         row.insertBefore(glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z", "rail-pin"), mark);
       else if (!fixed) pin?.remove();
-      if (!nextGroups.has(item.key)) {
+      if (!worktrees.length && !nextGroups.has(item.key)) {
         let group = groups.get(item.key);
         if (!group) {
           group = el("section", "rail-group");
@@ -277,6 +290,7 @@ export function createRail(
     }
     rows = nextRows;
     groups = nextGroups;
+    tree = worktrees.length ? sessionTree(sessions, null, pinned, worktrees) : [];
     dirty = false;
   }
 
@@ -295,14 +309,8 @@ export function createRail(
     }
   }
 
-  function draw(reset = false) {
-    const focus = document.activeElement;
-    const focused = focus instanceof HTMLButtonElement && list.contains(focus) ? focus : null;
-    const top = reset ? 0 : list.scrollTop;
-    if (dirty) indexSessions();
-    const terms = search.value.trim().toLowerCase().split(/\s+/);
+  function flatSections(terms: string[]) {
     const sections = new Map<HTMLElement, HTMLElement[]>();
-    visible.length = 0;
     for (const item of rows.values()) {
       if (!terms.every((term) => item.text.includes(term))) continue;
       visible.push(item);
@@ -323,20 +331,81 @@ export function createRail(
     for (const group of groups.values()) {
       reconcile(group, sections.get(group) ?? [group.firstElementChild as HTMLElement]);
     }
-    if (!visible.length) {
+    return [...sections.keys()];
+  }
+
+  function projectSections(query: string[]) {
+    const folded = query.length ? temporary : collapsed.read(worktrees);
+    function toggle(key: string) {
+      collapsed.toggle(key, folded, !!query.length);
+      draw();
+    }
+    const sections: HTMLElement[] = [];
+    for (const project of tree) {
+      const lines = projectLines(project, query, (s) => rows.get(s.id)!.text, folded);
+      if (!lines.length) continue;
+      const section = el("section", "rail-project");
+      const heading = button(project.name, "rail-project-heading");
+      heading.replaceChildren(
+        projectMark(project.name),
+        el("span", "clip", project.name),
+        icon("swap"),
+      );
+      heading.ariaExpanded = String(!folded.has(project.key));
+      heading.dataset.key = project.key;
+      heading.onclick = () => toggle(project.key);
+      section.append(heading);
+      sections.push(section);
+      if (folded.has(project.key)) continue;
+      for (const line of lines) {
+        const { item, chats, branchKey } = line;
+        const card = workspaceCard(line, folded, toggle, "rail");
+        card.row.classList.add("rail-group");
+        card.row.ariaLabel = line.name;
+        card.heading.dataset.key = item.key;
+        if (card.badge) card.badge.dataset.key = branchKey;
+        section.append(card.row);
+        if (!card.expanded) continue;
+        for (const chat of chats) {
+          const item = rows.get(chat.id)!;
+          visible.push(item);
+          card.group.append(item.wrap);
+        }
+      }
+    }
+    return sections;
+  }
+
+  function draw(reset = false) {
+    const focus = document.activeElement;
+    const focused = focus instanceof HTMLButtonElement && list.contains(focus) ? focus : null;
+    const top = reset ? 0 : list.scrollTop;
+    if (dirty) indexSessions();
+    const query = terms(search.value);
+    visible.length = 0;
+    const sections = worktrees.length ? projectSections(query) : flatSections(query);
+    if (!sections.length) {
       const message = sessions.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
       if (empty.textContent !== message) empty.textContent = message;
     }
-    reconcile(list, visible.length ? [...sections.keys()] : [empty]);
+    reconcile(list, sections.length ? sections : [empty]);
     markSlots(true);
     list.scrollTop = top;
-    if (focused && document.activeElement !== focused)
-      (list.contains(focused) && !focused.disabled ? focused : search).focus({
+    if (focused && document.activeElement !== focused) {
+      const key = focused.dataset.key;
+      const next = key
+        ? list.querySelector<HTMLButtonElement>(`button[data-key="${CSS.escape(key)}"]`)
+        : focused;
+      (next && list.contains(next) && !next.disabled ? next : search).focus({
         preventScroll: true,
       });
+    }
   }
 
-  search.oninput = () => draw(true);
+  search.oninput = () => {
+    temporary.clear();
+    draw(true);
+  };
   node.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
@@ -371,12 +440,17 @@ export function createRail(
     enabled: boolean,
     incomplete = false,
     inFlight: ReadonlySet<string> = new Set(),
+    catalogue = worktrees,
   ) {
     if (incomplete !== partial) {
       partial = incomplete;
       notify();
     }
     sending = inFlight;
+    if (worktrees !== catalogue) {
+      worktrees = catalogue;
+      dirty = true;
+    }
     if (!dirty && next !== sessions) {
       dirty = next.length !== sessions.length;
       for (let i = 0; !dirty && i < next.length; i++) {
@@ -401,6 +475,7 @@ export function createRail(
 }
 
 export const railCss =
+  lineageCss +
   sessionCss +
   `
 .session-rail{display:flex;flex-direction:column;flex:none;width:clamp(180px,23vw,226px);min-height:0;height:100%;border-right:1px solid var(--line);background:var(--orca-sidebar,var(--bg));color:var(--orca-sidebar-foreground,var(--fg))}
@@ -414,6 +489,17 @@ export const railCss =
 .rail-search:focus-within{color:var(--fg);border-color:var(--muted)}
 .rail-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 5px 8px}
 .rail-heading{padding:11px 7px 3px;font-weight:550}
+.rail-list{--tree-bg:var(--orca-worktree-sidebar,var(--orca-sidebar,var(--bg)));--tree-fg:var(--orca-worktree-sidebar-foreground,var(--fg));background:var(--tree-bg);color:var(--tree-fg)}
+.rail-project+.rail-project{margin-top:6px}
+.rail-list:has(.rail-project){scroll-padding-top:34px}
+.rail-project-heading{position:sticky;top:0;z-index:1;display:flex;height:34px;width:100%;margin-bottom:3px;padding:0 8px 0 10px;gap:6px;border-radius:6px;font:600 13px/16px var(--app-font);letter-spacing:.01rem;background:var(--tree-bg)}
+.rail-project-heading .clip{flex:1;text-align:start}
+.rail-project-heading svg{width:12px;height:12px;opacity:.6}
+.rail-project-heading[aria-expanded=true]:not(:hover,:focus-visible) svg{visibility:hidden}
+.rail-project-heading[aria-expanded=false] svg{transform:rotate(-90deg)}
+.lineage-chats .rail-session{min-height:24px;font-size:11px;padding:0 4px;gap:4px}
+.lineage-chats .rail-mark{font-size:10px}
+@container (width < 120px){.lineage-chats .rail-row:is(:hover,:focus-within) .rail-mark{display:none}}
 .rail-row{display:flex;align-items:center;position:relative}
 .rail-row .rail-more{position:absolute;right:2px;opacity:0;pointer-events:none;padding:3px;flex:none}
 .rail-row .rail-more svg{stroke-width:4;stroke-linecap:round}

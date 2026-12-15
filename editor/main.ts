@@ -44,6 +44,7 @@ import { registerGridShortcut } from "./grid-shortcut";
 import { visibleWorkspaces } from "./visible-workspaces";
 import {
   type Session,
+  type WorkspaceInfo,
   type QueueView,
   type OlderPage,
   type ReplyAppend,
@@ -203,6 +204,9 @@ function disposeLayout() {
 }
 let sessionPicker: ReturnType<typeof picker> | undefined;
 let sessions: Session[] = [];
+let worktrees: readonly WorkspaceInfo[] = [];
+let lastTreeRead = -Infinity;
+let readingTree = false;
 let lookup = new Map<string, Session>();
 let lastList = 0;
 let online = false;
@@ -222,7 +226,27 @@ const sending = new Set<string>();
 const ids = () => board.slots;
 const writeable = () => valid && !doc.readOnly;
 function updateRail() {
-  rail.update(sessions, ids(), active, writeable(), partial, sending);
+  rail.update(sessions, ids(), active, writeable(), partial, sending, worktrees);
+}
+// The sidebar catalogue can be slow on large hosts. Never hold up chat reads for it.
+async function refreshWorktrees(fresh = false) {
+  if (readingTree || (!fresh && Date.now() - lastTreeRead < 10_000)) return;
+  if (!sessions.some((s) => s.workspaceId)) return;
+  readingTree = true;
+  try {
+    await requestSlot();
+    const next = await orca.plugin.request("grid.worktrees", { fresh }, { timeoutMs: 8500 });
+    if (!Array.isArray(next?.worktrees) || muted || !valid) return;
+    if (JSON.stringify(next.worktrees) === JSON.stringify(worktrees)) return;
+    worktrees = next.worktrees;
+    sessionPicker?.update(sessions, partial, worktrees);
+    updateRail();
+  } catch {
+    // Older hosts still provide selectable chats through agent.list.
+  } finally {
+    lastTreeRead = Date.now();
+    readingTree = false;
+  }
 }
 function closeRail() {
   showRail(false);
@@ -230,6 +254,7 @@ function closeRail() {
 }
 function showRail(open: boolean, interactive = true) {
   rail.node.hidden = !open;
+  if (open) void refreshWorktrees();
   railButton.hidden = open;
   railButton.setAttribute("aria-expanded", String(open));
   updateRail();
@@ -363,6 +388,7 @@ function choose(index: number, anchor: HTMLElement) {
   sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
+  void refreshWorktrees();
   const gen = revision;
   sessionPicker = picker(
     sessions,
@@ -375,6 +401,7 @@ function choose(index: number, anchor: HTMLElement) {
     () => {
       sessionPicker = undefined;
     },
+    worktrees,
   );
 }
 function fillRecent() {
@@ -2581,7 +2608,9 @@ function poll(force = false, changedAgent?: Cell): Promise<void> {
       if (online && (!force || changedAgent)) previous = lookup;
       sessions = data.sessions;
       lookup = new Map(sessions.map((x) => [x.id, x]));
-      sessionPicker?.update(sessions, partial);
+      sessionPicker?.update(sessions, partial, worktrees);
+      if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
+        void refreshWorktrees(force && !changedAgent);
       online = true;
       lastList = Date.now();
       connectionError = "";

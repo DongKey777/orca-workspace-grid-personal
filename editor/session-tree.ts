@@ -15,11 +15,20 @@ export type Project = {
   key: string;
   name: string;
   current: boolean;
+  rank?: number;
   children: Worktree[];
 };
 export type SessionBranch = Project | Worktree;
 
 type Entry = { projectKey: string; projectName: string; tree: Worktree };
+
+function manualOrder(a: Worktree, b: Worktree) {
+  const left = a.info?.manualRank;
+  const right = b.info?.manualRank;
+  if (left === undefined || right === undefined)
+    return Number(left === undefined) - Number(right === undefined);
+  return right - left || a.name.localeCompare(b.name, undefined, { numeric: true });
+}
 
 export function sessionTree(
   sessions: readonly Session[],
@@ -41,7 +50,7 @@ export function sessionTree(
     if (info?.projectId && row.projectId && info.projectId !== row.projectId) info = undefined;
     const projectName = info?.project || row.project || "";
     const projectId = info?.projectId || row.projectId || projectName;
-    const key = workspaceGroup(row);
+    const key = workspaceGroup(info?.projectId ? info : row);
     const id = info ?? key;
     const known = entries.get(id);
     if (known) return known.tree;
@@ -110,6 +119,7 @@ export function sessionTree(
           kind: "project",
           key: projectKey,
           name: projectName || "기타 프로젝트",
+          rank: tree.info?.projectRank,
           current: false,
           children: [],
         };
@@ -119,13 +129,19 @@ export function sessionTree(
       project.children.push(tree);
     }
   }
-  return [...projects.values()].filter((project) => {
-    const pending = [...project.children];
-    for (const node of pending) {
-      const id = node.info?.projectId;
-      if (node.children.length || (id && chatProjects.has(id))) return true;
-      pending.push(...node.branches);
-    }
-    return false;
-  });
+  if (worktrees.some((w) => w.manualRank !== undefined)) {
+    for (const entry of entries.values()) entry.tree.branches.sort(manualOrder);
+    for (const project of projects.values()) project.children.sort(manualOrder);
+  }
+  return [...projects.values()]
+    .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
+    .filter((project) => {
+      const pending = [...project.children];
+      for (const node of pending) {
+        const id = node.info?.projectId;
+        if (node.children.length || (id && chatProjects.has(id))) return true;
+        pending.push(...node.branches);
+      }
+      return false;
+    });
 }

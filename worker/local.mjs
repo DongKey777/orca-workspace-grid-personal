@@ -145,6 +145,23 @@ export async function readLocalInventory({ worktree, limit } = {}, signal) {
   return result;
 }
 
+// Keep personal settings, checkout paths and credentials inside the worker.
+export async function readSidebarView(signal) {
+  const target = profileConnection();
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(1800)]);
+  const { ui } = await request(target, "ui.get", {}, deadline);
+  const view = { worktreeOrder: ui?.sortBy, folds: ui?.collapsedGroups };
+  if (ui?.projectOrderBy === "manual") {
+    try {
+      const { repos } = await request(target, "repo.list", { deferInlineIcons: true }, deadline);
+      view.projectIds = repos.map((r) => r.id);
+    } catch {
+      // Older Orca runtimes can still supply worktree order and collapsed branches.
+    }
+  }
+  return view;
+}
+
 // The profile's own UI state, whichever runtime currently serves it: the mute map and window focus.
 const profileMethods = new Set(["ui.get", "ui.setWorkspaceNotificationMuted", "window.list"]);
 export async function callProfile(method, params) {

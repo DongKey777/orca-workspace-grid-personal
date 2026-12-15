@@ -78,7 +78,7 @@ function removeCycles(parents) {
   }
 }
 
-function project(data) {
+function project(data, view) {
   if (!Array.isArray(data?.worktrees)) throw failure("action_failed");
   if (data.worktrees.length > WORKTREE_LIMIT) throw failure("too_large");
   const rows = new Map();
@@ -114,12 +114,26 @@ function project(data) {
   removeCycles(parents);
 
   const worktrees = [];
+  const collapsed = new Set(Array.isArray(view?.folds) ? view.folds : []);
+  const projects = new Map();
+  for (const id of view?.projectIds ?? []) {
+    if (validId(id) && !projects.has(id)) projects.set(id, projects.size);
+  }
   for (const [workspaceId, row] of rows) {
     if (!row) continue;
     const repo = row.worktreeId.includes("::") ? row.worktreeId.split("::", 1)[0] : row.repoId;
     const projectId = identity(row.hostId, repo ?? row.repo);
     const project = row.repo !== row.repoId && locationLabel(row.repo);
     const parentWorkspaceId = parents.get(workspaceId);
+    const nativeKey = row.hostId ? row.hostId + "|" + row.worktreeId : row.worktreeId;
+    const rank = row.manualOrder ?? row.sortOrder;
+    const sleeping =
+      row.hasHostSidebarActivity === false &&
+      !row.isActive &&
+      row.status === "inactive" &&
+      !row.hasAttachedPty &&
+      row.liveTerminalCount === 0 &&
+      row.agents?.length === 0;
     worktrees.push({
       workspaceId,
       workspace: locationLabel(row.displayName),
@@ -128,6 +142,11 @@ function project(data) {
       ...(parentWorkspaceId ? { parentWorkspaceId } : {}),
       ...(row.isMainWorktree === true ? { main: true } : {}),
       ...(row.isPinned === true ? { pinned: true } : {}),
+      ...(sleeping ? { sleeping: true } : {}),
+      ...(row.unread === true ? { unread: true } : {}),
+      ...(collapsed.has("lineage:" + nativeKey) ? { collapsed: true } : {}),
+      ...(projects.has(repo) ? { projectRank: projects.get(repo) } : {}),
+      ...(view?.worktreeOrder === "manual" && Number.isFinite(rank) ? { manualRank: rank } : {}),
       ...(Number.isFinite(row.sortOrder) ? { sortOrder: row.sortOrder } : {}),
       ...(Number.isFinite(row.lastActivityAt) ? { lastActivityAt: row.lastActivityAt } : {}),
     });
@@ -136,7 +155,7 @@ function project(data) {
   return { worktrees, ...(partial ? { partial } : {}) };
 }
 
-async function fetchCatalog(load) {
+async function fetchCatalog(load, readView) {
   const controller = new AbortController();
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -146,13 +165,20 @@ async function fetchCatalog(load) {
     }, TIMEOUT_MS);
   });
   try {
-    return project(await Promise.race([load(controller.signal), timeout]));
+    const view =
+      readView &&
+      Promise.resolve()
+        .then(() => readView(controller.signal))
+        .catch(() => undefined);
+    const pair = Promise.all([load(controller.signal), view]);
+    const [data, preferences] = await Promise.race([pair, timeout]);
+    return project(data, preferences);
   } finally {
     clearTimeout(timer);
   }
 }
 
-export function createWorktreeCatalog(load) {
+export function createWorktreeCatalog(load, readView) {
   let cached, pending;
   return async (input = {}, signal) => {
     if (
@@ -168,7 +194,7 @@ export function createWorktreeCatalog(load) {
     if (!pending && !input.fresh && cached && Date.now() - cached.at < TTL_MS) return cached.result;
     if (!pending) {
       cached = undefined;
-      pending = fetchCatalog(load)
+      pending = fetchCatalog(load, readView)
         .then((result) => {
           cached = { result, at: Date.now() };
           return result;
