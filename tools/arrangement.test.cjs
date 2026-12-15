@@ -1,0 +1,294 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { existsSync } = require("node:fs");
+const { join } = require("node:path");
+const { build } = require("esbuild");
+const { chromium } = require("playwright");
+const { mockOrca } = require("./ui-smoke.cjs");
+
+async function run() {
+  const bundle = await build({
+    entryPoints: [join(__dirname, "../editor", process.env.GRID_SOURCE ? "main.ts" : "entry.ts")],
+    bundle: true,
+    write: false,
+    platform: "browser",
+    format: "esm",
+  });
+  const executablePath = [
+    process.env.CHROME_PATH,
+    chromium.executablePath(),
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].find((file) => file && existsSync(file));
+  const browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
+      "--disable-background-networking",
+      "--disable-extensions",
+      "--no-first-run",
+    ],
+  });
+  try {
+    const context = await browser.newContext({
+      offline: true,
+      serviceWorkers: "block",
+      viewport: { width: 1440, height: 900 },
+    });
+    const errors = [];
+    await context.route("**/*", (r) => {
+      errors.push(r.request().url().slice(0, 45));
+      r.abort();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    const layoutKey = "grid.layout.v2.default";
+    const titles = ["API review", "TypeScript", "Design", "Tests", "Docs", "Build"];
+    const ids = titles.map((_, i) => "example-chat-" + i);
+    const mount = async (count, saved = {}, readOnly = false) => {
+      await page.goto("data:text/html,<!doctype html><html lang=ko><body></body></html>");
+      await page.evaluate(mockOrca, {
+        saved: {
+          seen: true,
+          [layoutKey]: JSON.stringify({ version: 2, slots: ids.slice(0, count), splits: {} }),
+          ...saved,
+        },
+        backups: {},
+      });
+      await page.evaluate(
+        async ({ titles, ids, readOnly }) => {
+          const request = orca.plugin.request;
+          const sessions = titles.map((title, i) => ({
+            id: ids[i],
+            title,
+            agent: "codex",
+            project: "Example",
+            workspace: "work-" + i,
+            state: "done",
+            updatedAt: 1,
+          }));
+          orca.plugin.request = (m, a) =>
+            m === "grid.list" ? Promise.resolve({ sessions }) : request(m, a);
+          if (readOnly) (await orca.document.session()).readOnly = true;
+        },
+        { titles, ids, readOnly },
+      );
+      await page.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
+      await page.waitForFunction(
+        ({ n, readOnly }) =>
+          document.querySelectorAll(".grid .pane").length === n &&
+          (readOnly || document.querySelectorAll(".compose textarea:enabled").length === n),
+        { n: count, readOnly },
+      );
+    };
+    const pane = (i) =>
+      page
+        .locator(".grid .pane")
+        .filter({ has: page.locator(".choose").filter({ hasText: titles[i] }) });
+    const area = (i) => pane(i).boundingBox();
+    const near = (left, right) =>
+      assert.ok(Math.abs(left - right) <= 1.1, JSON.stringify({ left, right }));
+    const snap = async (name) => {
+      if (process.env.GRID_LAYOUT_CAPTURE)
+        await page.screenshot({ path: join(process.env.GRID_LAYOUT_CAPTURE, name + ".png") });
+    };
+    const line = async (n) => {
+      const grid = await page.locator(".grid").boundingBox();
+      const boxes = await Promise.all(titles.slice(0, n).map((_, i) => area(i)));
+      for (const [i, b] of boxes.entries()) {
+        near(b.y, grid.y);
+        near(b.height, grid.height);
+        near(b.x, grid.x + (i * grid.width) / n);
+        near(b.width, grid.width / n);
+      }
+      assert.equal(await page.locator('[role="separator"][data-grid-divider]').count(), n - 1);
+    };
+    await mount(6);
+    await snap("six-columns");
+    await line(6);
+    console.log("PASS six tall chats in one row");
+    const input = (i) => pane(i).locator(".compose textarea");
+    const saved = () => page.evaluate((key) => testGrid.storage[key], layoutKey);
+    const hover = async (from, to, x, y) => {
+      const handle = await pane(from).locator(".choose").boundingBox();
+      const box = await area(to);
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + x * box.width, box.y + y * box.height, { steps: 6 });
+    };
+    const removeGhost = async () => {
+      assert.equal(
+        await page
+          .locator(".grid-drag-tab,.grid.dragging,[data-grid-drop],[data-drop-target]")
+          .count(),
+        0,
+      );
+      assert.equal(await page.locator(".picker").count(), 0);
+    };
+    const move = async (from, to, x, y, zone, shot) => {
+      const original = await saved();
+      await hover(from, to, x, y);
+      const hint = page.locator('[data-grid-drop="' + zone + '"]');
+      await hint.waitFor();
+      if (from !== to) {
+        assert.equal(await pane(to).locator(".choose[data-drop-target]").count(), 1);
+        assert.ok((await hint.textContent()).includes(titles[to]));
+      }
+      const preview = await hint.boundingBox();
+      assert.equal(await saved(), original);
+      if (shot) await snap(shot);
+      await page.mouse.up();
+      await removeGhost();
+      const final = await area(from);
+      for (const key of ["x", "y", "height", "width"]) near(preview[key], final[key]);
+      assert.equal(await pane(from).locator("textarea:focus").count(), 1);
+    };
+    const layout = async (i) => {
+      await pane(i).locator(".layout-trigger").click();
+      await page.locator(".layout-menu").waitFor();
+    };
+    const row = async (i) => {
+      await layout(i);
+      await page.locator(".row-layout").click();
+    };
+    const draft = await input(5).elementHandle();
+    await input(5).fill("Keep this draft");
+    await move(5, 1, 0.5, 0.92, "down", "local-preview");
+    near((await area(1)).height, 450);
+    near((await area(5)).x, (await area(1)).x);
+    near((await area(5)).y, 450);
+    for (const i of [0, 2, 3, 4]) near((await area(i)).height, 900);
+    await snap("stacked");
+    const horizontal = page.locator('[data-grid-divider][aria-orientation="horizontal"]');
+    const oldHeight = (await area(1)).height;
+    const fixed = await area(0);
+    await horizontal.press("Shift+ArrowDown");
+    near((await area(1)).height, oldHeight + 90);
+    assert.deepEqual(await area(0), fixed);
+    await horizontal.dblclick();
+    near((await area(1)).height, oldHeight);
+    await input(1).focus();
+    await page.keyboard.press("Control+Alt+ArrowDown");
+    assert.equal(await input(5).evaluate((el) => el === document.activeElement), true);
+    await move(2, 5, 0.97, 0.5, "right");
+    const stacked = await area(1),
+      bottomRight = await area(2),
+      bottomLeft = await area(5);
+    near(bottomRight.y, bottomLeft.y);
+    near(bottomRight.x, bottomLeft.x + bottomLeft.width);
+    near(stacked.width, bottomLeft.width + bottomRight.width);
+    assert.ok(await draft.evaluate((el) => el.isConnected && el.value === "Keep this draft"));
+    await snap("nested");
+    const nested = await saved();
+    await hover(3, 1, 0.5, 0.25);
+    await page.locator(".grid.dragging").waitFor();
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await removeGhost();
+    assert.equal(await saved(), nested);
+    await layout(1);
+    await snap("layout-menu");
+    await page.locator(".preset-input").fill("Design review");
+    await page.locator(".save-preset").click();
+    await page.locator(".apply-preset").waitFor();
+    await page.locator(".row-layout").click();
+    near((await area(5)).height, 900);
+    await layout(0);
+    await page.locator(".apply-preset").click();
+    assert.equal(await saved(), nested);
+    near((await area(2)).x, bottomRight.x);
+    await mount(6, { [layoutKey]: nested });
+    near((await area(2)).y, bottomRight.y);
+    near((await area(1)).width, stacked.width);
+    await pane(2).locator(".close").click();
+    const joined = await area(5);
+    near(joined.width, (await area(1)).width);
+    near(joined.x, (await area(1)).x);
+    near(joined.width, 1440 / 4);
+    assert.ok(joined.width > bottomLeft.width);
+    await pane(5).locator(".close").click();
+    near((await area(1)).height, 900);
+    console.log(
+      "PASS nested splits, adjacent resize, navigation, cancel, preset, reload and close",
+    );
+    await mount(4);
+    await move(3, 3, 0.5, 0.94, "down", "whole-preview");
+    near((await area(3)).width, 1440);
+    near((await area(3)).y, 450);
+    await snap("whole-row");
+    assert.equal(await pane(2).locator(".add-pane").count(), 1);
+    await move(0, 3, 0.45, 0.54, "center");
+    near((await area(0)).width, 1440);
+    near((await area(3)).x, 0);
+    await pane(2).locator(".add-pane").click();
+    await page.locator(".picker input:focus").waitFor();
+    await page.keyboard.press("Escape");
+    near((await page.locator('.grid .pane[data-slot="4"]').boundingBox()).height, 900);
+    near((await area(0)).height, 450);
+    await row(0);
+    near((await area(0)).height, 900);
+    await mount(3);
+    await move(0, 2, 0.5, 0.12, "up");
+    near((await area(2)).y, 450);
+    near((await area(0)).x, (await area(2)).x);
+    await move(0, 2, 0.05, 0.5, "left");
+    near((await area(0)).height, 900);
+    near((await area(0)).x + (await area(0)).width, (await area(2)).x);
+    await mount(2);
+    const start = await pane(0).locator(".choose").boundingBox();
+    const startX = start.x + start.width / 2;
+    await page.mouse.move(startX, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(startX, 860, { steps: 5 });
+    await page.locator('[data-grid-drop="down"][data-outer]').waitFor();
+    await page.mouse.up();
+    near((await area(0)).y, 450);
+    near((await area(0)).width, 1440);
+    await removeGhost();
+    await mount(4);
+    await hover(2, 0, 0.5, 0.89);
+    await page.locator('[data-grid-drop="down"]:not([data-outer])').waitFor();
+    await page.keyboard.down("Alt");
+    await page.locator('[data-grid-drop="down"][data-outer]').waitFor();
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    near((await area(2)).width, 1440);
+    near((await area(2)).y, 450);
+    await removeGhost();
+    await page.setViewportSize({ width: 740, height: 680 });
+    await mount(6);
+    await line(6);
+    const first = await pane(0).locator(".choose").boundingBox();
+    await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(737, 390, { steps: 6 });
+    await page.waitForFunction(() => document.querySelector(".stage").scrollLeft > 375);
+    const last = await area(5);
+    await page.mouse.move(last.x + last.width / 2, 615, { steps: 4 });
+    await page.locator('[data-grid-drop="down"]').waitFor();
+    await page.mouse.up();
+    await removeGhost();
+    near((await area(0)).x, (await area(5)).x);
+    near((await area(0)).y, 340);
+    await snap("narrow");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mount(2, {}, true);
+    await hover(1, 0, 0.5, 0.9);
+    await page.mouse.up();
+    await removeGhost();
+    await line(2);
+    console.log(
+      "PASS full-width row, center swap, add beside a stack, return to columns, up/left and read-only",
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+run().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
