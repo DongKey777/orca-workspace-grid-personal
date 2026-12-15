@@ -1,21 +1,21 @@
-export const layoutRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]] as const;
+import { geometry, neighbor } from "./geometry";
+import type { Tile } from "./tiling";
+export { corner, geometry, minimum, type Box } from "./geometry";
+
+export const legacyRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]] as const;
 const floor = 15;
 const epsilon = 1e-8;
 
-// Boundaries in percent, left to right per row, then one shared horizontal boundary.
 function boundaries(count: number) {
-  const rows = layoutRows[count] ?? [];
-  const cuts = rows.flatMap((width, row) =>
+  const rows = legacyRows[count] ?? [];
+  const cuts = rows.flatMap((width) =>
     Array.from({ length: width - 1 }, (_, i) => ({
-      row,
-      width,
       initial: ((i + 1) * 100) / width,
       first: i === 0,
-      last: i + 2 === width,
     })),
   );
   if (rows.length === 2) {
-    cuts.push({ row: -1, width: 2, first: true, last: true, initial: 50 });
+    cuts.push({ first: true, initial: 50 });
   }
   return cuts;
 }
@@ -38,40 +38,50 @@ export function validSplits(count: number, input: unknown): number[] {
   return [...input];
 }
 
-function clamp(n: number, low: number, high: number) {
-  return Math.max(low, Math.min(n, high));
+function sameShape(a: Tile, b: Tile): boolean {
+  if (typeof a === "number" || typeof b === "number") return typeof a === typeof b;
+  return (
+    a.axis === b.axis &&
+    a.parts.length === b.parts.length &&
+    a.parts.every(([, child], i) => sameShape(child, b.parts[i][1]))
+  );
 }
+
+type Drag = {
+  index: number;
+  id: number;
+  offset: number;
+  at?: number;
+  listeners: AbortController;
+};
 
 export function layoutGrid(
   root: HTMLElement,
   cells: HTMLElement[],
-  splits: number[],
-  commit: (cuts: number[]) => void,
+  tile: Tile,
+  commit: (next: Tile) => void,
 ) {
-  const rows = layoutRows[cells.length];
-  if (!rows?.length) return;
-  const cuts = boundaries(cells.length);
-  let saved = validSplits(cells.length, splits);
-  let drag: { id: number; index: number; offset: number; at: number | null } | null = null;
+  const doc = root.ownerDocument;
+  const win = doc.defaultView ?? window;
+  const project = (tree: Tile) => geometry(tree, root.clientWidth, root.clientHeight);
+  let view = project(tile);
+  let drag: Drag | undefined;
   let frame = 0;
-  const handles = cuts.map(({ row }, i) => {
-    const horizontal = row === -1;
-    const h = root.ownerDocument.createElement("div");
+  const handles = view.dividers.map(({ axis }, i) => {
+    const horizontal = axis === "y";
+    const h = doc.createElement("div");
     h.dataset.gridDivider = String(i + 1);
     h.tabIndex = 0;
     h.setAttribute("role", "separator");
-    h.setAttribute(
-      "aria-label",
-      horizontal ? "행 높이 조절" : `${row + 1}행 분할 너비 조절 ${i + 1}`,
-    );
+    h.setAttribute("aria-label", (horizontal ? "행 높이 조절 " : "열 너비 조절 ") + (i + 1));
     h.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
-    h.title = "드래그 또는 방향키로 조절 · 더블클릭으로 초기화";
+    h.title = "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
     h.style.cssText =
       `position:absolute;z-index:5;touch-action:none;user-select:none;display:grid;place-items:center;outline:none;cursor:${horizontal ? "row" : "col"}-resize;` +
       (horizontal
-        ? "height:8px;left:0;width:100%;transform:translateY(-50%)"
+        ? "height:8px;transform:translateY(-50%)"
         : "width:8px;transform:translateX(-50%)");
-    const line = root.ownerDocument.createElement("span");
+    const line = doc.createElement("span");
     line.style.cssText =
       "pointer-events:none;" + (horizontal ? "height:1px;width:100%" : "width:1px;height:100%");
     h.append(line);
@@ -81,156 +91,151 @@ export function layoutGrid(
       line.style.background = lit ? "var(--accent)" : "var(--line)";
     }
     h.onpointerenter = h.onpointerleave = h.onfocus = h.onblur = highlight;
-    const axis = (e: PointerEvent) => (horizontal ? e.clientY : e.clientX);
+    function pointer(e: PointerEvent) {
+      const rect = root.getBoundingClientRect();
+      return horizontal
+        ? ((e.clientY - rect.top) * root.clientHeight) / rect.height
+        : ((e.clientX - rect.left) * root.clientWidth) / rect.width;
+    }
     h.onpointerdown = (e) => {
-      if (drag || e.button !== 0) return;
+      if (drag || e.button !== 0 || root.classList.contains("dragging")) return;
       e.preventDefault();
+      const offset = pointer(e) - view.dividers[i].at;
+      if (!Number.isFinite(offset)) return;
       h.setPointerCapture(e.pointerId);
-      const rect = h.getBoundingClientRect();
-      drag = {
-        index: i,
-        id: e.pointerId,
-        at: null,
-        offset: axis(e) - (horizontal ? rect.top + rect.height / 2 : rect.left + rect.width / 2),
-      };
+      const listeners = new AbortController();
+      drag = { index: i, id: e.pointerId, offset, listeners };
+      root.classList.add("resizing");
+      const { signal } = listeners;
+      win.addEventListener("blur", cancel, { signal });
+      doc.addEventListener("visibilitychange", cancel, { signal });
+      win.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.key !== "Escape" || event.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          cancel();
+        },
+        { signal, capture: true },
+      );
       highlight();
     };
     h.onpointermove = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
-      const rect = root.getBoundingClientRect();
-      const extent = horizontal ? rect.height : rect.width;
-      if (!extent) return;
-      drag.at = ((axis(e) - drag.offset - (horizontal ? rect.top : rect.left)) / extent) * 100;
+      drag.at = pointer(e) - drag.offset;
+      if (!Number.isFinite(drag.at)) return cancel();
       if (!frame)
-        frame = requestAnimationFrame(() => {
+        frame = win.requestAnimationFrame(() => {
           frame = 0;
           paint();
         });
     };
-    function finish(e: PointerEvent, keep: boolean) {
+    h.onpointerup = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
       const { at } = drag;
-      drag = null;
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-      highlight();
-      if (keep && at !== null) save(i, at);
-      else paint();
-    }
-    h.onpointerup = (e) => finish(e, true);
-    h.onlostpointercapture = h.onpointercancel = (e) => finish(e, false);
+      release();
+      if (at !== undefined) save(i, at);
+    };
+    h.onlostpointercapture = h.onpointercancel = (e) => {
+      if (drag?.id === e.pointerId && drag.index === i) cancel();
+    };
     h.ondblclick = () => {
-      if (!drag) save(i, cuts[i].initial);
+      if (!drag) save(i, "equal");
     };
     h.onkeydown = (e) => {
-      if (drag) return;
-      const keys = horizontal ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
-      if (!keys.includes(e.key)) return;
+      if (drag || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      const { at, start, end, min, max } = view.dividers[i];
+      const step = (end - start) * (e.shiftKey ? 0.1 : 0.02);
+      let value: number;
+      if (e.key === "Home") value = min;
+      else if (e.key === "End") value = max;
+      else if (e.key === (horizontal ? "ArrowUp" : "ArrowLeft")) value = at - step;
+      else if (e.key === (horizontal ? "ArrowDown" : "ArrowRight")) value = at + step;
+      else return;
       e.preventDefault();
       e.stopPropagation();
-      save(i, geometry().values[i] + (e.key === keys[0] ? -2 : 2));
+      save(i, value);
     };
     root.append(h);
     highlight();
-    return h;
+    return { h, highlight };
   });
 
-  function geometry() {
-    const xMin = Math.max(floor, 24000 / root.clientWidth);
-    const yMin = Math.max(floor, 18000 / root.clientHeight);
-    const values = [...saved];
-    const minima = cuts.map((c) => Math.min(c.row === -1 ? yMin : xMin, 100 / c.width));
-    cuts.forEach((cut, i) => {
-      const left = cut.first ? 0 : values[i - 1];
-      const remaining = cut.last ? 1 : 2;
-      values[i] = clamp(values[i], left + minima[i], 100 - remaining * minima[i]);
-    });
-    const ranges = cuts.map((cut, i) => ({
-      min: (cut.first ? 0 : values[i - 1]) + minima[i],
-      max: (cut.last ? 100 : values[i + 1]) - minima[i],
-    }));
-    return { values, ranges };
+  function release() {
+    if (!drag) return;
+    const { index, id, listeners } = drag;
+    drag = undefined;
+    listeners.abort();
+    if (frame) win.cancelAnimationFrame(frame);
+    frame = 0;
+    root.classList.remove("resizing");
+    const { h, highlight } = handles[index];
+    if (h.hasPointerCapture(id)) h.releasePointerCapture(id);
+    highlight();
   }
 
-  function save(i: number, at: number) {
-    const { values, ranges } = geometry();
-    const next = clamp(at, ranges[i].min, ranges[i].max);
-    if (Math.abs(next - values[i]) <= epsilon) {
-      paint();
-      return;
-    }
-    values[i] = next;
-    saved = saved.map((value, j) => (cuts[i].row === cuts[j].row ? values[j] : value));
+  function cancel() {
+    release();
     paint();
-    commit([...saved]);
   }
 
-  let displayed: number[] = [];
-  function placeCells(values: number[]) {
-    const y = rows.length === 1 ? 100 : values[values.length - 1];
-    let k = 0;
-    let cell = 0;
-    rows.forEach((width, row) => {
-      let left = 0;
-      for (let col = 0; col < width; col++) {
-        const right = col === width - 1 ? 100 : values[k++];
-        Object.assign(cells[cell++].style, {
-          position: "absolute",
-          left: left + "%",
-          top: (row ? y : 0) + "%",
-          width: right - left + "%",
-          height: (row ? 100 - y : y) + "%",
-        });
-        left = right;
-      }
-    });
-    return y;
+  function save(index: number, at: number | "equal") {
+    const next = view.dividers[index].resize(at);
+    if (next === tile) return paint();
+    tile = next;
+    refresh();
+    commit(next);
   }
 
   function paint() {
-    const { values, ranges } = geometry();
-    if (drag && drag.at !== null) {
-      const { min, max } = ranges[drag.index];
-      values[drag.index] = clamp(drag.at, min, max);
-    }
-    displayed = values;
-    const y = placeCells(values);
-    handles.forEach((h, i) => {
-      const { row } = cuts[i];
-      if (row === -1) h.style.top = y + "%";
-      else
-        Object.assign(h.style, {
-          left: values[i] + "%",
-          top: (row ? y : 0) + "%",
-          height: (row ? 100 - y : y) + "%",
-        });
-      h.setAttribute("aria-valuemin", String(Math.round(ranges[i].min)));
-      h.setAttribute("aria-valuemax", String(Math.round(ranges[i].max)));
-      h.setAttribute("aria-valuenow", String(Math.round(values[i])));
+    const { boxes, dividers } =
+      drag?.at === undefined ? view : project(view.dividers[drag.index].resize(drag.at));
+    boxes.forEach(({ x, y, width, height }, i) => {
+      Object.assign(cells[i].style, {
+        position: "absolute",
+        left: x + "px",
+        top: y + "px",
+        width: width + "px",
+        height: height + "px",
+      });
+    });
+    dividers.forEach(({ axis, start, end, at, cross, span, min, max }, i) => {
+      const { h } = handles[i];
+      h.style.left = (axis === "x" ? at : cross) + "px";
+      h.style.top = (axis === "y" ? at : cross) + "px";
+      h.style[axis === "x" ? "height" : "width"] = span + "px";
+      const percent = (value: number) =>
+        String(Math.round(((value - start) * 100) / (end - start)));
+      h.setAttribute("aria-valuemin", percent(min));
+      h.setAttribute("aria-valuemax", percent(max));
+      h.setAttribute("aria-valuenow", percent(at));
     });
   }
 
+  function refresh() {
+    view = project(tile);
+    paint();
+  }
+
   paint();
-  const observer = new ResizeObserver(paint);
+  const observer = new ResizeObserver(refresh);
   observer.observe(root);
   return {
-    reuse(next: HTMLElement[], boundaries: number[]) {
-      if (
-        drag ||
-        next.length !== cells.length ||
-        boundaries.length !== saved.length ||
-        saved.some((value, i) => value !== boundaries[i])
-      )
-        return false;
+    reuse(next: HTMLElement[], tree: Tile) {
+      if (drag || next.length !== cells.length || !sameShape(tile, tree)) return false;
       cells = next;
-      placeCells(displayed);
+      tile = tree;
+      refresh();
       return true;
     },
+    neighbor(index: number, direction: string) {
+      return neighbor(view.boxes, index, direction);
+    },
     dispose() {
-      drag = null;
-      if (frame) cancelAnimationFrame(frame);
+      release();
       observer.disconnect();
-      for (const h of handles) h.remove();
+      for (const { h } of handles) h.remove();
     },
   };
 }

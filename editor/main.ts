@@ -6,7 +6,17 @@ import { createFind, findCss } from "./find";
 import { restoreChat, backUpChat, flushChat } from "./chat-recovery";
 import { visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
 import { createQuestions, questionCss, type QuestionPrompt } from "./questions";
-import { layoutGrid, layoutRows, validSplits } from "./layout";
+import { MAX_PANES } from "./tiling";
+import { layoutGrid, corner, geometry, minimum } from "./layout";
+import {
+  addColumn,
+  balance,
+  boardTree,
+  closePane,
+  movePane,
+  saveTree,
+  type Placement,
+} from "./board";
 import { element as el, markdownCss } from "./markdown";
 import { openFileError } from "./file-links";
 import { readWithRetry, requestSlot, errorCode } from "./requests";
@@ -57,7 +67,7 @@ import { button, dot, icon, sameSessionLabels, style, subtitle, title } from "./
 import { picker, pickerCss } from "./picker";
 import { createRail, railCss } from "./rail";
 import { appearance, openLayout, menuCss } from "./menu";
-import { neighbor, dragTitle, firstNew } from "./interaction";
+import { dragCss, dragTitle, firstNew } from "./interaction";
 import { createReply, replyCss } from "./reply";
 import {
   createDraftStore,
@@ -74,6 +84,7 @@ setImageLoader(loadChatImage);
 style(
   pickerCss +
     menuCss +
+    dragCss +
     railCss +
     queueCss +
     workerDockCss +
@@ -184,7 +195,7 @@ function rememberFocus() {
     void orca.storage.set(focusKey(), active).catch(() => {});
 }
 
-let layout: ReturnType<typeof layoutGrid>;
+let layout: ReturnType<typeof layoutGrid> | undefined;
 function disposeLayout() {
   layout?.dispose();
   layout = undefined;
@@ -303,7 +314,7 @@ function assign(changes: Map<number, Session>, index: number) {
     if (!lookup.has(s.id) || pos >= slots.length) return;
     slots[pos] = s.id;
   }
-  setSlots(slots, index);
+  setBoard({ board: { ...board, slots }, active: index });
 }
 function giveFocus(index: number) {
   const c = cells[index];
@@ -321,6 +332,10 @@ function giveFocus(index: number) {
   }
   if (c.questions.blocking()) {
     c.questions.node.focus({ preventScroll: true });
+    return;
+  }
+  if (c.queue.editing()) {
+    c.queue.node.querySelector("textarea")?.focus({ preventScroll: true });
     return;
   }
   if (c.input.disabled) {
@@ -374,8 +389,9 @@ function fillRecent() {
     announce();
   }
 }
-function setSlots(slots: Slot[], index: number, splits = board.splits) {
-  if (!writeable()) return;
+function setBoard({ board: next, active: index }: Placement) {
+  if (!writeable()) return false;
+  const { slots } = next;
   if ([...sending].some((id) => board.slots.includes(id) && !slots.includes(id))) {
     operationError = "전송 중인 칸은 전송이 끝나면 닫을 수 있어요.";
     announce();
@@ -388,13 +404,13 @@ function setSlots(slots: Slot[], index: number, splits = board.splits) {
     position();
     return;
   }
-  board.splits = splits;
-  board.slots = slots;
+  board = next;
   active = Math.max(0, Math.min(index, slots.length - 1));
   operationError = "";
   draw();
   persist();
   rememberFocus();
+  return true;
 }
 function close(index: number) {
   if (!writeable()) return;
@@ -402,31 +418,26 @@ function close(index: number) {
   if (id && sending.has(id)) return;
   if (id && !cells[index].queue.editing()) rail.remember(id);
   zoomed = false;
-  const slots = board.slots.slice();
-  slots.splice(index, 1);
-  setSlots(slots.length ? slots : [null], index < active ? active - 1 : active);
+  if (setBoard(closePane(board, index, active))) giveFocus(active);
 }
 function canAddPane() {
-  return writeable() && !!layoutRows[board.slots.length + 1];
+  return writeable() && board.slots.length < MAX_PANES;
 }
 function addPane() {
   if (!canAddPane()) return;
-  const index = board.slots.length;
   zoomed = false;
-  setSlots([...board.slots, null], index);
-  giveFocus(index);
-  choose(index, cells[index].change);
+  const next = addColumn(board);
+  if (!setBoard(next)) return;
+  giveFocus(next.active);
+  choose(next.active, cells[next.active].change);
 }
 function changeCount(count: number) {
   if (!writeable()) return;
   zoomed = false;
-  if (count === board.slots.length) {
-    position();
-    return;
-  }
-  const next = resize(board.slots, count, active);
+  const slots = resize(board.slots, count, active);
   const selected = board.slots[active];
-  setSlots(next, selected ? next.indexOf(selected) : active);
+  const index = selected ? slots.indexOf(selected) : active;
+  if (setBoard({ board: { ...board, slots, tree: undefined }, active: index })) giveFocus(active);
 }
 function toggleZoom(index: number) {
   if (cells.length < 2) return;
@@ -456,7 +467,7 @@ function layoutMenu(cell: Cell) {
     reset: () => {
       if (writeable()) {
         zoomed = false;
-        delete board.splits[cells.length];
+        board = balance(board);
         position();
         persist();
       }
@@ -464,20 +475,20 @@ function layoutMenu(cell: Cell) {
     apply: (saved, index) => {
       if (writeable()) {
         zoomed = false;
-        setSlots(saved.slots, index, saved.splits);
+        if (setBoard({ board: saved, active: index })) giveFocus(active);
       }
     },
   });
 }
-function swap(from: number, to: number) {
-  if (zoomed || !writeable() || from === to || !cells[to]) return;
-  const slots = board.slots.slice();
-  [slots[from], slots[to]] = [slots[to], slots[from]];
-  setSlots(slots, to);
-  giveFocus(to);
-}
 document.addEventListener("keydown", (e) => {
-  if (e.isComposing || e.keyCode === 229 || menuOpen() || !cells[active]) return;
+  if (
+    e.isComposing ||
+    e.keyCode === 229 ||
+    menuOpen() ||
+    !cells[active] ||
+    root.matches(".dragging,.resizing")
+  )
+    return;
   if (e.key === "Escape" && cells[active].reply.active() && !cells[active].input.disabled) {
     e.preventDefault();
     cells[active].reply.clear();
@@ -505,7 +516,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) return;
-  if (e.code.startsWith("Arrow")) giveFocus(neighbor(active, cells.length, e.code));
+  if (e.code.startsWith("Arrow") && !zoomed && layout) giveFocus(layout.neighbor(active, e.code));
   else if (e.code === "KeyB") {
     if (rail.node.hidden) showRail(true);
     else closeRail();
@@ -967,8 +978,43 @@ class Cell {
     this.remove.onclick = () => close(this.index);
     this.pick.onclick = () => choose(this.index, this.pick);
     this.pick.prepend(icon("plus"));
-    this.cancelDrag = dragTitle(this.change, this.node, (target) => swap(this.index, target));
-    this.head.title = "빈 곳을 두 번 클릭해 확대 또는 복원";
+    let beforeDrag = index;
+    this.head.addEventListener(
+      "pointerdown",
+      () => {
+        beforeDrag = active;
+      },
+      true,
+    );
+    this.cancelDrag = dragTitle(this.change, this.node, {
+      canDrag: () =>
+        !this.disposed &&
+        !this.node.hidden &&
+        !this.change.disabled &&
+        !zoomed &&
+        writeable() &&
+        cells.length > 1 &&
+        !menuOpen() &&
+        !root.matches(".resizing") &&
+        !cells.some((c) => c.editing),
+      preview: (drop) => {
+        const next = movePane(board, this.index, drop);
+        if (!next) return;
+        return geometry(boardTree(next.board), stage.clientWidth, stage.clientHeight).boxes[
+          next.active
+        ];
+      },
+      move: (drop) => {
+        const next = movePane(board, this.index, drop);
+        if (next && setBoard(next)) giveFocus(next.active);
+      },
+      cancel: () => {
+        if (this.disposed || !cells[beforeDrag]) return;
+        if (document.hasFocus() && document.activeElement === this.change) giveFocus(beforeDrag);
+        else focus(beforeDrag);
+      },
+    });
+    this.head.title = "탭을 가장자리로 끌어 분할 · 빈 곳을 두 번 클릭해 확대 또는 복원";
     this.head.ondblclick = (e) => {
       if (e.target === this.head) toggleZoom(this.index);
     };
@@ -1345,7 +1391,8 @@ class Cell {
     const id = this.id;
     const s = id && lookup.get(id);
     const info = s ? title(s) : this.id ? "세션 다시 선택" : "세션 선택";
-    const label = info + "\n" + (s ? subtitle(s) + " · 드래그로 위치 교환" : "");
+    const label =
+      info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
     const signature = label + (s ? s.state : "");
     if (signature !== this.lastLabel) {
       this.lastLabel = signature;
@@ -2378,22 +2425,22 @@ function position() {
   const shown = cells.filter((c) => !c.node.hidden);
   quiet.update();
   reportVisible();
-  const n = shown.length;
-  const rows = layoutRows[n];
-  if (!rows?.length) return disposeLayout();
-  if (railButton.parentElement !== shown[0].head) shown[0].head.prepend(railButton);
-  const rightLayout = shown[rows[0] - 1].layout;
+  if (!shown.length) return disposeLayout();
+  const tree = zoomed ? 0 : boardTree(board);
+  const left = shown[corner(tree, "left")].head;
+  if (railButton.parentElement !== left) left.prepend(railButton);
+  const rightLayout = shown[corner(tree, "right")].layout;
   if (!canAddPane()) addPaneButton.remove();
   else if (addPaneButton.nextElementSibling !== rightLayout) rightLayout.before(addPaneButton);
-  root.style.minWidth = rows[0] * 190 + "px";
-  root.style.minHeight = rows.length * 185 + "px";
+  const min = minimum(tree);
+  root.style.minWidth = min.width + "px";
+  root.style.minHeight = min.height + "px";
   const nodes = shown.map((c) => c.node);
-  const splits = validSplits(n, board.splits[n]);
-  if (layout?.reuse(nodes, splits)) return;
+  if (layout?.reuse(nodes, tree)) return;
   disposeLayout();
-  layout = layoutGrid(root, nodes, splits, (cuts) => {
-    if (!valid || doc.readOnly) return;
-    board.splits[n] = cuts;
+  layout = layoutGrid(root, nodes, tree, (next) => {
+    if (!writeable() || zoomed) return;
+    board = saveTree(board, next);
     persist();
   });
 }
@@ -2401,6 +2448,7 @@ function draw() {
   menuClose?.();
   sessionPicker?.dismiss();
   const previous = new Set(cells);
+  const added: Cell[] = [];
   cells = board.slots.map((ref, index) => {
     const old = Array.from(previous).find((c) => c.id === ref);
     const cell = old ?? new Cell(index, ref);
@@ -2409,14 +2457,17 @@ function draw() {
       cell.node.dataset.slot = String(index);
       cell.index = index;
     }
-    if (!old) root.append(cell.node);
+    if (!old) {
+      root.append(cell.node);
+      added.push(cell);
+    }
     return cell;
   });
   previous.forEach((c) => c.dispose());
   position();
   focus(Math.min(active, cells.length - 1));
   controls(lookup);
-  for (const c of cells) {
+  for (const c of added) {
     c.grow();
     void c.refresh();
   }
@@ -2442,7 +2493,7 @@ function canReceiveLayout() {
     !document.hidden &&
     !sending.size &&
     !menuOpen() &&
-    !root.matches(".dragging") &&
+    !root.matches(".dragging, .resizing") &&
     !root.querySelector("[data-grid-divider]:active, .choose:active") &&
     !cells.some((c) => c.editing || c.queue.editing() || c.changingOption)
   );
@@ -2527,7 +2578,7 @@ function poll(force = false, changedAgent?: Cell): Promise<void> {
       if (online && (!force || changedAgent)) previous = lookup;
       sessions = data.sessions;
       lookup = new Map(sessions.map((x) => [x.id, x]));
-      sessionPicker?.update(sessions,partial);
+      sessionPicker?.update(sessions, partial);
       online = true;
       lastList = Date.now();
       connectionError = "";

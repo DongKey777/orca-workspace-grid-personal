@@ -1,0 +1,164 @@
+import { normalizeParts, type Axis, type Part, type Tile } from "./tiling";
+
+export type Box = { x: number; y: number; width: number; height: number };
+type Size = Pick<Box, "width" | "height">;
+type Divider = {
+  axis: Axis;
+  start: number;
+  end: number;
+  cross: number;
+  span: number;
+  at: number;
+  min: number;
+  max: number;
+  resize: (position: number | "equal") => Tile;
+};
+
+const epsilon = 1e-8;
+
+export function minimum(tile: Tile): Size {
+  if (typeof tile === "number") return { width: 190, height: 185 };
+  const sizes = tile.parts.map(([, child]) => minimum(child));
+  const width = sizes.map((size) => size.width);
+  const height = sizes.map((size) => size.height);
+  return {
+    width: tile.axis === "x" ? width.reduce((a, b) => a + b) : Math.max(...width),
+    height: tile.axis === "y" ? height.reduce((a, b) => a + b) : Math.max(...height),
+  };
+}
+
+export function corner(tile: Tile, side: "left" | "right"): number {
+  if (typeof tile === "number") return tile;
+  const last = tile.axis === "x" && side === "right";
+  return corner(tile.parts[last ? tile.parts.length - 1 : 0][1], side);
+}
+
+function pixelsPerWeight(parts: Part[], minima: number[], extent: number) {
+  const flexible = parts.map(([weight], i) => ({ weight, min: minima[i] }));
+  while (flexible.length) {
+    const scale = extent / flexible.reduce((sum, part) => sum + part.weight, 0);
+    const index = flexible.findIndex(({ weight, min }) => weight * scale < min);
+    if (index < 0) return scale;
+    const [fixed] = flexible.splice(index, 1);
+    extent -= fixed.min;
+  }
+  return 0;
+}
+
+export function geometry(root: Tile, width: number, height: number) {
+  const boxes: Box[] = [];
+  const dividers: Divider[] = [];
+  function place(tile: Tile, box: Box, rebuild: (next: Tile) => Tile) {
+    if (typeof tile === "number") {
+      boxes[tile] = box;
+      return;
+    }
+    const { axis, parts } = tile;
+    const alongX = axis === "x";
+    const size = alongX ? "width" : "height";
+    const minima = parts.map(([, child]) => minimum(child)[size]);
+    const scale = pixelsPerWeight(parts, minima, box[size]);
+    const edges = [box[axis]];
+    parts.forEach(([weight], i) => edges.push(edges[i] + Math.max(minima[i], weight * scale)));
+    edges[parts.length] = box[axis] + box[size];
+
+    parts.forEach(([weight, child], i) => {
+      const start = edges[i],
+        at = edges[i + 1];
+      if (i + 1 < parts.length) {
+        const end = edges[i + 2];
+        const min = start + minima[i],
+          max = Math.max(min, end - minima[i + 1]);
+        dividers.push({
+          axis,
+          start,
+          end,
+          at,
+          min,
+          max,
+          cross: alongX ? box.y : box.x,
+          span: alongX ? box.height : box.width,
+          resize(position) {
+            const [other, sibling] = parts[i + 1];
+            const next = parts.slice();
+            if (position === "equal") {
+              if (weight === other) return root;
+              const half = (end - start) / 2;
+              const available = Math.min(half, end - min, max - start) / scale;
+              const equal =
+                max - min < epsilon ? Math.min((weight + other) / 2, available) : available;
+              next[i] = [equal, child];
+              next[i + 1] = [equal, sibling];
+            } else {
+              const value = Math.max(min, Math.min(position, max));
+              if (Math.abs(value - at) < epsilon) return root;
+              next[i] = [(value - start) / scale, child];
+              next[i + 1] = [(end - value) / scale, sibling];
+            }
+            return rebuild({ axis, parts: normalizeParts(next) });
+          },
+        });
+      }
+      place(child, { ...box, [axis]: start, [size]: at - start }, (next) => {
+        const updated = parts.slice();
+        updated[i] = [weight, next];
+        return rebuild({ axis, parts: updated });
+      });
+    });
+  }
+
+  const min = minimum(root);
+  place(
+    root,
+    {
+      x: 0,
+      y: 0,
+      width: Math.max(width, min.width),
+      height: Math.max(height, min.height),
+    },
+    (next) => next,
+  );
+  return { boxes, dividers };
+}
+
+export function neighbor(boxes: Box[], index: number, direction: string) {
+  const source = boxes[index];
+  if (!source || boxes.length < 2) return index;
+  const horizontal = direction === "ArrowLeft" || direction === "ArrowRight";
+  const forward = direction === "ArrowRight" || direction === "ArrowDown";
+  const along = horizontal ? "x" : "y";
+  const length = horizontal ? "width" : "height";
+  const across = horizontal ? "y" : "x";
+  const span = horizontal ? "height" : "width";
+  const edge = source[along] + (forward ? source[length] : 0);
+  const start = source[across],
+    end = start + source[span];
+
+  function touching(at: number) {
+    let best = index;
+    let overlap = 0,
+      distance = Infinity;
+    boxes.forEach((box, i) => {
+      const near = box[along] + (forward ? 0 : box[length]);
+      if (i === index || Math.abs(near - at) > epsilon) return;
+      const low = box[across],
+        high = low + box[span];
+      const shared = Math.min(end, high) - Math.max(start, low);
+      if (shared < epsilon) return;
+      const delta = Math.abs(start + end - low - high);
+      if (
+        shared > overlap + epsilon ||
+        (Math.abs(shared - overlap) < epsilon && delta <= distance + epsilon)
+      ) {
+        best = i;
+        overlap = shared;
+        distance = delta;
+      }
+    });
+    return best;
+  }
+
+  const next = touching(edge);
+  if (next !== index || !horizontal) return next;
+  return touching(forward ? 0 : Math.max(...boxes.map((box) => box.x + box.width)));
+}

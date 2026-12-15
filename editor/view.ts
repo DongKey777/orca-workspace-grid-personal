@@ -141,9 +141,6 @@ export function style(extras: string) {
  .pane-head .layout-trigger svg{width:16px;height:16px}
  .pane-head .grid-toggle:not([hidden])+.choose{max-width:calc(100% - 115px)}
  .pane-head .close svg{width:14px;height:14px}
- .pane.drag-over::after{content:"";position:absolute;inset:2px;border-radius:6px;box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 6%,transparent);pointer-events:none;z-index:6}
- .dragging .pane *{cursor:grabbing!important;user-select:none!important}
- .drag-origin .choose{opacity:.55}
  .empty-inner{display:flex;flex-direction:column;align-items:center;gap:6px}
  .empty .recent{font-size:11px;color:var(--muted)}
  .pane[data-unread=true] .choose::after{content:"";width:6px;height:6px;background:light-dark(#266ebb,#83bfff);border-radius:50%;flex:none}

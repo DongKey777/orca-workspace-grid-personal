@@ -2,6 +2,8 @@ import { element as el } from "./markdown";
 import { button, icon } from "./view";
 import { connectionDialog } from "./connection";
 import { readSnapshot, snapshot, type Board } from "./sync";
+import { boardTree } from "./board";
+import { columns, flat, MAX_PANES, type Tile } from "./tiling";
 import { updateTypography } from "./file-editor";
 import type { VisibleWorkspaces } from "./visible-workspaces";
 
@@ -51,20 +53,29 @@ export async function appearance() {
   } catch {}
   setTypography();
 }
-function glyph(n: number) {
+function glyph(tree: Tile) {
   const svg = icon("grid");
-  const paths = [
-    "",
-    "M3 4h18v16H3z",
-    "M12 4v16",
-    "M9 4v16M15 4v16",
-    "M12 4v16",
-    "M9 4v8M15 4v8M12 12v8",
-    "M9 4v16M15 4v16",
-  ];
-  svg
-    .querySelector("path")!
-    .setAttribute("d", "M3 4h18v16H3z " + (n >= 4 ? "M3 12h18 " : "") + paths[n]);
+  const paths = ["M3 4h18v16H3z"];
+  function outline(t: Tile, x: number, y: number, w: number, h: number) {
+    if (typeof t === "number") return;
+    const row = t.axis === "x";
+    const sum = t.parts.reduce((total, [weight]) => total + weight, 0);
+    let offset = 0;
+    for (const [weight, child] of t.parts) {
+      if (offset)
+        paths.push(
+          row
+            ? "M" + (x + w * offset) + " " + y + "v" + h
+            : "M" + x + " " + (y + h * offset) + "h" + w,
+        );
+      const size = weight / sum;
+      if (row) outline(child, x + w * offset, y, w * size, h);
+      else outline(child, x, y + h * offset, w, h * size);
+      offset += size;
+    }
+  }
+  outline(tree, 3, 4, 18, 16);
+  svg.querySelector("path")!.setAttribute("d", paths.join(" "));
   return svg;
 }
 
@@ -90,15 +101,17 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     pop.style.top = Math.max(5, Math.min(innerHeight - pop.offsetHeight - 5, top)) + "px";
   }
   const list = el("div", "layout-list");
-  for (let n = 1; n <= 6; n++) {
+  const current = boardTree(options.board);
+  for (let n = 1; n <= MAX_PANES; n++) {
     const b = button(n + "분할", "count");
     b.dataset.count = String(n);
-    b.setAttribute("aria-pressed", String(n === options.board.slots.length));
-    b.replaceChildren(glyph(n), el("span", "", String(n)));
+    const selected = n === options.board.slots.length;
+    b.setAttribute("aria-pressed", String(selected));
+    b.replaceChildren(glyph(selected ? current : columns(n)), el("span", "", String(n)));
     b.disabled = !options.writable;
     b.onclick = () => {
       close();
-      options.resize(n);
+      if (!selected) options.resize(n);
     };
     list.append(b);
   }
@@ -109,6 +122,14 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
   fill.onclick = () => {
     close();
     options.fill();
+  };
+  const rowLayout = button("한 줄로 펼치기", "menu-action row-layout");
+  rowLayout.hidden = flat(current);
+  rowLayout.disabled = !options.writable;
+  rowLayout.prepend(glyph(columns(3)));
+  rowLayout.onclick = () => {
+    close();
+    options.resize(options.board.slots.length);
   };
   const reset = button("균등하게 나누기", "menu-action");
   reset.prepend(icon("reset"));
@@ -172,10 +193,10 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
   function draw() {
     presets.replaceChildren();
     for (const [i, item] of (all ?? []).entries()) {
-      const saved = readSnapshot(item.layout);
+      const saved = readSnapshot(item.layout, true);
       if (!saved) continue;
       const apply = button(item.name, "apply-preset");
-      apply.replaceChildren(glyph(saved.slots.length), el("span", "clip", item.name));
+      apply.replaceChildren(glyph(boardTree(saved)), el("span", "clip", item.name));
       apply.disabled = !options.writable;
       apply.onclick = () => {
         close();
@@ -248,6 +269,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     el("div", "section-title", "분할"),
     list,
     fill,
+    rowLayout,
     reset,
     connection,
     quiet,
@@ -259,7 +281,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     el(
       "div",
       "hints",
-      "탭 드래그로 위치 교환 · 빈 곳 두 번 클릭으로 확대\n⌃⌥ 방향키  칸 이동　⌃⌥ K  세션 선택\n⌃⌥ Enter  확대　Esc  복원　⌃⌥ L  배치",
+      "탭을 가장자리로 끌어 분할 · 가운데는 위치 교환\n⌥를 누르고 끌면 전체 너비나 높이로 배치\n⌃⌥ 방향키  칸 이동　⌃⌥ K  세션 선택\n⌃⌥ Enter  확대　Esc  복원　⌃⌥ L  배치",
     ),
   );
   anchor.setAttribute("aria-expanded", "true");
@@ -275,7 +297,10 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
         !Array.isArray(data) ||
         !data.every(
           (x) =>
-            x && typeof x.name === "string" && readSnapshot(x.layout) && Number.isInteger(x.active),
+            x &&
+            typeof x.name === "string" &&
+            readSnapshot(x.layout, true) &&
+            Number.isInteger(x.active),
         )
       )
         throw Error();

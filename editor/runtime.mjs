@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 c09a4bdf913cb81c1f305bc01028f16197f61ea228820f8cbe2b65ec296a5c91
-// Payload SHA-256 67ac7a9d058c29d24a8f4df24e6ae8ea0bd6a888b6c9455319d27ce96c0d272a
+// Sources SHA-256 3db5873ab24e8fec29b5d0e74c6ef6d23fa9ced7c5cd19a8fbf0352dd58c00d2
+// Payload SHA-256 2d54240e579f3ce49052097426b55b88b1ca4e0037ddb78172b1fb5907c729a7
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -26,8 +26,8 @@ function tally(states2) {
   const counts = /* @__PURE__ */ new Map();
   for (const state of states2) counts.set(state, (counts.get(state) ?? 0) + 1);
   const parts = Object.entries(breakdownLabels).flatMap(([key2, label2]) => {
-    const total = counts.get(key2);
-    return total ? [total + "개 " + label2] : [];
+    const total2 = counts.get(key2);
+    return total2 ? [total2 + "개 " + label2] : [];
   });
   return { counts, parts, breakdown: ["전체 " + states2.length + "개", ...parts].join(" · ") };
 }
@@ -55,11 +55,11 @@ function agentSummary(states2) {
   return { headline, verdict, status: status2 + alert, breakdown, parts };
 }
 function agentDuration(ms) {
-  const total = Math.max(0, Math.floor(ms / 1e3));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor(total / 60) % 60;
-  const seconds = total % 60;
-  return [hours && hours + "시간", minutes && minutes + "분", (seconds || !total) && seconds + "초"].filter(Boolean).join(" ");
+  const total2 = Math.max(0, Math.floor(ms / 1e3));
+  const hours = Math.floor(total2 / 3600);
+  const minutes = Math.floor(total2 / 60) % 60;
+  const seconds = total2 % 60;
+  return [hours && hours + "시간", minutes && minutes + "분", (seconds || !total2) && seconds + "초"].filter(Boolean).join(" ");
 }
 
 // editor/glyph.ts
@@ -609,14 +609,14 @@ function cells(line) {
 function table(lines3, index) {
   const wrap = element("div", "md-table");
   const node = element("table");
-  function add(parent, tag3, line) {
+  function add(parent2, tag3, line) {
     const row = element("tr");
     for (const value of cells(line)) {
       const cell = element(tag3);
       inline(cell, value);
       row.append(cell);
     }
-    parent.append(row);
+    parent2.append(row);
   }
   add(node.createTHead(), "th", lines3[index]);
   index += 2;
@@ -660,12 +660,12 @@ function markdown(el, text, surface = "chat", visuals) {
   else embedded.delete(el);
   renderBlocks(el, text, void 0, surface);
 }
-function disclosureLine(parent, line) {
+function disclosureLine(parent2, line) {
   const open = /^<details(\s+open)?\s*>(?:\s*<summary>(.*?)<\/summary>)?$/i.exec(line);
   if (open) {
     const section = element("details");
     section.open = !!open[1];
-    parent.append(section);
+    parent2.append(section);
     if (open[2] !== void 0) {
       const heading = element("summary");
       inline(heading, open[2]);
@@ -673,18 +673,18 @@ function disclosureLine(parent, line) {
     }
     return section;
   }
-  if (parent instanceof HTMLDetailsElement) {
-    if (/^<\/details>$/i.test(line)) return parent.parentElement;
+  if (parent2 instanceof HTMLDetailsElement) {
+    if (/^<\/details>$/i.test(line)) return parent2.parentElement;
     const summary2 = /^<summary>(.*?)<\/summary>$/i.exec(line);
     if (summary2) {
       const heading = element("summary");
       inline(heading, summary2[1]);
-      parent.append(heading);
-      return parent;
+      parent2.append(heading);
+      return parent2;
     }
   }
   if (line.startsWith("<!--") && line.endsWith("-->") && line.indexOf("-->") === line.length - 3)
-    return parent;
+    return parent2;
 }
 function renderBlocks(el, text, start2, surface = "chat") {
   const lines3 = text.replace(/\r\n?/g, "\n").split("\n");
@@ -729,9 +729,9 @@ function renderBlocks(el, text, start2, surface = "chat") {
       continue;
     }
     if (surface === "file" && line.trimStart().startsWith("<")) {
-      const parent = disclosureLine(el, line.trim());
-      if (parent) {
-        el = parent;
+      const parent2 = disclosureLine(el, line.trim());
+      if (parent2) {
+        el = parent2;
         continue;
       }
     }
@@ -797,14 +797,14 @@ function renderBlocks(el, text, start2, surface = "chat") {
     if (list) {
       const tag4 = list[1].length === 1 ? "ul" : "ol";
       const prev2 = el.lastElementChild;
-      const group = prev2?.localName === tag4 && lines3[i - 2]?.trim() ? prev2 : element(tag4);
-      if (group !== prev2) {
-        if (tag4 === "ol") group.setAttribute("start", String(parseInt(list[1], 10)));
-        el.append(group);
+      const group2 = prev2?.localName === tag4 && lines3[i - 2]?.trim() ? prev2 : element(tag4);
+      if (group2 !== prev2) {
+        if (tag4 === "ol") group2.setAttribute("start", String(parseInt(list[1], 10)));
+        el.append(group2);
       }
       const item = element("li");
       inline(item, list[2].replace(/^\[ \] /, "☐ ").replace(/^\[[xX]\] /, "☑ "));
-      group.append(item);
+      group2.append(item);
       continue;
     }
     const quote = /^\s*>\s?/.test(line);
@@ -953,14 +953,14 @@ function createWorkerDock(stream) {
     const scroll = list.scrollTop;
     const mixed = workers.some((w) => w.kind === "agent") && workers.some((w) => w.kind === "task");
     const rows = [];
-    let group;
+    let group2;
     for (const worker of workers) {
       const kind = worker.kind === "agent" ? "서브에이전트" : "백그라운드 명령";
-      if (mixed && group !== worker.kind) {
+      if (mixed && group2 !== worker.kind) {
         const heading = element("div", "worker-heading", kind);
         heading.dataset.workerDockGroupLabel = "";
         rows.push(heading);
-        group = worker.kind;
+        group2 = worker.kind;
       }
       const row = element("button", "worker-row");
       row.type = "button";
@@ -1222,14 +1222,14 @@ function controls(root2, viewer, events, name2, signal) {
   input.placeholder = "PDF에서 찾기";
   input.setAttribute("aria-label", input.placeholder);
   matches.setAttribute("aria-live", "polite");
-  function control(parent, title2, icon2, run) {
+  function control(parent2, title2, icon2, run) {
     const b = element("button");
     b.type = "button";
     b.title = title2;
     b.setAttribute("aria-label", title2);
     b.append(glyph(icon2));
     b.onclick = run;
-    parent.append(b);
+    parent2.append(b);
     return b;
   }
   const min = 0.25, max = 5;
@@ -1752,9 +1752,9 @@ function fileMenu(event, anchor, options) {
           glyph("M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M2 12h20M12 2Q4 12 12 22Q20 12 12 2")
         );
       if (keys.length) {
-        const group = element("span", "file-keys");
-        for (const k of keys) group.append(element("kbd", "", k));
-        button2.append(group);
+        const group2 = element("span", "file-keys");
+        for (const k of keys) group2.append(element("kbd", "", k));
+        button2.append(group2);
       }
       menu.append(button2);
     };
@@ -2258,59 +2258,357 @@ function markdownPreview(text, context) {
   return prose2;
 }
 
-// editor/layout.ts
-var layoutRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]];
-var floor = 15;
+// editor/tiling.ts
+var MAX_PANES = 6;
+function validWeight(weight) {
+  return typeof weight === "number" && weight >= Number.EPSILON && weight <= 1 / Number.EPSILON;
+}
+function isList(value) {
+  return Array.isArray(value) && value.length <= MAX_PANES && Object.keys(value).length === value.length;
+}
+function isGroupRecord(node) {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return false;
+  const keys = Object.keys(node);
+  return keys.length === 2 && keys.includes("axis") && keys.includes("parts");
+}
+function readTile(value, count) {
+  if (!Number.isInteger(count) || count < 1 || count > MAX_PANES) return;
+  let slot = 0;
+  function read(node, parent2, depth = 0) {
+    if (typeof node === "number") return Object.is(node, slot) && slot < count ? slot++ : void 0;
+    if (depth >= count - 1 || !isGroupRecord(node)) return;
+    const { axis, parts } = node;
+    if (axis !== "x" && axis !== "y" || axis === parent2 || !isList(parts) || parts.length < 2 || parts.length > count)
+      return;
+    const children = [];
+    for (const part of parts) {
+      if (!isList(part) || part.length !== 2 || !validWeight(part[0])) return;
+      const child = read(part[1], axis, depth + 1);
+      if (child === void 0) return;
+      children.push([part[0], child]);
+    }
+    return { axis, parts: children };
+  }
+  const tile = read(value);
+  return slot === count ? tile : void 0;
+}
+function columns(n, weights2) {
+  if (!Number.isInteger(n) || n <= 1) return 0;
+  const widths = weights2?.length === n && weights2.every(validWeight) ? weights2 : void 0;
+  return {
+    axis: "x",
+    parts: Array.from({ length: Math.min(n, MAX_PANES) }, (_, i) => [widths?.[i] ?? 1, i])
+  };
+}
+function flat(tile) {
+  return typeof tile === "number" || tile.axis === "x" && tile.parts.every(([, child]) => typeof child === "number");
+}
+function leaves(tile) {
+  return typeof tile === "number" ? [tile] : tile.parts.flatMap(([, child]) => leaves(child));
+}
+function equalize(tile) {
+  if (typeof tile === "number") return tile;
+  return { axis: tile.axis, parts: tile.parts.map(([, child]) => [1, equalize(child)]) };
+}
+function total(parts) {
+  return parts.reduce((sum, [weight]) => sum + weight, 0);
+}
+function normalizeParts(parts) {
+  if (parts.every(([w]) => validWeight(w))) return parts;
+  const sum = total(parts);
+  return parts.map(([w, child]) => [Math.max(Number.EPSILON, w / sum), child]);
+}
+function group(axis, parts) {
+  if (parts.length === 1) return parts[0][1];
+  const children = parts.flatMap((part) => {
+    const [weight, tile] = part;
+    if (typeof tile === "number" || tile.axis !== axis) return [part];
+    const scale = weight / total(tile.parts);
+    return tile.parts.map(([w, child]) => [scale * w, child]);
+  });
+  return { axis, parts: normalizeParts(children) };
+}
+function rewrite(tile, edit) {
+  const next = edit(tile);
+  if (next !== tile || typeof tile === "number") return next;
+  return group(
+    tile.axis,
+    tile.parts.map(([w, child]) => [w, rewrite(child, edit)])
+  );
+}
+function renumber(tile) {
+  let slot = 0;
+  return rewrite(tile, (node) => typeof node === "number" ? slot++ : node);
+}
+function parent(tile, id) {
+  if (typeof tile === "number") return;
+  for (const [, child] of tile.parts) {
+    if (child === id) return tile;
+    const found = parent(child, id);
+    if (found) return found;
+  }
+}
+function sameWeight(left, right) {
+  return Math.abs(left - right) <= right * 1e-12;
+}
+function uniform(parts) {
+  return parts.every(([w]) => sameWeight(w, parts[0][0]));
+}
+function successor(root2, from) {
+  const strip = parent(root2, from);
+  if (!strip) return;
+  const index = strip.parts.findIndex(([, child]) => child === from);
+  let tile = strip.parts[index ? index - 1 : 1][1];
+  while (typeof tile !== "number") {
+    const last = index > 0 && tile.axis === strip.axis;
+    tile = tile.parts[last ? tile.parts.length - 1 : 0][1];
+  }
+  return tile;
+}
+function removeTile(root2, from) {
+  if (root2 === from) return null;
+  const strip = parent(root2, from);
+  if (!strip) return root2;
+  const parts = strip.parts.slice();
+  const index = parts.findIndex(([, child]) => child === from);
+  const [[removed]] = parts.splice(index, 1);
+  const appendedColumn = strip === root2 && strip.axis === "x" && index === parts.length && sameWeight(removed, total(parts) / parts.length);
+  if (!appendedColumn && !uniform(strip.parts)) {
+    const recipient = Math.max(0, index - 1);
+    const [weight, child] = parts[recipient];
+    parts[recipient] = [weight + removed, child];
+  }
+  return rewrite(root2, (node) => node === strip ? group(strip.axis, parts) : node);
+}
+function outerTile(root2, id, axis, after) {
+  const parts = typeof root2 !== "number" && root2.axis === axis ? root2.parts : [[1, root2]];
+  const added = [total(parts) / parts.length, id];
+  return group(axis, after ? [...parts, added] : [added, ...parts]);
+}
+function appendTile(root2, id) {
+  const ids2 = leaves(root2);
+  if (ids2.length >= MAX_PANES || ids2.includes(id)) return root2;
+  return outerTile(root2, id, "x", true);
+}
+function moveTile(root2, from, { target, zone, outer }) {
+  const source = parent(root2, from);
+  const destination = parent(root2, target);
+  if (!source || !destination || from === target && (!outer || zone === "center")) return root2;
+  if (zone === "center") {
+    return rewrite(root2, (node) => node === from ? target : node === target ? from : node);
+  }
+  const axis = zone === "left" || zone === "right" ? "x" : "y";
+  const after = zone === "right" || zone === "down";
+  if (source.axis === axis && source === (outer ? root2 : destination)) {
+    const order = source.parts.map(([, child]) => child);
+    const index = order.indexOf(from);
+    order.splice(index, 1);
+    const at = outer ? after ? order.length : 0 : order.indexOf(target) + Number(after);
+    if (index === at) return root2;
+    order.splice(at, 0, from);
+    const parts = source.parts.map(([weight], i) => [weight, order[i]]);
+    return rewrite(root2, (node) => node === source ? { axis, parts } : node);
+  }
+  const rest = removeTile(root2, from);
+  if (rest === null) return root2;
+  if (outer) return outerTile(rest, from, axis, after);
+  const strip = source === destination ? parent(rest, target) : void 0;
+  if (strip?.axis === axis && uniform(strip.parts)) {
+    const parts = strip.parts.slice();
+    const index = parts.findIndex(([, child]) => child === target);
+    parts.splice(index + Number(after), 0, [parts[index][0], from]);
+    return rewrite(rest, (node) => node === strip ? { axis, parts } : node);
+  }
+  const pair = {
+    axis,
+    parts: [
+      [1, after ? target : from],
+      [1, after ? from : target]
+    ]
+  };
+  return rewrite(rest, (node) => node === target ? pair : node);
+}
+
+// editor/geometry.ts
 var epsilon = 1e-8;
+function minimum(tile) {
+  if (typeof tile === "number") return { width: 190, height: 185 };
+  const sizes = tile.parts.map(([, child]) => minimum(child));
+  const width = sizes.map((size) => size.width);
+  const height = sizes.map((size) => size.height);
+  return {
+    width: tile.axis === "x" ? width.reduce((a, b) => a + b) : Math.max(...width),
+    height: tile.axis === "y" ? height.reduce((a, b) => a + b) : Math.max(...height)
+  };
+}
+function corner(tile, side) {
+  if (typeof tile === "number") return tile;
+  const last = tile.axis === "x" && side === "right";
+  return corner(tile.parts[last ? tile.parts.length - 1 : 0][1], side);
+}
+function pixelsPerWeight(parts, minima, extent) {
+  const flexible = parts.map(([weight], i) => ({ weight, min: minima[i] }));
+  while (flexible.length) {
+    const scale = extent / flexible.reduce((sum, part) => sum + part.weight, 0);
+    const index = flexible.findIndex(({ weight, min }) => weight * scale < min);
+    if (index < 0) return scale;
+    const [fixed] = flexible.splice(index, 1);
+    extent -= fixed.min;
+  }
+  return 0;
+}
+function geometry(root2, width, height) {
+  const boxes = [];
+  const dividers = [];
+  function place(tile, box, rebuild) {
+    if (typeof tile === "number") {
+      boxes[tile] = box;
+      return;
+    }
+    const { axis, parts } = tile;
+    const alongX = axis === "x";
+    const size = alongX ? "width" : "height";
+    const minima = parts.map(([, child]) => minimum(child)[size]);
+    const scale = pixelsPerWeight(parts, minima, box[size]);
+    const edges = [box[axis]];
+    parts.forEach(([weight], i) => edges.push(edges[i] + Math.max(minima[i], weight * scale)));
+    edges[parts.length] = box[axis] + box[size];
+    parts.forEach(([weight, child], i) => {
+      const start2 = edges[i], at = edges[i + 1];
+      if (i + 1 < parts.length) {
+        const end = edges[i + 2];
+        const min2 = start2 + minima[i], max = Math.max(min2, end - minima[i + 1]);
+        dividers.push({
+          axis,
+          start: start2,
+          end,
+          at,
+          min: min2,
+          max,
+          cross: alongX ? box.y : box.x,
+          span: alongX ? box.height : box.width,
+          resize(position2) {
+            const [other, sibling] = parts[i + 1];
+            const next = parts.slice();
+            if (position2 === "equal") {
+              if (weight === other) return root2;
+              const half = (end - start2) / 2;
+              const available = Math.min(half, end - min2, max - start2) / scale;
+              const equal = max - min2 < epsilon ? Math.min((weight + other) / 2, available) : available;
+              next[i] = [equal, child];
+              next[i + 1] = [equal, sibling];
+            } else {
+              const value = Math.max(min2, Math.min(position2, max));
+              if (Math.abs(value - at) < epsilon) return root2;
+              next[i] = [(value - start2) / scale, child];
+              next[i + 1] = [(end - value) / scale, sibling];
+            }
+            return rebuild({ axis, parts: normalizeParts(next) });
+          }
+        });
+      }
+      place(child, { ...box, [axis]: start2, [size]: at - start2 }, (next) => {
+        const updated = parts.slice();
+        updated[i] = [weight, next];
+        return rebuild({ axis, parts: updated });
+      });
+    });
+  }
+  const min = minimum(root2);
+  place(
+    root2,
+    {
+      x: 0,
+      y: 0,
+      width: Math.max(width, min.width),
+      height: Math.max(height, min.height)
+    },
+    (next) => next
+  );
+  return { boxes, dividers };
+}
+function neighbor(boxes, index, direction) {
+  const source = boxes[index];
+  if (!source || boxes.length < 2) return index;
+  const horizontal = direction === "ArrowLeft" || direction === "ArrowRight";
+  const forward = direction === "ArrowRight" || direction === "ArrowDown";
+  const along = horizontal ? "x" : "y";
+  const length = horizontal ? "width" : "height";
+  const across = horizontal ? "y" : "x";
+  const span = horizontal ? "height" : "width";
+  const edge = source[along] + (forward ? source[length] : 0);
+  const start2 = source[across], end = start2 + source[span];
+  function touching(at) {
+    let best = index;
+    let overlap = 0, distance = Infinity;
+    boxes.forEach((box, i) => {
+      const near = box[along] + (forward ? 0 : box[length]);
+      if (i === index || Math.abs(near - at) > epsilon) return;
+      const low = box[across], high = low + box[span];
+      const shared = Math.min(end, high) - Math.max(start2, low);
+      if (shared < epsilon) return;
+      const delta = Math.abs(start2 + end - low - high);
+      if (shared > overlap + epsilon || Math.abs(shared - overlap) < epsilon && delta <= distance + epsilon) {
+        best = i;
+        overlap = shared;
+        distance = delta;
+      }
+    });
+    return best;
+  }
+  const next = touching(edge);
+  if (next !== index || !horizontal) return next;
+  return touching(forward ? 0 : Math.max(...boxes.map((box) => box.x + box.width)));
+}
+
+// editor/layout.ts
+var legacyRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]];
+var floor = 15;
+var epsilon2 = 1e-8;
 function boundaries(count) {
-  const rows = layoutRows[count] ?? [];
+  const rows = legacyRows[count] ?? [];
   const cuts = rows.flatMap(
-    (width, row) => Array.from({ length: width - 1 }, (_, i) => ({
-      row,
-      width,
+    (width) => Array.from({ length: width - 1 }, (_, i) => ({
       initial: (i + 1) * 100 / width,
-      first: i === 0,
-      last: i + 2 === width
+      first: i === 0
     }))
   );
   if (rows.length === 2) {
-    cuts.push({ row: -1, width: 2, first: true, last: true, initial: 50 });
+    cuts.push({ first: true, initial: 50 });
   }
   return cuts;
 }
 function validSplits(count, input) {
   const cuts = boundaries(count);
   if (!Array.isArray(input) || input.length !== cuts.length || !cuts.every(
-    ({ first }, i) => Number.isFinite(input[i]) && input[i] >= floor - epsilon && input[i] <= 100 - floor + epsilon && (first || input[i] - input[i - 1] >= floor - epsilon)
+    ({ first }, i) => Number.isFinite(input[i]) && input[i] >= floor - epsilon2 && input[i] <= 100 - floor + epsilon2 && (first || input[i] - input[i - 1] >= floor - epsilon2)
   )) {
     return cuts.map((cut) => cut.initial);
   }
   return [...input];
 }
-function clamp(n, low, high) {
-  return Math.max(low, Math.min(n, high));
+function sameShape(a, b) {
+  if (typeof a === "number" || typeof b === "number") return typeof a === typeof b;
+  return a.axis === b.axis && a.parts.length === b.parts.length && a.parts.every(([, child], i) => sameShape(child, b.parts[i][1]));
 }
-function layoutGrid(root2, cells3, splits, commit) {
-  const rows = layoutRows[cells3.length];
-  if (!rows?.length) return;
-  const cuts = boundaries(cells3.length);
-  let saved = validSplits(cells3.length, splits);
-  let drag = null;
+function layoutGrid(root2, cells3, tile, commit) {
+  const doc2 = root2.ownerDocument;
+  const win = doc2.defaultView ?? window;
+  const project = (tree) => geometry(tree, root2.clientWidth, root2.clientHeight);
+  let view = project(tile);
+  let drag;
   let frame2 = 0;
-  const handles = cuts.map(({ row }, i) => {
-    const horizontal = row === -1;
-    const h = root2.ownerDocument.createElement("div");
+  const handles = view.dividers.map(({ axis }, i) => {
+    const horizontal = axis === "y";
+    const h = doc2.createElement("div");
     h.dataset.gridDivider = String(i + 1);
     h.tabIndex = 0;
     h.setAttribute("role", "separator");
-    h.setAttribute(
-      "aria-label",
-      horizontal ? "행 높이 조절" : `${row + 1}행 분할 너비 조절 ${i + 1}`
-    );
+    h.setAttribute("aria-label", (horizontal ? "행 높이 조절 " : "열 너비 조절 ") + (i + 1));
     h.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
-    h.title = "드래그 또는 방향키로 조절 · 더블클릭으로 초기화";
-    h.style.cssText = `position:absolute;z-index:5;touch-action:none;user-select:none;display:grid;place-items:center;outline:none;cursor:${horizontal ? "row" : "col"}-resize;` + (horizontal ? "height:8px;left:0;width:100%;transform:translateY(-50%)" : "width:8px;transform:translateX(-50%)");
-    const line = root2.ownerDocument.createElement("span");
+    h.title = "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
+    h.style.cssText = `position:absolute;z-index:5;touch-action:none;user-select:none;display:grid;place-items:center;outline:none;cursor:${horizontal ? "row" : "col"}-resize;` + (horizontal ? "height:8px;transform:translateY(-50%)" : "width:8px;transform:translateX(-50%)");
+    const line = doc2.createElement("span");
     line.style.cssText = "pointer-events:none;" + (horizontal ? "height:1px;width:100%" : "width:1px;height:100%");
     h.append(line);
     function highlight2() {
@@ -2319,148 +2617,197 @@ function layoutGrid(root2, cells3, splits, commit) {
       line.style.background = lit ? "var(--accent)" : "var(--line)";
     }
     h.onpointerenter = h.onpointerleave = h.onfocus = h.onblur = highlight2;
-    const axis = (e) => horizontal ? e.clientY : e.clientX;
+    function pointer(e) {
+      const rect = root2.getBoundingClientRect();
+      return horizontal ? (e.clientY - rect.top) * root2.clientHeight / rect.height : (e.clientX - rect.left) * root2.clientWidth / rect.width;
+    }
     h.onpointerdown = (e) => {
-      if (drag || e.button !== 0) return;
+      if (drag || e.button !== 0 || root2.classList.contains("dragging")) return;
       e.preventDefault();
+      const offset = pointer(e) - view.dividers[i].at;
+      if (!Number.isFinite(offset)) return;
       h.setPointerCapture(e.pointerId);
-      const rect = h.getBoundingClientRect();
-      drag = {
-        index: i,
-        id: e.pointerId,
-        at: null,
-        offset: axis(e) - (horizontal ? rect.top + rect.height / 2 : rect.left + rect.width / 2)
-      };
+      const listeners2 = new AbortController();
+      drag = { index: i, id: e.pointerId, offset, listeners: listeners2 };
+      root2.classList.add("resizing");
+      const { signal } = listeners2;
+      win.addEventListener("blur", cancel, { signal });
+      doc2.addEventListener("visibilitychange", cancel, { signal });
+      win.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.key !== "Escape" || event.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          cancel();
+        },
+        { signal, capture: true }
+      );
       highlight2();
     };
     h.onpointermove = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
-      const rect = root2.getBoundingClientRect();
-      const extent = horizontal ? rect.height : rect.width;
-      if (!extent) return;
-      drag.at = (axis(e) - drag.offset - (horizontal ? rect.top : rect.left)) / extent * 100;
+      drag.at = pointer(e) - drag.offset;
+      if (!Number.isFinite(drag.at)) return cancel();
       if (!frame2)
-        frame2 = requestAnimationFrame(() => {
+        frame2 = win.requestAnimationFrame(() => {
           frame2 = 0;
           paint();
         });
     };
-    function finish(e, keep) {
+    h.onpointerup = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
       const { at } = drag;
-      drag = null;
-      if (frame2) cancelAnimationFrame(frame2);
-      frame2 = 0;
-      highlight2();
-      if (keep && at !== null) save(i, at);
-      else paint();
-    }
-    h.onpointerup = (e) => finish(e, true);
-    h.onlostpointercapture = h.onpointercancel = (e) => finish(e, false);
+      release2();
+      if (at !== void 0) save(i, at);
+    };
+    h.onlostpointercapture = h.onpointercancel = (e) => {
+      if (drag?.id === e.pointerId && drag.index === i) cancel();
+    };
     h.ondblclick = () => {
-      if (!drag) save(i, cuts[i].initial);
+      if (!drag) save(i, "equal");
     };
     h.onkeydown = (e) => {
-      if (drag) return;
-      const keys = horizontal ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
-      if (!keys.includes(e.key)) return;
+      if (drag || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      const { at, start: start2, end, min, max } = view.dividers[i];
+      const step = (end - start2) * (e.shiftKey ? 0.1 : 0.02);
+      let value;
+      if (e.key === "Home") value = min;
+      else if (e.key === "End") value = max;
+      else if (e.key === (horizontal ? "ArrowUp" : "ArrowLeft")) value = at - step;
+      else if (e.key === (horizontal ? "ArrowDown" : "ArrowRight")) value = at + step;
+      else return;
       e.preventDefault();
       e.stopPropagation();
-      save(i, geometry().values[i] + (e.key === keys[0] ? -2 : 2));
+      save(i, value);
     };
     root2.append(h);
     highlight2();
-    return h;
+    return { h, highlight: highlight2 };
   });
-  function geometry() {
-    const xMin = Math.max(floor, 24e3 / root2.clientWidth);
-    const yMin = Math.max(floor, 18e3 / root2.clientHeight);
-    const values = [...saved];
-    const minima = cuts.map((c) => Math.min(c.row === -1 ? yMin : xMin, 100 / c.width));
-    cuts.forEach((cut, i) => {
-      const left = cut.first ? 0 : values[i - 1];
-      const remaining = cut.last ? 1 : 2;
-      values[i] = clamp(values[i], left + minima[i], 100 - remaining * minima[i]);
-    });
-    const ranges = cuts.map((cut, i) => ({
-      min: (cut.first ? 0 : values[i - 1]) + minima[i],
-      max: (cut.last ? 100 : values[i + 1]) - minima[i]
-    }));
-    return { values, ranges };
+  function release2() {
+    if (!drag) return;
+    const { index, id, listeners: listeners2 } = drag;
+    drag = void 0;
+    listeners2.abort();
+    if (frame2) win.cancelAnimationFrame(frame2);
+    frame2 = 0;
+    root2.classList.remove("resizing");
+    const { h, highlight: highlight2 } = handles[index];
+    if (h.hasPointerCapture(id)) h.releasePointerCapture(id);
+    highlight2();
   }
-  function save(i, at) {
-    const { values, ranges } = geometry();
-    const next = clamp(at, ranges[i].min, ranges[i].max);
-    if (Math.abs(next - values[i]) <= epsilon) {
-      paint();
-      return;
-    }
-    values[i] = next;
-    saved = saved.map((value, j) => cuts[i].row === cuts[j].row ? values[j] : value);
+  function cancel() {
+    release2();
     paint();
-    commit([...saved]);
   }
-  let displayed = [];
-  function placeCells(values) {
-    const y = rows.length === 1 ? 100 : values[values.length - 1];
-    let k = 0;
-    let cell = 0;
-    rows.forEach((width, row) => {
-      let left = 0;
-      for (let col = 0; col < width; col++) {
-        const right = col === width - 1 ? 100 : values[k++];
-        Object.assign(cells3[cell++].style, {
-          position: "absolute",
-          left: left + "%",
-          top: (row ? y : 0) + "%",
-          width: right - left + "%",
-          height: (row ? 100 - y : y) + "%"
-        });
-        left = right;
-      }
-    });
-    return y;
+  function save(index, at) {
+    const next = view.dividers[index].resize(at);
+    if (next === tile) return paint();
+    tile = next;
+    refresh();
+    commit(next);
   }
   function paint() {
-    const { values, ranges } = geometry();
-    if (drag && drag.at !== null) {
-      const { min, max } = ranges[drag.index];
-      values[drag.index] = clamp(drag.at, min, max);
-    }
-    displayed = values;
-    const y = placeCells(values);
-    handles.forEach((h, i) => {
-      const { row } = cuts[i];
-      if (row === -1) h.style.top = y + "%";
-      else
-        Object.assign(h.style, {
-          left: values[i] + "%",
-          top: (row ? y : 0) + "%",
-          height: (row ? 100 - y : y) + "%"
-        });
-      h.setAttribute("aria-valuemin", String(Math.round(ranges[i].min)));
-      h.setAttribute("aria-valuemax", String(Math.round(ranges[i].max)));
-      h.setAttribute("aria-valuenow", String(Math.round(values[i])));
+    const { boxes, dividers } = drag?.at === void 0 ? view : project(view.dividers[drag.index].resize(drag.at));
+    boxes.forEach(({ x, y, width, height }, i) => {
+      Object.assign(cells3[i].style, {
+        position: "absolute",
+        left: x + "px",
+        top: y + "px",
+        width: width + "px",
+        height: height + "px"
+      });
+    });
+    dividers.forEach(({ axis, start: start2, end, at, cross, span, min, max }, i) => {
+      const { h } = handles[i];
+      h.style.left = (axis === "x" ? at : cross) + "px";
+      h.style.top = (axis === "y" ? at : cross) + "px";
+      h.style[axis === "x" ? "height" : "width"] = span + "px";
+      const percent = (value) => String(Math.round((value - start2) * 100 / (end - start2)));
+      h.setAttribute("aria-valuemin", percent(min));
+      h.setAttribute("aria-valuemax", percent(max));
+      h.setAttribute("aria-valuenow", percent(at));
     });
   }
+  function refresh() {
+    view = project(tile);
+    paint();
+  }
   paint();
-  const observer = new ResizeObserver(paint);
+  const observer = new ResizeObserver(refresh);
   observer.observe(root2);
   return {
-    reuse(next, boundaries2) {
-      if (drag || next.length !== cells3.length || boundaries2.length !== saved.length || saved.some((value, i) => value !== boundaries2[i]))
-        return false;
+    reuse(next, tree) {
+      if (drag || next.length !== cells3.length || !sameShape(tile, tree)) return false;
       cells3 = next;
-      placeCells(displayed);
+      tile = tree;
+      refresh();
       return true;
     },
+    neighbor(index, direction) {
+      return neighbor(view.boxes, index, direction);
+    },
     dispose() {
-      drag = null;
-      if (frame2) cancelAnimationFrame(frame2);
+      release2();
       observer.disconnect();
-      for (const h of handles) h.remove();
+      for (const { h } of handles) h.remove();
     }
   };
+}
+
+// editor/board.ts
+function weights(cuts) {
+  return [...cuts, 100].map((right, i) => right - (cuts[i - 1] ?? 0));
+}
+function boardTree(board2) {
+  if (board2.tree !== void 0) return board2.tree;
+  const count = board2.slots.length;
+  const cuts = count <= 3 ? board2.splits[count] : void 0;
+  return columns(count, cuts && weights(cuts));
+}
+function saveTree(board2, tree) {
+  const count = board2.slots.length;
+  if (count > 3 || !flat(tree) || typeof tree === "number") return { ...board2, tree };
+  const splits = { ...board2.splits };
+  const sum = tree.parts.reduce((a, [w]) => a + w, 0);
+  let prefix = 0;
+  splits[count] = tree.parts.slice(0, -1).map(([w]) => (prefix += w) * 100 / sum);
+  return { ...board2, splits, tree };
+}
+function balance(board2) {
+  const tree = boardTree(board2);
+  if (!flat(tree)) return { ...board2, tree: equalize(tree) };
+  const splits = { ...board2.splits };
+  delete splits[board2.slots.length];
+  return { ...board2, splits, tree: void 0 };
+}
+function addColumn(board2) {
+  const n = board2.slots.length;
+  const current = boardTree(board2);
+  const restoreWidths = flat(current) && n < 3 && board2.splits[n + 1];
+  const useDefault = board2.tree === void 0 && (n > 3 || !board2.splits[n]);
+  const tree = restoreWidths || useDefault ? void 0 : appendTile(current, n);
+  return { board: { ...board2, slots: [...board2.slots, null], tree }, active: n };
+}
+function closePane(board2, index, active3) {
+  const current = boardTree(board2);
+  const rest = removeTile(current, index);
+  if (rest === null) return { board: { ...board2, slots: [null], tree: void 0 }, active: 0 };
+  const next = active3 === index ? successor(current, index) : active3;
+  const order = leaves(rest);
+  const slots = order.map((id) => board2.slots[id]);
+  const tree = flat(current) && (board2.tree === void 0 || slots.length <= 3 && board2.splits[slots.length]) ? void 0 : renumber(rest);
+  return { board: { ...board2, slots, tree }, active: order.indexOf(next) };
+}
+function movePane(board2, from, drop) {
+  const current = boardTree(board2);
+  const moved = moveTile(current, from, drop);
+  if (moved === current) return;
+  const order = leaves(moved);
+  const slots = order.map((id) => board2.slots[id]);
+  const next = { ...board2, slots, tree: renumber(moved) };
+  return { board: next, active: order.indexOf(from) };
 }
 
 // editor/sync.ts
@@ -2478,14 +2825,28 @@ function parseBoard(text) {
   if (!text.trim()) return { version: 1, slots: [null, null, null], splits: {} };
   return parseLayout(text, 1);
 }
-function parseLayout(text, version) {
+function previousGrid(count, cuts, preset) {
+  if (count < 4) return;
+  const defaults = validSplits(count, void 0);
+  if (!preset && (!cuts || defaults.every((v, i) => Math.abs(cuts[i] - v) < 1e-8))) return;
+  const values = cuts ?? defaults;
+  const heights = weights(values.slice(-1));
+  let slot = 0, offset = 0;
+  const parts = legacyRows[count].map((length, i) => {
+    const spans = weights(values.slice(offset, offset + length - 1));
+    offset += length - 1;
+    return [heights[i], { axis: "x", parts: spans.map((w) => [w, slot++]) }];
+  });
+  return { axis: "y", parts };
+}
+function parseLayout(text, version, preset = false) {
   if (text.length > 8192) return null;
   try {
     const record = JSON.parse(text);
-    if (record.version !== version || Object.keys(record).some((k) => !["version", "slots", "splits"].includes(k)))
+    if (record.version !== version || Object.keys(record).some((k) => !["version", "slots", "splits", "tree"].includes(k)))
       return null;
     const slots = record.slots;
-    if (!Array.isArray(slots) || slots.length < 1 || slots.length > 6 || slots.some(
+    if (!Array.isArray(slots) || slots.length < 1 || slots.length > MAX_PANES || slots.some(
       (s) => s !== null && (typeof s !== "string" || (version === 1 ? !uuid.test(s) : !isChatId(s)))
     ))
       return null;
@@ -2496,7 +2857,9 @@ function parseLayout(text, version) {
       if (!/^[2-6]$/.test(key2)) return null;
       splits[key2] = validSplits(Number(key2), value);
     }
-    return { version: 1, slots, splits };
+    const tree = record.tree === void 0 ? previousGrid(slots.length, splits[slots.length], preset) : readTile(record.tree, slots.length);
+    if (record.tree !== void 0 && tree === void 0) return null;
+    return { version: 1, slots, splits, ...tree === void 0 ? {} : { tree } };
   } catch {
     return null;
   }
@@ -2523,11 +2886,12 @@ function isChatId(value) {
 function layoutKey(seed) {
   return "grid.layout.v2." + (seed.slots.some(Boolean) ? seed.slots.map((ref) => ref ?? "_").join(".") : "default");
 }
-function readSnapshot(raw) {
-  return typeof raw === "string" ? parseLayout(raw, 2) : null;
+function readSnapshot(raw, preset = false) {
+  return typeof raw === "string" ? parseLayout(raw, 2, preset) : null;
 }
 function snapshot(board2) {
-  return JSON.stringify({ version: 2, slots: board2.slots, splits: board2.splits });
+  const tree = board2.tree ?? (board2.slots.length >= 4 ? boardTree(board2) : void 0);
+  return JSON.stringify({ version: 2, slots: board2.slots, splits: board2.splits, tree });
 }
 function followLayout(store2, key2, ready, current, apply) {
   let pending = false, reading = false, disposed = false, generation = 0;
@@ -3483,8 +3847,8 @@ function raster(source) {
   return false;
 }
 function preview(opener) {
-  const parent = opener.closest(".transcript,.attachment-tiles") ?? opener.parentElement;
-  const images = Array.from(parent.querySelectorAll(".image-tile img"));
+  const parent2 = opener.closest(".transcript,.attachment-tiles") ?? opener.parentElement;
+  const images = Array.from(parent2.querySelectorAll(".image-tile img"));
   let index = images.findIndex((img) => opener.contains(img));
   if (index < 0) return;
   const dialog = element("dialog", "image-viewer");
@@ -3991,7 +4355,7 @@ import {
 } from "./native-visual.mjs";
 async function readDocument(owner, signal) {
   let html = "";
-  let total = 0;
+  let total2 = 0;
   let revision2;
   let isolated = false;
   do {
@@ -4007,13 +4371,13 @@ async function readDocument(owner, signal) {
       );
     });
     signal.throwIfAborted();
-    if (part.offset !== offset || !Number.isSafeInteger(part.total) || part.isolated !== void 0 && part.isolated !== true || part.total > (part.isolated ? 24 * 1024 * 1024 : 512 * 1024) || typeof part.content !== "string" || !part.content || offset + part.content.length > part.total || !/^[a-f0-9]{32}$/.test(part.revision) || offset > 0 && (part.total !== total || part.revision !== revision2 || !!part.isolated !== isolated))
+    if (part.offset !== offset || !Number.isSafeInteger(part.total) || part.isolated !== void 0 && part.isolated !== true || part.total > (part.isolated ? 24 * 1024 * 1024 : 512 * 1024) || typeof part.content !== "string" || !part.content || offset + part.content.length > part.total || !/^[a-f0-9]{32}$/.test(part.revision) || offset > 0 && (part.total !== total2 || part.revision !== revision2 || !!part.isolated !== isolated))
       throw Error("conflict");
-    total = part.total;
+    total2 = part.total;
     isolated = part.isolated === true;
     revision2 = part.revision;
     html += part.content;
-  } while (html.length < total);
+  } while (html.length < total2);
   return { html, isolated };
 }
 function theme() {
@@ -4318,7 +4682,7 @@ function patchFor(entry, path) {
 
 // editor/transcript-details.ts
 async function load2(context, itemId, revision2, button2) {
-  let data = "", digest2, total;
+  let data = "", digest2, total2;
   do {
     const reply = await orca.plugin.request("grid.historyDetail", {
       ...context,
@@ -4327,12 +4691,12 @@ async function load2(context, itemId, revision2, button2) {
       offset: data.length,
       ...digest2 ? { digest: digest2 } : {}
     });
-    if (!button2.isConnected || !reply.content || reply.offset !== data.length || !Number.isSafeInteger(reply.total) || reply.total < 1 || reply.total > 4 * 1024 * 1024 || data.length + reply.content.length > reply.total || total !== void 0 && reply.total !== total || digest2 !== void 0 && reply.digest !== digest2)
+    if (!button2.isConnected || !reply.content || reply.offset !== data.length || !Number.isSafeInteger(reply.total) || reply.total < 1 || reply.total > 4 * 1024 * 1024 || data.length + reply.content.length > reply.total || total2 !== void 0 && reply.total !== total2 || digest2 !== void 0 && reply.digest !== digest2)
       throw Error("conflict");
-    total = reply.total;
+    total2 = reply.total;
     digest2 = reply.digest;
     data += reply.content;
-  } while (data.length < total);
+  } while (data.length < total2);
   return JSON.parse(data);
 }
 function revealDetail(context, entry, label2, present) {
@@ -4372,27 +4736,27 @@ function toolDetail(entry, context) {
 function collectAgents(entries) {
   const groups = /* @__PURE__ */ new Map();
   function get(key2, i, label2) {
-    let group = groups.get(key2);
-    if (!group) {
-      group = { key: key2, label: label2 || "하위 에이전트 " + key2.slice(0, 5), rows: [], end: i };
-      groups.set(key2, group);
+    let group2 = groups.get(key2);
+    if (!group2) {
+      group2 = { key: key2, label: label2 || "하위 에이전트 " + key2.slice(0, 5), rows: [], end: i };
+      groups.set(key2, group2);
     }
-    group.end = i;
-    return group;
+    group2.end = i;
+    return group2;
   }
   entries.forEach((entry, i) => {
     for (const info of entry.roster ?? []) {
-      const group = get(info.key, i, info.label);
-      group.info = { ...group.info, ...info };
-      if (info.label) group.label = info.label;
+      const group2 = get(info.key, i, info.label);
+      group2.info = { ...group2.info, ...info };
+      if (info.label) group2.label = info.label;
     }
     if (entry.agentKey) {
-      const group = get(entry.agentKey, i, entry.agentLabel);
-      group.rows.push(entry);
-      if (!group.info && entry.agentGroupKey)
-        group.info = { key: group.key, label: group.label, groupKey: entry.agentGroupKey };
-      if (entry.agentLabel && !group.info?.label) group.label = entry.agentLabel;
-      if (entry.agentState && group.info) group.info.state = entry.agentState;
+      const group2 = get(entry.agentKey, i, entry.agentLabel);
+      group2.rows.push(entry);
+      if (!group2.info && entry.agentGroupKey)
+        group2.info = { key: group2.key, label: group2.label, groupKey: entry.agentGroupKey };
+      if (entry.agentLabel && !group2.info?.label) group2.label = entry.agentLabel;
+      if (entry.agentState && group2.info) group2.info.state = entry.agentState;
     }
   });
   return groups;
@@ -4405,12 +4769,12 @@ function agentClusters(entries) {
       if (!anchors.has(agent.key)) anchors.set(agent.key, index);
   });
   const clusters = /* @__PURE__ */ new Map();
-  for (const group of groups.values()) {
-    const key2 = group.info?.groupKey ?? group.key;
-    const at = anchors.get(group.key) ?? group.end;
+  for (const group2 of groups.values()) {
+    const key2 = group2.info?.groupKey ?? group2.key;
+    const at = anchors.get(group2.key) ?? group2.end;
     const cluster = clusters.get(key2) ?? { at, members: [] };
     cluster.at = Math.min(cluster.at, at);
-    cluster.members.push(group);
+    cluster.members.push(group2);
     clusters.set(key2, cluster);
   }
   const byIndex = /* @__PURE__ */ new Map();
@@ -4442,12 +4806,12 @@ function agentIcon(state) {
 function tokens2(count) {
   return count.toLocaleString("ko-KR") + " 토큰";
 }
-function agentPanel(group, open, context) {
-  const { key: key2, label: label2, rows, info } = group;
+function agentPanel(group2, open, context) {
+  const { key: key2, label: label2, rows, info } = group2;
   const box = element("details", "agent-log");
   box.dataset.agent = key2;
   const header2 = element("summary");
-  const state = agentState(group);
+  const state = agentState(group2);
   const facts = [
     info?.type,
     info?.model,
@@ -4507,9 +4871,9 @@ function agentPanel(group, open, context) {
 }
 function agentClock(groups) {
   const intervals = [];
-  for (const group of groups) {
-    const start2 = group.info?.startedAt;
-    const end = agentState(group) === "working" ? Infinity : group.info?.settledAt;
+  for (const group2 of groups) {
+    const start2 = group2.info?.startedAt;
+    const end = agentState(group2) === "working" ? Infinity : group2.info?.settledAt;
     if (start2 === void 0 || end === void 0) return;
     intervals.push([start2, end]);
   }
@@ -4561,12 +4925,12 @@ function agentCluster(groups, opened, context) {
     [headline, breakdown, verdict === "working" && "실행 중"].filter(Boolean).join(", ")
   );
   const members = element("div", "agent-members");
-  const labels = /* @__PURE__ */ new Set();
-  for (const group of groups) {
-    let label2 = group.label;
-    for (let i = 2; labels.has(label2); i++) label2 = group.label + " " + i;
-    labels.add(label2);
-    members.append(agentPanel({ ...group, label: label2 }, opened.has(group.key), context));
+  const labels2 = /* @__PURE__ */ new Set();
+  for (const group2 of groups) {
+    let label2 = group2.label;
+    for (let i = 2; labels2.has(label2); i++) label2 = group2.label + " " + i;
+    labels2.add(label2);
+    members.append(agentPanel({ ...group2, label: label2 }, opened.has(group2.key), context));
   }
   if (parts.length > 1 || verdict === "completed") {
     const totals = element("div", "agent-totals", breakdown);
@@ -4835,27 +5199,27 @@ function fileRow(path, deleted = false) {
 }
 function changedRows(files, context, opened) {
   const render = ([path, { deleted, edits }]) => changedFile(path, edits, fileRow(path, deleted), context, opened.has(path));
-  const group = element("div", "changed-files");
-  group.append(element("div", "changed-title", "변경된 파일 " + files.size + "개"));
+  const group2 = element("div", "changed-files");
+  group2.append(element("div", "changed-title", "변경된 파일 " + files.size + "개"));
   const paths3 = Array.from(files);
-  group.append(...paths3.slice(0, 20).map(render));
+  group2.append(...paths3.slice(0, 20).map(render));
   if (paths3.length > 20) {
     const more = element("button", "file-more", paths3.length - 20 + "개 더 보기");
     more.type = "button";
     more.onclick = () => more.replaceWith(...paths3.slice(20).map(render));
-    group.append(more);
+    group2.append(more);
   }
-  return group;
+  return group2;
 }
 function renderRun(items, live, expanded, context) {
-  const group = element("details", "tool-group");
+  const group2 = element("details", "tool-group");
   const summary2 = element("summary");
   const list = element("div", "tool-log");
   const { sentence, lines: lines3, latest, icon: icon2, failed, interrupted, succeeded } = toolSummary(
     items,
     live
   );
-  if (live) group.classList.add("live");
+  if (live) group2.classList.add("live");
   summary2.setAttribute("aria-live", "polite");
   summary2.append(glyph(toolKinds[icon2][3]), element("span", "tool-title", sentence));
   const marks = [failed && failed + " 실패", interrupted && interrupted + " 중단됨"].filter(
@@ -4875,7 +5239,7 @@ function renderRun(items, live, expanded, context) {
   for (const [index, { kind, state, name: name2, detail, preview: preview2, output }] of lines3.entries()) {
     const id = items[index].itemId;
     const previous = id ? expanded.get(id) : void 0;
-    if (previous) group.open = true;
+    if (previous) group2.open = true;
     const disclosure = detail || output || items[index].shortened;
     const head = element(disclosure ? "summary" : "div", "tool-line");
     head.title = preview2 + " · " + state;
@@ -4916,8 +5280,8 @@ function renderRun(items, live, expanded, context) {
       list.append(head);
     }
   }
-  group.append(summary2, list);
-  return group;
+  group2.append(summary2, list);
+  return group2;
 }
 function requestRow(entry) {
   const approval = entry.kind === "approval";
@@ -5223,18 +5587,18 @@ function renderTranscript(container, entries, options) {
   }
   entries.forEach((entry, i) => {
     const key2 = turns[i] ?? "item-" + i;
-    let group = changes.get(key2);
-    if (entry.changed?.length && !group) {
-      group = { end: i, files: /* @__PURE__ */ new Map() };
-      changes.set(key2, group);
+    let group2 = changes.get(key2);
+    if (entry.changed?.length && !group2) {
+      group2 = { end: i, files: /* @__PURE__ */ new Map() };
+      changes.set(key2, group2);
     }
-    if (!group) return;
-    group.end = i;
+    if (!group2) return;
+    group2.end = i;
     for (const file of entry.changed ?? []) {
-      const row = group.files.get(file.path) ?? { deleted: false, edits: [] };
+      const row = group2.files.get(file.path) ?? { deleted: false, edits: [] };
       row.deleted = file.deleted;
       row.edits.push(entry);
-      group.files.set(file.path, row);
+      group2.files.set(file.path, row);
     }
   });
   const modeKey = (i) => controls3[i] === "none" ? "none" : "actions" + Boolean(options.onReply);
@@ -5312,16 +5676,16 @@ function renderTranscript(container, entries, options) {
       add(
         signature,
         () => {
-          const group = renderRun(run, live, expanded, context);
+          const group2 = renderRun(run, live, expanded, context);
           if (!entry.itemId) {
             const old = previous[rows.length]?.node;
             if (old?.parentElement === container && old.matches(".tool-group[open], .reply:has(> .tool-group[open])"))
-              group.open = true;
+              group2.open = true;
           }
-          if (!lead) return group;
+          if (!lead) return group2;
           const message = renderMessage(entry, controls3[index], options.onReply, context);
           const actions = message.querySelector(".message-actions");
-          message.insertBefore(group, actions);
+          message.insertBefore(group2, actions);
           if (images.length) message.insertBefore(imageStrip(images, "tool"), actions);
           return message;
         },
@@ -5360,7 +5724,7 @@ function renderTranscript(container, entries, options) {
         add(
           "agent:" + JSON.stringify(members),
           () => agentCluster(members, openedAgents, context),
-          members.flatMap((group) => group.rows)
+          members.flatMap((group2) => group2.rows)
         );
       }
     }
@@ -5677,9 +6041,6 @@ function style(extras) {
  .pane-head .layout-trigger svg{width:16px;height:16px}
  .pane-head .grid-toggle:not([hidden])+.choose{max-width:calc(100% - 115px)}
  .pane-head .close svg{width:14px;height:14px}
- .pane.drag-over::after{content:"";position:absolute;inset:2px;border-radius:6px;box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 6%,transparent);pointer-events:none;z-index:6}
- .dragging .pane *{cursor:grabbing!important;user-select:none!important}
- .drag-origin .choose{opacity:.55}
  .empty-inner{display:flex;flex-direction:column;align-items:center;gap:6px}
  .empty .recent{font-size:11px;color:var(--muted)}
  .pane[data-unread=true] .choose::after{content:"";width:6px;height:6px;background:light-dark(#266ebb,#83bfff);border-radius:50%;flex:none}
@@ -5756,10 +6117,10 @@ function scan(container, entries, query) {
       const walk = document.createTreeWalker(root2, NodeFilter.SHOW_TEXT);
       let lastCode;
       for (let n = walk.nextNode(); n && found.length < 2e4; n = walk.nextNode()) {
-        const parent = n.parentElement;
-        if (!parent || parent.closest(".md-bar,style,script")) continue;
-        const code = parent.closest("code");
-        if (!code) add(parent, id, n.data, void 0, n);
+        const parent2 = n.parentElement;
+        if (!parent2 || parent2.closest(".md-bar,style,script")) continue;
+        const code = parent2.closest("code");
+        if (!code) add(parent2, id, n.data, void 0, n);
         else if (code !== lastCode) {
           lastCode = code;
           add(code, id, code.textContent ?? "");
@@ -5810,16 +6171,16 @@ function unfold(root2) {
 }
 function center(range, root2, viewport) {
   if (!root2.isConnected || !viewport.contains(root2)) return;
-  for (let parent = root2; parent; parent = parent.parentElement) {
-    if (parent.scrollHeight > parent.clientHeight || parent.scrollWidth > parent.clientWidth) {
+  for (let parent2 = root2; parent2; parent2 = parent2.parentElement) {
+    if (parent2.scrollHeight > parent2.clientHeight || parent2.scrollWidth > parent2.clientWidth) {
       const at = range?.getBoundingClientRect() ?? root2.getBoundingClientRect();
-      const edge = parent.getBoundingClientRect();
-      if (at.height && parent.clientHeight && parent.scrollHeight > parent.clientHeight)
-        parent.scrollTop += at.top + at.height / 2 - edge.top - parent.clientHeight / 2;
-      if (at.width && parent.scrollWidth > parent.clientWidth && (at.left < edge.left || at.right > edge.right))
-        parent.scrollLeft += at.left - edge.left - parent.clientWidth / 3;
+      const edge = parent2.getBoundingClientRect();
+      if (at.height && parent2.clientHeight && parent2.scrollHeight > parent2.clientHeight)
+        parent2.scrollTop += at.top + at.height / 2 - edge.top - parent2.clientHeight / 2;
+      if (at.width && parent2.scrollWidth > parent2.clientWidth && (at.left < edge.left || at.right > edge.right))
+        parent2.scrollLeft += at.left - edge.left - parent2.clientWidth / 3;
     }
-    if (parent === viewport) break;
+    if (parent2 === viewport) break;
   }
 }
 function createFind(stream, read, leaveBottom) {
@@ -5872,12 +6233,12 @@ function createFind(stream, read, leaveBottom) {
     highlights.set(layer, ranges);
   }
   function label2() {
-    const total = before + hits.length;
+    const total2 = before + hits.length;
     const pos = old >= 0 ? old : local >= 0 ? before + local : -1;
-    const amount = total.toLocaleString() + (hits.length === 2e4 ? "+" : "");
+    const amount = total2.toLocaleString() + (hits.length === 2e4 ? "+" : "");
     count.textContent = !input.value.trim() ? "" : pending ? "검색 중…" : (pos + 1).toLocaleString() + " / " + amount + (partial2 ? "*" : "");
     count.title = partial2 ? "불러온 대화만 검색했어요." : "";
-    prev.disabled = next.disabled = total === 0 || pending;
+    prev.disabled = next.disabled = total2 === 0 || pending;
   }
   function draw2(items, i, viewport, scroll) {
     clear();
@@ -8190,11 +8551,11 @@ function resizePane(panel, frame2) {
   let touched = false;
   let drag;
   function size(value, save = false) {
-    const total = frame2.clientWidth || 1;
+    const total2 = frame2.clientWidth || 1;
     const rail3 = frame2.querySelector(".session-rail");
-    const space = total - (rail3 && getComputedStyle(rail3).position !== "absolute" ? rail3.offsetWidth : 0);
-    const min = Math.min(250, space * 0.48) * 100 / total;
-    const max = Math.max(min, (space - Math.min(280, space * 0.4)) * 100 / total);
+    const space = total2 - (rail3 && getComputedStyle(rail3).position !== "absolute" ? rail3.offsetWidth : 0);
+    const min = Math.min(250, space * 0.48) * 100 / total2;
+    const max = Math.max(min, (space - Math.min(280, space * 0.4)) * 100 / total2);
     const pct = Math.min(max, Math.max(min, value));
     panel.style.flexBasis = pct + "%";
     divider.setAttribute("aria-valuemin", String(Math.round(min)));
@@ -8532,12 +8893,12 @@ function createFilePane(frame2, reveal, writable) {
     const code = "m8 6-6 6 6 6m8-12 6 6-6 6";
     const eye = "M2 12Q12-5 22 12Q12 29 2 12M15 12a3 3 0 1 0-6 0 3 3 0 1 0 6 0";
     if (copy2) {
-      const group = element("div", "file-modes");
-      group.append(mode("source", md ? "소스" : "편집", md ? code : fileIcon));
+      const group2 = element("div", "file-modes");
+      group2.append(mode("source", md ? "소스" : "편집", md ? code : fileIcon));
       if (md && !tab.noRich)
-        group.append(mode("rich", "리치 에디터", "m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"));
-      group.append(mode("git", "변경 사항 · Git HEAD", "M4 3h16v18H4zM8 8h8M12 5v6M8 16h8"));
-      actions.append(group);
+        group2.append(mode("rich", "리치 에디터", "m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"));
+      group2.append(mode("git", "변경 사항 · Git HEAD", "M4 3h16v18H4zM8 8h8M12 5v6M8 16h8"));
+      actions.append(group2);
       if (previewable) actions.append(mode("preview", "미리보기", eye));
       const save = tool(
         "저장 (⌘S)",
@@ -8989,7 +9350,7 @@ function backoff(ms, signal) {
 }
 async function load3(ref, signal) {
   const pieces = [];
-  let offset = 0, digest2, type, total = 0;
+  let offset = 0, digest2, type, total2 = 0;
   do {
     signal.throwIfAborted();
     const part = await readWithRetry(
@@ -9014,14 +9375,14 @@ async function load3(ref, signal) {
     if (!part) return null;
     if (part.key !== ref.key || part.offset !== offset || !Number.isSafeInteger(part.total) || part.total < 1 || part.total > Math.ceil(10 * 1024 * 1024 / 3) * 4 || !part.content.length || part.content.length > 512 * 1024 || part.content.length + offset > part.total || !/^[a-f0-9]{64}$/.test(part.digest))
       throw Error("Inconsistent image");
-    if (offset && (digest2 !== part.digest || type !== part.type || total !== part.total))
+    if (offset && (digest2 !== part.digest || type !== part.type || total2 !== part.total))
       return null;
-    total = part.total;
+    total2 = part.total;
     type = part.type;
     digest2 = part.digest;
     pieces.push(part.content);
     offset += part.content.length;
-  } while (offset < total);
+  } while (offset < total2);
   return "data:" + type + ";base64," + pieces.join("");
 }
 var active = 0;
@@ -11281,9 +11642,9 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
       else if (position3.bottom > bounds.bottom) list.scrollTop += position3.bottom - bounds.bottom;
     }
   }
-  function add(row, parent, key2) {
+  function add(row, parent2, key2) {
     const index = choices.length;
-    choices.push({ row, parent, key: key2 });
+    choices.push({ row, parent: parent2, key: key2 });
     row.id = list.id + "-" + index;
     row.setAttribute("role", "treeitem");
     row.setAttribute("aria-selected", "false");
@@ -11301,12 +11662,12 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
     input.removeAttribute("aria-activedescendant");
     const fragment = document.createDocumentFragment();
     let target = -1;
-    function branch(item, root2, parent = -1) {
+    function branch(item, root2, parent2 = -1) {
       const project = item.kind === "project";
       const frame2 = element("div", project ? "picker-project" : "picker-worktree");
       const row = element("div", "picker-heading");
       const expanded = !folded.has(item.key);
-      const index = add(row, parent, item.key);
+      const index = add(row, parent2, item.key);
       if (item.key === keep) target = index;
       row.setAttribute("aria-level", project ? "1" : "2");
       row.setAttribute("aria-expanded", String(expanded));
@@ -11337,12 +11698,12 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
       frame2.append(row);
       root2.append(frame2);
       if (!expanded) return;
-      const group = element("div", "picker-group");
-      group.id = row.id + "-group";
-      group.setAttribute("role", "group");
-      row.setAttribute("aria-owns", group.id);
-      frame2.append(group);
-      return { group, index };
+      const group2 = element("div", "picker-group");
+      group2.id = row.id + "-group";
+      group2.setAttribute("role", "group");
+      row.setAttribute("aria-owns", group2.id);
+      frame2.append(group2);
+      return { group: group2, index };
     }
     const results = search?.matches;
     for (const project of tree) {
@@ -11732,12 +12093,12 @@ function createRail(pick, close2, refresh) {
         row.insertBefore(glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z", "rail-pin"), mark);
       else if (!fixed) pin?.remove();
       if (!nextGroups.has(item.key)) {
-        let group = groups.get(item.key);
-        if (!group) {
-          group = element("section", "rail-group");
-          group.append(element("div", "rail-heading clip"));
+        let group2 = groups.get(item.key);
+        if (!group2) {
+          group2 = element("section", "rail-group");
+          group2.append(element("div", "rail-heading clip"));
         }
-        nextGroups.set(item.key, group);
+        nextGroups.set(item.key, group2);
       }
       nextRows.set(s.id, item);
     }
@@ -11745,18 +12106,18 @@ function createRail(pick, close2, refresh) {
     groups = nextGroups;
     dirty2 = false;
   }
-  function reconcile(parent, children) {
+  function reconcile(parent2, children) {
     const keep = new Set(children);
-    let child = parent.firstElementChild;
+    let child = parent2.firstElementChild;
     while (child) {
       const next = child.nextElementSibling;
       if (!keep.has(child)) child.remove();
       child = next;
     }
-    child = parent.firstElementChild;
+    child = parent2.firstElementChild;
     for (const item of children) {
       if (item === child) child = child.nextElementSibling;
-      else parent.insertBefore(item, child);
+      else parent2.insertBefore(item, child);
     }
   }
   function draw2(reset = false) {
@@ -11770,22 +12131,22 @@ function createRail(pick, close2, refresh) {
     for (const item of rows.values()) {
       if (!terms.every((term) => item.text.includes(term))) continue;
       visible2.push(item);
-      const group = groups.get(item.key);
-      let children = sections.get(group);
+      const group2 = groups.get(item.key);
+      let children = sections.get(group2);
       if (!children) {
-        const heading = group.firstElementChild;
+        const heading = group2.firstElementChild;
         if (heading.title !== item.name) {
-          group.ariaLabel = item.name;
+          group2.ariaLabel = item.name;
           heading.title = item.name;
           heading.textContent = item.name;
         }
         children = [heading];
-        sections.set(group, children);
+        sections.set(group2, children);
       }
       children.push(item.wrap);
     }
-    for (const group of groups.values()) {
-      reconcile(group, sections.get(group) ?? [group.firstElementChild]);
+    for (const group2 of groups.values()) {
+      reconcile(group2, sections.get(group2) ?? [group2.firstElementChild]);
     }
     if (!visible2.length) {
       const message = sessions3.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
@@ -11911,18 +12272,27 @@ async function appearance() {
   }
   setTypography();
 }
-function glyph2(n) {
+function glyph2(tree) {
   const svg = icon("grid");
-  const paths3 = [
-    "",
-    "M3 4h18v16H3z",
-    "M12 4v16",
-    "M9 4v16M15 4v16",
-    "M12 4v16",
-    "M9 4v8M15 4v8M12 12v8",
-    "M9 4v16M15 4v16"
-  ];
-  svg.querySelector("path").setAttribute("d", "M3 4h18v16H3z " + (n >= 4 ? "M3 12h18 " : "") + paths3[n]);
+  const paths3 = ["M3 4h18v16H3z"];
+  function outline(t, x, y, w, h) {
+    if (typeof t === "number") return;
+    const row = t.axis === "x";
+    const sum = t.parts.reduce((total2, [weight]) => total2 + weight, 0);
+    let offset = 0;
+    for (const [weight, child] of t.parts) {
+      if (offset)
+        paths3.push(
+          row ? "M" + (x + w * offset) + " " + y + "v" + h : "M" + x + " " + (y + h * offset) + "h" + w
+        );
+      const size = weight / sum;
+      if (row) outline(child, x + w * offset, y, w * size, h);
+      else outline(child, x, y + h * offset, w, h * size);
+      offset += size;
+    }
+  }
+  outline(tree, 3, 4, 18, 16);
+  svg.querySelector("path").setAttribute("d", paths3.join(" "));
   return svg;
 }
 function openLayout(anchor, options) {
@@ -11946,15 +12316,17 @@ function openLayout(anchor, options) {
     pop.style.top = Math.max(5, Math.min(innerHeight - pop.offsetHeight - 5, top)) + "px";
   }
   const list = element("div", "layout-list");
-  for (let n = 1; n <= 6; n++) {
+  const current = boardTree(options.board);
+  for (let n = 1; n <= MAX_PANES; n++) {
     const b = button(n + "분할", "count");
     b.dataset.count = String(n);
-    b.setAttribute("aria-pressed", String(n === options.board.slots.length));
-    b.replaceChildren(glyph2(n), element("span", "", String(n)));
+    const selected = n === options.board.slots.length;
+    b.setAttribute("aria-pressed", String(selected));
+    b.replaceChildren(glyph2(selected ? current : columns(n)), element("span", "", String(n)));
     b.disabled = !options.writable;
     b.onclick = () => {
       close2();
-      options.resize(n);
+      if (!selected) options.resize(n);
     };
     list.append(b);
   }
@@ -11965,6 +12337,14 @@ function openLayout(anchor, options) {
   fill.onclick = () => {
     close2();
     options.fill();
+  };
+  const rowLayout = button("한 줄로 펼치기", "menu-action row-layout");
+  rowLayout.hidden = flat(current);
+  rowLayout.disabled = !options.writable;
+  rowLayout.prepend(glyph2(columns(3)));
+  rowLayout.onclick = () => {
+    close2();
+    options.resize(options.board.slots.length);
   };
   const reset = button("균등하게 나누기", "menu-action");
   reset.prepend(icon("reset"));
@@ -12028,10 +12408,10 @@ function openLayout(anchor, options) {
   function draw2() {
     presets.replaceChildren();
     for (const [i, item] of (all ?? []).entries()) {
-      const saved = readSnapshot(item.layout);
+      const saved = readSnapshot(item.layout, true);
       if (!saved) continue;
       const apply = button(item.name, "apply-preset");
-      apply.replaceChildren(glyph2(saved.slots.length), element("span", "clip", item.name));
+      apply.replaceChildren(glyph2(boardTree(saved)), element("span", "clip", item.name));
       apply.disabled = !options.writable;
       apply.onclick = () => {
         close2();
@@ -12101,6 +12481,7 @@ function openLayout(anchor, options) {
     element("div", "section-title", "분할"),
     list,
     fill,
+    rowLayout,
     reset,
     connection,
     quiet2,
@@ -12112,7 +12493,7 @@ function openLayout(anchor, options) {
     element(
       "div",
       "hints",
-      "탭 드래그로 위치 교환 · 빈 곳 두 번 클릭으로 확대\n⌃⌥ 방향키  칸 이동　⌃⌥ K  세션 선택\n⌃⌥ Enter  확대　Esc  복원　⌃⌥ L  배치"
+      "탭을 가장자리로 끌어 분할 · 가운데는 위치 교환\n⌥를 누르고 끌면 전체 너비나 높이로 배치\n⌃⌥ 방향키  칸 이동　⌃⌥ K  세션 선택\n⌃⌥ Enter  확대　Esc  복원　⌃⌥ L  배치"
     )
   );
   anchor.setAttribute("aria-expanded", "true");
@@ -12123,7 +12504,7 @@ function openLayout(anchor, options) {
     if (signal.aborted) return;
     const data = raw === null ? [] : JSON.parse(String(raw));
     if (!Array.isArray(data) || !data.every(
-      (x) => x && typeof x.name === "string" && readSnapshot(x.layout) && Number.isInteger(x.active)
+      (x) => x && typeof x.name === "string" && readSnapshot(x.layout, true) && Number.isInteger(x.active)
     ))
       throw Error();
     all = data;
@@ -12186,20 +12567,287 @@ var menuCss = `
 .hints{border-top:1px solid var(--line);padding:7px 7px 3px;white-space:pre-line;font-size:11px;color:var(--muted);line-height:1.7;margin-top:7px}
 `;
 
-// editor/interaction.ts
-function neighbor(index, count, direction) {
-  if (count < 2) return index;
-  const top = count < 4 ? count : count === 4 ? 2 : 3;
-  const first = index < top;
-  const offset = first ? 0 : top;
-  const width = first ? top : count - top;
-  const col = index - offset;
-  if (direction === "ArrowLeft") return offset + (col + width - 1) % width;
-  if (direction === "ArrowRight") return offset + (col + 1) % width;
-  if (count === top || direction === "ArrowUp" === first) return index;
-  const other = first ? count - top : top;
-  return (first ? top : 0) + Math.floor((col + 0.5) * other / width);
+// editor/pane-drag.ts
+function paneDrop(panes, from, point, alt = false) {
+  let nearest;
+  let reach = 6;
+  for (const pane of panes) {
+    const dx = Math.max(pane.x - point.x, 0, point.x - pane.x - pane.width);
+    const dy = Math.max(pane.y - point.y, 0, point.y - pane.y - pane.height);
+    const distance = Math.hypot(dx, dy);
+    if (distance > reach) continue;
+    nearest = pane;
+    if (!distance) break;
+    reach = distance;
+  }
+  if (!nearest) return;
+  const { slot: target, width, height, header: header2 } = nearest;
+  const own = from === target;
+  const x = point.x - nearest.x;
+  const y = point.y - nearest.y - header2;
+  if (y < 0) {
+    if (own) return;
+    return { target, zone: x < width / 2 ? "left" : "right" };
+  }
+  if (own && y < 18) return;
+  const body = height - header2;
+  const bottom = y > body * 0.8;
+  const pullStraightDown = own && bottom;
+  let zone;
+  if (pullStraightDown) zone = "down";
+  else if (x < width * 0.2) zone = "left";
+  else if (x > width * 0.8) zone = "right";
+  else if (y < body * 0.2) zone = "up";
+  else if (bottom) zone = "down";
+  else return own ? void 0 : { target, zone: "center" };
+  return own || alt ? { target, zone, outer: true } : { target, zone };
 }
+function scrollStep(at, size) {
+  if (at < 0 || at > size) return 0;
+  const band = Math.min(36, size / 3);
+  const distance = Math.min(at, size - at);
+  if (distance >= band) return 0;
+  const speed = Math.ceil((1 - distance / band) * 14);
+  return at < band ? -speed : speed;
+}
+function dragDelay(down, event, sampled) {
+  if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) <= 12) return;
+  return sampled ? 0 : Math.max(0, 50 - (event.timeStamp - down.timeStamp));
+}
+var labels = {
+  left: "왼쪽에 놓기",
+  right: "오른쪽에 놓기",
+  up: "위에 놓기",
+  down: "아래에 놓기",
+  center: "위치 교환"
+};
+function showDrag(handle, owner, root2, stage3, down, actions, signal) {
+  const from = Number(owner.dataset.slot);
+  const origin = root2.getBoundingClientRect();
+  const view = stage3.getBoundingClientRect();
+  const width = stage3.clientWidth, height = stage3.clientHeight;
+  const panes = Array.from(
+    root2.querySelectorAll(":scope > .pane[data-slot]:not([hidden])"),
+    (pane) => {
+      const box = pane.getBoundingClientRect();
+      return {
+        slot: Number(pane.dataset.slot),
+        x: box.left - origin.left,
+        y: box.top - origin.top,
+        width: box.width,
+        height: box.height,
+        header: pane.querySelector(".pane-head").getBoundingClientRect().height
+      };
+    }
+  );
+  const tab = handle.getBoundingClientRect();
+  const offsetX = down.target === handle.parentElement ? tab.width / 2 : down.clientX - tab.left;
+  const offsetY = down.clientY - tab.top;
+  const ghost = document.createElement("div");
+  ghost.className = "grid-drag-tab";
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.style.width = Math.max(94, tab.width) + "px";
+  ghost.style.height = tab.height + "px";
+  ghost.append(...Array.from(handle.childNodes, (node) => node.cloneNode(true)));
+  const overlay = document.createElement("div");
+  overlay.setAttribute("role", "status");
+  const label2 = document.createElement("span");
+  const title2 = document.createElement("bdi");
+  const action2 = document.createTextNode("");
+  label2.append(title2, action2);
+  overlay.append(label2);
+  let anchor = null;
+  owner.classList.add("drag-origin");
+  root2.classList.add("dragging");
+  document.body.append(ghost);
+  let point = down;
+  let alt = down.altKey;
+  let current;
+  let frame2 = 0;
+  function target(event, outer) {
+    const x = event.clientX - view.left;
+    const y = event.clientY - view.top;
+    if (x < 0 || x > width || y < 0 || y > height) return;
+    return paneDrop(panes, from, { x: x + stage3.scrollLeft, y: y + stage3.scrollTop }, outer);
+  }
+  function paint() {
+    frame2 = 0;
+    const next = target(point, alt);
+    ghost.style.transform = `translate3d(${point.clientX - offsetX}px,${point.clientY - offsetY}px,0)`;
+    if (next?.target !== current?.target || next?.zone !== current?.zone || next?.outer !== current?.outer) {
+      current = next;
+      const box = next && actions.preview(next);
+      anchor?.removeAttribute("data-drop-target");
+      anchor = null;
+      if (next && box) {
+        overlay.dataset.gridDrop = next.zone;
+        overlay.toggleAttribute("data-outer", !!next.outer);
+        overlay.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`;
+        if (!next.outer) {
+          anchor = root2.querySelector(
+            '.pane[data-slot="' + next.target + '"] .choose'
+          );
+          anchor?.setAttribute("data-drop-target", "");
+        }
+        title2.textContent = anchor?.querySelector(".clip")?.textContent ?? "";
+        action2.data = (next.outer ? "맨 " : "") + labels[next.zone];
+        if (!overlay.isConnected) root2.append(overlay);
+      } else overlay.remove();
+    }
+    const x = point.clientX - view.left, y = point.clientY - view.top;
+    if (x < 0 || x > width || y < 0 || y > height) return;
+    const dx = scrollStep(x, width), dy = scrollStep(y, height);
+    if (dx || dy) stage3.scrollBy(dx, dy);
+  }
+  function schedule() {
+    if (!frame2) frame2 = requestAnimationFrame(paint);
+  }
+  stage3.addEventListener("scroll", schedule, { signal });
+  signal.addEventListener("abort", () => {
+    if (frame2) cancelAnimationFrame(frame2);
+    anchor?.removeAttribute("data-drop-target");
+    overlay.remove();
+    ghost.remove();
+    owner.classList.remove("drag-origin");
+    root2.classList.remove("dragging");
+  });
+  return {
+    update(event) {
+      if ("clientX" in event) point = event;
+      alt = event.altKey;
+      schedule();
+    },
+    drop(event) {
+      const next = target(event, event.altKey);
+      return next && actions.preview(next) ? next : void 0;
+    }
+  };
+}
+function dragTitle(handle, owner, actions) {
+  let cancelPress;
+  let ignoreClick = false;
+  function afterDrag(event) {
+    if (ignoreClick && event.detail && handle.parentElement?.contains(event.target)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
+  owner.addEventListener("click", afterDrag, true);
+  owner.addEventListener("dblclick", afterDrag, true);
+  owner.addEventListener(
+    "pointerdown",
+    (down) => {
+      if (cancelPress || !down.isPrimary || down.button !== 0) return;
+      ignoreClick = false;
+      const head = handle.parentElement;
+      const grab = down.target === head ? head : handle.contains(down.target) ? handle : null;
+      const root2 = owner.parentElement, stage3 = root2?.parentElement;
+      if (!grab || !root2 || !stage3 || handle.disabled || root2.classList.contains("dragging") || !actions.canDrag())
+        return;
+      const controller = new AbortController();
+      const { signal } = controller;
+      const capture = { signal, capture: true };
+      const id = down.pointerId;
+      let drag;
+      let confirmation;
+      const finish = (drop) => {
+        if (signal.aborted) return;
+        cancelPress = void 0;
+        window.clearTimeout(confirmation);
+        controller.abort();
+        if (grab.hasPointerCapture(id)) grab.releasePointerCapture(id);
+        if (drop) actions.move(drop);
+        else if (drag) actions.cancel();
+      };
+      const cancel = () => finish();
+      cancelPress = cancel;
+      grab.setPointerCapture(id);
+      const move = (event) => {
+        if (!drag) {
+          const wait = dragDelay(down, event, confirmation !== void 0);
+          window.clearTimeout(confirmation);
+          confirmation = void 0;
+          if (wait === void 0) return;
+          if (wait) {
+            confirmation = window.setTimeout(() => move(event), wait);
+            return;
+          }
+          ignoreClick = true;
+          if (!actions.canDrag() || !grab.isConnected || root2.classList.contains("dragging"))
+            return cancel();
+          drag = showDrag(handle, owner, root2, stage3, down, actions, signal);
+          const changes = new MutationObserver(() => {
+            if (!handle.isConnected || owner.parentElement !== root2 || root2.parentElement !== stage3)
+              cancel();
+          });
+          for (let node = handle.parentElement; node; node = node.parentElement)
+            changes.observe(node, { childList: true });
+          signal.addEventListener("abort", () => changes.disconnect());
+        }
+        drag.update(event);
+      };
+      window.addEventListener(
+        "pointermove",
+        (event) => {
+          if (event.pointerId !== id) return;
+          if (!(event.buttons & 1)) return cancel();
+          move(event);
+        },
+        capture
+      );
+      window.addEventListener(
+        "pointerup",
+        (event) => {
+          if (event.pointerId !== id) return;
+          if (confirmation !== void 0) move(event);
+          finish(
+            drag && grab.isConnected && !handle.disabled && actions.canDrag() ? drag.drop(event) : void 0
+          );
+        },
+        capture
+      );
+      const lost = (event) => {
+        if (event.pointerId === id) cancel();
+      };
+      window.addEventListener("pointercancel", lost, capture);
+      window.addEventListener("lostpointercapture", lost, capture);
+      const key2 = (event) => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === "Alt") drag?.update(event);
+        if (event.key === "Escape" && event.type === "keydown") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          ignoreClick = true;
+          cancel();
+        }
+      };
+      window.addEventListener("keydown", key2, capture);
+      window.addEventListener("keyup", key2, capture);
+      window.addEventListener("blur", cancel, { signal });
+      window.addEventListener("resize", cancel, { signal });
+      document.addEventListener("visibilitychange", cancel, { signal });
+      document.addEventListener("compositionstart", cancel, capture);
+    },
+    true
+  );
+  return () => cancelPress?.();
+}
+var dragCss = `
+ .pane-head{touch-action:none}
+ .grid.dragging{overflow:clip}
+ .dragging,.dragging .pane-head,.dragging .choose{cursor:grabbing!important;user-select:none}
+ .drag-origin .choose{opacity:.5}
+ .dragging .choose[data-drop-target]{color:var(--fg);background:rgba(59,130,246,.15);box-shadow:inset 0 0 0 1px rgba(59,130,246,.55)}
+ .grid-drag-tab{position:fixed;top:0;left:0;z-index:10001;pointer-events:none;will-change:transform;display:flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--orca-popover,var(--bg));color:var(--fg);box-shadow:0 4px 16px #0002,0 1px 3px #0002;font-size:12px;font-weight:500;white-space:nowrap}
+ .grid-drag-tab svg{width:13px;height:13px;color:var(--muted)}
+ [data-grid-drop]{position:absolute;z-index:9;pointer-events:none;display:flex;align-items:flex-start;justify-content:center;border:2px solid rgba(59,130,246,.5);border-radius:6px;background:rgba(59,130,246,.2)}
+ [data-grid-drop=center]{border-style:dashed}
+ [data-grid-drop] span{position:sticky;top:44px;left:8px;right:8px;margin-top:12px;padding:3px 9px;display:flex;align-items:center;gap:6px;max-width:calc(100% - 16px);font-size:11px;font-weight:500;white-space:nowrap;color:var(--fg);background:var(--orca-popover,var(--bg));border-radius:6px;box-shadow:0 1px 6px #0002}
+ [data-grid-drop] bdi{overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+ [data-grid-drop] bdi:empty{display:none}
+`;
+
+// editor/interaction.ts
 function received(row) {
   return row.role !== "user" || row.recallable === false && !row.steering;
 }
@@ -12247,62 +12895,11 @@ function firstNew(previous, next, missed) {
   );
   return idx < 0 ? void 0 : idx;
 }
-function dragTitle(handle, owner, exchange) {
-  let drag;
-  let ignoreClick = false;
-  const clear = () => {
-    drag?.target?.classList.remove("drag-over");
-    owner.classList.remove("drag-origin");
-    owner.parentElement?.classList.remove("dragging");
-    drag = void 0;
-  };
-  handle.addEventListener("pointerdown", (e) => {
-    ignoreClick = false;
-    if (e.button !== 0 || !e.isPrimary || handle.disabled || owner.classList.contains("zoomed"))
-      return;
-    drag = { pointer: e.pointerId, x: e.clientX, y: e.clientY, started: false };
-    handle.setPointerCapture(e.pointerId);
-  });
-  handle.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.pointer) return;
-    if (!drag.started && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
-    drag.started = true;
-    owner.classList.add("drag-origin");
-    owner.parentElement?.classList.add("dragging");
-    const to = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-slot]");
-    if (to !== drag.target) {
-      drag.target?.classList.remove("drag-over");
-      drag.target = to && to !== owner ? to : void 0;
-      drag.target?.classList.add("drag-over");
-    }
-  });
-  handle.addEventListener("pointerup", (e) => {
-    if (drag?.pointer !== e.pointerId) return;
-    const target = drag.target;
-    ignoreClick = drag.started;
-    clear();
-    if (target?.isConnected) exchange(Number(target.dataset.slot));
-  });
-  handle.addEventListener(
-    "click",
-    (e) => {
-      if (ignoreClick && e.detail) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      }
-      ignoreClick = false;
-    },
-    true
-  );
-  handle.addEventListener("lostpointercapture", clear);
-  handle.addEventListener("pointercancel", clear);
-  return clear;
-}
 
 // editor/main.ts
 setImageLoader(loadChatImage);
 style(
-  pickerCss + menuCss + railCss + queueCss + workerDockCss + questionCss + findCss + markdownCss + imagesCss + fileMenuCss + filePaneCss + previewStyles + attachmentsCss + connectionCss + replyCss + suggestionCss + optionsCss
+  pickerCss + menuCss + dragCss + railCss + queueCss + workerDockCss + questionCss + findCss + markdownCss + imagesCss + fileMenuCss + filePaneCss + previewStyles + attachmentsCss + connectionCss + replyCss + suggestionCss + optionsCss
 );
 void appearance();
 void loadFilePreference();
@@ -12503,7 +13100,7 @@ function assign(changes, index) {
     if (!lookup.has(s.id) || pos >= slots.length) return;
     slots[pos] = s.id;
   }
-  setSlots(slots, index);
+  setBoard({ board: { ...board, slots }, active: index });
 }
 function giveFocus(index) {
   const c = cells2[index];
@@ -12521,6 +13118,10 @@ function giveFocus(index) {
   }
   if (c.questions.blocking()) {
     c.questions.node.focus({ preventScroll: true });
+    return;
+  }
+  if (c.queue.editing()) {
+    c.queue.node.querySelector("textarea")?.focus({ preventScroll: true });
     return;
   }
   if (c.input.disabled) {
@@ -12574,8 +13175,9 @@ function fillRecent() {
     announce();
   }
 }
-function setSlots(slots, index, splits = board.splits) {
-  if (!writeable()) return;
+function setBoard({ board: next, active: index }) {
+  if (!writeable()) return false;
+  const { slots } = next;
   if ([...sending].some((id) => board.slots.includes(id) && !slots.includes(id))) {
     operationError = "전송 중인 칸은 전송이 끝나면 닫을 수 있어요.";
     announce();
@@ -12588,13 +13190,13 @@ function setSlots(slots, index, splits = board.splits) {
     position();
     return;
   }
-  board.splits = splits;
-  board.slots = slots;
+  board = next;
   active2 = Math.max(0, Math.min(index, slots.length - 1));
   operationError = "";
   draw();
   persist();
   rememberFocus();
+  return true;
 }
 function close(index) {
   if (!writeable()) return;
@@ -12602,31 +13204,26 @@ function close(index) {
   if (id && sending.has(id)) return;
   if (id && !cells2[index].queue.editing()) rail.remember(id);
   zoomed = false;
-  const slots = board.slots.slice();
-  slots.splice(index, 1);
-  setSlots(slots.length ? slots : [null], index < active2 ? active2 - 1 : active2);
+  if (setBoard(closePane(board, index, active2))) giveFocus(active2);
 }
 function canAddPane() {
-  return writeable() && !!layoutRows[board.slots.length + 1];
+  return writeable() && board.slots.length < MAX_PANES;
 }
 function addPane() {
   if (!canAddPane()) return;
-  const index = board.slots.length;
   zoomed = false;
-  setSlots([...board.slots, null], index);
-  giveFocus(index);
-  choose(index, cells2[index].change);
+  const next = addColumn(board);
+  if (!setBoard(next)) return;
+  giveFocus(next.active);
+  choose(next.active, cells2[next.active].change);
 }
 function changeCount(count) {
   if (!writeable()) return;
   zoomed = false;
-  if (count === board.slots.length) {
-    position();
-    return;
-  }
-  const next = resize(board.slots, count, active2);
+  const slots = resize(board.slots, count, active2);
   const selected = board.slots[active2];
-  setSlots(next, selected ? next.indexOf(selected) : active2);
+  const index = selected ? slots.indexOf(selected) : active2;
+  if (setBoard({ board: { ...board, slots, tree: void 0 }, active: index })) giveFocus(active2);
 }
 function toggleZoom(index) {
   if (cells2.length < 2) return;
@@ -12656,7 +13253,7 @@ function layoutMenu(cell) {
     reset: () => {
       if (writeable()) {
         zoomed = false;
-        delete board.splits[cells2.length];
+        board = balance(board);
         position();
         persist();
       }
@@ -12664,20 +13261,14 @@ function layoutMenu(cell) {
     apply: (saved, index) => {
       if (writeable()) {
         zoomed = false;
-        setSlots(saved.slots, index, saved.splits);
+        if (setBoard({ board: saved, active: index })) giveFocus(active2);
       }
     }
   });
 }
-function swap(from, to) {
-  if (zoomed || !writeable() || from === to || !cells2[to]) return;
-  const slots = board.slots.slice();
-  [slots[from], slots[to]] = [slots[to], slots[from]];
-  setSlots(slots, to);
-  giveFocus(to);
-}
 document.addEventListener("keydown", (e) => {
-  if (e.isComposing || e.keyCode === 229 || menuOpen() || !cells2[active2]) return;
+  if (e.isComposing || e.keyCode === 229 || menuOpen() || !cells2[active2] || root.matches(".dragging,.resizing"))
+    return;
   if (e.key === "Escape" && cells2[active2].reply.active() && !cells2[active2].input.disabled) {
     e.preventDefault();
     cells2[active2].reply.clear();
@@ -12695,7 +13286,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) return;
-  if (e.code.startsWith("Arrow")) giveFocus(neighbor(active2, cells2.length, e.code));
+  if (e.code.startsWith("Arrow") && !zoomed && layout) giveFocus(layout.neighbor(active2, e.code));
   else if (e.code === "KeyB") {
     if (rail.node.hidden) showRail(true);
     else closeRail();
@@ -12726,8 +13317,32 @@ var Cell = class {
     this.remove.onclick = () => close(this.index);
     this.pick.onclick = () => choose(this.index, this.pick);
     this.pick.prepend(icon("plus"));
-    this.cancelDrag = dragTitle(this.change, this.node, (target) => swap(this.index, target));
-    this.head.title = "빈 곳을 두 번 클릭해 확대 또는 복원";
+    let beforeDrag = index;
+    this.head.addEventListener(
+      "pointerdown",
+      () => {
+        beforeDrag = active2;
+      },
+      true
+    );
+    this.cancelDrag = dragTitle(this.change, this.node, {
+      canDrag: () => !this.disposed && !this.node.hidden && !this.change.disabled && !zoomed && writeable() && cells2.length > 1 && !menuOpen() && !root.matches(".resizing") && !cells2.some((c) => c.editing),
+      preview: (drop) => {
+        const next = movePane(board, this.index, drop);
+        if (!next) return;
+        return geometry(boardTree(next.board), stage2.clientWidth, stage2.clientHeight).boxes[next.active];
+      },
+      move: (drop) => {
+        const next = movePane(board, this.index, drop);
+        if (next && setBoard(next)) giveFocus(next.active);
+      },
+      cancel: () => {
+        if (this.disposed || !cells2[beforeDrag]) return;
+        if (document.hasFocus() && document.activeElement === this.change) giveFocus(beforeDrag);
+        else focus(beforeDrag);
+      }
+    });
+    this.head.title = "탭을 가장자리로 끌어 분할 · 빈 곳을 두 번 클릭해 확대 또는 복원";
     this.head.ondblclick = (e) => {
       if (e.target === this.head) toggleZoom(this.index);
     };
@@ -13367,7 +13982,7 @@ var Cell = class {
     const id = this.id;
     const s = id && lookup.get(id);
     const info = s ? title(s) : this.id ? "세션 다시 선택" : "세션 선택";
-    const label2 = info + "\n" + (s ? subtitle(s) + " · 드래그로 위치 교환" : "");
+    const label2 = info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
     const signature = label2 + (s ? s.state : "");
     if (signature !== this.lastLabel) {
       this.lastLabel = signature;
@@ -14146,22 +14761,22 @@ function position() {
   const shown = cells2.filter((c) => !c.node.hidden);
   quiet.update();
   reportVisible();
-  const n = shown.length;
-  const rows = layoutRows[n];
-  if (!rows?.length) return disposeLayout();
-  if (railButton.parentElement !== shown[0].head) shown[0].head.prepend(railButton);
-  const rightLayout = shown[rows[0] - 1].layout;
+  if (!shown.length) return disposeLayout();
+  const tree = zoomed ? 0 : boardTree(board);
+  const left = shown[corner(tree, "left")].head;
+  if (railButton.parentElement !== left) left.prepend(railButton);
+  const rightLayout = shown[corner(tree, "right")].layout;
   if (!canAddPane()) addPaneButton.remove();
   else if (addPaneButton.nextElementSibling !== rightLayout) rightLayout.before(addPaneButton);
-  root.style.minWidth = rows[0] * 190 + "px";
-  root.style.minHeight = rows.length * 185 + "px";
+  const min = minimum(tree);
+  root.style.minWidth = min.width + "px";
+  root.style.minHeight = min.height + "px";
   const nodes = shown.map((c) => c.node);
-  const splits = validSplits(n, board.splits[n]);
-  if (layout?.reuse(nodes, splits)) return;
+  if (layout?.reuse(nodes, tree)) return;
   disposeLayout();
-  layout = layoutGrid(root, nodes, splits, (cuts) => {
-    if (!valid2 || doc.readOnly) return;
-    board.splits[n] = cuts;
+  layout = layoutGrid(root, nodes, tree, (next) => {
+    if (!writeable() || zoomed) return;
+    board = saveTree(board, next);
     persist();
   });
 }
@@ -14169,6 +14784,7 @@ function draw() {
   menuClose?.();
   sessionPicker?.dismiss();
   const previous = new Set(cells2);
+  const added = [];
   cells2 = board.slots.map((ref, index) => {
     const old = Array.from(previous).find((c) => c.id === ref);
     const cell = old ?? new Cell(index, ref);
@@ -14177,14 +14793,17 @@ function draw() {
       cell.node.dataset.slot = String(index);
       cell.index = index;
     }
-    if (!old) root.append(cell.node);
+    if (!old) {
+      root.append(cell.node);
+      added.push(cell);
+    }
     return cell;
   });
   previous.forEach((c) => c.dispose());
   position();
   focus(Math.min(active2, cells2.length - 1));
   controls2(lookup);
-  for (const c of cells2) {
+  for (const c of added) {
     c.grow();
     void c.refresh();
   }
@@ -14201,7 +14820,7 @@ function receiveLayout(next) {
   return true;
 }
 function canReceiveLayout() {
-  return valid2 && !muted && !saving && !saveError2 && !document.hidden && !sending.size && !menuOpen() && !root.matches(".dragging") && !root.querySelector("[data-grid-divider]:active, .choose:active") && !cells2.some((c) => c.editing || c.queue.editing() || c.changingOption);
+  return valid2 && !muted && !saving && !saveError2 && !document.hidden && !sending.size && !menuOpen() && !root.matches(".dragging, .resizing") && !root.querySelector("[data-grid-divider]:active, .choose:active") && !cells2.some((c) => c.editing || c.queue.editing() || c.changingOption);
 }
 async function load4(text) {
   const gen = ++revision;

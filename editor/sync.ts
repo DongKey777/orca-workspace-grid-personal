@@ -1,7 +1,7 @@
-import { validSplits } from "./layout";
-
-export type Slot = string | null;
-export type Board = { version: 1; slots: Slot[]; splits: Record<string, number[]> };
+import { legacyRows, validSplits } from "./layout";
+import { boardTree, weights, type Board, type Slot } from "./board";
+import { MAX_PANES, readTile, type Tile, type Part } from "./tiling";
+export type { Board, Slot } from "./board";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function newId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -17,20 +17,40 @@ export function parseBoard(text: string): Board | null {
   return parseLayout(text, 1);
 }
 
-function parseLayout(text: string, version: 1 | 2): Board | null {
+function previousGrid(
+  count: number,
+  cuts: number[] | undefined,
+  preset: boolean,
+): Tile | undefined {
+  if (count < 4) return;
+  const defaults = validSplits(count, undefined);
+  if (!preset && (!cuts || defaults.every((v, i) => Math.abs(cuts[i] - v) < 1e-8))) return;
+  const values = cuts ?? defaults;
+  const heights = weights(values.slice(-1));
+  let slot = 0,
+    offset = 0;
+  const parts = legacyRows[count].map((length, i): Part => {
+    const spans = weights(values.slice(offset, offset + length - 1));
+    offset += length - 1;
+    return [heights[i], { axis: "x", parts: spans.map((w): Part => [w, slot++]) }];
+  });
+  return { axis: "y", parts };
+}
+
+function parseLayout(text: string, version: 1 | 2, preset = false): Board | null {
   if (text.length > 8192) return null;
   try {
     const record = JSON.parse(text);
     if (
       record.version !== version ||
-      Object.keys(record).some((k) => !["version", "slots", "splits"].includes(k))
+      Object.keys(record).some((k) => !["version", "slots", "splits", "tree"].includes(k))
     )
       return null;
     const slots = record.slots;
     if (
       !Array.isArray(slots) ||
       slots.length < 1 ||
-      slots.length > 6 ||
+      slots.length > MAX_PANES ||
       slots.some(
         (s) =>
           s !== null && (typeof s !== "string" || (version === 1 ? !uuid.test(s) : !isChatId(s))),
@@ -44,7 +64,12 @@ function parseLayout(text: string, version: 1 | 2): Board | null {
       if (!/^[2-6]$/.test(key)) return null;
       splits[key] = validSplits(Number(key), value);
     }
-    return { version: 1, slots, splits };
+    const tree =
+      record.tree === undefined
+        ? previousGrid(slots.length, splits[slots.length], preset)
+        : readTile(record.tree, slots.length);
+    if (record.tree !== undefined && tree === undefined) return null;
+    return { version: 1, slots, splits, ...(tree === undefined ? {} : { tree }) };
   } catch {
     return null;
   }
@@ -80,11 +105,12 @@ export function layoutKey(seed: Board) {
   );
 }
 
-export function readSnapshot(raw: unknown) {
-  return typeof raw === "string" ? parseLayout(raw, 2) : null;
+export function readSnapshot(raw: unknown, preset = false) {
+  return typeof raw === "string" ? parseLayout(raw, 2, preset) : null;
 }
 export function snapshot(board: Board) {
-  return JSON.stringify({ version: 2, slots: board.slots, splits: board.splits });
+  const tree = board.tree ?? (board.slots.length >= 4 ? boardTree(board) : undefined);
+  return JSON.stringify({ version: 2, slots: board.slots, splits: board.splits, tree });
 }
 
 export function followLayout(
