@@ -2382,9 +2382,9 @@ function position() {
   const rows = layoutRows[n];
   if (!rows?.length) return disposeLayout();
   if (railButton.parentElement !== shown[0].head) shown[0].head.prepend(railButton);
-  const right = shown[rows[0] - 1].head;
+  const rightLayout = shown[rows[0] - 1].layout;
   if (!canAddPane()) addPaneButton.remove();
-  else if (addPaneButton.parentElement !== right) right.append(addPaneButton);
+  else if (addPaneButton.nextElementSibling !== rightLayout) rightLayout.before(addPaneButton);
   root.style.minWidth = rows[0] * 190 + "px";
   root.style.minHeight = rows.length * 185 + "px";
   const nodes = shown.map((c) => c.node);

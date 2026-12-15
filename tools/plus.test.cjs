@@ -55,12 +55,29 @@ async function run() {
     };
     const pane = (i) => page.locator(`.grid .pane[data-slot="${i}"]`);
     const plus = page.getByRole("button", { name: "분할 추가", exact: true });
-    const add = async () => {
-      const button = await plus.boundingBox();
+    const checkHeader = async () => {
+      const controls = await plus.evaluate((button) =>
+        Array.from(button.closest(".pane-head").querySelectorAll("button"))
+          .slice(-3)
+          .map((el) => ({
+            label: el.getAttribute("aria-label"),
+            rect: el.getBoundingClientRect().toJSON(),
+          })),
+      );
+      assert.deepEqual(
+        controls.map((item) => item.label),
+        ["분할 추가", "분할 및 배치", "분할에서 빼기"],
+      );
+      const [add, layout, close] = controls.map((item) => item.rect);
+      assert.ok(add.right <= layout.left && (!close.width || layout.right <= close.left));
+      const last = close.width ? close : layout;
       const grid = await page.locator(".grid").boundingBox();
-      const right = grid.x + grid.width - button.x - button.width;
-      const top = button.y - grid.y;
-      assert.ok(right >= 0 && right < button.width && top >= 0 && top < button.height);
+      const right = grid.x + grid.width - last.right;
+      const top = add.top - grid.y;
+      assert.ok(right >= 0 && right < last.width && top >= 0 && top < add.height);
+    };
+    const add = async () => {
+      await checkHeader();
       await plus.click();
       await page.locator(".picker input:focus").waitFor();
     };
@@ -75,6 +92,7 @@ async function run() {
     await pane(2).locator(".compose textarea:focus").waitFor();
     assert.deepEqual((await readLayout()).slots, [...chats, "example-chat-2"]);
 
+    await checkHeader();
     await pane(0).locator(".maximize").click();
     for (let count = 3; count < 6; ++count) {
       await add();
@@ -86,6 +104,7 @@ async function run() {
     assert.deepEqual((await readLayout()).slots, [...chats, "example-chat-2", null, null, null]);
     await pane(5).locator(".close").click();
     assert.equal(await plus.count(), 1);
+    await checkHeader();
     assert.equal(await draft.inputValue(), "작성 중인 초안");
     await mount([null]);
     await add();

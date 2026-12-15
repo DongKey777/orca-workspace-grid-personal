@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 b39b0adf479bda769e543fd19d7a622e970eb11946e29cbb16f6ef1889667757
-// Payload SHA-256 f238f59d75c1ef9127741a23939d82dde5c24c7df89819cedf17e724bab590e8
+// Sources SHA-256 c09a4bdf913cb81c1f305bc01028f16197f61ea228820f8cbe2b65ec296a5c91
+// Payload SHA-256 67ac7a9d058c29d24a8f4df24e6ae8ea0bd6a888b6c9455319d27ce96c0d272a
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -14150,9 +14150,9 @@ function position() {
   const rows = layoutRows[n];
   if (!rows?.length) return disposeLayout();
   if (railButton.parentElement !== shown[0].head) shown[0].head.prepend(railButton);
-  const right = shown[rows[0] - 1].head;
+  const rightLayout = shown[rows[0] - 1].layout;
   if (!canAddPane()) addPaneButton.remove();
-  else if (addPaneButton.parentElement !== right) right.append(addPaneButton);
+  else if (addPaneButton.nextElementSibling !== rightLayout) rightLayout.before(addPaneButton);
   root.style.minWidth = rows[0] * 190 + "px";
   root.style.minHeight = rows.length * 185 + "px";
   const nodes = shown.map((c) => c.node);
