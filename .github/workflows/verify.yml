@@ -20,7 +20,7 @@ jobs:
   verify:
     # The automatic pairing and first-run tests exercise macOS-specific branches.
     runs-on: ${{ inputs.apple_silicon && 'macos-latest' || 'macos-26-intel' }}
-    # A slow Intel runner can take over ten minutes to reach the final six-pane benchmark.
+    # A slow Intel runner can take over ten minutes to reach the last browser benchmark.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -61,6 +61,7 @@ jobs:
             node tools/browser/node_modules/playwright/cli.js install chromium
           fi
           node tools/file-actions.test.cjs
+          node tools/image-recovery.test.cjs
           node tools/file-preview.test.cjs
           node tools/composer-input.test.cjs
           node tools/transcript.test.cjs
@@ -71,4 +72,4 @@ jobs:
           node tools/arrangement.test.cjs
           node tools/session-tree.test.cjs
           node tools/ui-smoke.cjs
-          GRID_RESULTS="$RUNNER_TEMP/grid" GRID_COUNTS=6 GRID_SAMPLES=9 node tools/browser/benchmark.cjs .
+          GRID_RESULTS="$RUNNER_TEMP/grid" GRID_COUNTS=6,8 GRID_SAMPLES=9 node tools/browser/benchmark.cjs .

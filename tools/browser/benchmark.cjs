@@ -60,6 +60,15 @@ function seed({ count, turns, tail, trace, mixed }) {
     updatedAt: 1000000 - i,
   }));
   const ids = sessions.slice(0, count).map((x) => x.id);
+  const worktrees = sessions
+    .filter((_, i) => i % 6 === 0)
+    .map(({ workspace, workspaceId, project, projectId }, i) => ({
+      workspace,
+      workspaceId,
+      project,
+      projectId,
+      ...(i % 3 ? { parentWorkspaceId: "w" + (i - 1) } : {}),
+    }));
   const now = Date.now();
   const conversation = (id) => {
     const rows = [];
@@ -151,9 +160,7 @@ function seed({ count, turns, tail, trace, mixed }) {
     splits: {},
   });
   testGrid.storage["grid.rail.open.v1"] = true;
-  const pages = new Map(
-    sessions.slice(0, count + 2).map(({ id }) => [id, conversation(id)]),
-  );
+  const pages = new Map(sessions.slice(0, count + 2).map(({ id }) => [id, conversation(id)]));
   const old = orca.plugin.request;
   const records = {};
   const init = { ids, pages, sessions, records, errors: [], eventDurations: [] };
@@ -161,6 +168,7 @@ function seed({ count, turns, tail, trace, mixed }) {
   orca.plugin.request = async (method, args) => {
     records[method] = (records[method] || 0) + 1;
     if (method === "grid.list") return { sessions: structuredClone(sessions) };
+    if (method === "grid.worktrees") return { worktrees: structuredClone(worktrees) };
     if (method === "grid.options" && args.action === "get")
       return {
         agent: "codex",
