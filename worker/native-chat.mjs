@@ -15,11 +15,13 @@ import { toolImages } from "./images.mjs";
 import { stripSentImagePromptMarkers } from "./image-markers.mjs";
 import { splitFiles, formatFile } from "./file-refs.mjs";
 import { visualLines, withoutPendingVisual } from "./visual-lines.mjs";
+import { readSkillRefs, resolveSkills, sameTargetGeneration } from "./skill-refs.mjs";
+import { validAgentId } from "./catalog.mjs";
+import { chatScope, tail } from "./session-scope.mjs";
+
+export { chatScope, tail };
 
 const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-export function chatScope({ runtimeId, sessionId, worktreeId }, epoch) {
-  return hash([runtimeId, sessionId, epoch, worktreeId]);
-}
 function refuse(code = "conflict") {
   throw Object.assign(new Error(code), { code });
 }
@@ -120,9 +122,10 @@ function projectItem(item, prompts, imageRef, attachments, roster, streaming) {
           : block.text,
       )
       .join("\n");
-    const source = streaming && b.role === "assistant" && b.completedAt == null
-      ? withoutPendingVisual(raw)
-      : raw;
+    const source =
+      streaming && b.role === "assistant" && b.completedAt == null
+        ? withoutPendingVisual(raw)
+        : raw;
     const text = source.trim();
     if (text || images.length) {
       const body = b.role === "user" && attachments ? attachments(text, images.length) : { text };
@@ -213,6 +216,13 @@ function queueView(target, page, imageRef, attachments) {
   const origins = new Map(messages?.map((item) => [item.messageId, item]));
   for (const card of cards) {
     const origin = origins.get(card.id);
+    if (
+      card.editable &&
+      !card.targetAgent &&
+      validAgentId(origin.targetAgent) &&
+      origin.targetAgent !== target.agent
+    )
+      card.editAgent = origin.targetAgent;
     if (card.images && imageRef)
       card.imageRefs = origin.body.blocks
         .filter((b) => b.type === "image-ref")
@@ -253,19 +263,6 @@ function queueView(target, page, imageRef, attachments) {
       cards.every((card) => card.sendable && !origins.get(card.id).paused);
   }
   return { key, cards, ...(page.queuePause ? { pause: page.queuePause.reason } : {}) };
-}
-
-export async function tail(call, target, limit, signal) {
-  const { runtimeId, sessionId } = target;
-  const result = await call(
-    runtimeId,
-    "agentSession.history",
-    { sessionId, direction: "tail", limit },
-    signal,
-  );
-  if (!result?.ok || result.page?.sessionId !== sessionId || !Array.isArray(result.page.items))
-    refuse();
-  return result.page;
 }
 
 const currentTurnKey = (target, page) => {
@@ -479,6 +476,8 @@ export async function nativeHistory(
   };
 }
 
+const editAgent = (card, target) => card.editAgent ?? card.targetAgent ?? target.agent;
+
 // Leases belong to a single open editor, session and message. Keep no message text here.
 export function queueActions(call, targetFor, resolveFiles) {
   const leases = new Map();
@@ -487,7 +486,9 @@ export function queueActions(call, targetFor, resolveFiles) {
     const { id, action, messageId, editId, key, fingerprint } = input;
     let text = input.text;
     if (
+      typeof caller !== "string" ||
       !caller ||
+      (action !== "update" && Object.hasOwn(input, "skillRefs")) ||
       typeof editId !== "string" ||
       !/^[0-9a-f-]{36}$/i.test(editId) ||
       typeof messageId !== "string" ||
@@ -530,12 +531,17 @@ export function queueActions(call, targetFor, resolveFiles) {
       let batch;
       let images, skills;
       if (action !== "release") {
-        if (current && current.expires <= Date.now()) refuse();
+        if (
+          current &&
+          (current.expires <= Date.now() || !sameTargetGeneration(current.target, target))
+        )
+          refuse();
         const page = await tail(call, target, 1, signal);
         const view = queueView(target, page);
         if (key !== view.key) refuse();
         card = view.cards.find((c) => c.id === messageId);
         if (!card || card.fingerprint !== fingerprint) refuse();
+        if (current && current.agent !== editAgent(card, target)) refuse();
         if (
           action === "resume" &&
           (card !== view.cards[0] || !card.pauseKey || card.pauseKey !== input.batchKey)
@@ -551,9 +557,30 @@ export function queueActions(call, targetFor, resolveFiles) {
             refuse();
         }
         if (action === "update") {
-          const original = page.queuedMessages.find((m) => m.messageId === messageId).body;
-          skills = original.skills;
-          if (typeof text !== "string") refuse("invalid_params");
+          const message = page.queuedMessages.find((m) => m.messageId === messageId);
+          const original = message.body;
+          if (!card.editable) refuse("not_permitted");
+          if (typeof text !== "string" || text.includes("\0")) refuse("invalid_params");
+          const refs = readSkillRefs(input.skillRefs);
+          if (refs.length || original.skills?.length || text.startsWith("/")) {
+            skills = await resolveSkills(call, target, signal, {
+              epoch: page.epoch,
+              agent: message.targetAgent ?? target.agent,
+              text,
+              refs,
+              original,
+            });
+            const latest = queueView(target, await tail(call, target, 1, signal));
+            const checked = latest.cards.find((c) => c.id === messageId);
+            if (
+              latest.key !== key ||
+              !checked?.editable ||
+              checked.fingerprint !== fingerprint ||
+              editAgent(checked, target) !== current.agent ||
+              !sameTargetGeneration(target, await targetFor(id, signal))
+            )
+              refuse();
+          }
           const raw = original.blocks
             .filter((b) => b.type === "text")
             .map((b) => b.text)
@@ -612,6 +639,8 @@ export function queueActions(call, targetFor, resolveFiles) {
         }
         runtimeFence = page.fence;
       }
+      if (signal?.aborted) refuse("cancelled");
+      if (action === "update" && current.expires <= Date.now()) refuse();
       const { method, params } = queueParams({
         action,
         sessionId: target.sessionId,
@@ -637,7 +666,13 @@ export function queueActions(call, targetFor, resolveFiles) {
           result.remainingMs < 500
         )
           refuse();
-        leases.set(lock, { target, key, fingerprint, expires: Date.now() + result.remainingMs });
+        leases.set(lock, {
+          target,
+          agent: editAgent(card, target),
+          key,
+          fingerprint,
+          expires: Date.now() + result.remainingMs,
+        });
         return { leaseMs: result.remainingMs };
       }
       if (result.ok !== true) refuse();

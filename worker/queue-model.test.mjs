@@ -106,6 +106,9 @@ test("a plain text replacement cannot drop commands, attachments or selected ski
   for (const extra of [
     { command: { name: "compact" } },
     { skills: [{ name: "build", path: "task" }] },
+    { skills: [{ path: "/task" }] },
+    { skills: [{ name: "build", path: "/skills/../task" }] },
+    { skills: [{ name: "build", path: "/task", extra: "private" }] },
     { blocks: [{ type: "image-ref", path: "photo.png" }] },
     { origin: "automation-run" },
     { from: { title: "other" } },

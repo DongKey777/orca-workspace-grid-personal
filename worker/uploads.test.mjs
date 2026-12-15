@@ -18,6 +18,7 @@ const key = createHash("sha256")
 function fixture() {
   const files = new Map();
   const sent = [];
+  const reads = [];
   const settings = { target: owner, fence: 1, approved: true };
   const service = createUploads(
     async (rid, method, args) => {
@@ -50,6 +51,18 @@ function fixture() {
         if (settings.optionsFailure) throw Error("options unavailable");
         return { steering: settings.steering };
       }
+      if (method === "status.get") {
+        reads.push({ method, args });
+        return {
+          runtimeId: rid,
+          capabilities: settings.capabilities ?? ["agent-session.send-skills.v1"],
+        };
+      }
+      if (method === "agentSession.commands") {
+        reads.push({ method, args });
+        await settings.onCommands?.();
+        return { commands: settings.commands };
+      }
       if (method === "agentSession.history")
         return {
           ok: true,
@@ -76,6 +89,10 @@ function fixture() {
       throw Error("Unexpected call");
     },
     async () => settings.target,
+    async (target, fromAgent, pick) => {
+      assert.equal(fromAgent, target.agent);
+      assert.deepEqual(pick, { agent: "codex", options: { model: "gpt" } });
+    },
   );
   const upload = (input, caller = panel) => service.upload({ id, ...input }, undefined, caller);
   async function add(name = "보기.png", content = "c2FtcGxl") {
@@ -93,7 +110,7 @@ function fixture() {
       undefined,
       panel,
     );
-  return { service, files, sent, settings, upload, add, send };
+  return { service, files, sent, settings, upload, add, send, reads };
 }
 
 test("mixed uploads reproduce Orca's fenced, ordered attachment operation without exposing paths to the panel", async () => {
@@ -224,7 +241,7 @@ test("a stale queue key and excess images cannot dispatch; empty files remain fi
 });
 
 test("a text-only reply uses the same checked session and rejects a stale fence before dispatch", async () => {
-  const { settings, sent, send } = fixture();
+  const { settings, sent, send, reads } = fixture();
   const text = "> Replying to my earlier message:\n> 질문\n\n답장";
   await assert.rejects(send([], { text: "  " }), /invalid_params/);
   await send([], { text });
@@ -232,6 +249,133 @@ test("a text-only reply uses the same checked session and rejects a stale fence 
   settings.fence = 2;
   await assert.rejects(send([], { text }), /conflict/);
   assert.equal(sent.length, 1);
+  assert.deepEqual(reads, []);
+});
+
+const skill = { name: "review", path: "/work/one/SKILL.md" };
+const other = { ...skill, path: "/work/two/SKILL.md" };
+const ref = ({ name, path }, agent = "codex", epoch = "epoch") => ({
+  name,
+  file: createHash("sha256")
+    .update(JSON.stringify([owner.sessionId, owner.worktreeId, epoch, agent, path]))
+    .digest("hex"),
+});
+
+test("a picked file survives native send with attachments, same-name choices and nonce replay", async () => {
+  const { sent, settings, add, send, reads } = fixture();
+  settings.commands = [skill, other].map((entry) => ({ ...entry, kind: "skill" }));
+  const attachments = [await add()];
+  const fields = {
+    text: "$review, $review",
+    nonce: randomUUID(),
+    skillRefs: [ref(other), ref(other)],
+  };
+  const results = await Promise.all([send(attachments, fields), send(attachments, fields)]);
+  assert.deepEqual(results[0], results[1]);
+  assert.doesNotMatch(JSON.stringify(results), /SKILL\.md|\/work/);
+  assert.deepEqual(
+    reads.map((r) => r.method),
+    ["status.get", "agentSession.commands"],
+  );
+  assert.deepEqual(reads[1].args, { sessionId: owner.sessionId });
+  assert.equal(sent.length, 1);
+  const { envelope, ...payload } = sent[0];
+  assert.deepEqual(payload.body.skills, [other]);
+  assert.equal(payload.body.blocks[1].type, "image-ref");
+  assert.equal(
+    envelope.payloadFingerprint,
+    fingerprint("agentSession.send", owner.sessionId, payload),
+  );
+  await assert.rejects(send(attachments, { ...fields, skillRefs: [ref(skill)] }), {
+    code: "conflict",
+  });
+  settings.commands = [];
+  await assert.rejects(send([], { text: "$review", skillRefs: [ref(other)] }), {
+    code: "stale_skill",
+  });
+  assert.equal(sent.length, 1);
+});
+
+test("a switched send checks the picked agent's catalog and only includes literal dollar mentions", async () => {
+  const { settings, sent, send, reads } = fixture();
+  settings.target = { ...owner, agent: "claude" };
+  settings.commands = [{ kind: "skill", ...skill }];
+  settings.capabilities = [
+    "agent-session.send-skills.v1",
+    "agent-session.picked-agent-commands.v1",
+  ];
+  const targetSelection = { agent: "codex", options: { model: "gpt" } };
+  const fields = { fromAgent: "claude", targetSelection, skillRefs: [ref(skill)], steer: true };
+  await send([], { ...fields, text: "$review!" });
+  assert.deepEqual(reads[1].args, { sessionId: owner.sessionId, pickedAgent: { agent: "codex" } });
+  assert.deepEqual(sent[0].body.skills, [skill]);
+  assert.deepEqual(sent[0].targetSelection, targetSelection);
+  assert.equal(sent[0].delivery, "queue-if-active");
+  await send([], { ...fields, text: "/review $review-more $review:tag" });
+  assert.ok(!Object.hasOwn(sent[1].body, "skills"));
+  settings.capabilities.pop();
+  await assert.rejects(send([], { ...fields, text: "$review" }));
+  assert.equal(sent.length, 2);
+});
+
+test("malformed, scanned-only, unavailable and stale references cannot dispatch or consume a ticket", async () => {
+  const { settings, send, sent, add, reads } = fixture();
+  const attachments = [await add()];
+  const submit = (skillRefs) => send(attachments, { text: "$review", skillRefs });
+  for (const invalid of [
+    null,
+    {},
+    [null],
+    [skill],
+    [{ ...ref(skill), path: skill.path }],
+    [{ name: "review", file: skill.path }],
+    [{ ...ref(skill), name: "bad name" }],
+  ])
+    await assert.rejects(submit(invalid), { code: "invalid_params" });
+  await assert.rejects(submit(Array(17).fill(ref(skill))), { code: "too_large" });
+  assert.deepEqual(reads, []);
+  const row = { ...skill, kind: "skill" };
+  for (const commands of [
+    undefined,
+    [],
+    [{ ...row, kind: "command" }],
+    [{ ...row, path: other.path }],
+    [{ ...row, name: "other" }],
+    [{ ...row, unavailableReason: "offline" }],
+  ]) {
+    settings.commands = commands;
+    await assert.rejects(submit([ref(skill)]), { code: "stale_skill" });
+  }
+  settings.commands = [row];
+  for (const stale of [ref(skill, "claude"), ref(skill, "codex", "last")])
+    await assert.rejects(submit([stale]), { code: "stale_skill" });
+  settings.capabilities = [];
+  await assert.rejects(submit([ref(skill)]), { code: "not_permitted" });
+  settings.capabilities = undefined;
+  settings.onCommands = () => (settings.target = { ...owner, generation: 2 });
+  await assert.rejects(submit([ref(skill)]), { code: "conflict" });
+  assert.equal(sent.length, 0);
+  settings.target = owner;
+  settings.onCommands = undefined;
+  await submit([ref(skill)]);
+  assert.equal(sent.length, 1);
+});
+
+test("a slow skill read cannot outlive its attachment or original conversation", async () => {
+  for (const reason of ["revoke", "fence", "epoch"]) {
+    const { settings, sent, upload, add, send } = fixture();
+    const token = await add();
+    settings.commands = [{ kind: "skill", ...skill }];
+    settings.onCommands = () => {
+      if (reason === "revoke") return upload({ action: "abort", token });
+      if (reason === "fence") settings.fence++;
+      if (reason === "epoch") settings.page = { epoch: "new" };
+    };
+    await assert.rejects(send([token], { text: "$review", skillRefs: [ref(skill)] }), {
+      code: reason === "revoke" ? "not_permitted" : "conflict",
+    });
+    assert.deepEqual(sent, []);
+  }
 });
 
 test("an explicit alternate send joins the active turn, including its files and exact payload fingerprint", async () => {

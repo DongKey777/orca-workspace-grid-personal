@@ -2,6 +2,7 @@ import { assert, test } from "orca/testing";
 import { createHash, randomUUID } from "node:crypto";
 import { createGrid } from "./grid.mjs";
 import { callNative } from "./local.mjs";
+import { fingerprint } from "./queue-model.mjs";
 
 const id = "visible_chat";
 function fixture() {
@@ -70,6 +71,21 @@ function fixture() {
         return { ok: true, page };
       }
       received.push({ method, params });
+      if (method === "status.get")
+        return {
+          runtimeId,
+          capabilities: page.capabilities ?? [
+            "agent-session.queued-message-skills-edit.v1",
+            "agent-session.picked-agent-commands.v1",
+          ],
+        };
+      if (method === "agentSession.commands") {
+        page.onCommands?.();
+        return { commands: page.commands };
+      }
+      if (method === "agentSession.options") return { current: {}, conversationCommands: [] };
+      if (method === "agentSession.agents")
+        return { agents: [{ agent: agent.agent, capabilities: {} }] };
       if (method === "files.readChatImage" || method === "agentSessionAttachment.read")
         return page.preview;
       if (method === "agentSession.queuedMessageEditHold")
@@ -157,6 +173,146 @@ test("a lease from another editor cannot save and stale text cannot be deleted",
       "agentSession.queuedMessageDelete",
     ],
   );
+});
+
+const first = { name: "review", path: "/project/one/SKILL.md" };
+const second = { name: "review", path: "/project/two/SKILL.md" };
+const retained = { name: "build", path: "/project/build/SKILL.md" };
+function editFixture() {
+  const f = fixture();
+  f.agent.worktreeId = "workspace";
+  f.user.body.blocks[0].text = "$review /build";
+  f.user.body.skills = [first, retained];
+  f.page.commands = [{ ...second, kind: "skill" }];
+  const pick = (agent = "codex") => ({
+    name: second.name,
+    file: createHash("sha256")
+      .update(
+        JSON.stringify([f.page.sessionId, f.agent.worktreeId, f.page.epoch, agent, second.path]),
+      )
+      .digest("hex"),
+  });
+  const updates = () => f.received.filter((r) => r.method === "agentSession.queuedMessageUpdate");
+  return { ...f, pick, updates };
+}
+
+test("queue edits remove deleted picks including the last one, and preserve only whole mentions", async () => {
+  for (const [text, expected] of [
+    ["before /build, $review-next", [retained]],
+    ["before $review:more folder/build", []],
+  ]) {
+    const { actions, updates, grid } = editFixture();
+    assert.doesNotMatch(JSON.stringify((await grid.read({ id })).queue), /SKILL\.md/);
+    const edit = await actions();
+    await edit("acquire");
+    await edit("update", { text });
+    assert.deepEqual(updates()[0].params.skills, expected);
+  }
+});
+
+test("queued skill picks replace same-name files on the card's own agent under the original lease", async () => {
+  const { actions, pick, updates, user, received, page } = editFixture();
+  user.targetAgent = "claude";
+  user.body.blocks.push({ type: "image-ref", path: "/project/photo.png" });
+  const edit = await actions();
+  const fields = { text: "before /build /review", skillRefs: [pick("claude")], attachments: [] };
+  await assert.rejects(edit("acquire", { skillRefs: fields.skillRefs }), {
+    code: "invalid_params",
+  });
+  await edit("acquire");
+  await assert.rejects(edit("update", fields, "editor-2"), { code: "conflict" });
+  assert.equal(received.length, 1);
+  await assert.rejects(edit("update", { ...fields, skillRefs: [pick()] }), { code: "stale_skill" });
+  await edit("update", fields);
+  const commands = received.find((r) => r.method === "agentSession.commands");
+  assert.deepEqual(commands.params, {
+    sessionId: page.sessionId,
+    pickedAgent: { agent: "claude" },
+  });
+  assert.equal(updates().length, 1);
+  const { envelope, ...payload } = updates()[0].params;
+  assert.deepEqual(payload.skills, [retained, second]);
+  assert.deepEqual(payload.images, []);
+  assert.equal(
+    envelope.payloadFingerprint,
+    fingerprint("agentSession.queuedMessageUpdate", page.sessionId, payload),
+  );
+});
+
+test("invalid or unavailable picks and stale queue edits fail before the native mutation", async () => {
+  const { actions, updates, pick, page, agent } = editFixture();
+  const edit = await actions();
+  await edit("acquire");
+  const save = (skillRefs) => edit("update", { text: "$review", skillRefs });
+  await assert.rejects(save([second]), { code: "invalid_params" });
+  page.capabilities = [];
+  await assert.rejects(save([pick()]), { code: "not_permitted" });
+  delete page.capabilities;
+  page.onCommands = () => (agent.worktreeId = "changed");
+  await assert.rejects(save([pick()]), { code: "conflict" });
+  assert.deepEqual(updates(), []);
+});
+
+test("a slow skill read cannot outlive the queue lease, card, provider or runtime fence", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  for (const change of ["lease", "body", "provider", "fence"]) {
+    const { actions, updates, pick, page, user } = editFixture();
+    const edit = await actions();
+    await edit("acquire");
+    page.onCommands = () => {
+      if (change === "lease") now += 120001;
+      if (change === "body") user.body.blocks[0].text = "changed";
+      if (change === "provider") user.targetAgent = "claude";
+      if (change === "fence") page.fence++;
+    };
+    await assert.rejects(edit("update", { text: "$review", skillRefs: [pick()] }), {
+      code: "conflict",
+    });
+    assert.deepEqual(updates(), []);
+  }
+});
+
+test("changing the queue card's provider invalidates a lease even when the body is unchanged", async () => {
+  const { actions, pick, updates, user } = editFixture();
+  const edit = await actions();
+  await edit("acquire");
+  user.targetAgent = "claude";
+  await assert.rejects(edit("update", { text: "/review", skillRefs: [pick("claude")] }), {
+    code: "conflict",
+  });
+  assert.deepEqual(updates(), []);
+});
+
+test("paused and returned cards keep the provider for edits without pinning the next send", async () => {
+  for (const state of [{ paused: true }, { state: "returned" }]) {
+    const { actions, grid, pick, updates, user } = editFixture();
+    Object.assign(user, state, { targetAgent: "claude" });
+    const [card] = (await grid.read({ id })).queue.cards;
+    assert.equal(card.targetAgent, undefined);
+    assert.equal(card.editAgent, "claude");
+    const edit = await actions();
+    await edit("acquire");
+    await assert.rejects(edit("update", { text: "/review", skillRefs: [pick()] }), {
+      code: "stale_skill",
+    });
+    await edit("update", { text: "/review", skillRefs: [pick("claude")] });
+    assert.deepEqual(updates()[0].params.skills, [second]);
+  }
+});
+
+test("an edit cannot replace a queue card with a host command or exceed 16 merged skill files", async () => {
+  const { actions, updates, user, pick } = editFixture();
+  user.body.skills = Array.from({ length: 16 }, (_, i) => ({ name: "old" + i, path: "/old/" + i }));
+  const previous = user.body.skills.map((skill) => "$" + skill.name).join(" ");
+  user.body.blocks[0].text = previous;
+  const edit = await actions();
+  await edit("acquire");
+  await assert.rejects(edit("update", { text: "/clear" }), { code: "invalid_params" });
+  await assert.rejects(edit("update", { text: previous + " $review", skillRefs: [pick()] }), {
+    code: "too_large",
+  });
+  assert.deepEqual(updates(), []);
 });
 test("reconnect rejects earlier controls and never retargets a restarted, remote or cleared session", async () => {
   const { actions, grid, page, agent, received, restart } = fixture();

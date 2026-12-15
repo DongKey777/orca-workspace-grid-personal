@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, normalize } from "node:path";
 import { fingerprint } from "./queue-model.mjs";
 import { readSelection } from "./picker.mjs";
+import { readSkillRefs, resolveSkills, sameTargetGeneration } from "./skill-refs.mjs";
 
 const SESSION = /^[A-Za-z0-9_-]{8,128}$/;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -244,7 +245,7 @@ export function createUploads(call, targetFor, validateSelection) {
   }
 
   async function submit(
-    { id, text, nonce, attachments, key, steer, fromAgent, targetSelection },
+    { id, text, nonce, attachments, key, steer, fromAgent, targetSelection, skillRefs },
     signal,
     caller,
   ) {
@@ -254,23 +255,36 @@ export function createUploads(call, targetFor, validateSelection) {
       if (!validateSelection) refuse("not_permitted");
       await validateSelection(target, fromAgent, targetSelection, signal);
     }
-    const history = await call(
-      runtimeId,
-      "agentSession.history",
-      { sessionId, direction: "tail", limit: 1 },
-      signal,
-    );
-    const page = history?.page;
-    if (
-      !history?.ok ||
-      page?.sessionId !== sessionId ||
-      !page.epoch ||
-      !Number.isSafeInteger(page.fence) ||
-      page.fence <= 0 ||
-      key !== hash([runtimeId, sessionId, page.epoch, page.fence])
-    )
-      refuse("conflict");
-    const body = sendBody(text, resolve(id, target, caller, attachments));
+    async function checkedPage() {
+      const history = await call(
+        runtimeId,
+        "agentSession.history",
+        { sessionId, direction: "tail", limit: 1 },
+        signal,
+      );
+      const page = history?.page;
+      if (
+        !history?.ok ||
+        page?.sessionId !== sessionId ||
+        !page.epoch ||
+        !Number.isSafeInteger(page.fence) ||
+        page.fence <= 0 ||
+        key !== hash([runtimeId, sessionId, page.epoch, page.fence])
+      )
+        refuse("conflict");
+      return page;
+    }
+    let page = await checkedPage();
+    let skills;
+    if (skillRefs.length) {
+      skills = await resolveSkills(call, target, signal, {
+        epoch: page.epoch,
+        agent: targetSelection?.agent ?? target.agent,
+        text,
+        refs: skillRefs,
+      });
+      page = await checkedPage();
+    }
     const switching = targetSelection && targetSelection.agent !== target.agent;
     let immediate = steer === true && !switching && canSteerInput(page);
     if (immediate && target.agent !== "codex") {
@@ -280,17 +294,15 @@ export function createUploads(call, targetFor, validateSelection) {
       check(signal);
       immediate = options?.steering === "inject";
     }
-    const controls = immediate ? { body } : { body, delivery: "queue-if-active" };
-    if (targetSelection) {
+    if (targetSelection || skillRefs.length) {
       const latest = await current(id, signal);
-      if (
-        !sameTarget(target, latest) ||
-        latest.generation !== target.generation ||
-        latest.agent !== fromAgent
-      )
+      if (!sameTargetGeneration(target, latest) || (targetSelection && latest.agent !== fromAgent))
         refuse("conflict");
-      controls.targetSelection = targetSelection;
     }
+    const body = sendBody(text, resolve(id, target, caller, attachments));
+    if (skills?.length) body.skills = skills;
+    const controls = immediate ? { body } : { body, delivery: "queue-if-active" };
+    if (targetSelection) controls.targetSelection = targetSelection;
     const envelope = {
       sessionId,
       clientOperationId: Date.now() + "-" + nonce.replaceAll("-", "").toLowerCase(),
@@ -323,6 +335,7 @@ export function createUploads(call, targetFor, validateSelection) {
       "steer",
       "fromAgent",
       "targetSelection",
+      "skillRefs",
     ]);
     const { id, text, nonce, attachments, key, steer } = input;
     if (
@@ -339,6 +352,7 @@ export function createUploads(call, targetFor, validateSelection) {
       refuse();
     if (text.length > 16000) refuse("too_large");
     const targetSelection = readSelection(input);
+    const skillRefs = readSkillRefs(input.skillRefs);
     const digest = hash([
       id,
       caller,
@@ -348,6 +362,7 @@ export function createUploads(call, targetFor, validateSelection) {
       steer === true,
       input.fromAgent,
       targetSelection,
+      skillRefs,
     ]);
     const nonceKey = nonce.toLowerCase();
     const prior = sends.get(nonceKey);
@@ -363,7 +378,7 @@ export function createUploads(call, targetFor, validateSelection) {
     }
     pending.add(id);
     const sent = { digest };
-    sent.promise = submit({ ...input, targetSelection }, signal, caller).finally(() => {
+    sent.promise = submit({ ...input, targetSelection, skillRefs }, signal, caller).finally(() => {
       sent.done = true;
       pending.delete(id);
     });

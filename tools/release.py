@@ -20,6 +20,7 @@ REQUIRED = {
     "MONACO-NOTICES.txt", "RICH-NOTICES.txt", "PICKER-NOTICES.txt",
     "editor/native-picker.mjs", "editor/native-picker-style.mjs",
     "editor/native-picker.d.mts", "editor/native-picker-style.d.mts",
+    "editor/native-commands.mjs", "editor/native-commands.d.mts", "worker/native-commands.mjs",
     "editor/native-file-links.mjs", "editor/native-file-links.d.mts",
     "editor/native-visual.mjs", "editor/native-visual.d.mts",
     "worker/file-policy.mjs", "worker/file-media.mjs",

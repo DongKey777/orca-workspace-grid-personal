@@ -70,6 +70,7 @@ export default function activate(orca) {
     "stream",
     "options",
     "picker",
+    "catalog",
     "reveal",
     "openFile",
     "saveFile",

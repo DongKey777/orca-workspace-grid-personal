@@ -19,6 +19,9 @@ const methods = new Set([
   "agentSession.conversationCommand",
   "agentSession.threadGoal",
   "agentSession.options",
+  "agentSession.commands",
+  "agentSession.agents",
+  "skills.discover",
   "agentSession.modelCatalog",
   "agentSession.setOption",
   "session.tabs.list",
@@ -184,12 +187,14 @@ function request(target, method, params, signal) {
     const socket = createConnection(target.endpoint);
     let buffer = "",
       bytes = 0;
-    const timeout = setTimeout(
-      () => stop("timeout"),
-      ["agentSession.conversationCommand", "agentSession.threadGoal"].includes(method)
-        ? 90000
-        : 7000,
-    );
+    const timeoutMs = ["agentSession.conversationCommand", "agentSession.threadGoal"].includes(
+      method,
+    )
+      ? 90000
+      : ["agentSession.commands", "skills.discover"].includes(method)
+        ? 18000
+        : 7000;
+    const timeout = setTimeout(() => stop("timeout"), timeoutMs);
     const cancel = () => stop("cancelled");
     const stop = (code, result) => {
       clearTimeout(timeout);

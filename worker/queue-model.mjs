@@ -2,6 +2,7 @@ import { isSteeringMessage } from "./steer.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { stripSentImagePromptMarkers } from "./image-markers.mjs";
 import { splitFiles } from "./file-refs.mjs";
+import { editableSkills } from "./skill-refs.mjs";
 
 const MAX_TEXT_BYTES = 256 * 1024;
 const SESSION = /^[A-Za-z0-9_-]{8,128}$/;
@@ -84,9 +85,7 @@ function project(message, sessionId, attachments) {
   const editable =
     personal &&
     supported &&
-    (!body.skills ||
-      (Array.isArray(body.skills) &&
-        body.skills.every((s) => typeof s?.path === "string" && s.path.startsWith("/")))) &&
+    editableSkills(body.skills) &&
     Object.keys(body).every((key) => ["kind", "role", "blocks", "typedBy", "skills"].includes(key));
   const removable =
     personal && body.blocks.length > 0 && words.length + images === body.blocks.length;
@@ -215,7 +214,7 @@ export function queueParams({
       expectedBodyFingerprint: card.fingerprint,
       text,
       ...(images !== undefined ? { images } : {}),
-      ...(skills ? { skills } : {}),
+      ...(skills !== undefined ? { skills } : {}),
     };
   } else if (action === "send") {
     if (card.sendable !== true) refuse("not_permitted");

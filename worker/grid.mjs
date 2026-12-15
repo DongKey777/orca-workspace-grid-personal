@@ -5,6 +5,7 @@ import { createSessionActions } from "./session-actions.mjs";
 import { setTimeout as waitForHost } from "node:timers/promises";
 import { createHistoryDetails } from "./history-detail.mjs";
 import { createSlash } from "./slash.mjs";
+import { createCatalog } from "./catalog.mjs";
 import { createQuestions } from "./questions.mjs";
 import {
   localTargets,
@@ -346,6 +347,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
   const sessionAction = createSessionActions(native, targetFor);
   const options = createOptions(native, targetFor);
   const { picker, validateSelection } = createPicker(native, targetFor);
+  const catalog = createCatalog(native, targetFor, validateSelection);
   const details = createHistoryDetails(native, targetFor);
   const visuals = createVisuals(native, targetFor);
   async function visual(input, signal, caller) {
@@ -484,6 +486,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
       "text",
       "batchKey",
       "attachments",
+      "skillRefs",
       "move",
     ]);
     check(signal);
@@ -731,6 +734,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     stream,
     options,
     picker,
+    catalog,
     older,
     reveal,
     openFile,
