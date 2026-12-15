@@ -5,7 +5,7 @@ import { callNative } from "./local.mjs";
 import { fingerprint } from "./queue-model.mjs";
 
 const id = "visible_chat";
-function fixture() {
+function fixture(imageStore) {
   let runtimeId = "runtime-a";
   const received = [];
   const text = (text) => ({ kind: "message", role: "user", blocks: [{ type: "text", text }] });
@@ -106,6 +106,12 @@ function fixture() {
         return { ok: true, value: { clientMessageId: "batched" } };
       throw Error("Unexpected native mutation");
     },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    imageStore,
   );
   async function actions() {
     const {
@@ -362,6 +368,43 @@ const pixel =
 const inline = { type: "image-ref", url: "data:image/png;base64," + pixel };
 const message = (role, ...blocks) => ({ body: { kind: "message", role, blocks } });
 const words = (text) => ({ type: "text", text });
+
+test("a viewed file survives restart with a new grant, without retaining queued photos", async () => {
+  const previews = new Map();
+  const cache = {
+    get: (key) => previews.get(key),
+    put: (key, image) => previews.set(key, image),
+  };
+  const path = "/tmp/example-preview.png";
+  const file = { type: "image-ref", path };
+  const load = async (panel, epoch = "epoch-a") => {
+    const f = fixture(cache);
+    if (panel !== "first") f.restart();
+    f.agent.worktreeId = "worktree-1";
+    f.page.epoch = epoch;
+    f.page.items = [
+      { itemId: "view-1", revision: 1, ...message("assistant", words("Viewed image"), file) },
+    ];
+    f.user.body.blocks.push({ type: "image-ref", path: "/tmp/queued.png" });
+    const data = await f.grid.read({ id }, undefined, panel);
+    const { key } = data.entries[0].images[0];
+    const image = (imageKey = key, fresh = false) =>
+      f.grid.image({ key: imageKey, offset: 0, fresh }, undefined, panel);
+    return { ...f, data, key, image };
+  };
+  const first = await load("first");
+  first.page.preview = { isImage: true, isBinary: true, mimeType: "image/png", content: pixel };
+  assert.equal((await first.image()).content, pixel);
+  assert.equal((await first.image(first.data.queue.cards[0].imageRefs[0].key)).content, pixel);
+  assert.equal(previews.size, 1);
+  const reopened = await load("second");
+  assert.notEqual(reopened.key, first.key);
+  await assert.rejects(reopened.image(first.key), { code: "not_permitted" });
+  assert.equal((await reopened.image()).content, pixel);
+  assert.equal(reopened.received.filter((r) => r.method === "files.readChatImage").length, 0);
+  await assert.rejects(reopened.image(reopened.key, true));
+  await assert.rejects((await load("cleared", "new-epoch")).image());
+});
 
 test("viewed, generated and pasted images keep their own blocks, not plaintext placeholders", async () => {
   const { grid, page } = fixture();

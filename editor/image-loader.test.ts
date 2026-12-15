@@ -1,7 +1,7 @@
 import { assert, test } from "orca/testing";
 import { loadChatImage } from "./image-loader";
 
-type Request = { key: string; offset: number; digest?: string };
+type Request = { key: string; offset: number; digest?: string; fresh?: boolean };
 
 async function withBridge(
   respond: (part: Request, signal: AbortSignal) => unknown,
@@ -20,6 +20,29 @@ async function withBridge(
     else Reflect.deleteProperty(globalThis, "orca");
   }
 }
+
+test("only the first chunk of a manual retry asks for a fresh source", async () => {
+  const requests: Request[] = [];
+  const digest = "a".repeat(64);
+  await withBridge(
+    (request) => {
+      requests.push(request);
+      return { ...request, type: "image/png", content: "AAAA", total: 8, digest };
+    },
+    async () => {
+      const ref = { key: "tile" };
+      const { signal } = new AbortController();
+      await loadChatImage(ref, signal);
+      await loadChatImage(ref, signal, true);
+      assert.deepEqual(requests, [
+        { key: "tile", offset: 0 },
+        { key: "tile", offset: 4, digest },
+        { key: "tile", offset: 0, fresh: true },
+        { key: "tile", offset: 4, digest },
+      ]);
+    },
+  );
+});
 
 test("a changed digest discards previous chunks and cannot trigger an unbounded retry", async () => {
   const offsets: number[] = [];

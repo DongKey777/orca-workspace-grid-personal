@@ -58,7 +58,7 @@ async function fixture(fn, protectedByOS = true) {
   function worker(namespace = key) {
     const root = join(dir, "plugins", namespace, "a".repeat(64));
     let handle;
-    createBackup(
+    const backup = createBackup(
       {
         ...orca,
         panels: {
@@ -69,8 +69,11 @@ async function fixture(fn, protectedByOS = true) {
         },
       },
       { profile: dir, root },
-    ).register();
-    return (input, who = context) => handle(input, who);
+    );
+    backup.register();
+    return Object.assign((input, who = context) => handle(input, who), {
+      imageKey: backup.imageKey,
+    });
   }
   try {
     await fn({ dir, folder, secure, worker, send: worker() });
@@ -78,6 +81,32 @@ async function fixture(fn, protectedByOS = true) {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+test("image access never creates a secret and shares the protected vault with draft requests", () =>
+  fixture(async ({ send, worker, secure }) => {
+    assert.equal(await send.imageKey(), undefined);
+    assert.equal(secure.size, 0);
+    const [draft] = await Promise.all([send(read), send.imageKey()]);
+    assert.equal(draft.persistent, true);
+    assert.deepEqual([...secure.keys()], ["grid.backup.key.v1"]);
+    const key = await send.imageKey();
+    assert.equal(key.length, 32);
+    assert.notEqual(key.toString("hex"), secure.get("grid.backup.key.v1"));
+    assert.deepEqual(await worker().imageKey(), key);
+    assert.notDeepEqual(await worker("different.workspace-grid").imageKey(), key);
+    key.fill(0);
+    assert.notDeepEqual(await send.imageKey(), key);
+    assert.deepEqual(await send(read), draft);
+  }));
+
+test("an unprotected vault has no image key before or after in-memory draft use", () =>
+  fixture(async ({ send, dir, secure }) => {
+    assert.equal(await send.imageKey(), undefined);
+    assert.equal((await send(read)).persistent, false);
+    assert.equal(await send.imageKey(), undefined);
+    assert.equal(secure.size, 0);
+    assert.deepEqual(await readdir(dir), []);
+  }, false));
 
 test("only authenticated ciphertext survives a new worker, covering names, metadata and body", () =>
   fixture(async ({ send, folder, secure, worker }) => {
