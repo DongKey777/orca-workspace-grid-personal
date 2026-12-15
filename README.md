@@ -30,7 +30,11 @@ Review the requested permissions and run the approval command Orca prints. Both 
 
 Click **⊞ Grid** in the status bar or press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>G</kbd>. Choose a chat in each pane or open your recent chats. Press the shortcut again to return to your previous workspace.
 
-Click **+** in the top right to add a pane. Browse projects and worktrees or search for a chat, even in a collapsed group. Click a pane's title to switch chats.
+Click **+** in the top right to add a column. You can have up to six chats side by side. Click a pane's title to switch chats or search across projects and worktrees.
+
+Drag a title to the edge of another pane to split it, or to the center to swap places. To give a chat the full width below the others, drag its title straight down to the bottom of its own pane. The blue preview shows where it will land. Press Esc to cancel.
+
+Drag a divider to resize the two panes next to it. Double-click to give them equal space. **분할 및 배치 → 한 줄로 펼치기** puts all chats back in one row.
 
 Type `/` in a chat to see its commands and skills. In Codex, `$` lists just the skills. Press Tab to complete a name. Pressing Enter on a command can run it immediately. Grid asks before opening the original chat for commands that need Orca's own controls.
 
