@@ -1,9 +1,11 @@
 {
-  "tools/vendor/picker/build.cjs": "ceff6471867b952847ba340bea1094e20ef8ffeab32bb0b3cf320d83fc29fe11",
-  "tools/vendor/picker/host.ts": "288246e267c8e7b4aff9724ff21dd60db514a2ce4c0651dba625fbbc8b83d3f5",
-  "tools/vendor/picker/picker.tsx": "8fa6c7892bd5dfa2054f853b8a329363d1b016e5cddcf9271e61706406e9b69f",
-  "tools/vendor/picker/styles.cjs": "57da1220d6e6e85385ff15ed02d546099d467ddb7916e2611a02af8b60572751",
-  "editor/native-picker.mjs": "08d2c31760b9b5d117dd31953ed2f6fab309320a8e88ed8c0841d20e339f62b5",
-  "editor/native-picker-style.mjs": "a1ab7f16ad5892cac23ec9d7b9faea12efef68607646a48ad9519cdcf2abd4da",
-  "PICKER-NOTICES.txt": "dd0d9e1193a453583b1d3625fb47d73a6cba8a2726aa2d4c52b5cd5cb47ea300"
+  "tools/vendor/picker/build.cjs": "50c1da358f009532130d8c3ced4f2c871170fdc02af004e626401add6b4fc70f",
+  "tools/vendor/picker/host.ts": "0d6908f2d26566e4b1ab49ea09d09c81c2c2a437b9e1bf8828569f0c5fbdd3f2",
+  "tools/vendor/picker/picker.tsx": "e3c8506a27a1748615a907262a0c7c000c5ab9f00a922eef0ca891b7f5d3130e",
+  "tools/vendor/picker/styles.cjs": "cd565b29c2bef8665956fe56c2d9dee1fddb32db0d43e87bf2ea98d240b347f5",
+  "editor/native-picker.d.mts": "53ff4ba4470167f406a3edcfb895510b872dd4a25bc8a85bc9249aae5ea6803c",
+  "editor/native-picker-style.d.mts": "03a689bf0480c5ae866ceffd483cb1c1ece26486e4d3956d5b57ec484fdbd2e2",
+  "editor/native-picker.mjs": "2f9f3e26d6d29f111eb4251b378c472f60dceb27bc7c8cc98305f29c24eef6cf",
+  "editor/native-picker-style.mjs": "26305f7dcef1bc7a7e463d5409552826a7a73f082613d41426cbb86d4dfd530d",
+  "PICKER-NOTICES.txt": "b59886763fa2d73988f0ca341d5d28c828afe2b157e59a47e5dbb47fe1f26abd"
 }

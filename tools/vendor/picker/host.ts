@@ -8,6 +8,7 @@ import type {
 import { useEffect, useState, lazy } from "react";
 import { retireAgentPickerDrafts } from "@/components/agent/agent-launch-picker-drafts";
 import { TUI_AGENT_CONFIG } from "@shared/agent-launch/catalog/tui-agent-config";
+import openClaudeLogoUrl from "@resources/openclaude-logo.png?url";
 
 export const lazyWithRetry = lazy;
 export const useAppStore = { getState: () => ({}) };
@@ -55,6 +56,7 @@ export const useHarnessSwitcherEntries = () => [];
 const catalog = Object.keys(TUI_AGENT_CONFIG).map((id) => ({
   id,
   label: formatAgentTypeLabel(id),
+  iconUrl: id === "openclaude" ? openClaudeLogoUrl : undefined,
 }));
 export const getAgentCatalog = () => catalog;
 export const getAgentLabel = (agent: string) =>

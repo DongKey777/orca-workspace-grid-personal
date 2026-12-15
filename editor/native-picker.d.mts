@@ -1,7 +1,20 @@
+import type { SlashView } from "./command-data";
 import type { PickValues } from "./drafts";
 import type { AgentEntry, SessionDescriptor } from "./picker-data";
 
 export function unlistedModelLabel(agent: string, id: string): string;
+export function agentGlyph(agent: string): Node;
+export function agentStatusLabel(state: string): string | undefined;
+export function agentStatusGlyph(state: string): Node;
+export function formatAgentTypeLabel(agent: string): string;
+
+export function mountSlashMenu(
+  container: HTMLElement,
+  handlers: { choose: (index: number) => void; retry: () => void },
+): {
+  update: (autocomplete: SlashView, activeIndex: number, listboxId: string) => void;
+  dispose: () => void;
+};
 
 export type View = {
   session: string;

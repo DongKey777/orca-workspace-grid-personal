@@ -12,6 +12,7 @@ module.exports = async (renderer, files, fromOrca) => {
       node.type === "atrule" &&
       ((node.name === "import" && /tailwindcss|tw-animate-css|scrollbar-sleek/.test(node.params)) ||
         ["custom-variant", "theme"].includes(node.name) ||
+        (node.name === "keyframes" && node.params === "agent-spinner-rotate") ||
         (node.name === "utility" && node.params === "scrollbar-none") ||
         (node.name === "layer" && node.params === "base"))
     )
@@ -19,7 +20,7 @@ module.exports = async (renderer, files, fromOrca) => {
     if (
       node.type === "rule" &&
       (node.selectors.some((s) => s === ":root" || s === ".dark") ||
-        /jump-palette-item|data-suppress-initial-focus-ring|data-agent-launch-setup|popover-content/.test(
+        /jump-palette-item|data-suppress-initial-focus-ring|data-agent-launch-setup|popover-content|\.loading-spinner|^\.agent-working-spinner$/.test(
           node.selector,
         ))
     )
@@ -65,7 +66,7 @@ module.exports = async (renderer, files, fromOrca) => {
       .replace(/^html,\s*:host$/, ":scope");
     if (rule.selector.startsWith(":scope") || rule.selector.startsWith(".dark")) {
       rule.walkDecls(
-        /^--(?:primary|foreground|background|accent|border|ring|input|card|popover|muted|destructive|secondary|floating|chat)(?:-|$)/,
+        /^--(?:primary|foreground|background|accent|border|ring|input|card|popover|muted|destructive|secondary|floating|chat|agent)(?:-|$)/,
         (decl) => {
           decl.value = "var(--orca-" + decl.prop.slice(2) + ", " + decl.value + ")";
         },
@@ -75,16 +76,46 @@ module.exports = async (renderer, files, fromOrca) => {
   scope.append(
     postcss.parse(`
     :scope { font-family:var(--orca-font-sans,var(--app-font-family)); }
+    @media (prefers-reduced-motion: reduce) {
+      .agent-working-spinner, .loading-spinner { animation:none; }
+    }
     :scope[data-grid-picker=trigger] { display:flex; min-width:0; max-width:min(18rem, 50cqw); margin-left:auto; }
     :scope[data-grid-picker=trigger][hidden] { display:none; }
     :scope[data-grid-picker=trigger] button { min-width:0; max-width:100%; }
     :scope[data-grid-picker=portal] { position:relative; z-index:95; height:0; flex:none; }
+    :scope[data-grid-picker=slash] {
+      display:block; height:0; width:100%; flex:none;
+      --chat-font-size:var(--chat-size,13px);
+      --chat-ui-font-size:14px;
+      --chat-line-height:var(--chat-line,20px);
+      --chat-code-font-size:var(--code-size,12px);
+      --chat-font-family:var(--chat-font,-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif);
+      --chat-code-font-family:var(--orca-font-mono,"SF Mono",Menlo,Monaco,"Cascadia Mono",Consolas,
+        "DejaVu Sans Mono","Liberation Mono","Orca Nerd Font Symbols","Symbols Nerd Font Mono",
+        "MesloLGS Nerd Font","JetBrainsMono Nerd Font","Hack Nerd Font","Microsoft YaHei",Meiryo,
+        "Malgun Gothic",monospace);
+    }
     @container (max-width:340px) {
       :scope[data-grid-picker=trigger] [data-composer-label] { visibility:hidden; position:absolute; width:max-content; }
       :scope[data-grid-picker=trigger] [data-composer-compact-icon] { display:block; }
     }
   `),
   );
+  const appearance = postcss.parse(
+    fs.readFileSync(
+      resolve(renderer, "components/native-chat/appearance/native-chat-appearance.css"),
+      "utf8",
+    ),
+  );
+  for (const rule of appearance.nodes) {
+    if (
+      rule.type === "rule" &&
+      [".native-chat-appearance", ".native-chat-appearance :is(.font-mono, code, pre)"].includes(
+        rule.selector,
+      )
+    )
+      scope.append(rule.clone({ selector: ":scope" + rule.selector }));
+  }
   final.append(scope);
   return optimize(final.toString(), { minify: true }).code;
 };

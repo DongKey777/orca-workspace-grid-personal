@@ -6,14 +6,18 @@ const { resolve, basename, dirname, sep } = require("node:path");
 
 const root = resolve(__dirname, "../../..");
 const manifest = "tools/vendor/picker/integrity.json";
-const sources = ["build.cjs", "host.ts", "picker.tsx", "styles.cjs"].map(
-  (name) => "tools/vendor/picker/" + name,
-);
+const sources = [
+  ...["build.cjs", "host.ts", "picker.tsx", "styles.cjs"].map(
+    (name) => "tools/vendor/picker/" + name,
+  ),
+  "editor/native-picker.d.mts",
+  "editor/native-picker-style.d.mts",
+];
 const script = "editor/native-picker.mjs";
 const style = "editor/native-picker-style.mjs";
 const notices = "PICKER-NOTICES.txt";
-const version = "1.4.309";
-const upstream = "6c21a7f1b26fa222553c9dbaffd73342982b6369";
+const version = "1.4.310";
+const upstream = "7c936cc5dd3f0223d0841aba906aa9f738243b04";
 const read = (dir, name) => fs.readFileSync(resolve(dir, name), "utf8");
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -47,6 +51,16 @@ function adapter(native, fromOrca) {
   return {
     name: "grid-picker-host",
     setup(build) {
+      build.onLoad({ filter: /\/NativeChatAutocompleteMenus\.tsx$/ }, ({ path }) => {
+        const source = fs.readFileSync(path, "utf8");
+        assert.equal(
+          sha(source),
+          "f38bee47c5a82686d56d043f5ab94798610373ce505e5ef18ac8de5d1a0fb97a",
+        );
+        const parts = source.split("\nexport const NativeChatMentionMenu = memo(");
+        assert.equal(parts.length, 2, "Review the boundary between the slash and mention menus");
+        return { loader: "tsx", contents: parts[0] };
+      });
       build.onLoad({ filter: /\/NativeChatHarnessSwitcherPopover\.tsx$/ }, ({ path }) => {
         const source = fs.readFileSync(path, "utf8");
         const before = `lastSwitch.current = harnessSwitch.switchTo(agent).then((saved) => {
@@ -90,6 +104,7 @@ function licenses(native, files) {
     ["tailwindcss", "tw-animate-css"].map((name) => resolve(native, "node_modules", name)),
   );
   for (const file of files) {
+    if (file === resolve(native, "resources/openclaude-logo.png?url")) continue;
     if (file.startsWith(resolve(native, "src") + sep) || file.startsWith(__dirname + sep)) continue;
     const dir = file.replaceAll("\\", "/").match(/^(.*\/node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1];
     assert.ok(dir, "Unexpected picker input " + file);
@@ -119,7 +134,7 @@ function licenses(native, files) {
     .map(([text, names]) => [...names].sort().join("\n") + "\n\n" + text)
     .sort();
   blocks.unshift(
-    `Orca ${version}\nhttps://github.com/stablyai/orca/tree/${upstream}\n\n${orcaLicense}`,
+    `Orca 1.4.309\nhttps://github.com/stablyai/orca/tree/6c21a7f1b26fa222553c9dbaffd73342982b6369\nFile handling and visual documents\n\nOrca ${version}\nhttps://github.com/stablyai/orca/tree/${upstream}\nModel picker, command and skill menu, and agent icons\n\n${orcaLicense}`,
   );
   return blocks.join("\n\n" + "-".repeat(70) + "\n\n") + "\n";
 }
@@ -139,7 +154,7 @@ async function bundle(native) {
   function keep(value, key = "") {
     if (typeof value === "string") {
       if (
-        /^(agentPicker\.|components\.native-chat\.(composer|harnessSwitch)\.|components\.native-chat\.failureWords\.agentCommandNotRunnable|common\.cancel|auto\.components\.tab\.bar\.QuickLaunchButton\.)/.test(
+        /^(agentPicker\.|auto\.components\.AgentStateDot\.|components\.native-chat\.(composer|harnessSwitch|slashCommandDescriptions)\.|components\.native-chat\.failureWords\.agentCommandNotRunnable|common\.cancel|auto\.components\.tab\.bar\.QuickLaunchButton\.)/.test(
           key,
         )
       )
@@ -150,6 +165,9 @@ async function bundle(native) {
       for (const [k, v] of Object.entries(value)) keep(v, key ? key + "." + k : k);
   }
   keep(korean);
+  const nodePaths = [resolve(native, "node_modules")];
+  if (!fs.existsSync(resolve(native, "node_modules/@floating-ui/dom/package.json")))
+    nodePaths.push(resolve(fromOrca.resolve("@floating-ui/react-dom/package.json"), "../../.."));
   const result = await esbuild.build({
     absWorkingDir: native,
     tsconfigRaw: { compilerOptions: {} },
@@ -158,8 +176,12 @@ async function bundle(native) {
     write: false,
     bundle: true,
     jsx: "automatic",
-    nodePaths: [resolve(native, "node_modules")],
-    alias: { "@": renderer, "@shared": resolve(native, "src/shared") },
+    nodePaths,
+    alias: {
+      "@": renderer,
+      "@shared": resolve(native, "src/shared"),
+      "@resources": resolve(native, "resources"),
+    },
     platform: "browser",
     format: "esm",
     target: "chrome140",
@@ -197,6 +219,10 @@ async function bundle(native) {
     (file) => file.startsWith(renderer + sep) && /\.tsx?$/.test(file),
   );
   assert.ok(components.some((file) => basename(file) === "NativeChatHarnessSwitcherPopover.tsx"));
+  assert.ok(components.some((file) => basename(file) === "NativeChatAutocompleteMenus.tsx"));
+  assert.ok(components.some((file) => basename(file) === "agent-type-icon.tsx"));
+  assert.ok(components.some((file) => basename(file) === "AgentStateDot.tsx"));
+  assert.equal(files.filter((file) => basename(file) === "react.production.js").length, 1);
   const css = await require("./styles.cjs")(renderer, components, fromOrca);
   if (/url\(|@import/i.test(css)) throw Error("Unexpected picker style resource");
   const resultFiles = {

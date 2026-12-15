@@ -1,5 +1,5 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 7f67141fb4f2e181780379696327bb028425953778299a50cdd7c58b2e44dc81
+// Sources SHA-256 66e0fdb7bf3c4fe051b6fb5d7f2636131be53ceb9426f9ccbf4552b188846800
 // Payload SHA-256 fe99cc345bfc72b808b8f543c4566e73e8f5c56b67713828313e838c9f89ae04
 // editor/agent-counts.ts
 var agentStates = {
