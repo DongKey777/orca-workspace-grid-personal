@@ -1,4 +1,3 @@
-// Number of columns in each row, indexed by pane count.
 export const layoutRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]] as const;
 const floor = 15;
 const epsilon = 1e-8;

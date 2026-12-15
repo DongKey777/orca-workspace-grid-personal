@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 66e0fdb7bf3c4fe051b6fb5d7f2636131be53ceb9426f9ccbf4552b188846800
-// Payload SHA-256 fe99cc345bfc72b808b8f543c4566e73e8f5c56b67713828313e838c9f89ae04
+// Sources SHA-256 ab5743a0ac24ac2d8b8f8b2d5fa3c482373d7d9463074d40340b2051c77c9c98
+// Payload SHA-256 8e9c0e848f4ad2652b0a221d224b913ee8e1578270ee05bf0f1b5b73a1e5fa36
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -4796,10 +4796,10 @@ function messageContent(entry, mode, onReply, context) {
         }
       });
       toggle.onclick = () => {
-        const collapsed = body.classList.toggle("folded");
-        toggle.textContent = collapsed ? "전체 메시지 표시" : "접기";
-        toggle.setAttribute("aria-expanded", String(!collapsed));
-        if (collapsed) row.scrollIntoView({ block: "nearest" });
+        const collapsed2 = body.classList.toggle("folded");
+        toggle.textContent = collapsed2 ? "전체 메시지 표시" : "접기";
+        toggle.setAttribute("aria-expanded", String(!collapsed2));
+        if (collapsed2) row.scrollIntoView({ block: "nearest" });
       };
       surface.append(toggle);
     }
@@ -10588,6 +10588,14 @@ function visibleWorkspaces(stage3, panes) {
   return { update, listen, toggle };
 }
 
+// editor/picker.ts
+import {
+  agentGlyph,
+  agentStatusGlyph,
+  agentStatusLabel,
+  formatAgentTypeLabel
+} from "./native-picker.mjs";
+
 // editor/session-actions.ts
 function workspaceGroup(s) {
   return JSON.stringify([s.projectId || s.project || "", s.workspaceId || s.workspace || ""]);
@@ -10762,7 +10770,46 @@ var sessionCss = `
 .session-name-actions button:last-child{background:var(--fg);color:var(--bg)}
 `;
 
+// editor/session-tree.ts
+function sessionTree(sessions3, current, pins) {
+  const projects = /* @__PURE__ */ new Map();
+  const worktrees = /* @__PURE__ */ new Map();
+  function worktreeFor(s) {
+    const key2 = workspaceGroup(s);
+    const known = worktrees.get(key2);
+    if (known) return known;
+    const projectKey = JSON.stringify([s.projectId || s.project || ""]);
+    let project = projects.get(projectKey);
+    if (!project) {
+      project = {
+        kind: "project",
+        key: projectKey,
+        name: s.project || "기타 프로젝트",
+        current: s.id === current,
+        children: []
+      };
+      projects.set(projectKey, project);
+    }
+    const worktree = {
+      kind: "worktree",
+      key: key2,
+      name: (s.workspace || "기타 작업 공간") + (s.disambiguator ? " · " + s.disambiguator : ""),
+      current: s.id === current,
+      children: []
+    };
+    worktrees.set(key2, worktree);
+    project.children.push(worktree);
+    return worktree;
+  }
+  const active3 = sessions3.find((s) => s.id === current);
+  if (active3) worktreeFor(active3);
+  const recent2 = [...sessions3].sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const s of byPin(recent2, pins)) worktreeFor(s).children.push(s);
+  return [...projects.values()];
+}
+
 // editor/picker.ts
+var collapsed = /* @__PURE__ */ new Set();
 function label(s) {
   const base = [s.project, s.workspace].filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") || "기타 작업 공간";
   return s.disambiguator ? base + " · " + s.disambiguator : base;
@@ -10770,48 +10817,88 @@ function label(s) {
 function ago(ts) {
   if (!ts) return "";
   const mins = Math.floor((Date.now() - ts) / 6e4);
-  if (mins < 1) return "방금";
-  if (mins < 60) return mins + "분 전";
-  if (mins < 1440) return Math.floor(mins / 60) + "시간 전";
-  if (mins < 10080) return Math.floor(mins / 1440) + "일 전";
-  return new Date(ts).toLocaleDateString("ko-KR", { month: "short", day: "numeric" });
+  if (mins < 1) return "지금";
+  if (mins < 60) return mins + "분";
+  if (mins < 1440) return Math.floor(mins / 60) + "시간";
+  return Math.floor(mins / 1440) + "일";
 }
-function picker(sessions3, selected, pick, origin, partial2 = false) {
+function sessionState(state) {
+  return agentStatusLabel(state) ?? statusLabel(state);
+}
+function chatRow(s, selected, current) {
+  const row = element("div", "result compact-agent-row worktree-agent-row-hover");
+  const agent = formatAgentTypeLabel(s.agent);
+  const name2 = title(s);
+  const age = ago(s.updatedAt);
+  const where = selected.indexOf(s.id);
+  const location2 = s.id === current ? "현재" : where >= 0 ? where + 1 + "번 칸" : "";
+  const caption = [pinned.has(s.id) && "고정", agent, sessionState(s.state), age, location2].filter(Boolean).join(" · ");
+  row.title = name2 + "\n" + label(s) + " · " + caption;
+  row.setAttribute("aria-label", name2 + " · " + caption);
+  row.setAttribute("aria-level", "3");
+  if (s.id === current) {
+    row.dataset.current = "true";
+    row.setAttribute("aria-current", "true");
+  }
+  const line = element("span", "clip picker-content");
+  line.append(element("span", "picker-name", name2));
+  if (agent && agent !== name2) line.append(element("span", "picker-agent", " - " + agent));
+  row.append(agentStatusGlyph(s.state), agentGlyph(s.agent), line);
+  if (pinned.has(s.id)) row.append(element("span", "picker-open", "고정"));
+  if (location2) row.append(element("span", "picker-open", location2));
+  if (age) row.append(element("span", "picker-age", age));
+  return row;
+}
+function picker(sessions3, selected, pick, origin, partial2, closed) {
   const pane = origin.closest("[data-slot]");
   const anchor = pane?.querySelector(".choose") ?? origin;
   const current = selected[Number(pane?.dataset.slot)];
-  const active3 = sessions3.find((s) => s.id === current);
-  const groups = /* @__PURE__ */ new Map();
-  if (active3) groups.set(workspaceGroup(active3), []);
-  for (const s of byPin(
-    [...sessions3].sort((a, b) => b.updatedAt - a.updatedAt),
-    pinned
-  )) {
-    const key2 = workspaceGroup(s);
-    if (!groups.has(key2)) groups.set(key2, []);
-    groups.get(key2).push(s);
-  }
   const box = element("section", "picker");
   box.setAttribute("aria-label", "세션 선택");
   const header2 = element("div", "picker-search");
   const input = element("input");
-  input.placeholder = "작업 공간, 세션 또는 에이전트 검색";
+  input.placeholder = "프로젝트, 워크트리, 채팅 또는 에이전트 검색";
   input.autocomplete = "off";
   input.spellcheck = false;
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-label", "세션 검색");
   input.setAttribute("aria-autocomplete", "list");
   input.setAttribute("aria-expanded", "true");
+  input.setAttribute("aria-haspopup", "tree");
   const close2 = button("닫기", "icon", "close");
   const list = element("div", "picker-list");
   list.id = "grid-session-options";
-  list.setAttribute("role", "listbox");
+  list.setAttribute("role", "tree");
   list.setAttribute("aria-label", "세션 목록");
   input.setAttribute("aria-controls", list.id);
   header2.append(icon("search"), input, close2);
   box.append(header2, list);
-  if (partial2)
-    box.append(element("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요."));
+  const notice2 = element("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요.");
+  notice2.hidden = !partial2;
+  box.append(notice2);
+  let tree;
+  const searchIndex = /* @__PURE__ */ new Map();
+  function indexSessions() {
+    tree = sessionTree(sessions3, current, pinned);
+    searchIndex.clear();
+    for (const project of tree) {
+      for (const worktree of project.children) {
+        for (const s of worktree.children) {
+          const text = [
+            project.name,
+            worktree.name,
+            title(s),
+            s.agent,
+            formatAgentTypeLabel(s.agent),
+            sessionState(s.state),
+            s.id
+          ];
+          searchIndex.set(s, text.join(" ").normalize().toLowerCase());
+        }
+      }
+    }
+  }
+  let search;
   let cursor = -1;
   const choices2 = [];
   const events = new AbortController();
@@ -10819,6 +10906,7 @@ function picker(sessions3, selected, pick, origin, partial2 = false) {
   const dismiss = (restore2 = true) => {
     if (signal.aborted) return;
     events.abort();
+    closed();
     box.remove();
     origin.setAttribute("aria-expanded", "false");
     if (restore2 && origin.isConnected) origin.focus({ preventScroll: true });
@@ -10843,18 +10931,18 @@ function picker(sessions3, selected, pick, origin, partial2 = false) {
     const width = Math.min(398, window.innerWidth - 2 * margin);
     box.style.width = width + "px";
     box.style.maxHeight = height + "px";
-    box.style.left = Math.max(margin, Math.min(rect.left, window.innerWidth - margin - width)) + "px";
+    box.style.left = Math.max(margin, Math.min(Math.round(rect.left), window.innerWidth - margin - width)) + "px";
     const offset = Math.max(
       margin,
       Math.min(
-        flip ? window.innerHeight - rect.top + 4 : rect.bottom + 4,
+        Math.round(flip ? window.innerHeight - rect.top + 4 : rect.bottom + 4),
         window.innerHeight - height - margin
       )
     );
     box.style.top = flip ? "auto" : offset + "px";
     box.style.bottom = flip ? offset + "px" : "auto";
   }
-  function highlight2(index, scroll) {
+  function highlight2(index, scroll = false) {
     if (!choices2.length) return;
     choices2[cursor]?.row.setAttribute("aria-selected", "false");
     cursor = (index + choices2.length) % choices2.length;
@@ -10864,60 +10952,93 @@ function picker(sessions3, selected, pick, origin, partial2 = false) {
     if (scroll) {
       const bounds = list.getBoundingClientRect();
       const position3 = row.getBoundingClientRect();
-      if (position3.top < bounds.top) list.scrollTop -= bounds.top - position3.top + 4;
-      else if (position3.bottom > bounds.bottom)
-        list.scrollTop += position3.bottom - bounds.bottom + 4;
+      const inset = choices2[cursor].parent < 0 ? 0 : parseFloat(getComputedStyle(list).scrollPaddingTop);
+      if (position3.top < bounds.top + inset) list.scrollTop -= bounds.top + inset - position3.top;
+      else if (position3.bottom > bounds.bottom) list.scrollTop += position3.bottom - bounds.bottom;
     }
   }
-  function draw2() {
-    const words = input.value.toLowerCase().trim().split(/\s+/);
-    choices2.length = 0;
+  function add(row, parent, key2) {
+    const index = choices2.length;
+    choices2.push({ row, parent, key: key2 });
+    row.id = list.id + "-" + index;
+    row.setAttribute("role", "treeitem");
+    row.setAttribute("aria-selected", "false");
+    row.onpointermove = () => {
+      if (cursor !== index) highlight2(index);
+    };
+    row.onmousedown = (e) => e.preventDefault();
+    return index;
+  }
+  function draw2(keep) {
+    const folded = search?.collapsed ?? collapsed;
+    const scroll = keep ? list.scrollTop : 0;
     cursor = -1;
-    list.replaceChildren();
+    choices2.length = 0;
     input.removeAttribute("aria-activedescendant");
-    for (const group of groups.values()) {
-      if (!group.length) continue;
-      const name2 = label(group[0]);
-      const section = element("div", "picker-group");
-      section.setAttribute("role", "group");
-      section.setAttribute("aria-label", name2);
-      const heading = element("div", "clip picker-heading", name2);
-      heading.setAttribute("aria-hidden", "true");
-      section.append(heading);
-      for (const s of group) {
-        const text = [title(s), subtitle(s), name2, s.id].join(" ").toLowerCase();
-        if (!words.every((term) => text.includes(term))) continue;
-        const row = element("div", "result");
-        const index = choices2.length;
-        row.id = list.id + "-" + index;
-        row.setAttribute("role", "option");
-        row.setAttribute("aria-selected", "false");
-        const content = element("div", "picker-content");
-        const caption = [
-          pinned.has(s.id) ? "고정" : "",
-          s.agent,
-          statusLabel(s.state),
-          ago(s.updatedAt)
-        ].filter(Boolean).join(" · ");
-        content.append(
-          element("div", "clip picker-name", title(s)),
-          element("div", "clip picker-caption", caption)
+    const fragment = document.createDocumentFragment();
+    let target = -1;
+    function branch(item, root2, parent = -1) {
+      const project = item.kind === "project";
+      const frame2 = element("div", project ? "picker-project" : "picker-worktree");
+      const row = element("div", "picker-heading");
+      const expanded = !folded.has(item.key);
+      const index = add(row, parent, item.key);
+      if (item.key === keep) target = index;
+      row.setAttribute("aria-level", project ? "1" : "2");
+      row.setAttribute("aria-expanded", String(expanded));
+      row.setAttribute("aria-label", item.name);
+      row.title = item.name;
+      if (item.current) frame2.dataset.current = "true";
+      if (project)
+        row.append(
+          glyph(
+            "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+            "picker-folder"
+          )
         );
-        row.title = title(s) + "\n" + name2 + " · " + caption;
-        row.append(dot(s.state), content);
-        const where = selected.indexOf(s.id);
-        if (where >= 0)
-          row.append(element("span", "picker-open", current === s.id ? "현재" : where + 1 + "번 칸"));
-        if (s.id === current) row.dataset.current = "true";
-        row.onpointermove = () => {
-          if (cursor !== index) highlight2(index, false);
-        };
-        row.onmousedown = (e) => e.preventDefault();
-        row.onclick = () => choose2(s);
-        section.append(row);
-        choices2.push({ row, session: s });
+      const arrow = element("span", "picker-chevron");
+      arrow.append(icon("swap"));
+      row.append(element("span", "clip", item.name));
+      if (!expanded && item.current) {
+        row.setAttribute("aria-current", "true");
+        row.append(element("span", "picker-open", "현재"));
+        if (!keep && !search) target = index;
       }
-      if (section.childElementCount > 1) list.append(section);
+      row.append(arrow);
+      row.onclick = () => {
+        if (expanded) folded.add(item.key);
+        else folded.delete(item.key);
+        draw2(item.key);
+      };
+      frame2.append(row);
+      root2.append(frame2);
+      if (!expanded) return;
+      const group = element("div", "picker-group");
+      group.id = row.id + "-group";
+      group.setAttribute("role", "group");
+      row.setAttribute("aria-owns", group.id);
+      frame2.append(group);
+      return { group, index };
+    }
+    const results = search?.matches;
+    for (const project of tree) {
+      const worktrees = results ? project.children.filter((w) => w.children.some((s) => results.has(s))) : project.children;
+      if (!worktrees.length) continue;
+      const section = branch(project, fragment);
+      if (!section) continue;
+      for (const worktree of worktrees) {
+        const card = branch(worktree, section.group, section.index);
+        if (!card) continue;
+        for (const s of worktree.children) {
+          if (results && !results.has(s)) continue;
+          const row = chatRow(s, selected, current);
+          const index = add(row, card.index, s.id);
+          if (s.id === keep || !keep && (target < 0 || !results && s.id === current))
+            target = index;
+          row.onclick = () => choose2(s);
+          card.group.append(row);
+        }
+      }
     }
     if (!choices2.length) {
       const empty = element(
@@ -10926,13 +11047,41 @@ function picker(sessions3, selected, pick, origin, partial2 = false) {
         sessions3.length ? "검색 결과가 없습니다." : "Orca에서 채팅을 먼저 시작하세요."
       );
       empty.setAttribute("role", "status");
-      list.append(empty);
+      fragment.append(empty);
     }
-    list.scrollTop = 0;
-    highlight2(0, false);
+    list.replaceChildren(fragment);
+    list.scrollTop = scroll;
+    highlight2(Math.max(0, target), true);
   }
   close2.onclick = () => dismiss();
-  input.oninput = draw2;
+  function filter(keep) {
+    const folded = keep ? search?.collapsed : void 0;
+    const query = input.value.normalize().trim().toLowerCase();
+    search = void 0;
+    if (query) {
+      const words = query.split(/\s+/);
+      const matches = /* @__PURE__ */ new Set();
+      for (const [session, text] of searchIndex) {
+        if (words.every((word) => text.includes(word))) matches.add(session);
+      }
+      search = { matches, collapsed: folded ?? /* @__PURE__ */ new Set() };
+    }
+    draw2(keep);
+  }
+  input.oninput = () => filter();
+  function update(latest, incomplete) {
+    if (signal.aborted) return;
+    notice2.hidden = !incomplete;
+    if (latest.length === sessions3.length && latest.every((s, i) => {
+      const before = sessions3[i];
+      return before.state === s.state && before.updatedAt === s.updatedAt && sameSessionLabels(before, s);
+    }))
+      return;
+    const selectedKey = choices2[cursor]?.key;
+    sessions3 = latest;
+    indexSessions();
+    filter(selectedKey);
+  }
   box.onkeydown = (e) => {
     e.stopPropagation();
     if (e.isComposing || e.keyCode === 229) return;
@@ -10941,13 +11090,23 @@ function picker(sessions3, selected, pick, origin, partial2 = false) {
       dismiss();
       return;
     }
-    if (e.target !== input) return;
+    const choice = choices2[cursor];
+    if (e.target !== input || !choice || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const expanded = choice.row.getAttribute("aria-expanded");
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       highlight2(cursor + (e.key === "ArrowDown" ? 1 : -1), true);
-    } else if (e.key === "Enter" && choices2[cursor]) {
+    } else if (e.key === "Enter" || e.key === " " && expanded !== null && !input.value) {
       e.preventDefault();
-      choose2(choices2[cursor].session);
+      if (!e.repeat) choice.row.click();
+    } else if (!input.value && e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (expanded === "true") choice.row.click();
+      else if (choice.parent >= 0) highlight2(choice.parent, true);
+    } else if (!input.value && e.key === "ArrowRight") {
+      e.preventDefault();
+      if (expanded === "false") choice.row.click();
+      else if (expanded === "true") highlight2(cursor + 1, true);
     }
   };
   document.addEventListener(
@@ -10972,29 +11131,49 @@ function picker(sessions3, selected, pick, origin, partial2 = false) {
     },
     { capture: true, signal }
   );
-  origin.setAttribute("aria-haspopup", "listbox");
+  origin.setAttribute("aria-haspopup", "tree");
   origin.setAttribute("aria-expanded", "true");
   document.body.append(box);
   position2();
+  indexSessions();
   draw2();
   input.focus({ preventScroll: true });
-  return () => dismiss();
+  return { dismiss, update };
 }
 var pickerCss = `
-.picker{position:fixed;z-index:90;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001;font:13px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+.picker{--fg:var(--orca-foreground,light-dark(#0a0a0a,#f0f0f0));--muted:var(--orca-muted-foreground,light-dark(#696969,#acacac));--tree-bg:var(--orca-worktree-sidebar,light-dark(#f5f5f5,#2a2a2a));--tree-fg:var(--orca-worktree-sidebar-foreground,var(--fg));--tree-hover:var(--orca-worktree-sidebar-accent,light-dark(#eaeaea,#353535));--tree-focus:light-dark(color-mix(in srgb,var(--tree-fg) 12%,var(--orca-sidebar-accent,var(--tree-bg))),color-mix(in srgb,var(--orca-accent,#404040) 70%,transparent));position:fixed;z-index:90;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--orca-worktree-sidebar-border,var(--line));border-radius:10px;background:var(--tree-bg);color:var(--tree-fg);box-shadow:0 6px 24px #0002,0 1px 3px #0001;font:13px/1.5 var(--app-font);letter-spacing:.01rem}
 .picker-search{display:flex;align-items:center;gap:7px;flex:none;padding:6px 8px 6px 12px;border-bottom:1px solid var(--line);color:var(--muted)}
 .picker-search input{min-width:0;flex:1;height:26px;padding:0;background:transparent;color:var(--fg);border:0;outline:none;font:inherit}
-.picker-list{overflow-y:auto;min-height:0;padding:4px;overscroll-behavior:contain;scrollbar-width:thin}
-.picker-heading,.picker-caption,.picker-open{color:var(--muted);font-size:11px}
-.picker-heading{padding:7px 8px 3px;font-weight:550}
-.picker-group+.picker-group{border-top:1px solid var(--line);margin-top:4px}
-.picker .result{display:flex;align-items:center;gap:9px;cursor:pointer;user-select:none;padding:5px 9px;line-height:1.5;border-radius:6px}
-.picker .result[data-current=true]{background:var(--hover)}
-.picker .result[aria-selected=true]{background:color-mix(in srgb,currentColor 8%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 11%,transparent)}
-.picker-content{flex:1;min-width:0}
-.picker-name{font-size:12px;font-weight:500}
-.picker-open{white-space:nowrap}
+.picker-list{overflow:auto;scroll-padding-top:28px;min-height:0;padding:1px 4px 0;overscroll-behavior:contain;scrollbar-width:thin;user-select:none}
+.picker-project+.picker-project{margin-top:4px}
+.picker-heading{display:flex;align-items:center;gap:6px;cursor:pointer;line-height:20px;border-radius:8px}
+.picker-heading>.clip{flex:1}
+.picker-project>.picker-heading{position:sticky;top:-1px;z-index:1;background:var(--tree-bg);height:28px;padding:0 4px 0 10px;font-weight:600;line-height:16px}
+.picker-heading .picker-folder{width:14px;height:14px;margin:0 1px;stroke-width:2}
+.picker-chevron{display:flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border-radius:8px;color:color-mix(in srgb,var(--muted) 80%,transparent)}
+.picker-chevron svg{width:12px;height:12px;stroke-width:2}
+.picker-heading[aria-expanded=false] .picker-chevron svg{transform:rotate(-90deg)}
+.picker-heading:hover .picker-chevron,.picker-heading[aria-selected=true] .picker-chevron{background:var(--tree-hover);color:var(--tree-fg)}
+.picker-project>.picker-heading[aria-selected=true]{background:var(--tree-hover)}
+.picker-worktree{overflow:hidden;margin-left:4px;padding:6px 8px 6px 10px;border:1px solid transparent;border-radius:10px}
+.picker-worktree>.picker-heading{margin:-6px -5px -2px;padding:6px 5px 2px}
+.picker-worktree:hover,.picker-worktree:has(>.picker-heading[aria-selected=true]){background:color-mix(in srgb,var(--tree-fg) 4.5%,transparent)}
+.picker-worktree[data-current]{border-color:var(--orca-worktree-sidebar-active-border,transparent);background:var(--orca-worktree-sidebar-active,light-dark(color-mix(in srgb,var(--tree-fg) 7.5%,var(--tree-bg)),color-mix(in srgb,var(--tree-fg) 9%,var(--tree-bg))))}
+.picker-worktree>.picker-group{display:flex;flex-direction:column;gap:2px;margin:2px 0 0 -8px}
+.picker .result{display:flex;align-items:center;gap:4px;min-width:0;cursor:pointer;padding:0 4px;height:24px;border-radius:6px;color:var(--muted);font-size:11px;line-height:1}
+.picker .result:hover{background:var(--tree-hover)}
+.picker .result:is([data-current],[aria-selected=true]){background:var(--tree-focus)}
+.picker .result[aria-selected=true]:not([data-current]){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tree-fg) 12%,transparent)}
+.picker-name{color:color-mix(in oklab,var(--fg) 80%,transparent)}
+.picker .result:is([data-current],[aria-selected=true]) .picker-name{color:var(--fg)}
+.picker-content{flex:1}
+.picker .result:is([data-current],[aria-selected=true]) .picker-agent{color:color-mix(in oklab,var(--fg) 80%,transparent)}
+.picker-open,.picker-age{flex:none;white-space:nowrap;font-size:10px;line-height:14px;font-variant-numeric:tabular-nums}
+.picker-age{min-width:24px;text-align:right;color:color-mix(in oklab,var(--muted) 85%,transparent)}
+.picker .result:is([data-current],[aria-selected=true]) :is(.picker-open,.picker-age){color:color-mix(in oklab,var(--fg) 80%,transparent)}
+@media(max-width:260px){.picker-age{display:none}}
 .picker-partial{padding:6px 10px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+@media(max-height:175px){.picker-list{scroll-padding-top:0}.picker-project>.picker-heading{position:static}.picker-search{padding-block:2px}.picker-partial{padding-block:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .picker-empty{padding:26px 10px;text-align:center;color:var(--muted);font-size:12px}
 `;
 
@@ -11898,7 +12077,7 @@ function disposeLayout() {
   layout?.dispose();
   layout = void 0;
 }
-var dismissPicker;
+var sessionPicker;
 var sessions2 = [];
 var lookup = /* @__PURE__ */ new Map();
 var lastList = 0;
@@ -12041,18 +12220,21 @@ function select(index, session) {
 function choose(index, anchor) {
   if (!writeable()) return;
   const toggle = anchor.getAttribute("aria-expanded") === "true";
-  dismissPicker?.();
+  sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
   const gen = revision;
-  dismissPicker = picker(
+  sessionPicker = picker(
     sessions2,
     ids(),
     (s) => {
       if (gen === revision && writeable()) select(index, s);
     },
     anchor,
-    partial
+    partial,
+    () => {
+      sessionPicker = void 0;
+    }
   );
 }
 function fillRecent() {
@@ -12124,7 +12306,7 @@ function changeCount(count) {
 }
 function toggleZoom(index) {
   if (cells2.length < 2) return;
-  dismissPicker?.();
+  sessionPicker?.dismiss();
   menuClose?.();
   focus(index);
   zoomed = !zoomed;
@@ -12136,7 +12318,7 @@ function toggleZoom(index) {
 function layoutMenu(cell) {
   const trigger = cell.layout;
   const toggle = trigger.getAttribute("aria-expanded") === "true";
-  dismissPicker?.();
+  sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
   menuClose = openLayout(trigger, {
@@ -13605,8 +13787,7 @@ function position() {
 }
 function draw() {
   menuClose?.();
-  dismissPicker?.();
-  dismissPicker = void 0;
+  sessionPicker?.dismiss();
   const previous = new Set(cells2);
   cells2 = board.slots.map((ref, index) => {
     const old = Array.from(previous).find((c) => c.id === ref);
@@ -13650,8 +13831,7 @@ async function load4(text) {
   zoomed = false;
   menuClose?.();
   valid2 = false;
-  dismissPicker?.();
-  dismissPicker = void 0;
+  sessionPicker?.dismiss();
   disposeLayout();
   cells2.forEach((c) => c.dispose());
   cells2 = [];
@@ -13710,6 +13890,7 @@ function poll(force = false, changedAgent) {
       if (online && (!force || changedAgent)) previous = lookup;
       sessions2 = data.sessions;
       lookup = new Map(sessions2.map((x) => [x.id, x]));
+      sessionPicker?.update(sessions2, partial);
       online = true;
       lastList = Date.now();
       connectionError = "";

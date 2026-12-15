@@ -133,7 +133,6 @@ rail.node.hidden = true;
 railButton.title = "그리드 세션 목록 열기 (⌃⌥B)";
 railButton.setAttribute("aria-controls", rail.node.id);
 railButton.setAttribute("aria-expanded", "false");
-// Grid controls must not select the pane hosting them.
 for (const control of [railButton, addPaneButton]) {
   control.onpointerdown = (e) => e.stopPropagation();
   control.addEventListener("focusin", (e) => e.stopPropagation());
@@ -188,7 +187,7 @@ function disposeLayout() {
   layout?.dispose();
   layout = undefined;
 }
-let dismissPicker: (() => void) | undefined;
+let sessionPicker: ReturnType<typeof picker> | undefined;
 let sessions: Session[] = [];
 let lookup = new Map<string, Session>();
 let lastList = 0;
@@ -343,11 +342,11 @@ function select(index: number, session: Session) {
 function choose(index: number, anchor: HTMLElement) {
   if (!writeable()) return;
   const toggle = anchor.getAttribute("aria-expanded") === "true";
-  dismissPicker?.();
+  sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
   const gen = revision;
-  dismissPicker = picker(
+  sessionPicker = picker(
     sessions,
     ids(),
     (s) => {
@@ -355,6 +354,9 @@ function choose(index: number, anchor: HTMLElement) {
     },
     anchor,
     partial,
+    () => {
+      sessionPicker = undefined;
+    },
   );
 }
 function fillRecent() {
@@ -426,7 +428,7 @@ function changeCount(count: number) {
 }
 function toggleZoom(index: number) {
   if (cells.length < 2) return;
-  dismissPicker?.();
+  sessionPicker?.dismiss();
   menuClose?.();
   focus(index);
   zoomed = !zoomed;
@@ -438,7 +440,7 @@ function toggleZoom(index: number) {
 function layoutMenu(cell: Cell) {
   const trigger = cell.layout;
   const toggle = trigger.getAttribute("aria-expanded") === "true";
-  dismissPicker?.();
+  sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
   menuClose = openLayout(trigger, {
@@ -2328,8 +2330,7 @@ function position() {
 }
 function draw() {
   menuClose?.();
-  dismissPicker?.();
-  dismissPicker = undefined;
+  sessionPicker?.dismiss();
   const previous = new Set(cells);
   cells = board.slots.map((ref, index) => {
     const old = Array.from(previous).find((c) => c.id === ref);
@@ -2386,8 +2387,7 @@ async function load(text: string) {
   zoomed = false;
   menuClose?.();
   valid = false;
-  dismissPicker?.();
-  dismissPicker = undefined;
+  sessionPicker?.dismiss();
   disposeLayout();
   cells.forEach((c) => c.dispose());
   cells = [];
@@ -2458,6 +2458,7 @@ function poll(force = false, changedAgent?: Cell): Promise<void> {
       if (online && (!force || changedAgent)) previous = lookup;
       sessions = data.sessions;
       lookup = new Map(sessions.map((x) => [x.id, x]));
+      sessionPicker?.update(sessions,partial);
       online = true;
       lastList = Date.now();
       connectionError = "";

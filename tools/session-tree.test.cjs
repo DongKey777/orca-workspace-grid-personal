@@ -1,0 +1,239 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { existsSync } = require("node:fs");
+const { join } = require("node:path");
+const { build } = require("esbuild");
+const { chromium } = require("playwright");
+const { mockOrca } = require("./ui-smoke.cjs");
+
+async function run() {
+  const bundle = await build({
+    entryPoints: [join(__dirname, "../editor", process.env.GRID_SOURCE ? "main.ts" : "entry.ts")],
+    bundle: true,
+    platform: "browser",
+    format: "esm",
+    write: false,
+  });
+  const executablePath = [
+    process.env.CHROME_PATH,
+    chromium.executablePath(),
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].find((file) => file && existsSync(file));
+  const browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
+      "--disable-background-networking",
+      "--disable-extensions",
+      "--no-first-run",
+    ],
+  });
+  try {
+    const context = await browser.newContext({
+      offline: true,
+      serviceWorkers: "block",
+      viewport: { width: 1060, height: 720 },
+    });
+    const errors = [];
+    await context.route("**/*", (route) => {
+      errors.push(route.request().url());
+      return route.abort();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(4500);
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("data:text/html,<!doctype html><html lang=ko><body></body></html>");
+    await page.evaluate(mockOrca, {
+      saved: { seen: true, "grid.sessions.pinned.v1": JSON.stringify(["chat-pinned"]) },
+      backups: {},
+    });
+    await page.evaluate(() => {
+      const request = orca.plugin.request;
+      const base = {
+        project: "Orca",
+        projectId: "projectA",
+        workspace: "main",
+        workspaceId: "worktreeA",
+        state: "done",
+        agent: "codex",
+        updatedAt: 5000,
+      };
+      const sessions = [
+        { ...base, id: "chat-recent", title: "최신 채팅" },
+        { ...base, id: "chat-pinned", title: "고정한 문서", updatedAt: 1000 },
+        {
+          ...base,
+          id: "chat-review",
+          title: "코드 리뷰",
+          agent: "claude",
+          state: "waiting",
+          workspace: "review",
+          workspaceId: "worktreeB",
+        },
+        {
+          ...base,
+          id: "chat-other",
+          title: "다른 작업",
+          project: "Notes",
+          projectId: "projectB",
+          workspaceId: "worktreeC",
+        },
+      ];
+      testGrid.inventory = { sessions, partial: true };
+      orca.plugin.request = (method, args) =>
+        method === "grid.list"
+          ? Promise.resolve(structuredClone(testGrid.inventory))
+          : request(method, args);
+    });
+    await page.evaluate(async (source) => {
+      const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+      try {
+        await import(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }, bundle.outputFiles[0].text);
+
+    const empty = page.locator('[data-slot="0"] .pick');
+    const change = page.locator('[data-slot="0"] .choose');
+    const box = page.locator(".picker");
+    const input = box.getByRole("combobox");
+    const item = (name) => box.getByRole("treeitem", { name });
+    const project = item(/^Orca$/);
+    const main = item(/^main$/).first();
+    const review = item(/^review$/);
+    const results = box.locator(".result");
+    const expanded = (row) => row.getAttribute("aria-expanded");
+    const active = () =>
+      input.evaluate((el) =>
+        document
+          .getElementById(el.getAttribute("aria-activedescendant"))
+          ?.getAttribute("aria-label"),
+      );
+    const focused = (target) => target.evaluate((el) => el === document.activeElement);
+
+    await empty.click();
+    assert.ok(await focused(input));
+    assert.equal(await expanded(project), "true");
+    assert.equal(await results.count(), 4);
+    assert.match(await active(), /^고정한 문서.*고정/);
+    assert.match(await box.textContent(), /일부 작업 공간/);
+    await main.click();
+    assert.equal(await expanded(main), "false");
+    assert.equal(await results.count(), 2);
+    await project.click();
+    assert.equal(await expanded(project), "false");
+    assert.equal(await results.count(), 1);
+
+    await input.fill("ORCA main 문서 codex");
+    assert.equal(await expanded(project), "true");
+    assert.equal(await expanded(main), "true");
+    assert.equal(await results.count(), 1);
+    assert.match(await active(), /^고정한 문서/);
+    await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+    await input.dispatchEvent("keydown", { key: "Escape", keyCode: 229 });
+    assert.ok(await focused(input));
+    await main.click();
+    assert.equal(await expanded(main), "false");
+    await input.fill("문서");
+    assert.equal(await expanded(main), "true");
+    await input.fill("검색 결과 없음");
+    assert.equal(await results.count(), 0);
+    assert.equal(await input.getAttribute("aria-activedescendant"), null);
+    await input.press("Enter");
+    assert.match(await box.textContent(), /검색 결과가 없습니다/);
+    await input.fill("");
+    assert.equal(await expanded(project), "false");
+    await input.press("Escape");
+    assert.ok(await focused(empty));
+    assert.equal(await expanded(empty), "false");
+
+    await empty.click();
+    assert.equal(await expanded(project), "false");
+    await project.click();
+    assert.equal(await expanded(main), "false");
+    await input.press("ArrowRight");
+    assert.equal(await active(), "main");
+    await input.press("ArrowRight");
+    assert.equal(await expanded(main), "true");
+    await input.press("ArrowRight");
+    assert.match(await active(), /^고정한 문서/);
+    await input.press("ArrowDown");
+    assert.match(await active(), /^최신 채팅/);
+    await input.press("ArrowLeft");
+    assert.equal(await active(), "main");
+    await input.press("ArrowLeft");
+    assert.equal(await expanded(main), "false");
+    await input.press("ArrowDown");
+    assert.equal(await active(), "review");
+    await input.press("Enter");
+    assert.equal(await expanded(review), "false");
+    await input.fill("리뷰 CLAUDE");
+    assert.match(await active(), /^코드 리뷰.*입력 대기 중/);
+    await input.press("Enter");
+    await box.waitFor({ state: "detached" });
+    assert.match(await change.innerText(), /코드 리뷰/);
+
+    await change.click();
+    assert.equal(await expanded(review), "false");
+    assert.match(await review.innerText(), /현재/);
+    await review.click();
+    assert.match(await item(/^코드 리뷰/).innerText(), /현재/);
+    await item(/^다른 작업/).click();
+    assert.match(await change.innerText(), /다른 작업/);
+    await change.click();
+    assert.equal(await box.locator('[aria-level="1"]').first().innerText(), "Notes");
+    await input.press("Escape");
+    assert.ok(await focused(change));
+    await page.locator('[data-slot="1"] .pick').click();
+    assert.match(await item(/^다른 작업/).innerText(), /1번 칸/);
+    await input.fill("Notes");
+    await page.evaluate(() => {
+      const snapshot = testGrid.inventory;
+      const notes = snapshot.sessions.find((s) => s.id === "chat-other");
+      snapshot.sessions.unshift({ ...notes, id: "chat-latest", title: "새 대화", updatedAt: 8000 });
+      notes.state = "working";
+      snapshot.partial = false;
+      document.querySelector("body>.status button").click();
+    });
+    await item(/^새 대화/).waitFor();
+    assert.equal(await input.inputValue(), "Notes");
+    assert.ok(await focused(input));
+    assert.match(await active(), /^다른 작업.*작업 중/);
+    assert.equal(await box.locator(".picker-partial:visible").count(), 0);
+    await input.fill("");
+    assert.equal(await expanded(main), "false");
+    await page.setViewportSize({ width: 228, height: 172 });
+    await input.fill("main 채팅");
+    await page.waitForFunction(() => {
+      const node = document.querySelector(".picker");
+      const r = node.getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+    });
+    assert.ok(await box.getByRole("tree").evaluate((node) => node.scrollWidth <= node.clientWidth));
+    await input.fill("");
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"]) {
+      await input.press(key);
+      const onscreen = await input.evaluate((field) => {
+        const row = document.getElementById(field.getAttribute("aria-activedescendant"));
+        const { x, y, width, height } = row.getBoundingClientRect();
+        return row.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      assert.ok(onscreen, "the active row must stay visible in a short picker");
+    }
+    await input.press("Escape");
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS session picker in empty and populated panes, grouping, search, IME, keyboard, focus and narrow layout",
+    );
+  } finally {
+    await browser.close();
+  }
+}
+run().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
