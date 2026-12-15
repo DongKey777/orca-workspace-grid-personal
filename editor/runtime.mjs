@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 1a46331bfd82571901411dd4781e25a4029e107a43049ec9db89fa9bc210c5f2
-// Payload SHA-256 14c8c469953237292ad6e6ca537ff6ba5bd2c3cf5c16d1f4d2f9cbd92188a76f
+// Sources SHA-256 3e38ea61e00dde844c3017eb601802440c3df12f2ec518963cde8b309f82b61c
+// Payload SHA-256 0c21b8e61cffb4c71f384620cd180f99114304d1424232f1f1996119ff38a637
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -2259,7 +2259,7 @@ function markdownPreview(text, context) {
 }
 
 // editor/tiling.ts
-var MAX_PANES = 6;
+var MAX_PANES = 8;
 function validWeight(weight) {
   return typeof weight === "number" && weight >= Number.EPSILON && weight <= 1 / Number.EPSILON;
 }
@@ -2823,7 +2823,7 @@ function parseBoard(text) {
   return parseLayout(text, 1);
 }
 function previousGrid(count, cuts, preset) {
-  if (count < 4) return;
+  if (count < 4 || count >= legacyRows.length) return;
   const defaults = validSplits(count, void 0);
   if (!preset && (!cuts || defaults.every((v, i) => Math.abs(cuts[i] - v) < 1e-8))) return;
   const values = cuts ?? defaults;
@@ -4014,10 +4014,10 @@ function attach(strip) {
     b.onclick = () => {
       tile.failure = void 0;
       unload(tile);
-      void read(tile);
+      void read(tile, true);
     };
   }
-  async function read(tile) {
+  async function read(tile, fresh = false) {
     if (!load || disposed || !strip.isConnected || document.hidden || tile.request) return;
     if (tile.failure && performance.now() < tile.failure.until)
       return showIssue(tile, tile.failure.text);
@@ -4032,7 +4032,7 @@ function attach(strip) {
       element("span", "clip", label2)
     );
     try {
-      const src = await load(ref, request2.signal);
+      const src = await load(ref, request2.signal, fresh);
       if (request2.signal.aborted) return;
       if (!raster(src)) throw Error("image format");
       const img = element("img");
@@ -4064,8 +4064,12 @@ function attach(strip) {
       b.dispatchEvent(new Event("grid-image-size", { bubbles: true }));
     } catch (error) {
       if (request2.signal.aborted || !b.isConnected) return;
-      tile.failure = { text: imageIssue(error), until: performance.now() + 15e3 };
-      return showIssue(tile, tile.failure.text);
+      const expired = typeof error === "object" && error !== null && "message" in error && error.message === "image_reference_expired";
+      const text = expired ? "대화 갱신 필요" : imageIssue(error);
+      tile.failure = { text, until: performance.now() + 15e3 };
+      showIssue(tile, text);
+      if (fresh && expired) b.dispatchEvent(new Event("grid-image-expired", { bubbles: true }));
+      return;
     }
     b.removeAttribute("aria-busy");
     b.disabled = false;
@@ -9347,7 +9351,7 @@ function backoff(ms, signal) {
     signal.addEventListener("abort", cancel, { once: true });
   });
 }
-async function load3(ref, signal) {
+async function load3(ref, signal, fresh = false) {
   const pieces = [];
   let offset = 0, digest2, type, total2 = 0;
   do {
@@ -9359,7 +9363,7 @@ async function load3(ref, signal) {
         try {
           return await orca.plugin.request(
             "grid.image",
-            { key: ref.key, offset, ...digest2 ? { digest: digest2 } : {} },
+            { key: ref.key, offset, ...digest2 ? { digest: digest2 } : fresh ? { fresh } : {} },
             { timeoutMs: 16e3, signal }
           );
         } catch (error) {
@@ -9386,7 +9390,7 @@ async function load3(ref, signal) {
 }
 var active = 0;
 var waiting = /* @__PURE__ */ new Set();
-async function loadChatImage(ref, signal) {
+async function loadChatImage(ref, signal, fresh = false) {
   signal.throwIfAborted();
   if (active < 3) active++;
   else
@@ -9403,7 +9407,7 @@ async function loadChatImage(ref, signal) {
       signal.addEventListener("abort", cancel, { once: true });
     });
   try {
-    const image = await load3(ref, signal) ?? await load3(ref, signal);
+    const image = await load3(ref, signal, fresh) ?? await load3(ref, signal);
     if (!image) throw Error("image_interrupted");
     return image;
   } finally {
@@ -11272,17 +11276,10 @@ function visibleWorkspaces(stage3, panes) {
   return { update, listen, toggle };
 }
 
-// editor/picker.ts
-import {
-  agentGlyph,
-  agentStatusGlyph,
-  agentStatusLabel,
-  formatAgentTypeLabel
-} from "./native-picker.mjs";
-
 // editor/session-actions.ts
 function workspaceGroup(s) {
-  return JSON.stringify([s.projectId || s.project || "", s.workspaceId || s.workspace || ""]);
+  const project = s.projectId || s.project || "";
+  return JSON.stringify(s.workspaceId ? [project, s.workspaceId] : [project, null, s.workspace]);
 }
 var valid = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{8,128}$/.test(id) && !id.startsWith("term_");
 function readPinned(raw) {
@@ -11454,49 +11451,29 @@ var sessionCss = `
 .session-name-actions button:last-child{background:var(--fg);color:var(--bg)}
 `;
 
-// editor/session-tree.ts
-function sessionTree(sessions3, current, pins) {
-  const projects = /* @__PURE__ */ new Map();
-  const worktrees = /* @__PURE__ */ new Map();
-  function worktreeFor(s) {
-    const key2 = workspaceGroup(s);
-    const known = worktrees.get(key2);
-    if (known) return known;
-    const projectKey = JSON.stringify([s.projectId || s.project || ""]);
-    let project = projects.get(projectKey);
-    if (!project) {
-      project = {
-        kind: "project",
-        key: projectKey,
-        name: s.project || "기타 프로젝트",
-        current: s.id === current,
-        children: []
-      };
-      projects.set(projectKey, project);
+// editor/lineage.ts
+var pickerWidth = 398;
+var indent = 25;
+function branchFolds() {
+  const chosen = /* @__PURE__ */ new Map();
+  return {
+    read(catalogue) {
+      const folded = /* @__PURE__ */ new Set();
+      for (const w of catalogue) {
+        if (w.collapsed) folded.add("branches:" + workspaceGroup(w));
+      }
+      for (const [key2, closed] of chosen) {
+        if (closed) folded.add(key2);
+        else folded.delete(key2);
+      }
+      return folded;
+    },
+    toggle(key2, folded, temporary) {
+      if (folded.has(key2)) folded.delete(key2);
+      else folded.add(key2);
+      if (!temporary) chosen.set(key2, folded.has(key2));
     }
-    const worktree = {
-      kind: "worktree",
-      key: key2,
-      name: (s.workspace || "기타 작업 공간") + (s.disambiguator ? " · " + s.disambiguator : ""),
-      current: s.id === current,
-      children: []
-    };
-    worktrees.set(key2, worktree);
-    project.children.push(worktree);
-    return worktree;
-  }
-  const active3 = sessions3.find((s) => s.id === current);
-  if (active3) worktreeFor(active3);
-  const recent2 = [...sessions3].sort((a, b) => b.updatedAt - a.updatedAt);
-  for (const s of byPin(recent2, pins)) worktreeFor(s).children.push(s);
-  return [...projects.values()];
-}
-
-// editor/picker.ts
-var collapsed = /* @__PURE__ */ new Set();
-function label(s) {
-  const base = [s.project, s.workspace].filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") || "기타 작업 공간";
-  return s.disambiguator ? base + " · " + s.disambiguator : base;
+  };
 }
 function ago(ts) {
   if (!ts) return "";
@@ -11505,6 +11482,318 @@ function ago(ts) {
   if (mins < 60) return mins + "분";
   if (mins < 1440) return Math.floor(mins / 60) + "시간";
   return Math.floor(mins / 1440) + "일";
+}
+function terms(value) {
+  return value.normalize().toLowerCase().match(/\S+/g) ?? [];
+}
+function projectLines(project, query, text, folded) {
+  const lines3 = [];
+  const pending = [];
+  function unmatched(words2, label2) {
+    if (!words2.length) return words2;
+    const value = label2.normalize().toLowerCase();
+    return words2.filter((term) => !value.includes(term));
+  }
+  const words = unmatched(query, project.name);
+  for (let i = project.children.length - 1; i >= 0; i--)
+    pending.push({ item: project.children[i] });
+  while (pending.length) {
+    const { item, parent: parent2 } = pending.pop();
+    const source = item.info?.project;
+    const foreign = parent2 && source && item.info?.projectId !== parent2.item.info?.projectId;
+    const name2 = foreign ? item.name + " · " + source : item.name;
+    const remaining = unmatched(parent2?.remaining ?? words, name2);
+    const chats = remaining.length ? item.children.filter((s) => remaining.every((term) => text(s).includes(term))) : item.children;
+    const line = {
+      item,
+      name: name2,
+      parent: parent2,
+      depth: parent2 ? parent2.depth + 1 : 0,
+      remaining,
+      chats,
+      count: 0,
+      last: true,
+      branchKey: "branches:" + item.key
+    };
+    lines3.push(line);
+    for (let i = item.branches.length - 1; i >= 0; i--)
+      pending.push({ item: item.branches[i], parent: line });
+  }
+  const matched = (line) => !line.remaining.length || line.chats.length || line.count;
+  for (let i = lines3.length - 1; i >= 0; i--) {
+    const line = lines3[i], parent2 = line.parent;
+    if (!parent2 || !matched(line)) continue;
+    line.last = parent2.count++ === 0;
+  }
+  let hiddenBelow = Infinity;
+  return lines3.filter((line) => {
+    if (!matched(line) || line.depth > hiddenBelow) return false;
+    hiddenBelow = folded.has(line.branchKey) ? line.depth : Infinity;
+    const parent2 = line.parent;
+    line.rail = parent2 && !parent2.last && parent2.depth * indent < pickerWidth ? parent2 : parent2?.rail;
+    return true;
+  });
+}
+function projectMark(name2) {
+  const mark = element("span", "lineage-mark");
+  mark.ariaHidden = "true";
+  const words = name2.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const initials = words.length > 1 ? words.map((word) => Array.from(word)[0]) : Array.from(words[0] || "?");
+  mark.dataset.mark = initials.slice(0, 2).join("").toUpperCase();
+  if (/[^A-Z0-9]|[WM]/.test(mark.dataset.mark)) mark.style.fontSize = "8px";
+  return mark;
+}
+function guides(row, line) {
+  if (!line.parent) return;
+  row.style.setProperty("--indent", line.depth * indent + "px");
+  row.classList.add("lineage-child");
+  function stroke(kind, css) {
+    const part = element("span", "lineage-stroke " + css);
+    part.dataset.worktreeLineageGuide = kind;
+    part.ariaHidden = "true";
+    row.append(part);
+    return part;
+  }
+  if (line.last) stroke("branch", "lineage-elbow");
+  else {
+    stroke("rail", "lineage-vertical");
+    stroke("rail", "lineage-tick");
+  }
+  for (let p = line.rail; p; p = p.rail)
+    stroke("rail", "lineage-ancestor").style.setProperty("--ancestor", p.depth * indent + "px");
+}
+function workspaceCard(line, folded, toggle, surface) {
+  const { item, name: name2, branchKey, count, chats } = line;
+  const { info } = item;
+  const picker2 = surface === "picker";
+  const row = element("section", "lineage-row");
+  const panel = element("div", "lineage-card");
+  const childrenOpen = !folded.has(branchKey);
+  const expanded = chats.length ? !folded.has(item.key) : childrenOpen;
+  const interactive = !!(count || chats.length);
+  const heading = element(!picker2 && interactive ? "button" : "div", "lineage-title");
+  if (heading instanceof HTMLButtonElement) heading.type = "button";
+  heading.ariaLabel = heading.title = name2;
+  if (info?.unread) heading.dataset.unread = "";
+  heading.append(element("span", "lineage-name clip", name2));
+  const description = [
+    info?.unread && "읽지 않음",
+    info?.main && "기본 워크스페이스",
+    info?.sleeping && "절전 중"
+  ].filter(Boolean);
+  if (description.length) heading.ariaDescription = description.join(" · ");
+  if (info?.main)
+    heading.append(
+      glyph(
+        "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8 M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+        "lineage-home"
+      )
+    );
+  const details = element("span", "lineage-details");
+  if (info?.sleeping) {
+    heading.classList.add("lineage-sleeping");
+    details.append(
+      glyph(
+        "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
+      )
+    );
+  }
+  if (info?.lastActivityAt) details.append(element("span", "lineage-age", ago(info.lastActivityAt)));
+  if (interactive) {
+    const key2 = chats.length ? item.key : branchKey;
+    heading.ariaExpanded = String(expanded);
+    heading.onclick = () => toggle(key2);
+    if (chats.length) {
+      const arrow = element("span", "lineage-arrow");
+      arrow.append(icon("swap"));
+      details.append(arrow);
+    }
+  }
+  heading.append(details);
+  panel.append(heading);
+  let badge;
+  if (count) {
+    badge = element("button", "lineage-toggle");
+    badge.type = "button";
+    badge.ariaExpanded = String(childrenOpen);
+    badge.ariaLabel = badge.title = "하위 워크스페이스 " + count + "개 " + (childrenOpen ? "숨기기" : "표시");
+    badge.append(
+      glyph(
+        "M5 3h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2 M7 11v4a2 2 0 0 0 2 2h4 M15 13h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2"
+      ),
+      element("span", "", String(count)),
+      icon("swap")
+    );
+    badge.onclick = () => toggle(branchKey);
+    panel.append(badge);
+  }
+  const group2 = element("div", "lineage-chats");
+  if (chats.length && expanded) panel.append(group2);
+  if (!count && !chats.length) row.classList.add("lineage-empty");
+  guides(row, line);
+  row.append(panel);
+  return { row, panel, heading, badge, group: group2, expanded };
+}
+var lineageCss = `
+.picker-list,.rail-list{container-type:inline-size}
+.lineage-mark{flex:none;display:grid;place-items:center;width:16px;height:16px;background:light-dark(#f6dccb,#593824);color:light-dark(#6b3008,#f7d4b7);font:650 10px/1 var(--app-font);border-radius:4px;overflow:hidden}
+.lineage-mark::before{content:attr(data-mark)}
+.lineage-row{--offset:0px;position:relative;letter-spacing:.01rem;color:var(--tree-fg)}
+.lineage-row+.lineage-row:not(.lineage-child){margin-top:6px}
+.lineage-child{--offset:min(var(--indent),max(16px,100cqi - 117px));--junction:20px;padding-top:4px}
+.lineage-empty{--junction:23px}
+.lineage-stroke{--rail:color-mix(in srgb,var(--tree-fg) 22%,transparent);position:absolute;pointer-events:none;left:calc(var(--offset) - 8px);top:0;box-sizing:border-box}
+.lineage-ancestor,.lineage-vertical{bottom:0;width:1px;background:var(--rail)}
+.lineage-ancestor{left:calc(min(var(--ancestor),var(--offset)) - 8px);width:clamp(0px,calc(var(--offset) - var(--ancestor) - 3px),1px)}
+.lineage-tick{top:var(--junction);margin-left:1px;width:12px;height:1px;background:var(--rail)}
+.lineage-elbow{height:calc(var(--junction) + 1px);width:13px;border-bottom-left-radius:6px;border-left:1px solid var(--rail);border-bottom:1px solid var(--rail)}
+.lineage-card{position:relative;container-type:inline-size;margin-left:calc(var(--offset) + 4px);padding:6px 8px 6px 10px;border:1px solid transparent;border-radius:10px}
+.lineage-empty .lineage-card{padding-block:8px}
+.lineage-card:hover,.lineage-card:has(>.lineage-title[aria-selected=true]){background:color-mix(in srgb,var(--tree-fg) 4.5%,transparent)}
+.lineage-card[data-current]{border-color:var(--orca-worktree-sidebar-active-border,transparent);background:var(--orca-worktree-sidebar-active,light-dark(color-mix(in srgb,var(--tree-fg) 7.5%,var(--tree-bg)),color-mix(in srgb,var(--tree-fg) 9%,var(--tree-bg))))}
+.lineage-card .lineage-title{width:100%;display:flex;align-items:center;justify-content:flex-start;text-align:start;gap:8px;padding:0;font:400 13px/20px var(--app-font);letter-spacing:inherit;color:var(--tree-fg)}
+.lineage-card .lineage-sleeping{color:color-mix(in oklab,var(--tree-fg) 52%,var(--tree-bg));--muted:color-mix(in oklab,var(--tree-fg) 34%,var(--tree-bg))}
+.lineage-card .lineage-title[data-unread]{font-weight:600}
+.lineage-card .lineage-title:enabled:hover{background:transparent}
+.lineage-title[aria-expanded]{cursor:pointer}
+.lineage-title svg{width:12px;height:12px;stroke-width:2}
+.lineage-title .lineage-home,.lineage-details{color:var(--muted)}
+.lineage-details,.lineage-arrow{display:flex;align-items:center;flex:none}
+.lineage-details{margin-left:auto;gap:5px}
+.lineage-details:not(:has(.lineage-arrow)){margin-right:6px}
+.lineage-age{font-size:10px;color:color-mix(in oklab,var(--muted) 70%,transparent);text-align:right;font-variant-numeric:tabular-nums;min-width:25px;line-height:1}
+.lineage-title[aria-expanded=false] .lineage-arrow,.lineage-toggle[aria-expanded=false] svg:last-child{transform:rotate(-90deg)}
+.lineage-card .lineage-toggle{display:flex;width:fit-content;align-items:center;margin-top:6px;height:16px;border-radius:4px;padding:0 6px;gap:4px;font:500 10px/10px var(--app-font);font-variant-numeric:tabular-nums;letter-spacing:inherit;color:var(--tree-fg);background:light-dark(color-mix(in srgb,currentColor 8%,transparent),color-mix(in srgb,currentColor 10%,transparent));border:1px solid light-dark(color-mix(in srgb,currentColor 8%,transparent),color-mix(in srgb,currentColor 10%,transparent))}
+.lineage-card .lineage-toggle:is(:hover,[data-selected]){background:light-dark(color-mix(in srgb,currentColor 14%,transparent),color-mix(in srgb,currentColor 16%,transparent));color:var(--tree-fg)}
+.lineage-card :is(.lineage-toggle[data-selected],.lineage-title[aria-selected=true]):not(:hover){outline:1px solid var(--accent);outline-offset:1px;border-radius:4px}
+.lineage-toggle svg{width:10px;height:10px;stroke-width:2}
+.lineage-chats{display:flex;flex-direction:column;gap:2px;margin:2px 0 0 -8px}
+@container (width < 180px){.lineage-details:has(.lineage-arrow) .lineage-age{display:none}}
+@container (width < 145px){.lineage-details>:is(svg,.lineage-age){display:none}.lineage-card .lineage-title{gap:4px}}
+`;
+
+// editor/picker.ts
+import {
+  agentGlyph,
+  agentStatusGlyph,
+  agentStatusLabel,
+  formatAgentTypeLabel
+} from "./native-picker.mjs";
+
+// editor/session-tree.ts
+function manualOrder(a, b) {
+  const left = a.info?.manualRank;
+  const right = b.info?.manualRank;
+  if (left === void 0 || right === void 0)
+    return Number(left === void 0) - Number(right === void 0);
+  return right - left || a.name.localeCompare(b.name, void 0, { numeric: true });
+}
+function sessionTree(sessions3, current, pins, worktrees2 = []) {
+  if (!sessions3.length) return [];
+  const catalog = /* @__PURE__ */ new Map();
+  for (const info of worktrees2) {
+    const id = info.workspaceId;
+    if (id) catalog.set(id, catalog.has(id) ? void 0 : info);
+  }
+  const entries = /* @__PURE__ */ new Map();
+  const chatProjects = /* @__PURE__ */ new Set();
+  function worktreeFor(row) {
+    let info = row.workspaceId ? catalog.get(row.workspaceId) : void 0;
+    if (info?.projectId && row.projectId && info.projectId !== row.projectId) info = void 0;
+    const projectName = info?.project || row.project || "";
+    const projectId = info?.projectId || row.projectId || projectName;
+    const key2 = workspaceGroup(info?.projectId ? info : row);
+    const id = info ?? key2;
+    const known = entries.get(id);
+    if (known) return known.tree;
+    const suffix = "id" in row && row.disambiguator ? " · " + row.disambiguator : "";
+    const tree = {
+      kind: "worktree",
+      key: key2,
+      name: (info?.workspace || row.workspace || "기타 작업 공간") + suffix,
+      current: "id" in row && row.id === current,
+      children: [],
+      branches: [],
+      info
+    };
+    entries.set(id, { projectKey: JSON.stringify([projectId]), projectName, tree });
+    return tree;
+  }
+  const recent2 = [...sessions3].sort((a, b) => b.updatedAt - a.updatedAt);
+  const active3 = recent2.find((s) => s.id === current);
+  if (active3) worktreeFor(active3);
+  const seen = /* @__PURE__ */ new Set();
+  for (const s of byPin(recent2, pins)) {
+    if (seen.has(s.id)) continue;
+    seen.add(s.id);
+    const tree = worktreeFor(s);
+    tree.children.push(s);
+    const project = tree.info?.projectId || s.projectId;
+    if (project) chatProjects.add(project);
+  }
+  const empty = worktrees2.filter((w) => catalog.get(w.workspaceId) === w && !entries.has(w));
+  empty.sort(
+    (a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.sortOrder ?? 0) - (a.sortOrder ?? 0) || (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0)
+  );
+  for (const row of empty) worktreeFor(row);
+  const projects = /* @__PURE__ */ new Map();
+  const placed = /* @__PURE__ */ new Set();
+  for (const entry of entries.values()) {
+    if (placed.has(entry)) continue;
+    const path = [];
+    let cursor = entry;
+    while (cursor && !placed.has(cursor)) {
+      placed.add(cursor);
+      path.push(cursor);
+      const parent2 = catalog.get(
+        cursor.tree.info?.parentWorkspaceId ?? ""
+      );
+      cursor = parent2 && entries.get(parent2);
+    }
+    const cycle = cursor ? path.indexOf(cursor) : -1;
+    for (const [i, { projectKey, projectName, tree }] of path.entries()) {
+      tree.current = entry.tree.current && (cycle < 0 || i <= cycle);
+      const parent2 = cycle >= 0 && i >= cycle ? void 0 : path[i + 1] ?? cursor;
+      if (parent2) {
+        parent2.tree.branches.push(tree);
+        continue;
+      }
+      let project = projects.get(projectKey);
+      if (!project) {
+        project = {
+          kind: "project",
+          key: projectKey,
+          name: projectName || "기타 프로젝트",
+          rank: tree.info?.projectRank,
+          current: false,
+          children: []
+        };
+        projects.set(projectKey, project);
+      }
+      project.current ||= tree.current;
+      project.children.push(tree);
+    }
+  }
+  if (worktrees2.some((w) => w.manualRank !== void 0)) {
+    for (const entry of entries.values()) entry.tree.branches.sort(manualOrder);
+    for (const project of projects.values()) project.children.sort(manualOrder);
+  }
+  return [...projects.values()].sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity)).filter((project) => {
+    const pending = [...project.children];
+    for (const node of pending) {
+      const id = node.info?.projectId;
+      if (node.children.length || id && chatProjects.has(id)) return true;
+      pending.push(...node.branches);
+    }
+    return false;
+  });
+}
+
+// editor/picker.ts
+var collapsed = branchFolds();
+function label(s) {
+  const base = [s.project, s.workspace].filter((v, i, a) => v && a.indexOf(v) === i).join(" · ") || "기타 작업 공간";
+  return s.disambiguator ? base + " · " + s.disambiguator : base;
 }
 function sessionState(state) {
   return agentStatusLabel(state) ?? statusLabel(state);
@@ -11519,7 +11808,6 @@ function chatRow(s, selected, current) {
   const caption = [pinned.has(s.id) && "고정", agent, sessionState(s.state), age, location2].filter(Boolean).join(" · ");
   row.title = name2 + "\n" + label(s) + " · " + caption;
   row.setAttribute("aria-label", name2 + " · " + caption);
-  row.setAttribute("aria-level", "3");
   if (s.id === current) {
     row.dataset.current = "true";
     row.setAttribute("aria-current", "true");
@@ -11533,7 +11821,7 @@ function chatRow(s, selected, current) {
   if (age) row.append(element("span", "picker-age", age));
   return row;
 }
-function picker(sessions3, selected, pick, origin, partial2, closed) {
+function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 = []) {
   const pane = origin.closest("[data-slot]");
   const anchor = pane?.querySelector(".choose") ?? origin;
   const current = selected[Number(pane?.dataset.slot)];
@@ -11563,26 +11851,22 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
   let tree;
   const searchIndex = /* @__PURE__ */ new Map();
   function indexSessions() {
-    tree = sessionTree(sessions3, current, pinned);
+    tree = sessionTree(sessions3, current, pinned, worktrees2);
     searchIndex.clear();
-    for (const project of tree) {
-      for (const worktree of project.children) {
-        for (const s of worktree.children) {
-          const text = [
-            project.name,
-            worktree.name,
-            title(s),
-            s.agent,
-            formatAgentTypeLabel(s.agent),
-            sessionState(s.state),
-            s.id
-          ];
-          searchIndex.set(s, text.join(" ").normalize().toLowerCase());
-        }
-      }
+    for (const s of sessions3) {
+      const text = [
+        label(s),
+        title(s),
+        s.agent,
+        formatAgentTypeLabel(s.agent),
+        sessionState(s.state),
+        s.id
+      ];
+      searchIndex.set(s, text.join(" ").normalize().toLowerCase());
     }
   }
-  let search;
+  let query = [];
+  const temporary = /* @__PURE__ */ new Set();
   let cursor = -1;
   const choices = [];
   const events = new AbortController();
@@ -11612,7 +11896,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
       Math.max(150, flip ? above : below),
       window.innerHeight - 2 * margin
     );
-    const width = Math.min(398, window.innerWidth - 2 * margin);
+    const width = Math.min(pickerWidth, window.innerWidth - 2 * margin);
     box.style.width = width + "px";
     box.style.maxHeight = height + "px";
     box.style.left = Math.max(margin, Math.min(Math.round(rect.left), window.innerWidth - margin - width)) + "px";
@@ -11628,10 +11912,14 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
   }
   function highlight2(index, scroll = false) {
     if (!choices.length) return;
-    choices[cursor]?.row.setAttribute("aria-selected", "false");
+    function selected2(row2, on) {
+      if (row2 instanceof HTMLButtonElement) row2.toggleAttribute("data-selected", on);
+      else row2.ariaSelected = String(on);
+    }
+    if (choices[cursor]) selected2(choices[cursor].row, false);
     cursor = (index + choices.length) % choices.length;
     const row = choices[cursor].row;
-    row.setAttribute("aria-selected", "true");
+    selected2(row, true);
     input.setAttribute("aria-activedescendant", row.id);
     if (scroll) {
       const bounds = list.getBoundingClientRect();
@@ -11644,9 +11932,12 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
   function add(row, parent2, key2) {
     const index = choices.length;
     choices.push({ row, parent: parent2, key: key2 });
+    if (parent2 >= 0) choices[parent2].child ??= index;
     row.id = list.id + "-" + index;
-    row.setAttribute("role", "treeitem");
-    row.setAttribute("aria-selected", "false");
+    if (!(row instanceof HTMLButtonElement)) {
+      row.setAttribute("role", "treeitem");
+      row.ariaSelected = "false";
+    }
     row.onpointermove = () => {
       if (cursor !== index) highlight2(index);
     };
@@ -11654,73 +11945,95 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
     return index;
   }
   function draw2(keep) {
-    const folded = search?.collapsed ?? collapsed;
+    const folded = query.length ? temporary : collapsed.read(worktrees2);
     const scroll = keep ? list.scrollTop : 0;
     cursor = -1;
     choices.length = 0;
     input.removeAttribute("aria-activedescendant");
     const fragment = document.createDocumentFragment();
+    list.classList.toggle("has-worktrees", !!worktrees2.length);
     let target = -1;
-    function branch(item, root2, parent2 = -1) {
-      const project = item.kind === "project";
-      const frame2 = element("div", project ? "picker-project" : "picker-worktree");
-      const row = element("div", "picker-heading");
-      const expanded = !folded.has(item.key);
-      const index = add(row, parent2, item.key);
-      if (item.key === keep) target = index;
-      row.setAttribute("aria-level", project ? "1" : "2");
-      row.setAttribute("aria-expanded", String(expanded));
-      row.setAttribute("aria-label", item.name);
-      row.title = item.name;
-      if (item.current) frame2.dataset.current = "true";
-      if (project)
-        row.append(
-          glyph(
-            "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
-            "picker-folder"
-          )
-        );
+    let firstChat = -1;
+    function toggle(key2) {
+      collapsed.toggle(key2, folded, !!query.length);
+      draw2(key2);
+      input.focus({ preventScroll: true });
+    }
+    function markCurrent(row, index) {
+      row.setAttribute("aria-current", "true");
+      row.append(element("span", "picker-open", "현재"));
+      if (!query.length) target = index;
+    }
+    function groupFor(heading, group2) {
+      group2.id = heading.id + "-group";
+      group2.setAttribute("role", "group");
+      heading.setAttribute("aria-owns", group2.id);
+    }
+    for (const project of tree) {
+      const lines3 = projectLines(project, query, (s) => searchIndex.get(s), folded);
+      if (!lines3.length) continue;
+      const frame2 = element("div", "picker-project");
+      const heading = element("div", "picker-heading");
+      const expanded = !folded.has(project.key);
+      const projectIndex = add(heading, -1, project.key);
+      heading.setAttribute("aria-level", "1");
+      heading.ariaExpanded = String(expanded);
+      heading.ariaLabel = heading.title = project.name;
+      heading.append(
+        worktrees2.length ? projectMark(project.name) : glyph(
+          "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+          "picker-folder"
+        )
+      );
       const arrow = element("span", "picker-chevron");
       arrow.append(icon("swap"));
-      row.append(element("span", "clip", item.name));
-      if (!expanded && item.current) {
-        row.setAttribute("aria-current", "true");
-        row.append(element("span", "picker-open", "현재"));
-        if (!keep && !search) target = index;
-      }
-      row.append(arrow);
-      row.onclick = () => {
-        if (expanded) folded.add(item.key);
-        else folded.delete(item.key);
-        draw2(item.key);
-      };
-      frame2.append(row);
-      root2.append(frame2);
-      if (!expanded) return;
+      heading.append(element("span", "clip", project.name));
+      if (!expanded && project.current) markCurrent(heading, projectIndex);
+      heading.append(arrow);
+      heading.onclick = () => toggle(project.key);
+      frame2.append(heading);
+      fragment.append(frame2);
+      if (!expanded) continue;
       const group2 = element("div", "picker-group");
-      group2.id = row.id + "-group";
-      group2.setAttribute("role", "group");
-      row.setAttribute("aria-owns", group2.id);
+      groupFor(heading, group2);
       frame2.append(group2);
-      return { group: group2, index };
-    }
-    const results = search?.matches;
-    for (const project of tree) {
-      const worktrees = results ? project.children.filter((w) => w.children.some((s) => results.has(s))) : project.children;
-      if (!worktrees.length) continue;
-      const section = branch(project, fragment);
-      if (!section) continue;
-      for (const worktree of worktrees) {
-        const card = branch(worktree, section.group, section.index);
-        if (!card) continue;
-        for (const s of worktree.children) {
-          if (results && !results.has(s)) continue;
-          const row = chatRow(s, selected, current);
-          const index = add(row, card.index, s.id);
-          if (s.id === keep || !keep && (target < 0 || !results && s.id === current))
-            target = index;
-          row.onclick = () => choose2(s);
-          card.group.append(row);
+      const parents = [projectIndex];
+      const badges = /* @__PURE__ */ new Map();
+      for (const line of lines3) {
+        const { depth, item, chats, branchKey } = line;
+        const card = workspaceCard(line, folded, toggle, "picker");
+        const row = card.heading;
+        group2.append(card.row);
+        row.setAttribute("aria-level", String(depth + 2));
+        if (!line.count && !chats.length) {
+          row.setAttribute("role", "treeitem");
+          row.ariaDisabled = "true";
+          continue;
+        }
+        const index = add(row, parents[depth], item.key);
+        const parentBadge = badges.get(parents[depth]);
+        if (parentBadge !== void 0) choices[parentBadge].child ??= index;
+        parents[depth + 1] = index;
+        const direct = chats.some((s) => s.id === current);
+        if (direct) card.panel.dataset.current = "true";
+        if (direct && !card.expanded || !direct && item.current && folded.has(branchKey))
+          markCurrent(row, index);
+        if (card.badge) {
+          card.badge.tabIndex = -1;
+          card.badge.onmousedown = (e) => e.preventDefault();
+          if (chats.length) badges.set(index, add(card.badge, index, branchKey));
+          else if (keep === branchKey) keep = item.key;
+        }
+        if (!card.expanded || !chats.length) continue;
+        groupFor(row, card.group);
+        for (const s of chats) {
+          const chat = chatRow(s, selected, current);
+          chat.setAttribute("aria-level", String(depth + 3));
+          const chatIndex = add(chat, index, s.id);
+          if (firstChat < 0) firstChat = chatIndex;
+          if (!query.length && s.id === current) target = chatIndex;
+          chat.onclick = () => choose2(s);
+          card.group.append(chat);
         }
       }
     }
@@ -11735,36 +12048,28 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
     }
     list.replaceChildren(fragment);
     list.scrollTop = scroll;
-    highlight2(Math.max(0, target), true);
+    const prior = keep ? choices.findIndex((choice) => choice.key === keep) : -1;
+    highlight2(prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat), true);
   }
   close2.onclick = () => dismiss();
-  function filter(keep) {
-    const folded = keep ? search?.collapsed : void 0;
-    const query = input.value.normalize().trim().toLowerCase();
-    search = void 0;
-    if (query) {
-      const words = query.split(/\s+/);
-      const matches = /* @__PURE__ */ new Set();
-      for (const [session, text] of searchIndex) {
-        if (words.every((word) => text.includes(word))) matches.add(session);
-      }
-      search = { matches, collapsed: folded ?? /* @__PURE__ */ new Set() };
-    }
-    draw2(keep);
-  }
-  input.oninput = () => filter();
-  function update(latest, incomplete) {
+  input.oninput = () => {
+    temporary.clear();
+    query = terms(input.value);
+    draw2();
+  };
+  function update(latest, incomplete, catalogue = worktrees2) {
     if (signal.aborted) return;
     notice2.hidden = !incomplete;
-    if (latest.length === sessions3.length && latest.every((s, i) => {
+    if (catalogue === worktrees2 && latest.length === sessions3.length && latest.every((s, i) => {
       const before = sessions3[i];
       return before.state === s.state && before.updatedAt === s.updatedAt && sameSessionLabels(before, s);
     }))
       return;
     const selectedKey = choices[cursor]?.key;
     sessions3 = latest;
+    worktrees2 = catalogue;
     indexSessions();
-    filter(selectedKey);
+    draw2(selectedKey);
   }
   box.onkeydown = (e) => {
     e.stopPropagation();
@@ -11790,7 +12095,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
     } else if (!input.value && e.key === "ArrowRight") {
       e.preventDefault();
       if (expanded === "false") choice.row.click();
-      else if (expanded === "true") highlight2(cursor + 1, true);
+      else if (expanded === "true" && choice.child !== void 0) highlight2(choice.child, true);
     }
   };
   document.addEventListener(
@@ -11833,17 +12138,15 @@ var pickerCss = `
 .picker-heading{display:flex;align-items:center;gap:6px;cursor:pointer;line-height:20px;border-radius:8px}
 .picker-heading>.clip{flex:1}
 .picker-project>.picker-heading{position:sticky;top:-1px;z-index:1;background:var(--tree-bg);height:28px;padding:0 4px 0 10px;font-weight:600;line-height:16px}
+.picker-list.has-worktrees{scroll-padding-top:34px}
+.has-worktrees .picker-heading{height:34px;margin-bottom:2px}
+.has-worktrees .picker-heading[aria-expanded=true]:not(:hover,[aria-selected=true]) .picker-chevron{visibility:hidden}
 .picker-heading .picker-folder{width:14px;height:14px;margin:0 1px;stroke-width:2}
 .picker-chevron{display:flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border-radius:8px;color:color-mix(in srgb,var(--muted) 80%,transparent)}
 .picker-chevron svg{width:12px;height:12px;stroke-width:2}
 .picker-heading[aria-expanded=false] .picker-chevron svg{transform:rotate(-90deg)}
 .picker-heading:hover .picker-chevron,.picker-heading[aria-selected=true] .picker-chevron{background:var(--tree-hover);color:var(--tree-fg)}
 .picker-project>.picker-heading[aria-selected=true]{background:var(--tree-hover)}
-.picker-worktree{overflow:hidden;margin-left:4px;padding:6px 8px 6px 10px;border:1px solid transparent;border-radius:10px}
-.picker-worktree>.picker-heading{margin:-6px -5px -2px;padding:6px 5px 2px}
-.picker-worktree:hover,.picker-worktree:has(>.picker-heading[aria-selected=true]){background:color-mix(in srgb,var(--tree-fg) 4.5%,transparent)}
-.picker-worktree[data-current]{border-color:var(--orca-worktree-sidebar-active-border,transparent);background:var(--orca-worktree-sidebar-active,light-dark(color-mix(in srgb,var(--tree-fg) 7.5%,var(--tree-bg)),color-mix(in srgb,var(--tree-fg) 9%,var(--tree-bg))))}
-.picker-worktree>.picker-group{display:flex;flex-direction:column;gap:2px;margin:2px 0 0 -8px}
 .picker .result{display:flex;align-items:center;gap:4px;min-width:0;cursor:pointer;padding:0 4px;height:24px;border-radius:6px;color:var(--muted);font-size:11px;line-height:1}
 .picker .result:hover{background:var(--tree-hover)}
 .picker .result:is([data-current],[aria-selected=true]){background:var(--tree-focus)}
@@ -11856,8 +12159,10 @@ var pickerCss = `
 .picker-age{min-width:24px;text-align:right;color:color-mix(in oklab,var(--muted) 85%,transparent)}
 .picker .result:is([data-current],[aria-selected=true]) :is(.picker-open,.picker-age){color:color-mix(in oklab,var(--fg) 80%,transparent)}
 @media(max-width:260px){.picker-age{display:none}}
+@container (width < 170px){.picker-age,.picker-agent{display:none}.picker .result{gap:2px}}
+@container (width < 125px){.picker .result .picker-open{display:none}}
 .picker-partial{padding:6px 10px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
-@media(max-height:175px){.picker-list{scroll-padding-top:0}.picker-project>.picker-heading{position:static}.picker-search{padding-block:2px}.picker-partial{padding-block:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+@media(max-height:175px){.picker .picker-list{scroll-padding-top:0}.picker-project>.picker-heading{position:static}.picker-search{padding-block:2px}.picker-partial{padding-block:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .picker-empty{padding:26px 10px;text-align:center;color:var(--muted);font-size:12px}
 `;
 
@@ -11902,6 +12207,10 @@ function createRail(pick, close2, refresh) {
     if (message) timer = setTimeout(() => notify(), 5500);
   }
   let sessions3 = [];
+  let worktrees2 = [];
+  let tree = [];
+  const collapsed2 = branchFolds();
+  const temporary = /* @__PURE__ */ new Set();
   let slots = [];
   let active3 = 0;
   let writable = false;
@@ -12079,7 +12388,7 @@ function createRail(pick, close2, refresh) {
       const fixed = pinned.has(s.id);
       item.name = label(s);
       item.key = workspaceGroup(s);
-      item.text = [name2, subtitle(s), item.name, s.id].join(" ").toLowerCase();
+      item.text = [name2, subtitle(s), item.name, s.id].join(" ").normalize().toLowerCase();
       if (caption.textContent !== name2) caption.textContent = name2;
       const menuName = name2 + " 세션 메뉴";
       if (more.title !== menuName) {
@@ -12091,7 +12400,7 @@ function createRail(pick, close2, refresh) {
       if (fixed && !pin)
         row.insertBefore(glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z", "rail-pin"), mark);
       else if (!fixed) pin?.remove();
-      if (!nextGroups.has(item.key)) {
+      if (!worktrees2.length && !nextGroups.has(item.key)) {
         let group2 = groups.get(item.key);
         if (!group2) {
           group2 = element("section", "rail-group");
@@ -12103,6 +12412,7 @@ function createRail(pick, close2, refresh) {
     }
     rows = nextRows;
     groups = nextGroups;
+    tree = worktrees2.length ? sessionTree(sessions3, null, pinned, worktrees2) : [];
     dirty2 = false;
   }
   function reconcile(parent2, children) {
@@ -12119,16 +12429,10 @@ function createRail(pick, close2, refresh) {
       else parent2.insertBefore(item, child);
     }
   }
-  function draw2(reset = false) {
-    const focus2 = document.activeElement;
-    const focused = focus2 instanceof HTMLButtonElement && list.contains(focus2) ? focus2 : null;
-    const top = reset ? 0 : list.scrollTop;
-    if (dirty2) indexSessions();
-    const terms = search.value.trim().toLowerCase().split(/\s+/);
+  function flatSections(terms2) {
     const sections = /* @__PURE__ */ new Map();
-    visible2.length = 0;
     for (const item of rows.values()) {
-      if (!terms.every((term) => item.text.includes(term))) continue;
+      if (!terms2.every((term) => item.text.includes(term))) continue;
       visible2.push(item);
       const group2 = groups.get(item.key);
       let children = sections.get(group2);
@@ -12147,19 +12451,76 @@ function createRail(pick, close2, refresh) {
     for (const group2 of groups.values()) {
       reconcile(group2, sections.get(group2) ?? [group2.firstElementChild]);
     }
-    if (!visible2.length) {
+    return [...sections.keys()];
+  }
+  function projectSections(query) {
+    const folded = query.length ? temporary : collapsed2.read(worktrees2);
+    function toggle(key2) {
+      collapsed2.toggle(key2, folded, !!query.length);
+      draw2();
+    }
+    const sections = [];
+    for (const project of tree) {
+      const lines3 = projectLines(project, query, (s) => rows.get(s.id).text, folded);
+      if (!lines3.length) continue;
+      const section = element("section", "rail-project");
+      const heading = button(project.name, "rail-project-heading");
+      heading.replaceChildren(
+        projectMark(project.name),
+        element("span", "clip", project.name),
+        icon("swap")
+      );
+      heading.ariaExpanded = String(!folded.has(project.key));
+      heading.dataset.key = project.key;
+      heading.onclick = () => toggle(project.key);
+      section.append(heading);
+      sections.push(section);
+      if (folded.has(project.key)) continue;
+      for (const line of lines3) {
+        const { item, chats, branchKey } = line;
+        const card = workspaceCard(line, folded, toggle, "rail");
+        card.row.classList.add("rail-group");
+        card.row.ariaLabel = line.name;
+        card.heading.dataset.key = item.key;
+        if (card.badge) card.badge.dataset.key = branchKey;
+        section.append(card.row);
+        if (!card.expanded) continue;
+        for (const chat of chats) {
+          const item2 = rows.get(chat.id);
+          visible2.push(item2);
+          card.group.append(item2.wrap);
+        }
+      }
+    }
+    return sections;
+  }
+  function draw2(reset = false) {
+    const focus2 = document.activeElement;
+    const focused = focus2 instanceof HTMLButtonElement && list.contains(focus2) ? focus2 : null;
+    const top = reset ? 0 : list.scrollTop;
+    if (dirty2) indexSessions();
+    const query = terms(search.value);
+    visible2.length = 0;
+    const sections = worktrees2.length ? projectSections(query) : flatSections(query);
+    if (!sections.length) {
       const message = sessions3.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
       if (empty.textContent !== message) empty.textContent = message;
     }
-    reconcile(list, visible2.length ? [...sections.keys()] : [empty]);
+    reconcile(list, sections.length ? sections : [empty]);
     markSlots(true);
     list.scrollTop = top;
-    if (focused && document.activeElement !== focused)
-      (list.contains(focused) && !focused.disabled ? focused : search).focus({
+    if (focused && document.activeElement !== focused) {
+      const key2 = focused.dataset.key;
+      const next = key2 ? list.querySelector(`button[data-key="${CSS.escape(key2)}"]`) : focused;
+      (next && list.contains(next) && !next.disabled ? next : search).focus({
         preventScroll: true
       });
+    }
   }
-  search.oninput = () => draw2(true);
+  search.oninput = () => {
+    temporary.clear();
+    draw2(true);
+  };
   node.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
@@ -12186,12 +12547,16 @@ function createRail(pick, close2, refresh) {
       (items[next] ?? search).focus();
     }
   };
-  function update(next, selected, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set()) {
+  function update(next, selected, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set(), catalogue = worktrees2) {
     if (incomplete !== partial2) {
       partial2 = incomplete;
       notify();
     }
     sending2 = inFlight;
+    if (worktrees2 !== catalogue) {
+      worktrees2 = catalogue;
+      dirty2 = true;
+    }
     if (!dirty2 && next !== sessions3) {
       dirty2 = next.length !== sessions3.length;
       for (let i = 0; !dirty2 && i < next.length; i++) {
@@ -12213,7 +12578,7 @@ function createRail(pick, close2, refresh) {
   }
   return { node, search, update, remember, reopen };
 }
-var railCss = sessionCss + `
+var railCss = lineageCss + sessionCss + `
 .session-rail{display:flex;flex-direction:column;flex:none;width:clamp(180px,23vw,226px);min-height:0;height:100%;border-right:1px solid var(--line);background:var(--orca-sidebar,var(--bg));color:var(--orca-sidebar-foreground,var(--fg))}
 .rail-head,.rail-search{display:flex;align-items:center;gap:7px;flex:none;padding:0 8px 0 12px}
 .rail-head{height:36px;white-space:nowrap;font-size:12px;font-weight:550;border-bottom:1px solid var(--line)}
@@ -12225,6 +12590,17 @@ var railCss = sessionCss + `
 .rail-search:focus-within{color:var(--fg);border-color:var(--muted)}
 .rail-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 5px 8px}
 .rail-heading{padding:11px 7px 3px;font-weight:550}
+.rail-list{--tree-bg:var(--orca-worktree-sidebar,var(--orca-sidebar,var(--bg)));--tree-fg:var(--orca-worktree-sidebar-foreground,var(--fg));background:var(--tree-bg);color:var(--tree-fg)}
+.rail-project+.rail-project{margin-top:6px}
+.rail-list:has(.rail-project){scroll-padding-top:34px}
+.rail-project-heading{position:sticky;top:0;z-index:1;display:flex;height:34px;width:100%;margin-bottom:3px;padding:0 8px 0 10px;gap:6px;border-radius:6px;font:600 13px/16px var(--app-font);letter-spacing:.01rem;background:var(--tree-bg)}
+.rail-project-heading .clip{flex:1;text-align:start}
+.rail-project-heading svg{width:12px;height:12px;opacity:.6}
+.rail-project-heading[aria-expanded=true]:not(:hover,:focus-visible) svg{visibility:hidden}
+.rail-project-heading[aria-expanded=false] svg{transform:rotate(-90deg)}
+.lineage-chats .rail-session{min-height:24px;font-size:11px;padding:0 4px;gap:4px}
+.lineage-chats .rail-mark{font-size:10px}
+@container (width < 120px){.lineage-chats .rail-row:is(:hover,:focus-within) .rail-mark{display:none}}
 .rail-row{display:flex;align-items:center;position:relative}
 .rail-row .rail-more{position:absolute;right:2px;opacity:0;pointer-events:none;padding:3px;flex:none}
 .rail-row .rail-more svg{stroke-width:4;stroke-linecap:round}
@@ -12454,6 +12830,38 @@ function openLayout(anchor, options) {
     close2();
     connectionDialog();
   };
+  const previewCache = element("div", "quiet-settings");
+  const remember = button("이전 이미지 미리보기 보관", "menu-action quiet-switch preview-switch");
+  const explanation = element(
+    "div",
+    "quiet-help",
+    "이 Mac에 암호화해 최대 7일간 보관해요. 끄면 보관한 미리보기를 지워요."
+  );
+  explanation.id = "grid-preview-help";
+  remember.setAttribute("role", "switch");
+  remember.setAttribute("aria-describedby", explanation.id);
+  remember.append(element("span", "quiet-track"));
+  previewCache.append(remember, explanation);
+  previewCache.hidden = true;
+  async function updatePreviews(enabled) {
+    remember.setAttribute("aria-disabled", "true");
+    try {
+      const result = await orca.plugin.request("grid.imageCache", enabled === void 0 ? {} : { enabled });
+      if (signal.aborted || typeof result?.enabled !== "boolean") return;
+      remember.setAttribute("aria-checked", String(result.enabled));
+      previewCache.hidden = false;
+      if (pop.isConnected) place();
+    } catch {
+      if (!signal.aborted && enabled !== void 0) issue("이미지 보관 설정을 변경하지 못했어요.");
+    } finally {
+      remember.removeAttribute("aria-disabled");
+    }
+  }
+  remember.onclick = (event) => {
+    if (event.isTrusted && !remember.hasAttribute("aria-disabled"))
+      void updatePreviews(remember.getAttribute("aria-checked") !== "true");
+  };
+  void updatePreviews();
   const quiet2 = element("div", "quiet-settings");
   const toggle = button("보이는 워크트리 알림 끄기", "menu-action quiet-switch");
   toggle.setAttribute("role", "switch");
@@ -12484,6 +12892,7 @@ function openLayout(anchor, options) {
     reset,
     connection,
     quiet2,
+    previewCache,
     text,
     element("div", "section-title", "저장한 배치"),
     presets,
@@ -12531,7 +12940,7 @@ function openLayout(anchor, options) {
       e.preventDefault();
       close2();
     }
-    if (e.target !== input && e.key.match(/^[1-6]$/))
+    if (e.target !== input && /^\d$/.test(e.key))
       list.querySelector('[data-count="' + e.key + '"]')?.click();
   };
   window.addEventListener("resize", place, { signal });
@@ -12540,7 +12949,8 @@ function openLayout(anchor, options) {
 var menuCss = `
 .layout-menu{position:fixed;z-index:80;max-height:calc(100vh - 10px);overflow:auto;overscroll-behavior:contain;width:min(294px,calc(100vw - 10px));border:1px solid var(--line);border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001;font-size:12px;padding:5px;scrollbar-width:thin}
 .layout-menu .section-title{padding:5px 8px;color:var(--muted);font-size:11px;font-weight:550}
-.layout-list{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;margin:0 5px 6px}
+.layout-list{display:grid;grid-template-columns:repeat(${MAX_PANES},1fr);gap:3px;margin:0 5px 6px}
+@media(max-width:759px){.layout-list{grid-template-columns:repeat(4,1fr)}}
 .count{flex-direction:column;gap:1px;color:var(--muted);padding:4px 0;font-size:11px}
 .count svg{width:23px;height:23px;stroke-width:1.5}
 .count[aria-pressed=true]{color:var(--fg);background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
@@ -12999,6 +13409,9 @@ function disposeLayout() {
 }
 var sessionPicker;
 var sessions2 = [];
+var worktrees = [];
+var lastTreeRead = -Infinity;
+var readingTree = false;
 var lookup = /* @__PURE__ */ new Map();
 var lastList = 0;
 var online = false;
@@ -13015,7 +13428,25 @@ var sending = /* @__PURE__ */ new Set();
 var ids = () => board.slots;
 var writeable = () => valid2 && !doc.readOnly;
 function updateRail() {
-  rail.update(sessions2, ids(), active2, writeable(), partial, sending);
+  rail.update(sessions2, ids(), active2, writeable(), partial, sending, worktrees);
+}
+async function refreshWorktrees(fresh = false) {
+  if (readingTree || !fresh && Date.now() - lastTreeRead < 1e4) return;
+  if (!sessions2.some((s) => s.workspaceId)) return;
+  readingTree = true;
+  try {
+    await requestSlot();
+    const next = await orca.plugin.request("grid.worktrees", { fresh }, { timeoutMs: 8500 });
+    if (!Array.isArray(next?.worktrees) || muted || !valid2) return;
+    if (JSON.stringify(next.worktrees) === JSON.stringify(worktrees)) return;
+    worktrees = next.worktrees;
+    sessionPicker?.update(sessions2, partial, worktrees);
+    updateRail();
+  } catch {
+  } finally {
+    lastTreeRead = Date.now();
+    readingTree = false;
+  }
 }
 function closeRail() {
   showRail(false);
@@ -13023,6 +13454,7 @@ function closeRail() {
 }
 function showRail(open, interactive = true) {
   rail.node.hidden = !open;
+  if (open) void refreshWorktrees();
   railButton.hidden = open;
   railButton.setAttribute("aria-expanded", String(open));
   updateRail();
@@ -13147,6 +13579,7 @@ function choose(index, anchor) {
   sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
+  void refreshWorktrees();
   const gen = revision;
   sessionPicker = picker(
     sessions2,
@@ -13158,7 +13591,8 @@ function choose(index, anchor) {
     partial,
     () => {
       sessionPicker = void 0;
-    }
+    },
+    worktrees
   );
 }
 function fillRecent() {
@@ -13380,6 +13814,10 @@ var Cell = class {
       this.node.addEventListener(type, (event) => this.openFile(event));
     }
     this.stream.addEventListener("grid-image-size", () => this.end());
+    this.node.addEventListener("grid-image-expired", () => {
+      this.version = void 0;
+      void this.refresh(true);
+    });
     this.stream.setAttribute("aria-label", "대화 기록");
     this.stream.addEventListener(
       "wheel",
@@ -14890,7 +15328,9 @@ function poll(force = false, changedAgent) {
       if (online && (!force || changedAgent)) previous = lookup;
       sessions2 = data.sessions;
       lookup = new Map(sessions2.map((x) => [x.id, x]));
-      sessionPicker?.update(sessions2, partial);
+      sessionPicker?.update(sessions2, partial, worktrees);
+      if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
+        void refreshWorktrees(force && !changedAgent);
       online = true;
       lastList = Date.now();
       connectionError = "";
