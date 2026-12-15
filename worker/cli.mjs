@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { failure } from "./grid.mjs";
 import { readLocalInventory } from "./local.mjs";
+import { WORKTREE_LIMIT } from "./worktree-catalog.mjs";
 
 function installedCli(home) {
   if (process.platform !== "darwin") throw failure("unavailable");
@@ -45,6 +46,12 @@ export function runCLI(args, signal) {
   return execute(command, signal);
 }
 
+export function readWorktrees(signal) {
+  return inventory(["worktree", "ps", "--limit", String(WORKTREE_LIMIT)], signal, {
+    limit: WORKTREE_LIMIT,
+  });
+}
+
 export function runLocalOrca(args, signal) {
   if (
     args.length === 4 &&
@@ -54,13 +61,13 @@ export function runLocalOrca(args, signal) {
     typeof args[3] === "string" &&
     /^id:[^\x00-\x1f\x7f]+$/.test(args[3])
   )
-    return inventory([...args], signal, args[3]);
+    return inventory([...args], signal, { worktree: args[3] });
   return execute(args, signal);
 }
 
-async function inventory(command, signal, worktree) {
+async function inventory(command, signal, options) {
   try {
-    const result = await readLocalInventory(worktree, signal);
+    const result = await readLocalInventory(options, signal);
     if (signal?.aborted) throw failure("cancelled");
     return result;
   } catch (error) {

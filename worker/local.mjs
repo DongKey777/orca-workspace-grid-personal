@@ -116,7 +116,7 @@ export function localDesktop(runtimeId) {
   return { pid, port: localPort(webSocket), shared: webSocket.startsWith("ws://0.0.0.0:") };
 }
 
-export async function readLocalInventory(worktree, signal) {
+export async function readLocalInventory({ worktree, limit } = {}, signal) {
   if (signal?.aborted) throw failure("cancelled");
   let target;
   try {
@@ -124,6 +124,11 @@ export async function readLocalInventory(worktree, signal) {
   } catch (error) {
     if (error.code === "ENOENT" || error.code === "unavailable") throw failure("unavailable");
     throw failure("not_permitted");
+  }
+  if (limit !== undefined) {
+    const result = await request(target, "worktree.ps", { limit }, signal);
+    if (!Array.isArray(result?.worktrees)) throw failure("action_failed");
+    return result;
   }
   if (worktree === undefined) {
     const result = await request(target, "agent.list", {}, signal);
@@ -177,7 +182,8 @@ function inventoryError(code) {
 
 // One request per local connection. A broken response never replays a mutation.
 function request(target, method, params, signal) {
-  const inventory = method === "agent.list" || method === "worktree.show";
+  const inventory =
+    method === "agent.list" || method === "worktree.show" || method === "worktree.ps";
   return new Promise((resolve, reject) => {
     const id = randomUUID();
     const sizeLimit =

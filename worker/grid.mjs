@@ -1,3 +1,4 @@
+import { identity, locationLabel } from "./worktree-catalog.mjs";
 import { createChatLinks } from "./chat-links.mjs";
 import { createChangedAccess } from "./changed-access.mjs";
 import { createFind } from "./find.mjs";
@@ -90,14 +91,6 @@ function label(s, max = 220) {
   return typeof s === "string" ? s.slice(0, max) : "";
 }
 
-function locationLabel(value) {
-  if (typeof value !== "string") return "";
-  // A path sometimes stands in for a display name. Only show its last component.
-  const normalized = value.replaceAll("\\", "/");
-  if (!/^(?:[a-z]:|~)?\//i.test(normalized)) return label(value);
-  return label(normalized.replace(/\/+$/, "").split("/").at(-1));
-}
-
 function projectLabel(row) {
   const repo = locationLabel(row.repo);
   if (repo) return repo;
@@ -106,14 +99,6 @@ function projectLabel(row) {
   const [, path] = row.worktreeId.split("::", 2);
   const project = path?.replaceAll("\\", "/").match(/(?:^|\/)workspaces\/([^/]+)\/[^/]/)?.[1];
   return locationLabel(project);
-}
-
-function identity(host, raw) {
-  if (typeof raw !== "string" || !raw) return;
-  return createHash("sha256")
-    .update(JSON.stringify([host ?? "local", raw]))
-    .digest("hex")
-    .slice(0, 24);
 }
 
 function inventory(data, bindings) {

@@ -14,6 +14,18 @@ export type PromptSuggestion = { id: string; text: string };
 export type QuietChat = { id: string; scope: string };
 export type QuietStatus = { enabled: boolean; issue?: "unavailable" | "restore" };
 export type StreamWelcome = { show: true; auto: boolean; canSave: boolean };
+export type WorkspaceInfo = {
+  workspaceId: string;
+  workspace: string;
+  projectId?: string;
+  project?: string;
+  parentWorkspaceId?: string;
+  main?: boolean;
+  pinned?: boolean;
+  sortOrder?: number;
+  lastActivityAt?: number;
+  sleeping?: boolean;
+};
 export type Session = {
   id: string;
   title: string;
@@ -217,6 +229,10 @@ declare module "orca" {
       };
     };
     "grid.list": { input: { fresh?: boolean }; output: { sessions: Session[]; partial?: boolean } };
+    "grid.worktrees": {
+      input: { fresh?: boolean };
+      output: { worktrees: WorkspaceInfo[]; partial?: boolean };
+    };
     "grid.read": {
       input: { id: string; limit: number; ifVersion?: string };
       output: History & { liveRevision?: string };

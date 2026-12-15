@@ -1,14 +1,16 @@
-import type { Session } from "./protocol";
+import type { Session, WorkspaceInfo } from "./protocol";
 import { byPin, workspaceGroup } from "./session-actions";
 
-type Worktree = {
+export type Worktree = {
   kind: "worktree";
   key: string;
   name: string;
   current: boolean;
   children: Session[];
+  branches: Worktree[];
+  info?: WorkspaceInfo;
 };
-type Project = {
+export type Project = {
   kind: "project";
   key: string;
   name: string;
@@ -17,44 +19,113 @@ type Project = {
 };
 export type SessionBranch = Project | Worktree;
 
+type Entry = { projectKey: string; projectName: string; tree: Worktree };
+
 export function sessionTree(
   sessions: readonly Session[],
   current: string | null,
   pins: Set<string>,
-) {
-  const projects = new Map<string, Project>();
-  const worktrees = new Map<string, Worktree>();
-  function worktreeFor(s: Session) {
-    const key = workspaceGroup(s);
-    const known = worktrees.get(key);
-    if (known) return known;
-    const projectKey = JSON.stringify([s.projectId || s.project || ""]);
-    let project = projects.get(projectKey);
-    if (!project) {
-      project = {
-        kind: "project",
-        key: projectKey,
-        name: s.project || "기타 프로젝트",
-        current: s.id === current,
-        children: [],
-      };
-      projects.set(projectKey, project);
-    }
-    const worktree: Worktree = {
-      kind: "worktree",
-      key,
-      name: (s.workspace || "기타 작업 공간") + (s.disambiguator ? " · " + s.disambiguator : ""),
-      current: s.id === current,
-      children: [],
-    };
-    worktrees.set(key, worktree);
-    project.children.push(worktree);
-    return worktree;
+  worktrees: readonly WorkspaceInfo[] = [],
+): Project[] {
+  if (!sessions.length) return [];
+  const catalog = new Map<string, WorkspaceInfo | undefined>();
+  for (const info of worktrees) {
+    const id = info.workspaceId;
+    if (id) catalog.set(id, catalog.has(id) ? undefined : info);
   }
 
-  const active = sessions.find((s) => s.id === current);
-  if (active) worktreeFor(active);
+  const entries = new Map<WorkspaceInfo | string, Entry>();
+  const chatProjects = new Set<string>();
+  function worktreeFor(row: Session | WorkspaceInfo) {
+    let info = row.workspaceId ? catalog.get(row.workspaceId) : undefined;
+    if (info?.projectId && row.projectId && info.projectId !== row.projectId) info = undefined;
+    const projectName = info?.project || row.project || "";
+    const projectId = info?.projectId || row.projectId || projectName;
+    const key = workspaceGroup(row);
+    const id = info ?? key;
+    const known = entries.get(id);
+    if (known) return known.tree;
+    const suffix = "id" in row && row.disambiguator ? " · " + row.disambiguator : "";
+    const tree: Worktree = {
+      kind: "worktree",
+      key,
+      name: (info?.workspace || row.workspace || "기타 작업 공간") + suffix,
+      current: "id" in row && row.id === current,
+      children: [],
+      branches: [],
+      info,
+    };
+    entries.set(id, { projectKey: JSON.stringify([projectId]), projectName, tree });
+    return tree;
+  }
+
   const recent = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
-  for (const s of byPin(recent, pins)) worktreeFor(s).children.push(s);
-  return [...projects.values()];
+  const active = recent.find((s) => s.id === current);
+  if (active) worktreeFor(active);
+  const seen = new Set<string>();
+  for (const s of byPin(recent, pins)) {
+    if (seen.has(s.id)) continue;
+    seen.add(s.id);
+    const tree = worktreeFor(s);
+    tree.children.push(s);
+    const project = tree.info?.projectId || s.projectId;
+    if (project) chatProjects.add(project);
+  }
+
+  const empty = worktrees.filter((w) => catalog.get(w.workspaceId) === w && !entries.has(w));
+  empty.sort(
+    (a, b) =>
+      Number(!!b.pinned) - Number(!!a.pinned) ||
+      (b.sortOrder ?? 0) - (a.sortOrder ?? 0) ||
+      (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0),
+  );
+  for (const row of empty) worktreeFor(row);
+
+  // Visit each path once. A nested pin brings its ancestors to the front.
+  const projects = new Map<string, Project>();
+  const placed = new Set<Entry>();
+  for (const entry of entries.values()) {
+    if (placed.has(entry)) continue;
+    const path: Entry[] = [];
+    let cursor: Entry | undefined = entry;
+    while (cursor && !placed.has(cursor)) {
+      placed.add(cursor);
+      path.push(cursor);
+      const parent: WorkspaceInfo | undefined = catalog.get(
+        cursor.tree.info?.parentWorkspaceId ?? "",
+      );
+      cursor = parent && entries.get(parent);
+    }
+    const cycle = cursor ? path.indexOf(cursor) : -1;
+    for (const [i, { projectKey, projectName, tree }] of path.entries()) {
+      tree.current = entry.tree.current && (cycle < 0 || i <= cycle);
+      const parent = cycle >= 0 && i >= cycle ? undefined : (path[i + 1] ?? cursor);
+      if (parent) {
+        parent.tree.branches.push(tree);
+        continue;
+      }
+      let project = projects.get(projectKey);
+      if (!project) {
+        project = {
+          kind: "project",
+          key: projectKey,
+          name: projectName || "기타 프로젝트",
+          current: false,
+          children: [],
+        };
+        projects.set(projectKey, project);
+      }
+      project.current ||= tree.current;
+      project.children.push(tree);
+    }
+  }
+  return [...projects.values()].filter((project) => {
+    const pending = [...project.children];
+    for (const node of pending) {
+      const id = node.info?.projectId;
+      if (node.children.length || (id && chatProjects.has(id))) return true;
+      pending.push(...node.branches);
+    }
+    return false;
+  });
 }

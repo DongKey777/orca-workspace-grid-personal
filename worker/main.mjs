@@ -2,7 +2,8 @@ import { createBackup } from "./backup.mjs";
 import { createGrid } from "./grid.mjs";
 import { callNative, callProfile } from "./local.mjs";
 import { createQuiet, quietJournal } from "./quiet.mjs";
-import { runCLI, runLocalOrca } from "./cli.mjs";
+import { readWorktrees, runCLI, runLocalOrca } from "./cli.mjs";
+import { createWorktreeCatalog } from "./worktree-catalog.mjs";
 import { createLive } from "./stream.mjs";
 import { createNavigation } from "./navigation.mjs";
 let live;
@@ -44,6 +45,8 @@ export default function activate(orca) {
   });
   quiet = visibleMutes;
   void visibleMutes.recover();
+  const worktrees = createWorktreeCatalog(readWorktrees);
+  orca.panels.handle("grid.worktrees", (input, { signal }) => worktrees(input, signal));
   orca.panels.handle("grid.quiet", (input, { panel }) => visibleMutes.request(input, panel.id));
   orca.panels.handle("grid.visible", (input, { panel }) => live.show(input, panel.id));
   orca.panels.handle("grid.welcome", (input, { panel }) => live.welcome(input, panel.id));

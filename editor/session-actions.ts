@@ -1,4 +1,4 @@
-import type { Session } from "./protocol";
+import type { Session, WorkspaceInfo } from "./protocol";
 import { element as el } from "./markdown";
 import { glyph } from "./glyph";
 import { title } from "./view";
@@ -16,8 +16,9 @@ declare module "orca" {
   }
 }
 
-export function workspaceGroup(s: Session) {
-  return JSON.stringify([s.projectId || s.project || "", s.workspaceId || s.workspace || ""]);
+export function workspaceGroup(s: Session | WorkspaceInfo) {
+  const project = s.projectId || s.project || "";
+  return JSON.stringify(s.workspaceId ? [project, s.workspaceId] : [project, null, s.workspace]);
 }
 
 const valid = (id: unknown): id is string =>
