@@ -83,10 +83,12 @@ async function run() {
         },
       ];
       testGrid.inventory = { sessions, partial: true };
-      orca.plugin.request = (method, args) =>
-        method === "grid.list"
-          ? Promise.resolve(structuredClone(testGrid.inventory))
-          : request(method, args);
+      testGrid.worktrees = [];
+      orca.plugin.request = async (method, args) => {
+        if (method === "grid.list") return structuredClone(testGrid.inventory);
+        if (method === "grid.worktrees") return { worktrees: structuredClone(testGrid.worktrees) };
+        return request(method, args);
+      };
     });
     await page.evaluate(async (source) => {
       const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -225,9 +227,129 @@ async function run() {
       assert.ok(onscreen, "the active row must stay visible in a short picker");
     }
     await input.press("Escape");
+
+    await page.setViewportSize({ width: 1060, height: 720 });
+    await page.evaluate(() => {
+      const project = { project: "Example", projectId: "example" };
+      const branch = (workspace, parentWorkspaceId, sortOrder) => ({
+        ...project,
+        workspace,
+        workspaceId: workspace,
+        parentWorkspaceId,
+        sortOrder,
+        sleeping: true,
+        lastActivityAt: Date.now(),
+      });
+      testGrid.worktrees = [
+        { ...branch("trunk", undefined, 0), main: true },
+        branch("docs", "trunk", 1),
+        { ...branch("mobile", "trunk", 2), collapsed: true },
+        branch("ios", "mobile", 3),
+        branch("<android>", "mobile", 4),
+      ];
+      for (const [workspace, title, id] of [
+        ["trunk", "부모 채팅", "chat-parent"],
+        ["ios", "검토할 대화", "chat-ios"],
+        ["<android>", "두 번째 대화", "chat-android"],
+      ])
+        testGrid.inventory.sessions.push({
+          ...project,
+          workspace,
+          workspaceId: workspace,
+          id,
+          agent: "codex",
+          state: "done",
+          title,
+          updatedAt: Date.now(),
+        });
+      document.querySelector("body>.status button").click();
+    });
+    const second = page.locator('[data-slot="1"]');
+    await second.locator(".pick").click();
+    const trunk = item(/^trunk$/);
+    const mobile = item(/^mobile$/);
+    const ios = item(/^ios$/);
+    const deepChat = item(/^검토할 대화/);
+    await trunk.waitFor();
+    const toggle = (heading) =>
+      heading.locator("..").getByRole("button", { name: /^하위 워크스페이스/ });
+    const rootToggle = toggle(trunk);
+    const childToggle = toggle(mobile);
+    assert.equal(await rootToggle.getAttribute("aria-label"), "하위 워크스페이스 2개 숨기기");
+    assert.equal(await expanded(childToggle), "false");
+    assert.equal(await deepChat.count(), 0);
+    await input.fill("검토할 대화");
+    assert.equal(await deepChat.count(), 1);
+    await input.fill("");
+    assert.equal(await expanded(childToggle), "false");
+    await childToggle.click();
+    assert.equal(await expanded(childToggle), "true");
+    assert.equal(await item(/^<android>$/).count(), 1);
+    assert.equal(await box.locator("android").count(), 0);
+    assert.equal(await deepChat.getAttribute("aria-level"), "5");
+    const offset = async (heading) =>
+      heading
+        .locator(".clip")
+        .first()
+        .evaluate((n) => n.getBoundingClientRect().left);
+    assert.equal((await offset(ios)) - (await offset(mobile)), 25);
+    assert.equal((await offset(mobile)) - (await offset(trunk)), 25);
+    assert.equal((await rootToggle.boundingBox()).height, 16);
+    assert.equal(await rootToggle.locator("svg").count(), 2);
+    assert.equal(await item(/^docs$/).getAttribute("aria-disabled"), "true");
+    await trunk.click();
+    assert.equal(await item(/^부모 채팅/).count(), 0);
+    assert.equal(await ios.count(), 1);
+    await input.press("ArrowRight");
+    await input.press("ArrowDown");
+    assert.equal(await active(), "하위 워크스페이스 2개 숨기기");
+    await input.press("ArrowRight");
+    assert.equal(await active(), "mobile");
+    await childToggle.click();
+    assert.ok(await focused(input));
+    assert.equal(await ios.count(), 0);
+    await rootToggle.click();
+    assert.equal(await rootToggle.getAttribute("aria-label"), "하위 워크스페이스 2개 표시");
+    assert.equal(await item(/^부모 채팅/).count(), 1);
+    assert.equal(await mobile.count(), 0);
+    await input.fill("Example trunk mobile 검토");
+    assert.equal(await expanded(childToggle), "true");
+    assert.equal(await results.count(), 1);
+    assert.match(await active(), /^검토할 대화/);
+    await input.fill("");
+    assert.equal(await expanded(rootToggle), "false");
+    await rootToggle.click();
+    assert.equal(await expanded(childToggle), "false");
+    await childToggle.click();
+    await input.fill("검토할");
+    await page.evaluate(() => {
+      testGrid.worktrees.find((w) => w.workspace === "ios").parentWorkspaceId = "trunk";
+      document.querySelector("body>.status button").click();
+    });
+    await box.locator('.result[aria-level="4"]').waitFor();
+    assert.equal(await mobile.count(), 0);
+    assert.ok(await focused(input));
+    assert.equal(await input.inputValue(), "검토할");
+    assert.match(await active(), /^검토할 대화/);
+    await input.press("Enter");
+    assert.match(await second.locator(".choose").innerText(), /검토할 대화/);
+    await second.locator(".choose").click();
+    assert.match(await active(), /^검토할 대화/);
+    await input.press("ArrowLeft");
+    assert.equal(await active(), "ios");
+    await input.press("ArrowLeft");
+    await input.press("ArrowLeft");
+    assert.equal(await active(), "trunk");
+    await page.setViewportSize({ width: 210, height: 183 });
+    await input.fill("두 번째");
+    assert.equal(await results.count(), 1);
+    assert.ok(await box.getByRole("tree").evaluate((n) => n.scrollWidth <= n.clientWidth));
+    await input.press("Enter");
+    assert.match(await second.locator(".choose").innerText(), /두 번째 대화/);
+    await page.waitForFunction(() => testGrid.reads.includes("chat-android"));
     assert.deepEqual(errors, []);
     console.log(
-      "PASS session picker in empty and populated panes, grouping, search, IME, keyboard, focus and narrow layout",
+      "PASS empty and populated panes, nested workspaces, live reparenting, search, IME, keyboard, focus and narrow layout",
     );
   } finally {
     await browser.close();

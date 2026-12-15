@@ -18,6 +18,48 @@ const parent = (id, child) => ({
 const catalog = (worktrees, fields) =>
   createWorktreeCatalog(async () => ({ worktrees, ...fields }))();
 
+test("the local sidebar order and folds survive projection without exposing workspace keys", async () => {
+  const root = row("root", { hostId: "local", sortOrder: 9, manualOrder: 42, unread: true });
+  const mobile = row("mobile", {
+    hostId: "local",
+    ...parent("root", "mobile"),
+    sortOrder: 5,
+    hasHostSidebarActivity: false,
+    liveTerminalCount: 0,
+    agents: [],
+    status: "inactive",
+  });
+  const remote = row("root", { hostId: "other", sortOrder: 1 });
+  const result = await createWorktreeCatalog(
+    async () => ({ worktrees: [root, mobile, remote] }),
+    async () => ({
+      worktreeOrder: "manual",
+      projectIds: ["other", "r"],
+      folds: ["lineage:local|" + root.worktreeId],
+    }),
+  )();
+  const [a, b, c] = result.worktrees;
+  assert.equal(a.manualRank, 42);
+  assert.equal(b.manualRank, 5);
+  assert.equal(a.projectRank, 1);
+  assert.equal(a.collapsed, true);
+  assert.equal(a.unread, true);
+  assert.equal(b.sleeping, true);
+  assert.equal(c.collapsed, undefined);
+  assert.doesNotMatch(JSON.stringify(result), /private|lineage:|other/);
+});
+
+test("unavailable optional sidebar preferences never take down the catalogue", async () => {
+  const worktrees = [row("root"), row("child", parent("root", "child"))];
+  const result = await createWorktreeCatalog(
+    async () => ({ worktrees }),
+    async () => {
+      throw Error("offline");
+    },
+  )();
+  assert.deepEqual(result, await catalog(worktrees));
+});
+
 test("worktree.ps preserves empty ancestors, siblings and cross-project labels without exposing host data", async () => {
   const root = row("root", {
     hostId: "local",

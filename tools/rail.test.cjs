@@ -10,7 +10,7 @@ async function run() {
   const bundle = await build({
     stdin: {
       contents:
-        'import {createRail, railCss} from "./rail"; window.createRail = createRail; document.querySelector("style").append(railCss);',
+        'import {createRail, railCss} from "./rail"; import {style} from "./view"; window.createRail = createRail; style(railCss);',
       resolveDir: join(__dirname, "../editor"),
     },
     bundle: true,
@@ -44,7 +44,7 @@ async function run() {
     const page = await context.newPage();
     page.setDefaultTimeout(3500);
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.setContent("<style>body{height:230px} [hidden]{display:none!important}</style>");
+    await page.setContent('<body style="height:230px"></body>');
     await page.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
     await page.waitForFunction(() => window.createRail);
     await page.evaluate(async () => {
@@ -297,9 +297,148 @@ async function run() {
       if (rows().length || !rail.node.textContent.includes("열린 채팅이 없습니다."))
         throw Error("stale hidden inventory");
     });
+    await page.setViewportSize({ width: 660, height: 720 });
+    await page.evaluate(() => {
+      document.body.style.height = "100vh";
+      const { rail, sessions, slots, sending } = testRail;
+      const branch = (workspace, parentWorkspaceId, sortOrder) => ({
+        workspace,
+        workspaceId: workspace,
+        projectId: "grid",
+        project: "Grid",
+        parentWorkspaceId,
+        sortOrder,
+        lastActivityAt: Date.now(),
+      });
+      testRail.worktrees = [
+        { ...branch("main", undefined, 0), main: true },
+        branch("empty", "main", 1),
+        { ...branch("tools", "main", 2), projectId: "library", project: "Library" },
+        branch("build", "tools", 3),
+      ];
+      for (const workspace of ["main", "build"])
+        sessions.push({
+          ...branch(workspace),
+          id: "session-" + workspace,
+          agent: "claude",
+          state: "done",
+          updatedAt: 4,
+          title: workspace === "main" ? "부모 세션" : "하위 채팅",
+        });
+      slots[0] = "session-build";
+      testRail.render = () =>
+        rail.update(sessions.slice(), slots, 0, true, false, sending, testRail.worktrees);
+      testRail.render();
+    });
+    const childToggle = page.getByRole("button", { name: /^하위 워크스페이스 1개/ });
+    const rootToggle = page.getByRole("button", { name: /^하위 워크스페이스 2개/ });
+    const nested = page.locator(".rail-session").filter({ hasText: "하위 채팅" });
+    const railRows = page.locator(".rail-session");
+    assert.equal(await rootToggle.count(), 1);
+    assert.equal(await childToggle.count(), 1);
+    assert.equal(
+      await page.getByRole("button", { name: "tools · Library", exact: true }).count(),
+      1,
+    );
+    assert.equal(await page.getByRole("button", { name: "build · Grid", exact: true }).count(), 1);
+    assert.equal(await railRows.count(), 2);
+    assert.equal(await nested.getAttribute("aria-current"), "true");
+    const guides = await page.locator("[data-worktree-lineage-guide]").evaluateAll((guides) =>
+      guides.map((el) => {
+        const { width, height } = el.getBoundingClientRect();
+        return [width, height, getComputedStyle(el).borderBottomLeftRadius];
+      }),
+    );
+    assert.ok(
+      guides.some(([w, h]) => w === 12 && h === 1),
+      "missing T junction",
+    );
+    assert.ok(
+      guides.some(([w, h, r]) => w === 13 && h === 21 && r === "6px"),
+      "missing last-child elbow",
+    );
+    assert.ok(await page.locator(".rail-list").evaluate((n) => n.scrollWidth <= n.clientWidth));
+    await childToggle.focus();
+    await childToggle.press("Space");
+    assert.ok(await childToggle.evaluate((n) => n === document.activeElement));
+    assert.equal(await childToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await nested.count(), 0);
+    await rootToggle.click();
+    assert.equal(await railRows.count(), 1);
+    assert.match(await railRows.innerText(), /부모 세션/);
+    await search.fill("main tools LIBRARY CLAUDE 하위");
+    assert.equal(await nested.count(), 1);
+    assert.equal(await railRows.count(), 1);
+    await search.press("Enter");
+    assert.equal(await page.evaluate(() => testRail.picks.at(-1).id), "session-build");
+    await search.press("Escape");
+    assert.equal(await rootToggle.getAttribute("aria-expanded"), "false");
+    await rootToggle.press("Enter");
+    assert.equal(await childToggle.getAttribute("aria-expanded"), "false");
+    await childToggle.click();
+    await nested.focus();
+    await page.evaluate(() => {
+      testRail.worktrees = testRail.worktrees.map((w) =>
+        w.workspace === "build" ? { ...w, parentWorkspaceId: "main" } : w,
+      );
+      testRail.render();
+    });
+    assert.equal(await childToggle.count(), 0);
+    assert.equal(await page.getByRole("button", { name: "build", exact: true }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: /^하위 워크스페이스 3개/ }).count(), 1);
+    assert.ok(await nested.evaluate((n) => n === document.activeElement));
+    await page.getByRole("button", { name: "하위 채팅 세션 메뉴" }).click();
+    await dialog.getByText("Grid에 고정").click();
+    await nested.locator(".rail-pin").waitFor();
+    await nested.click();
+    assert.equal(await page.evaluate(() => testRail.picks.at(-1).id), "session-build");
+    await page.evaluate(() => {
+      const { worktrees, render } = testRail;
+      const root = worktrees[0];
+      let parent = root.workspaceId;
+      for (let i = 0; i < 48; i++) {
+        const name = "level-" + i;
+        worktrees.push({
+          ...root,
+          workspace: name,
+          workspaceId: name,
+          main: false,
+          parentWorkspaceId: parent,
+        });
+        worktrees.push({
+          ...root,
+          workspace: "side",
+          workspaceId: "side-" + i,
+          main: false,
+          parentWorkspaceId: parent,
+        });
+        parent = name;
+      }
+      testRail.worktrees = worktrees.map((w) =>
+        w.workspace === "build" ? { ...w, parentWorkspaceId: parent } : w,
+      );
+      render();
+    });
+    assert.ok(await page.locator(".rail-list").evaluate((n) => n.scrollWidth <= n.clientWidth));
+    await search.fill("level-47 하위");
+    assert.equal(await railRows.count(), 1);
+    await search.press("ArrowDown");
+    assert.ok(
+      await nested.evaluate(
+        (n) => n === document.activeElement && n.querySelector(".clip").clientWidth > 20,
+      ),
+    );
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      testRail.worktrees = [];
+      testRail.render();
+    });
+    assert.equal(await page.getByRole("button", { name: /^하위 워크스페이스/ }).count(), 0);
+    assert.equal(await railRows.count(), 2);
+    assert.equal(await nested.getAttribute("aria-current"), "true");
     assert.deepEqual(errors, []);
     console.log(
-      "PASS rail updates, row reuse, navigation, disabled controls, pinning and stale menu actions",
+      "PASS rail updates, row reuse, navigation, pinning, menus, cross-project search, deep lineage and fallback",
     );
   } finally {
     await browser.close();

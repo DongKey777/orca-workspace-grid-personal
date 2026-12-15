@@ -75,6 +75,33 @@ const chat = (id: string, workspaceId: string, updatedAt = 1, projectId = "app")
   state: "idle",
 });
 
+test("Orca manual order keeps roots and children in place when a newer chat becomes active", () => {
+  const inputs = [
+    { ...workspace("first"), projectRank: 0, manualRank: 50 },
+    { ...workspace("older", "first"), projectRank: 0, manualRank: 20 },
+    { ...workspace("newer", "first"), projectRank: 0, manualRank: 10 },
+    { ...workspace("second"), projectRank: 0, manualRank: 30 },
+    { ...workspace("third", undefined, "third"), projectRank: 1, manualRank: 90 },
+  ];
+  const sessions = [
+    chat("old", "older"),
+    chat("new", "newer", 7),
+    chat("second", "second", 9),
+    chat("focus", "third", 20, "third"),
+  ];
+  const [app, other] = sessionTree(sessions, "focus", new Set(), inputs);
+  assert.deepEqual([app.name, other.name], ["app", "third"]);
+  assert.deepEqual(
+    app.children.map((w) => w.name),
+    ["first", "second"],
+  );
+  assert.deepEqual(
+    app.children[0].branches.map((w) => w.name),
+    ["older", "newer"],
+  );
+  assert.ok(other.current);
+});
+
 test("an active grandchild keeps both empty ancestors, its sibling and no unrelated projects", () => {
   const sessions = [chat("active", "leaf"), chat("newer", "other", 4)];
   const [project] = sessionTree(sessions, "active", new Set(), [
