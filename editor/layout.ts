@@ -1,9 +1,8 @@
-import { geometry, neighbor } from "./geometry";
+import { geometry } from "./geometry";
 import type { Tile } from "./tiling";
 export { corner, geometry, minimum, type Box } from "./geometry";
 
 export const legacyRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]] as const;
-const floor = 15;
 const epsilon = 1e-8;
 
 function boundaries(count: number) {
@@ -20,17 +19,18 @@ function boundaries(count: number) {
   return cuts;
 }
 
-export function validSplits(count: number, input: unknown): number[] {
+export function validSplits(count: number, input: unknown, minPercent = 15): number[] {
   const cuts = boundaries(count);
+  const fits = (width: number) => width > 0 && width + epsilon >= minPercent;
   if (
     !Array.isArray(input) ||
     input.length !== cuts.length ||
     !cuts.every(
       ({ first }, i) =>
         Number.isFinite(input[i]) &&
-        input[i] >= floor - epsilon &&
-        input[i] <= 100 - floor + epsilon &&
-        (first || input[i] - input[i - 1] >= floor - epsilon),
+        fits(input[i]) &&
+        fits(100 - input[i]) &&
+        (first || fits(input[i] - input[i - 1])),
     )
   ) {
     return cuts.map((cut) => cut.initial);
@@ -228,9 +228,6 @@ export function layoutGrid(
       tile = tree;
       refresh();
       return true;
-    },
-    neighbor(index: number, direction: string) {
-      return neighbor(view.boxes, index, direction);
     },
     dispose() {
       release();

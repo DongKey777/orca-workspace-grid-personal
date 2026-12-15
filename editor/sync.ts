@@ -62,7 +62,9 @@ function parseLayout(text: string, version: 1 | 2, preset = false): Board | null
     const splits: Board["splits"] = {};
     for (const [key, value] of Object.entries(record.splits ?? {})) {
       if (!/^[2-6]$/.test(key)) return null;
-      splits[key] = validSplits(Number(key), value);
+      const count = Number(key);
+      const savedColumnWidths = version === 2 && count <= 3;
+      splits[key] = validSplits(count, value, savedColumnWidths ? 0 : undefined);
     }
     const tree =
       record.tree === undefined

@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 3db5873ab24e8fec29b5d0e74c6ef6d23fa9ced7c5cd19a8fbf0352dd58c00d2
-// Payload SHA-256 2d54240e579f3ce49052097426b55b88b1ca4e0037ddb78172b1fb5907c729a7
+// Sources SHA-256 1a46331bfd82571901411dd4781e25a4029e107a43049ec9db89fa9bc210c5f2
+// Payload SHA-256 14c8c469953237292ad6e6ca537ff6ba5bd2c3cf5c16d1f4d2f9cbd92188a76f
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -2563,7 +2563,6 @@ function neighbor(boxes, index, direction) {
 
 // editor/layout.ts
 var legacyRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]];
-var floor = 15;
 var epsilon2 = 1e-8;
 function boundaries(count) {
   const rows = legacyRows[count] ?? [];
@@ -2578,10 +2577,11 @@ function boundaries(count) {
   }
   return cuts;
 }
-function validSplits(count, input) {
+function validSplits(count, input, minPercent = 15) {
   const cuts = boundaries(count);
+  const fits = (width) => width > 0 && width + epsilon2 >= minPercent;
   if (!Array.isArray(input) || input.length !== cuts.length || !cuts.every(
-    ({ first }, i) => Number.isFinite(input[i]) && input[i] >= floor - epsilon2 && input[i] <= 100 - floor + epsilon2 && (first || input[i] - input[i - 1] >= floor - epsilon2)
+    ({ first }, i) => Number.isFinite(input[i]) && fits(input[i]) && fits(100 - input[i]) && (first || fits(input[i] - input[i - 1]))
   )) {
     return cuts.map((cut) => cut.initial);
   }
@@ -2745,9 +2745,6 @@ function layoutGrid(root2, cells3, tile, commit) {
       refresh();
       return true;
     },
-    neighbor(index, direction) {
-      return neighbor(view.boxes, index, direction);
-    },
     dispose() {
       release2();
       observer.disconnect();
@@ -2855,7 +2852,9 @@ function parseLayout(text, version, preset = false) {
     const splits = {};
     for (const [key2, value] of Object.entries(record.splits ?? {})) {
       if (!/^[2-6]$/.test(key2)) return null;
-      splits[key2] = validSplits(Number(key2), value);
+      const count = Number(key2);
+      const savedColumnWidths = version === 2 && count <= 3;
+      splits[key2] = validSplits(count, value, savedColumnWidths ? 0 : void 0);
     }
     const tree = record.tree === void 0 ? previousGrid(slots.length, splits[slots.length], preset) : readTile(record.tree, slots.length);
     if (record.tree !== void 0 && tree === void 0) return null;
@@ -13286,8 +13285,10 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) return;
-  if (e.code.startsWith("Arrow") && !zoomed && layout) giveFocus(layout.neighbor(active2, e.code));
-  else if (e.code === "KeyB") {
+  if (e.code.startsWith("Arrow")) {
+    const { boxes } = geometry(boardTree(board), stage2.clientWidth, stage2.clientHeight);
+    giveFocus(neighbor(boxes, active2, e.code));
+  } else if (e.code === "KeyB") {
     if (rail.node.hidden) showRail(true);
     else closeRail();
   } else if (e.code === "Enter") toggleZoom(active2);

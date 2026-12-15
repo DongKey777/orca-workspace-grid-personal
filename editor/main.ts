@@ -8,6 +8,7 @@ import { visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
 import { createQuestions, questionCss, type QuestionPrompt } from "./questions";
 import { MAX_PANES } from "./tiling";
 import { layoutGrid, corner, geometry, minimum } from "./layout";
+import { neighbor } from "./geometry";
 import {
   addColumn,
   balance,
@@ -516,8 +517,10 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) return;
-  if (e.code.startsWith("Arrow") && !zoomed && layout) giveFocus(layout.neighbor(active, e.code));
-  else if (e.code === "KeyB") {
+  if (e.code.startsWith("Arrow")) {
+    const { boxes } = geometry(boardTree(board), stage.clientWidth, stage.clientHeight);
+    giveFocus(neighbor(boxes, active, e.code));
+  } else if (e.code === "KeyB") {
     if (rail.node.hidden) showRail(true);
     else closeRail();
   } else if (e.code === "Enter") toggleZoom(active);
