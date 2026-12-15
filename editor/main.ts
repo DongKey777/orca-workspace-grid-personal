@@ -4,7 +4,7 @@ import { createFind, findCss } from "./find";
 import { restoreChat, backUpChat, flushChat } from "./chat-recovery";
 import { visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
 import { createQuestions, questionCss, type QuestionPrompt } from "./questions";
-import { layoutGrid, validSplits } from "./layout";
+import { layoutGrid, layoutRows, validSplits } from "./layout";
 import { element as el, markdownCss } from "./markdown";
 import { openFileError } from "./file-links";
 import { readWithRetry, requestSlot, errorCode } from "./requests";
@@ -101,6 +101,7 @@ const stage = el("div", "stage");
 const root = el("main", "grid");
 const frame = el("div", "grid-frame");
 const railButton = button("그리드 세션 목록 열기", "icon grid-toggle", "grid");
+const addPaneButton = button("분할 추가", "icon add-pane", "plus");
 const nativeInputSizing = CSS.supports("field-sizing", "content");
 const compact = matchMedia("(max-width: 759px)");
 const railKey = "grid.rail.open.v1";
@@ -132,10 +133,13 @@ rail.node.hidden = true;
 railButton.title = "그리드 세션 목록 열기 (⌃⌥B)";
 railButton.setAttribute("aria-controls", rail.node.id);
 railButton.setAttribute("aria-expanded", "false");
-// Opening the list from the first header must not select the first pane.
-railButton.onpointerdown = (e) => e.stopPropagation();
-railButton.addEventListener("focusin", (e) => e.stopPropagation());
+// Grid controls must not select the pane hosting them.
+for (const control of [railButton, addPaneButton]) {
+  control.onpointerdown = (e) => e.stopPropagation();
+  control.addEventListener("focusin", (e) => e.stopPropagation());
+}
 railButton.onclick = () => showRail(true);
+addPaneButton.onclick = addPane;
 compact.addEventListener("change", () => {
   if (compact.matches && !rail.node.hidden) showRail(false, false);
 });
@@ -397,6 +401,17 @@ function close(index: number) {
   const slots = board.slots.slice();
   slots.splice(index, 1);
   setSlots(slots.length ? slots : [null], index < active ? active - 1 : active);
+}
+function canAddPane() {
+  return writeable() && !!layoutRows[board.slots.length + 1];
+}
+function addPane() {
+  if (!canAddPane()) return;
+  const index = board.slots.length;
+  zoomed = false;
+  setSlots([...board.slots, null], index);
+  giveFocus(index);
+  choose(index, cells[index].change);
 }
 function changeCount(count: number) {
   if (!writeable()) return;
@@ -2293,10 +2308,14 @@ function position() {
   quiet.update();
   reportVisible();
   const n = shown.length;
-  if (!n) return disposeLayout();
+  const rows = layoutRows[n];
+  if (!rows?.length) return disposeLayout();
   if (railButton.parentElement !== shown[0].head) shown[0].head.prepend(railButton);
-  root.style.minWidth = (n === 4 ? 2 : Math.min(3, n)) * 190 + "px";
-  root.style.minHeight = (n > 3 ? 2 : 1) * 185 + "px";
+  const right = shown[rows[0] - 1].head;
+  if (!canAddPane()) addPaneButton.remove();
+  else if (addPaneButton.parentElement !== right) right.append(addPaneButton);
+  root.style.minWidth = rows[0] * 190 + "px";
+  root.style.minHeight = rows.length * 185 + "px";
   const nodes = shown.map((c) => c.node);
   const splits = validSplits(n, board.splits[n]);
   if (layout?.reuse(nodes, splits)) return;

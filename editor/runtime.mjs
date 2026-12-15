@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 d3c54d3dcc90454e392cde3bf1e82cb9bd0c14b5a4cf1ea547a1bb1b69bc211b
-// Payload SHA-256 54d8e8b6a39e54b9df5ec50e815b37f6178bda4e45f2df5867d5ee1a8cc605f5
+// Sources SHA-256 7f67141fb4f2e181780379696327bb028425953778299a50cdd7c58b2e44dc81
+// Payload SHA-256 fe99cc345bfc72b808b8f543c4566e73e8f5c56b67713828313e838c9f89ae04
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -2257,11 +2257,11 @@ function markdownPreview(text, context) {
 }
 
 // editor/layout.ts
-var columns = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]];
+var layoutRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]];
 var floor = 15;
 var epsilon = 1e-8;
 function boundaries(count) {
-  const rows = columns[count] ?? [];
+  const rows = layoutRows[count] ?? [];
   const cuts = rows.flatMap(
     (width, row) => Array.from({ length: width - 1 }, (_, i) => ({
       row,
@@ -2289,7 +2289,7 @@ function clamp(n, low, high) {
   return Math.max(low, Math.min(n, high));
 }
 function layoutGrid(root2, cells3, splits, commit) {
-  const rows = columns[cells3.length];
+  const rows = layoutRows[cells3.length];
   if (!rows?.length) return;
   const cuts = boundaries(cells3.length);
   let saved = validSplits(cells3.length, splits);
@@ -5425,6 +5425,7 @@ function style(extras) {
  .ack{font-size:11px;text-decoration:underline}
  @container(max-width:340px){.compose :is(.stop,.send){width:26px;height:26px}.compose .meta{min-height:26px}}
  @container(max-width:300px){.pane-head{padding-inline:5px}.foot{width:calc(100% - 14px)}.compose{padding:6px 6px 4px}}
+ @container(max-width:239px){.pane-head:has(.add-pane){gap:1px}.pane-head:has(.add-pane) .icon{width:19px}.pane-head:has(.add-pane) .choose{padding-inline:3px;gap:2px}}
  @container(max-height:265px){.foot{padding-block:2px 5px}.compose{padding:4px 7px}.compose .meta{margin:0}}
  ` + transcriptCss + extras + "}";
   document.head.append(css);
@@ -11813,6 +11814,7 @@ var stage2 = element("div", "stage");
 var root = element("main", "grid");
 var frame = element("div", "grid-frame");
 var railButton = button("그리드 세션 목록 열기", "icon grid-toggle", "grid");
+var addPaneButton = button("분할 추가", "icon add-pane", "plus");
 var nativeInputSizing = CSS.supports("field-sizing", "content");
 var compact = matchMedia("(max-width: 759px)");
 var railKey = "grid.rail.open.v1";
@@ -11844,9 +11846,12 @@ rail.node.hidden = true;
 railButton.title = "그리드 세션 목록 열기 (⌃⌥B)";
 railButton.setAttribute("aria-controls", rail.node.id);
 railButton.setAttribute("aria-expanded", "false");
-railButton.onpointerdown = (e) => e.stopPropagation();
-railButton.addEventListener("focusin", (e) => e.stopPropagation());
+for (const control of [railButton, addPaneButton]) {
+  control.onpointerdown = (e) => e.stopPropagation();
+  control.addEventListener("focusin", (e) => e.stopPropagation());
+}
 railButton.onclick = () => showRail(true);
+addPaneButton.onclick = addPane;
 compact.addEventListener("change", () => {
   if (compact.matches && !rail.node.hidden) showRail(false, false);
 });
@@ -12094,6 +12099,17 @@ function close(index) {
   const slots = board.slots.slice();
   slots.splice(index, 1);
   setSlots(slots.length ? slots : [null], index < active2 ? active2 - 1 : active2);
+}
+function canAddPane() {
+  return writeable() && !!layoutRows[board.slots.length + 1];
+}
+function addPane() {
+  if (!canAddPane()) return;
+  const index = board.slots.length;
+  zoomed = false;
+  setSlots([...board.slots, null], index);
+  giveFocus(index);
+  choose(index, cells2[index].change);
 }
 function changeCount(count) {
   if (!writeable()) return;
@@ -13569,10 +13585,14 @@ function position() {
   quiet.update();
   reportVisible();
   const n = shown.length;
-  if (!n) return disposeLayout();
+  const rows = layoutRows[n];
+  if (!rows?.length) return disposeLayout();
   if (railButton.parentElement !== shown[0].head) shown[0].head.prepend(railButton);
-  root.style.minWidth = (n === 4 ? 2 : Math.min(3, n)) * 190 + "px";
-  root.style.minHeight = (n > 3 ? 2 : 1) * 185 + "px";
+  const right = shown[rows[0] - 1].head;
+  if (!canAddPane()) addPaneButton.remove();
+  else if (addPaneButton.parentElement !== right) right.append(addPaneButton);
+  root.style.minWidth = rows[0] * 190 + "px";
+  root.style.minHeight = rows.length * 185 + "px";
   const nodes = shown.map((c) => c.node);
   const splits = validSplits(n, board.splits[n]);
   if (layout?.reuse(nodes, splits)) return;

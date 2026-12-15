@@ -170,6 +170,7 @@ export function style(extras: string) {
  .ack{font-size:11px;text-decoration:underline}
  @container(max-width:340px){.compose :is(.stop,.send){width:26px;height:26px}.compose .meta{min-height:26px}}
  @container(max-width:300px){.pane-head{padding-inline:5px}.foot{width:calc(100% - 14px)}.compose{padding:6px 6px 4px}}
+ @container(max-width:239px){.pane-head:has(.add-pane){gap:1px}.pane-head:has(.add-pane) .icon{width:19px}.pane-head:has(.add-pane) .choose{padding-inline:3px;gap:2px}}
  @container(max-height:265px){.foot{padding-block:2px 5px}.compose{padding:4px 7px}.compose .meta{margin:0}}
  ` +
     transcriptCss +

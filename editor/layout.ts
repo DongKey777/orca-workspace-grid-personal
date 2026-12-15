@@ -1,10 +1,11 @@
-// Boundaries in percent, left to right per row, then one shared horizontal boundary.
-const columns: number[][] = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]];
+// Number of columns in each row, indexed by pane count.
+export const layoutRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]] as const;
 const floor = 15;
 const epsilon = 1e-8;
 
+// Boundaries in percent, left to right per row, then one shared horizontal boundary.
 function boundaries(count: number) {
-  const rows = columns[count] ?? [];
+  const rows = layoutRows[count] ?? [];
   const cuts = rows.flatMap((width, row) =>
     Array.from({ length: width - 1 }, (_, i) => ({
       row,
@@ -48,7 +49,7 @@ export function layoutGrid(
   splits: number[],
   commit: (cuts: number[]) => void,
 ) {
-  const rows = columns[cells.length];
+  const rows = layoutRows[cells.length];
   if (!rows?.length) return;
   const cuts = boundaries(cells.length);
   let saved = validSplits(cells.length, splits);
