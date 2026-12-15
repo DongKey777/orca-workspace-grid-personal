@@ -6,6 +6,7 @@ import { createAgentSessionTextAppendReader } from "./stream-text.mjs";
 import { localEndpoint } from "./local.mjs";
 import { pairDesktop } from "./auto-pair.mjs";
 import { createWelcome } from "./welcome.mjs";
+import { MAX_PANES } from "./limits.mjs";
 
 const secretKey = "local-chat-v1";
 const rememberKey = "grid.live.remember";
@@ -319,7 +320,7 @@ export function createLive(
     if (
       !panel ||
       !Array.isArray(ids) ||
-      ids.length > 6 ||
+      ids.length > MAX_PANES ||
       !ids.every((id) => typeof id === "string" && /^[\w-]{8,128}$/.test(id))
     )
       throw failure("invalid_params");

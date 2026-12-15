@@ -22,7 +22,7 @@ function previousGrid(
   cuts: number[] | undefined,
   preset: boolean,
 ): Tile | undefined {
-  if (count < 4) return;
+  if (count < 4 || count >= legacyRows.length) return;
   const defaults = validSplits(count, undefined);
   if (!preset && (!cuts || defaults.every((v, i) => Math.abs(cuts[i] - v) < 1e-8))) return;
   const values = cuts ?? defaults;

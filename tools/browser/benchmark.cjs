@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const { mockOrca } = require("../ui-smoke.cjs");
 const [source, variant, rawN] = process.argv.slice(2);
 const rounds = Number(rawN || (variant ? 5 : 1));
-const counts = (process.env.GRID_COUNTS || "2,6").split(",").map(Number);
+const counts = (process.env.GRID_COUNTS || "2,6,8").split(",").map(Number);
 const samples = Number(process.env.GRID_SAMPLES || 18);
 const mixed = process.env.GRID_MIXED !== "0";
 const trace = process.env.GRID_TRACE === "1";
@@ -151,7 +151,9 @@ function seed({ count, turns, tail, trace, mixed }) {
     splits: {},
   });
   testGrid.storage["grid.rail.open.v1"] = true;
-  const pages = new Map([...ids, "perf-chat-6", "perf-chat-7"].map((id) => [id, conversation(id)]));
+  const pages = new Map(
+    sessions.slice(0, count + 2).map(({ id }) => [id, conversation(id)]),
+  );
   const old = orca.plugin.request;
   const records = {};
   const init = { ids, pages, sessions, records, errors: [], eventDurations: [] };
@@ -451,7 +453,7 @@ async function run(browser, dir, count, index) {
     assert(kept);
     const switchTimes = [];
     const switchStart = await metrics(session);
-    for (const target of [6, 7, 0]) {
+    for (const target of [count, count + 1, 0]) {
       const id = "perf-chat-" + target;
       const row = page
         .locator(".rail-session")
@@ -534,7 +536,7 @@ async function main() {
     );
   assert.ok(Number.isSafeInteger(rounds) && rounds >= 1);
   assert.ok(Number.isSafeInteger(samples) && samples >= 1);
-  assert.ok(counts.every((n) => Number.isSafeInteger(n) && n >= 1 && n <= 6));
+  assert.ok(counts.every((n) => Number.isSafeInteger(n) && n >= 1 && n <= 8));
   mkdirSync(output, { recursive: true });
   const executablePath = [
     process.env.CHROME_PATH,

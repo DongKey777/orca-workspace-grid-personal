@@ -8,7 +8,7 @@ export type Drop = {
   outer?: boolean;
 };
 
-export const MAX_PANES = 6;
+export const MAX_PANES = 8;
 
 function validWeight(weight: unknown): weight is number {
   return typeof weight === "number" && weight >= Number.EPSILON && weight <= 1 / Number.EPSILON;

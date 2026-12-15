@@ -330,7 +330,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
       e.preventDefault();
       close();
     }
-    if (e.target !== input && e.key.match(/^[1-6]$/))
+    if (e.target !== input && /^\d$/.test(e.key))
       list.querySelector<HTMLButtonElement>('[data-count="' + e.key + '"]')?.click();
   };
   window.addEventListener("resize", place, { signal });
@@ -340,7 +340,8 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
 export const menuCss = `
 .layout-menu{position:fixed;z-index:80;max-height:calc(100vh - 10px);overflow:auto;overscroll-behavior:contain;width:min(294px,calc(100vw - 10px));border:1px solid var(--line);border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001;font-size:12px;padding:5px;scrollbar-width:thin}
 .layout-menu .section-title{padding:5px 8px;color:var(--muted);font-size:11px;font-weight:550}
-.layout-list{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;margin:0 5px 6px}
+.layout-list{display:grid;grid-template-columns:repeat(${MAX_PANES},1fr);gap:3px;margin:0 5px 6px}
+@media(max-width:759px){.layout-list{grid-template-columns:repeat(4,1fr)}}
 .count{flex-direction:column;gap:1px;color:var(--muted);padding:4px 0;font-size:11px}
 .count svg{width:23px;height:23px;stroke-width:1.5}
 .count[aria-pressed=true]{color:var(--fg);background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}

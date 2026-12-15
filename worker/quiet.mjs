@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { directory, readRecord, replaceRecord } from "./backup.mjs";
 import { createWorkspaceMutes } from "./workspace-mutes.mjs";
+import { MAX_PANES } from "./limits.mjs";
 
 // Absent means on. Only turning it off is stored.
 const enabledKey = "grid.quiet.enabled.v1";
@@ -62,7 +63,7 @@ function parse(input) {
       !Number.isSafeInteger(seq) ||
       seq < 1 ||
       !Array.isArray(chats) ||
-      chats.length > 6
+      chats.length > MAX_PANES
     )
       throw fail("invalid_params");
     for (const chat of chats) {
