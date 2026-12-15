@@ -441,7 +441,7 @@ export async function nativeHistory(
   const command = last?.kind === "tool" && last.state === "running" && last.name === "shell";
   let queue;
   try {
-    queue = queueView(target, page, imageRef, attachments);
+    queue = queueView(target, page, images.bind(target, id, page.epoch, true), attachments);
     if (Buffer.byteLength(JSON.stringify(queue)) > 420000) queue = undefined;
   } catch {
     /* Partial history can still show the conversation. */

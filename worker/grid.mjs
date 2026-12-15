@@ -265,7 +265,16 @@ function history(id, result, limit) {
   return { ...page, version, edge };
 }
 
-export function createGrid(run, native, live, cli, gridWorkspace, storage, openWorkspace) {
+export function createGrid(
+  run,
+  native,
+  live,
+  cli,
+  gridWorkspace,
+  storage,
+  openWorkspace,
+  imageStore,
+) {
   const call = pool(run);
   const reads = new Map();
   const sends = new Map();
@@ -477,12 +486,16 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     check(signal);
     return act(input, signal, caller);
   }
-  const images = imageService(native, async (id, signal) => {
-    await requireChat(id, signal, false);
-    return cached?.targets.get(id);
-  });
+  const images = imageService(
+    native,
+    async (id, signal) => {
+      await requireChat(id, signal, false);
+      return cached?.targets.get(id);
+    },
+    imageStore,
+  );
   function image(input, signal, caller) {
-    validate(input, ["key", "offset", "digest"]);
+    validate(input, ["key", "offset", "digest", "fresh"]);
     check(signal);
     return images.read(input, signal, caller);
   }
@@ -708,6 +721,7 @@ export function createGrid(run, native, live, cli, gridWorkspace, storage, openW
     wait,
     queue,
     image,
+    clearImages: images.clear,
     upload: uploads.upload,
     sendFiles: uploads.send,
     answer,

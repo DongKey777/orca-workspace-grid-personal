@@ -1,4 +1,6 @@
 import { createBackup } from "./backup.mjs";
+import { createImageStore } from "./image-store.mjs";
+import { imageRetention } from "./image-retention.mjs";
 import { createGrid } from "./grid.mjs";
 import { callNative, callProfile, readSidebarView } from "./local.mjs";
 import { createQuiet, quietJournal } from "./quiet.mjs";
@@ -21,7 +23,15 @@ export async function deactivate() {
 }
 
 export default function activate(orca) {
-  createBackup(orca).register();
+  const backup = createBackup(orca);
+  backup.register();
+  const retention = imageRetention(orca.storage, async () => {
+    grid.clearImages();
+    await previews.clear();
+  });
+  const previews = createImageStore(backup, { enabled: retention.enabled });
+  void previews.prune();
+  orca.panels.handle("grid.imageCache", retention.request);
   navigation = createNavigation(orca);
   navigation.register();
   live = createLive(orca);
@@ -36,6 +46,7 @@ export default function activate(orca) {
     },
     orca.storage,
     async (workspaceId) => orca.host.call("workspace.open", { workspaceId }),
+    previews,
   );
   const visibleMutes = createQuiet({
     storage: orca.storage,

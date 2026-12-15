@@ -39,7 +39,7 @@ function digest(bytes) {
 }
 
 // The identity, metadata and user text all stay inside the authenticated envelope.
-function seal(key, name, identity, metadata, bytes) {
+export function seal(key, name, identity, metadata, bytes) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(Buffer.from(name));
@@ -49,7 +49,7 @@ function seal(key, name, identity, metadata, bytes) {
   return Buffer.concat([iv, cipher.getAuthTag(), head, payload, end]);
 }
 
-function unseal(key, name, record) {
+export function unseal(key, name, record) {
   const cipher = createDecipheriv("aes-256-gcm", key, record.subarray(0, 12));
   cipher.setAAD(Buffer.from(name));
   cipher.setAuthTag(record.subarray(12, 28));
@@ -65,16 +65,18 @@ async function checkedDirectory(root) {
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o022) fail();
 }
 
-export async function directory(profile, root, leaf = "grid-backups-v1") {
+export async function directory(profile, root, leaf = "grid-backups-v1", { create = true } = {}) {
   if (!profile || !isAbsolute(profile) || !isAbsolute(root)) fail();
+  await checkedDirectory(profile);
   let folder = await realpath(profile);
-  await checkedDirectory(folder);
   for (const segment of ["plugins-data", ownKey(root, profile), leaf]) {
     folder = join(folder, segment);
-    try {
-      await mkdir(folder, { mode: 0o700 });
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
+    if (create) {
+      try {
+        await mkdir(folder, { mode: 0o700 });
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+      }
     }
     await checkedDirectory(folder);
   }
@@ -82,22 +84,25 @@ export async function directory(profile, root, leaf = "grid-backups-v1") {
   return folder;
 }
 
-export async function readRecord(file) {
+export function privateRecord(stat) {
+  return stat.isFile() && stat.nlink === 1 && stat.uid === process.getuid() && !(stat.mode & 0o077);
+}
+
+export async function readRecord(file, limit = maxRecord) {
   let handle;
   try {
     handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
     const stat = await handle.stat();
-    if (
-      !stat.isFile() ||
-      stat.nlink !== 1 ||
-      stat.uid !== process.getuid() ||
-      stat.mode & 0o077 ||
-      stat.size > maxRecord
-    )
-      fail();
-    const bytes = await handle.readFile();
-    if (bytes.length !== stat.size) fail();
-    return bytes;
+    if (!privateRecord(stat) || stat.size > limit) fail();
+    const bytes = Buffer.alloc(stat.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== stat.size) fail();
+    return bytes.subarray(0, offset);
   } catch (e) {
     if (e.code === "ENOENT" && !handle) return;
     throw e;
@@ -106,12 +111,16 @@ export async function readRecord(file) {
   }
 }
 
-export async function replaceRecord(path, bytes) {
+export async function replaceRecord(path, bytes, timestamp) {
   const tmp = path + "." + id();
   const handle = await open(tmp, "wx", 0o600);
   try {
     try {
       await handle.writeFile(bytes);
+      if (timestamp !== undefined) {
+        const date = new Date(timestamp);
+        await handle.utimes(date, date);
+      }
       await handle.sync();
     } finally {
       await handle.close();
@@ -123,14 +132,15 @@ export async function replaceRecord(path, bytes) {
   }
 }
 
-async function storage(orca, profile, root) {
+async function storage(orca, profile, root, create) {
   try {
     if (
       orca.grantedCapabilities?.includes("secrets:own") &&
       (await orca.host.call("secrets.protection")).status === "os-keyring"
     ) {
-      const folder = await directory(profile, root);
       let value = await orca.secrets.get(secret);
+      if (value === null && !create) return;
+      const folder = await directory(profile, root);
       if (value === null) {
         // Never silently rekey an existing vault if the key store is unavailable.
         if ((await readdir(folder)).some((name) => names.test(name))) fail();
@@ -138,12 +148,12 @@ async function storage(orca, profile, root) {
         await orca.secrets.set(secret, value);
         if ((await orca.secrets.get(secret)) !== value) fail();
       }
-      if (!revision.test(value)) fail();
+      if (typeof value !== "string" || !revision.test(value)) fail();
       return { folder, key: Buffer.from(value, "hex") };
     }
   } catch {}
   // A locked keychain or untrusted folder must never cause a plaintext disk fallback.
-  return { key: randomBytes(32), memory: new Map() };
+  if (create) return { key: randomBytes(32), memory: new Map() };
 }
 
 export function createBackup(
@@ -157,6 +167,21 @@ export function createBackup(
     tail = Promise.resolve();
   const incomplete = new Map();
   const missing = new Map();
+  async function openVault(create) {
+    const pending = (vault ??= storage(orca, profile, root, create));
+    const result = await pending;
+    if (result || !create) return result;
+    // An earlier image lookup may have found no key. Only a draft can initialize it.
+    if (vault === pending) vault = storage(orca, profile, root, true);
+    return vault;
+  }
+
+  async function imageKey() {
+    const store = await openVault(false);
+    if (!store?.folder) return;
+    return createHmac("sha256", store.key).update("grid.images.v1\0").update(store.folder).digest();
+  }
+
   function emptyRevision(name) {
     if (!missing.has(name)) {
       if (missing.size >= 512) missing.delete(missing.keys().next().value);
@@ -214,7 +239,7 @@ export function createBackup(
     check(metadata === undefined || validLabel(metadata));
     let data = action === "write" ? assemble(input, caller) : undefined;
     if (typeof data === "number") return { received: data };
-    const { key, folder, memory } = await (vault ??= storage(orca, profile, root));
+    const { key, folder, memory } = await openVault(true);
     const persistent = !!folder;
     if (persistent) {
       await checkedDirectory(folder);
@@ -324,5 +349,6 @@ export function createBackup(
       orca.panels.handle("grid.backup", handle);
     },
     handle,
+    imageKey,
   };
 }

@@ -221,8 +221,9 @@ declare module "orca" {
         delivery: "admitted_submitted" | "admitted_queued";
       };
     };
+    "grid.imageCache": { input: { enabled?: boolean }; output: { enabled: boolean } };
     "grid.image": {
-      input: { key: string; offset: number; digest?: string };
+      input: { key: string; offset: number; digest?: string; fresh?: boolean };
       output: {
         key: string;
         offset: number;

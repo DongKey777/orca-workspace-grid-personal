@@ -18,7 +18,7 @@ function backoff(ms: number, signal: AbortSignal) {
 
 // A null result means a previous chunk is no longer current. Discard the entire
 // partial image before re-reading. Never concatenate different snapshots.
-async function load(ref: ImageRef, signal: AbortSignal): Promise<string | null> {
+async function load(ref: ImageRef, signal: AbortSignal, fresh = false): Promise<string | null> {
   const pieces: string[] = [];
   let offset = 0,
     digest: string | undefined,
@@ -33,7 +33,7 @@ async function load(ref: ImageRef, signal: AbortSignal): Promise<string | null> 
         try {
           return await orca.plugin.request(
             "grid.image",
-            { key: ref.key, offset, ...(digest ? { digest } : {}) },
+            { key: ref.key, offset, ...(digest ? { digest } : fresh ? { fresh } : {}) },
             { timeoutMs: 16000, signal },
           );
         } catch (error) {
@@ -72,7 +72,7 @@ async function load(ref: ImageRef, signal: AbortSignal): Promise<string | null> 
 // A tile leaving the viewport should not hold a place in the transfer queue.
 let active = 0;
 const waiting = new Set<() => void>();
-export async function loadChatImage(ref: ImageRef, signal: AbortSignal) {
+export async function loadChatImage(ref: ImageRef, signal: AbortSignal, fresh = false) {
   signal.throwIfAborted();
   if (active < 3) active++;
   else
@@ -89,7 +89,7 @@ export async function loadChatImage(ref: ImageRef, signal: AbortSignal) {
       signal.addEventListener("abort", cancel, { once: true });
     });
   try {
-    const image = (await load(ref, signal)) ?? (await load(ref, signal));
+    const image = (await load(ref, signal, fresh)) ?? (await load(ref, signal));
     if (!image) throw Error("image_interrupted");
     return image;
   } finally {

@@ -1082,6 +1082,11 @@ class Cell {
       this.node.addEventListener(type, (event) => this.openFile(event));
     }
     this.stream.addEventListener("grid-image-size", () => this.end());
+    this.node.addEventListener("grid-image-expired", () => {
+      // A replaced worker must issue new image grants from this chat's history.
+      this.version = undefined;
+      void this.refresh(true);
+    });
     this.stream.setAttribute("aria-label", "대화 기록");
     // At the upper edge (including a pane too short to scroll), an upward
     // wheel gesture fires no scroll event. Leave native scrolling untouched.

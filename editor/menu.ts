@@ -240,6 +240,38 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     close();
     connectionDialog();
   };
+  const previewCache = el("div", "quiet-settings");
+  const remember = button("이전 이미지 미리보기 보관", "menu-action quiet-switch preview-switch");
+  const explanation = el(
+    "div",
+    "quiet-help",
+    "이 Mac에 암호화해 최대 7일간 보관해요. 끄면 보관한 미리보기를 지워요.",
+  );
+  explanation.id = "grid-preview-help";
+  remember.setAttribute("role", "switch");
+  remember.setAttribute("aria-describedby", explanation.id);
+  remember.append(el("span", "quiet-track"));
+  previewCache.append(remember, explanation);
+  previewCache.hidden = true;
+  async function updatePreviews(enabled?: boolean) {
+    remember.setAttribute("aria-disabled", "true");
+    try {
+      const result = await orca.plugin.request("grid.imageCache", enabled === undefined ? {} : { enabled });
+      if (signal.aborted || typeof result?.enabled !== "boolean") return;
+      remember.setAttribute("aria-checked", String(result.enabled));
+      previewCache.hidden = false;
+      if (pop.isConnected) place();
+    } catch {
+      if (!signal.aborted && enabled !== undefined) issue("이미지 보관 설정을 변경하지 못했어요.");
+    } finally {
+      remember.removeAttribute("aria-disabled");
+    }
+  }
+  remember.onclick = (event) => {
+    if (event.isTrusted && !remember.hasAttribute("aria-disabled"))
+      void updatePreviews(remember.getAttribute("aria-checked") !== "true");
+  };
+  void updatePreviews();
   const quiet = el("div", "quiet-settings");
   const toggle = button("보이는 워크트리 알림 끄기", "menu-action quiet-switch");
   toggle.setAttribute("role", "switch");
@@ -273,6 +305,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     reset,
     connection,
     quiet,
+    previewCache,
     text,
     el("div", "section-title", "저장한 배치"),
     presets,

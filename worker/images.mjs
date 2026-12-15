@@ -6,10 +6,35 @@ const PART = 512 * 1024;
 const MAX_REFS = 2048;
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_DATA = Math.ceil(MAX_BYTES / 3) * 4;
-const types = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]);
-const mime = (value) => value?.toLowerCase().replace(/^image\/jpg$/, "image/jpeg");
+const types = new Map([
+  ["image/png", 0x89],
+  ["image/jpeg", 0xff],
+  ["image/gif", 0x47],
+  ["image/webp", 0x52],
+  ["image/bmp", 0x42],
+]);
+const mime = (value) =>
+  typeof value === "string" ? value.toLowerCase().replace(/^image\/jpg$/, "image/jpeg") : undefined;
 function fail(code = "unavailable", message = code) {
   throw Object.assign(new Error(message), { code });
+}
+
+// Keep actionable status codes without forwarding native paths or OS messages.
+function hostError(error) {
+  const code = error?.code;
+  if (
+    [
+      "not_permitted",
+      "unavailable",
+      "too_large",
+      "timeout",
+      "rate_limited",
+      "conflict",
+      "cancelled",
+    ].includes(code)
+  )
+    fail(code);
+  fail("action_failed", "image_unavailable");
 }
 
 // Only host-typed image references participate. Never treat prose, shell
@@ -44,7 +69,8 @@ function raster(content, type) {
   )
     fail();
   const data = Buffer.from(content, "base64");
-  if (data.length > MAX_BYTES || data.toString("base64") !== content) fail();
+  if (data[0] !== types.get(type) || data.length > MAX_BYTES || data.toString("base64") !== content)
+    fail();
   const dimensions = readRasterImageDimensions(data);
   if (
     !dimensions ||
@@ -56,9 +82,30 @@ function raster(content, type) {
   return { type, content, digest: createHash("sha256").update(data).digest("hex") };
 }
 
-async function readPreview(call, source, signal) {
+function localPath(path) {
+  return path && isAbsolute(path) && !path.includes("\0") && !path.startsWith("//");
+}
+
+// Unlike a panel key, this identifies a single persisted history revision across restarts.
+function historyId(target, id, epoch, item, path) {
+  const host = target.hostId ?? "local";
+  const identity = [host, target.sessionId, target.worktreeId, id, epoch, item?.itemId];
+  if (
+    host !== "local" ||
+    !localPath(path) ||
+    identity.some((value) => typeof value !== "string" || !value) ||
+    !Number.isSafeInteger(item?.revision) ||
+    item.revision < 1
+  )
+    return;
+  return createHash("sha256")
+    .update(JSON.stringify(["chat-image-v1", ...identity, item.revision, path]))
+    .digest("hex");
+}
+
+async function readPreview(call, source, fresh) {
   const { target, path, url } = source;
-  if (url) {
+  if (url && !(fresh && localPath(path))) {
     const m = /^data:(image\/(?:png|jpeg|jpg|gif|webp|bmp));base64,/i.exec(url);
     if (m) {
       try {
@@ -68,36 +115,24 @@ async function readPreview(call, source, signal) {
       }
     } else if (!path) fail("not_permitted");
   }
-  if (
-    !path ||
-    !isAbsolute(path) ||
-    path.includes("\0") ||
-    path.startsWith("//") ||
-    !target.worktreeId
-  )
-    fail("not_permitted");
+  if (!localPath(path) || !target.worktreeId) fail("not_permitted");
   const attachment = path.split("/").includes("agent-session-attachments");
   let preview;
   try {
     preview = attachment
-      ? await call(target.runtimeId, "agentSessionAttachment.read", { path }, signal)
-      : await call(
-          target.runtimeId,
-          "files.readChatImage",
-          { worktree: "id:" + target.worktreeId, path },
-          signal,
-        );
+      ? await call(target.runtimeId, "agentSessionAttachment.read", { path })
+      : await call(target.runtimeId, "files.readChatImage", {
+          worktree: "id:" + target.worktreeId,
+          path,
+        });
   } catch (error) {
-    // The local host hides filesystem error details. Never expose the path.
-    if (error?.code === "action_failed") fail("action_failed", "image_unavailable");
-    throw error;
+    hostError(error);
   }
   if (preview?.isImage !== true || preview.isBinary !== true) fail("not_permitted");
   return raster(preview.content, mime(preview.mimeType));
 }
 
-// A viewed image can be a temporary file. Retain validated bytes for that
-// message, separately from permission to read it. No disk or session-log access.
+// Keep this budget independent of the number of open panes and active transfers.
 function recentImages() {
   const recent = new Map();
   let bytes = 0;
@@ -153,15 +188,15 @@ function grantWindow(previous, page, earlier, refs) {
   return { rows, keys, queue, expanded, scope: page.scope };
 }
 
-export function imageService(call, targetFor) {
+export function imageService(call, targetFor, store) {
   const secret = randomBytes(32);
   const refs = new Map();
   const grants = new Map();
   const flights = new Map();
   const transfers = new Map();
-  const recent = recentImages();
+  let recent = recentImages();
   let refBytes = 0;
-  function bind(target, id, epoch) {
+  function bind(target, id, epoch, transient = false) {
     return (block, item) => {
       const path =
         typeof block.path === "string" && block.path.length <= 8192 ? block.path : undefined;
@@ -205,6 +240,7 @@ export function imageService(call, targetFor) {
         fileName,
         size,
         cacheable: !!(path && item?.itemId),
+        cacheId: store && !transient && !url ? historyId(target, id, epoch, item, path) : undefined,
       });
       refBytes += size;
       while (refs.size > MAX_REFS || refBytes > 16 * 1024 * 1024) {
@@ -237,45 +273,140 @@ export function imageService(call, targetFor) {
     if (next.keys.size || next.expanded || page.older || next.rows.length) grants.set(slot, next);
     while (grants.size > 64) grants.delete(grants.keys().next().value);
   }
+  async function restore(cacheId) {
+    let saved;
+    try {
+      saved = await store.get(cacheId);
+      if (!saved) return;
+      const image = raster(saved.content, saved.type);
+      if (saved.digest === undefined || saved.digest === image.digest) return image;
+    } catch {
+      if (!saved) return;
+    }
+    try {
+      await store.remove(cacheId);
+    } catch {
+      // The host can still supply a valid replacement.
+    }
+  }
+
+  function granted(slot, key, scope) {
+    const page = grants.get(slot);
+    return page?.keys.has(key) && page.scope === scope;
+  }
+
+  async function verifyTarget(key, source, signal) {
+    let current;
+    try {
+      current = await targetFor(source.id, signal);
+    } catch (error) {
+      if (signal?.aborted) fail("cancelled");
+      hostError(error);
+    }
+    if (
+      !refs.has(key) ||
+      !current ||
+      current.runtimeId !== source.target.runtimeId ||
+      current.sessionId !== source.target.sessionId ||
+      current.worktreeId !== source.target.worktreeId ||
+      current.generation !== source.target.generation ||
+      current.hostId !== source.target.hostId
+    )
+      fail("conflict", "image_reference_expired");
+  }
+
+  // A tile may disappear while the host is returning a temporary file. Finish
+  // this authorized read once and check each caller separately before delivery.
+  function fetchImage(key, source, fresh, slot, scope) {
+    const prior = flights.get(key);
+    if (prior?.cache === recent && (!fresh || prior.fresh)) {
+      prior.slots.set(slot, scope);
+      return prior.promise;
+    }
+    if (!prior && flights.size >= 6) fail("rate_limited");
+    const task = { fresh, cache: recent, slots: new Map([[slot, scope]]) };
+    flights.set(key, task);
+    async function verify() {
+      await verifyTarget(key, source);
+      if (task.cache !== recent) fail("cancelled");
+      for (const [slot, scope] of task.slots) if (granted(slot, key, scope)) return;
+      fail("cancelled", "image_reference_expired");
+    }
+    async function run() {
+      // Order a manual replacement after an older lookup of this same key.
+      if (prior) {
+        await prior.promise.catch(() => {});
+        await verify();
+      }
+      const { cacheId } = source;
+      let image;
+      if (cacheId && !fresh) {
+        image = await restore(cacheId);
+        await verify();
+      }
+      if (!image) {
+        image = await readPreview(call, source, fresh);
+        await verify();
+        if (cacheId) {
+          try {
+            await store.put(cacheId, { type: image.type, content: image.content });
+          } catch {
+            // A full or unavailable store must not break the active preview.
+          }
+          await verify();
+        }
+      }
+      if (source.cacheable) task.cache.put(key, image);
+      return image;
+    }
+    task.promise = run().finally(() => {
+      if (flights.get(key) === task) flights.delete(key);
+    });
+    return task.promise;
+  }
+
   async function read(input, signal, caller) {
-    const { key, offset, digest } = input;
+    const { key, offset, digest, fresh = false } = input;
     if (
       typeof key !== "string" ||
       !Number.isSafeInteger(offset) ||
       offset < 0 ||
       offset % PART !== 0 ||
       offset >= MAX_DATA ||
-      (offset && typeof digest !== "string")
+      (offset && typeof digest !== "string") ||
+      typeof fresh !== "boolean" ||
+      (fresh && offset !== 0)
     )
       fail("invalid_params");
     const source = refs.get(key);
-    if (!caller || !source || !call) fail("not_permitted");
+    if (!caller || !call) fail("not_permitted");
+    if (!source) fail("not_permitted", "image_reference_expired");
     const slot = JSON.stringify([caller, source.id]);
-    if (!grants.get(slot)?.keys.has(key)) fail("not_permitted");
-    const current = await targetFor(source.id, signal);
-    if (
-      !current ||
-      current.runtimeId !== source.target.runtimeId ||
-      current.sessionId !== source.target.sessionId ||
-      current.worktreeId !== source.target.worktreeId
-    )
-      fail("conflict");
-    if (signal?.aborted || !grants.get(slot)?.keys.has(key)) fail("cancelled");
-    let image = recent.get(key) ?? transfers.get(key)?.image;
-    if (!offset && !image) {
-      let pending = flights.get(key);
-      if (!pending) {
-        if (flights.size >= 6) fail("rate_limited");
-        pending = readPreview(call, source).finally(() => flights.delete(key));
-        flights.set(key, pending);
-      }
-      image = await pending;
-    } else if (offset && (!image || image.digest !== digest || offset >= image.content.length)) {
-      fail("conflict");
+    const grant = grants.get(slot);
+    if (!grant?.keys.has(key)) fail("not_permitted", "image_reference_expired");
+    const cache = recent;
+    function verify() {
+      if (signal?.aborted || cache !== recent) fail("cancelled");
+      if (!granted(slot, key, grant.scope)) fail("cancelled", "image_reference_expired");
+      if (!refs.has(key)) fail("conflict", "image_reference_expired");
     }
-    if (signal?.aborted || !grants.get(slot)?.keys.has(key)) fail("cancelled");
-    if (!refs.has(key)) fail("conflict");
-    if (!offset && source.cacheable) recent.put(key, image);
+    if (signal?.aborted) fail("cancelled");
+    await verifyTarget(key, source, signal);
+    verify();
+    let image;
+    if (offset) {
+      image = transfers.get(key)?.image ?? recent.get(key);
+      if (!image || image.digest !== digest || offset >= image.content.length) fail("conflict");
+    } else {
+      if (!fresh && !flights.has(key)) image = recent.get(key);
+      if (!image) {
+        try {
+          image = await fetchImage(key, source, fresh, slot, grant.scope);
+        } finally {
+          verify();
+        }
+      }
+    }
     // Pin all six admitted multi-part reads until completion, even if the
     // recent-image budget is exhausted by other panels.
     clearTimeout(transfers.get(key)?.timer);
@@ -309,5 +440,9 @@ export function imageService(call, targetFor) {
     check();
     return { ...ref.target, path: ref.path, id: ref.id, epoch: ref.epoch, check };
   }
-  return { bind, grant, read, file };
+  function clear() {
+    // Existing pins can serve only digest-bound continuations until timeout.
+    recent = recentImages();
+  }
+  return { bind, grant, read, file, clear };
 }

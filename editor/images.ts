@@ -8,7 +8,7 @@ export type ImageRef = {
   height?: number;
   fileName?: string;
 };
-type ImageLoader = (ref: ImageRef, signal: AbortSignal) => Promise<string>;
+type ImageLoader = (ref: ImageRef, signal: AbortSignal, fresh?: boolean) => Promise<string>;
 let load: ImageLoader | undefined;
 
 export function setImageLoader(loader: ImageLoader) {
@@ -217,10 +217,10 @@ function attach(strip: HTMLElement) {
     b.onclick = () => {
       tile.failure = undefined;
       unload(tile);
-      void read(tile);
+      void read(tile, true);
     };
   }
-  async function read(tile: Tile) {
+  async function read(tile: Tile, fresh = false) {
     if (!load || disposed || !strip.isConnected || document.hidden || tile.request) return;
     // Re-entering the viewport repeatedly should not hammer a missing file.
     if (tile.failure && performance.now() < tile.failure.until)
@@ -236,7 +236,7 @@ function attach(strip: HTMLElement) {
       el("span", "clip", label),
     );
     try {
-      const src = await load(ref, request.signal);
+      const src = await load(ref, request.signal, fresh);
       if (request.signal.aborted) return;
       if (!raster(src)) throw Error("image format");
       const img = el("img");
@@ -268,8 +268,16 @@ function attach(strip: HTMLElement) {
       b.dispatchEvent(new Event("grid-image-size", { bubbles: true }));
     } catch (error) {
       if (request.signal.aborted || !b.isConnected) return;
-      tile.failure = { text: imageIssue(error), until: performance.now() + 15000 };
-      return showIssue(tile, tile.failure.text);
+      const expired =
+        typeof error === "object" &&
+        error !== null &&
+        "message" in error &&
+        error.message === "image_reference_expired";
+      const text = expired ? "대화 갱신 필요" : imageIssue(error);
+      tile.failure = { text, until: performance.now() + 15000 };
+      showIssue(tile, text);
+      if (fresh && expired) b.dispatchEvent(new Event("grid-image-expired", { bubbles: true }));
+      return;
     }
     b.removeAttribute("aria-busy");
     b.disabled = false;
