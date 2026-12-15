@@ -20,7 +20,8 @@ jobs:
   verify:
     # The automatic pairing and first-run tests exercise macOS-specific branches.
     runs-on: ${{ inputs.apple_silicon && 'macos-latest' || 'macos-26-intel' }}
-    timeout-minutes: 10
+    # A slow Intel runner can take over ten minutes to reach the final six-pane benchmark.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
