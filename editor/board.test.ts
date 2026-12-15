@@ -46,6 +46,21 @@ test("adding and then closing a new last column preserves earlier divider positi
   }
 });
 
+test("a narrow column keeps its width after reopening, adding and closing another pane", () => {
+  for (const count of [2, 3]) {
+    const board = initial(count);
+    const start = geometry(boardTree(board), 1440, 900);
+    const narrow = saveTree(board, start.dividers[0].resize(190));
+    const extended = restored(addColumn(restored(narrow)).board);
+    const closed = closePane(extended, count, count).board;
+    const after = geometry(boardTree(closed), 1440, 900).boxes;
+    assert.ok(
+      Math.abs(after[0].width - 190) < 1e-6,
+      "restored first column width: " + after[0].width,
+    );
+  }
+});
+
 test("custom legacy rows and saved presets retain widths and heights exactly", () => {
   const original = readSnapshot(old(4, [35, 55, 40]))!;
   assert.deepEqual(boxes(original), [

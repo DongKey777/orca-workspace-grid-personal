@@ -238,6 +238,11 @@ async function run() {
     near((await area(0)).height, 900);
     near((await area(0)).x + (await area(0)).width, (await area(2)).x);
     await mount(2);
+    await pane(0).locator(".maximize").click();
+    assert.equal(await page.locator(".grid .pane:visible").count(), 1);
+    await page.keyboard.press("Control+Alt+ArrowRight");
+    assert.equal(await page.locator(".grid .pane:visible").count(), 2);
+    assert.equal(await input(1).evaluate((el) => document.activeElement === el), true);
     const start = await pane(0).locator(".choose").boundingBox();
     const startX = start.x + start.width / 2;
     await page.mouse.move(startX, start.y + start.height / 2);
