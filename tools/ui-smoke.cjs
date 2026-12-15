@@ -214,6 +214,60 @@ function mockOrca({ saved, remembered, backups }) {
   };
 }
 
+async function commandMenu(page, mount) {
+  const slots = ["example-chat-0", "example-chat-1"];
+  await mount({
+    seen: true,
+    "grid.layout.v2.default": JSON.stringify({ version: 2, slots, splits: {} }),
+  });
+  await page.evaluate(() => {
+    const request = orca.plugin.request;
+    testGrid.catalogReads = [];
+    orca.plugin.request = async (method, input, options) => {
+      if (method === "grid.catalog") {
+        testGrid.catalogReads.push(input);
+        if (input.part === "scan") return { part: "scan", skills: [] };
+        return {
+          part: "session",
+          commands: [{ name: "model" }, { name: "provider-demo" }],
+          sessionSkills: [
+            {
+              name: input.id === "example-chat-0" ? "check-docs" : "verify-build",
+              path: "a".repeat(64),
+            },
+          ],
+          goals: false,
+          modes: false,
+          mcpPanel: false,
+        };
+      }
+      if (method === "grid.sendFiles") testGrid.delivery = input;
+      return request(method, input, options);
+    };
+  });
+  const first = page.locator('[data-slot="0"] .compose textarea:enabled');
+  const second = page.locator('[data-slot="1"] .compose textarea:enabled');
+  const option = (name) => page.getByRole("option").filter({ hasText: name });
+  await first.fill("/");
+  await option("check-docs").waitFor();
+  assert.equal(await option("provider-demo").count(), 1);
+  assert.equal(await option("verify-build").count(), 0);
+  await first.pressSequentially("check-do");
+  await first.press("Tab");
+  assert.equal(await first.inputValue(), "$check-docs ");
+  assert.equal(await page.evaluate(() => testGrid.sends.length), 0);
+  await second.fill("다음 작업 /verify-");
+  await option("verify-build").click();
+  assert.equal(await second.inputValue(), "다음 작업 $verify-build ");
+  await first.press("Enter");
+  await page.waitForFunction(() => !!testGrid.finish);
+  const delivery = await page.evaluate(() => testGrid.delivery);
+  assert.equal(delivery.id, slots[0]);
+  assert.deepEqual(delivery.skillRefs, [{ name: "check-docs", file: "a".repeat(64) }]);
+  await page.evaluate(() => testGrid.finish());
+  console.log("PASS slash commands and selected skill references follow the chat");
+}
+
 async function modelPicker(page) {
   await page.evaluate(() => {
     const request = orca.plugin.request;
@@ -1561,6 +1615,8 @@ async function run() {
     assert.deepEqual(await opened(), []);
     console.log("PASS optional live setup, no automatic pairing or chat reads, skip remembered");
 
+    await commandMenu(page, mount);
+    await mount({ seen: true });
     await modelPicker(page);
     await agentPicker(page, mount);
     await mount({ seen: true });
