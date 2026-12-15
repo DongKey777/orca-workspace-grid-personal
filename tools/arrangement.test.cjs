@@ -46,7 +46,18 @@ async function run() {
     page.setDefaultTimeout(6000);
     page.on("pageerror", (e) => errors.push(e.message));
     const layoutKey = "grid.layout.v2.default";
-    const titles = ["API review", "TypeScript", "Design", "Tests", "Docs", "Build"];
+    const titles = [
+      "API review",
+      "TypeScript",
+      "Design",
+      "Tests",
+      "Docs",
+      "Build",
+      "Lint",
+      "Deploy",
+      "Spare A",
+      "Spare B",
+    ];
     const ids = titles.map((_, i) => "example-chat-" + i);
     const mount = async (count, saved = {}, readOnly = false) => {
       await page.goto("data:text/html,<!doctype html><html lang=ko><body></body></html>");
@@ -279,6 +290,41 @@ async function run() {
     near((await area(0)).x, (await area(5)).x);
     near((await area(0)).y, 340);
     await snap("narrow");
+
+    await mount(8);
+    await line(8);
+    near((await area(7)).width, 190);
+    await input(0).focus();
+    await page.keyboard.press("Control+Alt+ArrowLeft");
+    assert.equal(await input(7).evaluate((el) => el === document.activeElement), true);
+    const stage = page.locator(".stage");
+    assert.ok(await stage.evaluate((el) => el.scrollLeft > 0));
+    const end = await area(7);
+    near(end.x + end.width, 740);
+    await layout(7);
+    await snap("eight-narrow-menu");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await page.waitForFunction(() => document.querySelector(".pane").offsetWidth === 240);
+    await line(8);
+    await snap("eight-columns");
+    await move(7, 1, 0.5, 0.92, "down");
+    await move(6, 7, 0.97, 0.5, "right");
+    const eight = await saved();
+    near((await area(7)).y, 450);
+    near((await area(6)).y, 450);
+    near((await area(1)).width, (await area(7)).width + (await area(6)).width);
+    await snap("eight-nested");
+    await mount(8, { [layoutKey]: eight });
+    near((await area(6)).y, 450);
+    near((await area(7)).x, (await area(1)).x);
+    await row(1);
+    assert.deepEqual(JSON.parse(await saved()).slots, [
+      ids[0], ids[1], ids[7], ids[6], ids[2], ids[3], ids[4], ids[5],
+    ]);
+    near((await area(7)).height, 900);
+    console.log("PASS eight columns, horizontal scroll, keyboard wrap, nested splits and reload");
+
     await page.setViewportSize({ width: 1440, height: 900 });
     await mount(2, {}, true);
     await hover(1, 0, 0.5, 0.9);

@@ -116,6 +116,23 @@ async function fixture(t, ids = [left], synchronous = false) {
   return { live, timers, retry, posts, frame, confirmed, append, update, snapshot, ready, end };
 }
 
+test("all eight visible chats receive live text and a ninth is rejected", async (t) => {
+  const ids = Array.from({ length: 8 }, (_, i) => "grid-chat-" + i);
+  const { live, ready, append, timers, posts } = await fixture(t, ids);
+  ready();
+  assert.throws(() => live.show({ ids: [...ids, "grid-chat-8"] }, panel), {
+    code: "invalid_params",
+  });
+  for (const id of ids) append(id, " update " + id);
+  timers.advance(200);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].data.ids, ids);
+  assert.deepEqual(
+    posts[0].data.appends.map(({ id, text }) => [id, text]),
+    ids.map((id) => [id, " update " + id]),
+  );
+});
+
 test("synchronous snapshots already delivered to the sole panel need no follow-up read", async (t) => {
   const f = await fixture(t, [left, right], true);
   const stale = f.timers.first();

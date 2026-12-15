@@ -81,8 +81,18 @@ test("rapid saves capture independent snapshots, preserve order and recover from
   await Promise.all([second, last]);
   assert.deepEqual(calls, [3, 2, 1]);
 });
+test("seven and eight slots import without a legacy row layout", () => {
+  for (const count of [7, 8]) {
+    const slots = Array(count).fill(null);
+    for (const ref of [null, key]) {
+      slots[count - 1] = ref;
+      const board = { version: 1, slots, splits: { 2: [41] } };
+      assert.deepEqual(parseBoard(JSON.stringify(board)), board);
+    }
+  }
+});
 test("reject injected fields, invalid references, duplicate refs and excess panes", () => {
-  for (const slots of [[key, key], [], [1], ["__proto__"], Array(7).fill(null)]) {
+  for (const slots of [[key, key], [], [1], ["__proto__"], Array(9).fill(null)]) {
     assert.equal(parseBoard(JSON.stringify({ version: 1, slots })), null);
   }
   assert.equal(parseBoard('{"version":1,"slots":[null],"send":"anything"}'), null);

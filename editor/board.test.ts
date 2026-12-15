@@ -15,7 +15,7 @@ const old = (n: number, cuts?: number[]) =>
 const restored = (board: Board) => readSnapshot(snapshot(board))!;
 
 test("the default is a single strip even if the old grid remembered another pane count", () => {
-  for (let count = 1; count <= 6; count++) {
+  for (let count = 1; count <= 8; count++) {
     const board = readSnapshot(old(count))!;
     assert.deepEqual(boardTree(board), columns(count));
     assert.deepEqual(boxes(restored(board)), boxes(board));
@@ -35,8 +35,8 @@ test("the default is a single strip even if the old grid remembered another pane
 });
 
 test("adding and then closing a new last column preserves earlier divider positions", () => {
-  for (const n of [3, 4, 5]) {
-    const before = saveTree(initial(n), columns(n, [2, 3, 4, 5, 6].slice(0, n)));
+  for (const n of [3, 4, 5, 6, 7]) {
+    const before = saveTree(initial(n), columns(n, [2, 3, 4, 5, 6, 7, 8].slice(0, n)));
     const extra = restored(addColumn(before).board);
     const after = closePane(extra, n, n).board;
     for (const [i, rect] of boxes(before).entries()) {
@@ -75,6 +75,17 @@ test("custom legacy rows and saved presets retain widths and heights exactly", (
     assert.equal(flat(boardTree(preset)), false);
     assert.equal(flat(boardTree(readSnapshot(snapshot(initial(count)), true)!)), true);
   }
+});
+
+test("seven and eight pane presets without a tree use columns and reject legacy cuts", () => {
+  for (const count of [7, 8]) {
+    const preset = readSnapshot(old(count), true);
+    assert(preset);
+    assert.deepEqual(boardTree(preset), columns(count));
+    assert.deepEqual(readSnapshot(snapshot(preset), true), { ...preset, tree: columns(count) });
+    assert.equal(readSnapshot(old(count, [50]), true), null);
+  }
+  assert.equal(readSnapshot(old(9)), null);
 });
 
 test("moves keep the selected conversation, blank panes and stable slot numbering", () => {

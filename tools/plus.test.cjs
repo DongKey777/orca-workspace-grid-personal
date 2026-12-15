@@ -94,18 +94,53 @@ async function run() {
 
     await checkHeader();
     await pane(0).locator(".maximize").click();
-    for (let count = 3; count < 6; ++count) {
+    for (let count = 3; count < 8; ++count) {
+      assert.equal(await plus.count(), 1, "add at " + count + " panes");
       await add();
       assert.equal(await page.locator(".grid .pane:visible").count(), count + 1);
       await page.keyboard.press("Escape");
       assert.equal(await pane(count).locator(".choose:focus").count(), 1);
     }
     assert.equal(await plus.count(), 0);
-    assert.deepEqual((await readLayout()).slots, [...chats, "example-chat-2", null, null, null]);
-    await pane(5).locator(".close").click();
+    const full = [...chats, "example-chat-2", ...Array(5).fill(null)];
+    assert.deepEqual((await readLayout()).slots, full);
+    await pane(7).locator(".close").click();
+    assert.deepEqual((await readLayout()).slots, full.slice(0, 7));
     assert.equal(await plus.count(), 1);
     await checkHeader();
     assert.equal(await draft.inputValue(), "작성 중인 초안");
+
+    await page.setViewportSize({ width: 320, height: 650 });
+    await pane(6).locator(".layout-trigger").click();
+    const choices = page.locator(".layout-list [data-count]");
+    const positions = await choices.evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { left, top, right } = button.getBoundingClientRect();
+        return { left, top, right };
+      }),
+    );
+    assert.equal(positions.length, 8);
+    assert.equal(new Set(positions.map((p) => p.top)).size, 2);
+    for (let i = 0; i < 4; i++) {
+      assert.equal(positions[i].left, positions[i + 4].left);
+      assert.ok(positions[i].top < positions[i + 4].top);
+    }
+    assert.ok(positions.every((p) => p.left >= 0 && p.right <= 320));
+    await page.keyboard.press("9");
+    assert.deepEqual((await readLayout()).slots, full.slice(0, 7));
+    assert.equal(await choices.count(), 8);
+    await page.keyboard.press("8");
+    assert.deepEqual((await readLayout()).slots, full);
+    assert.equal(await plus.count(), 0);
+    await pane(7).locator(".layout-trigger").click();
+    await page.keyboard.press("7");
+    assert.deepEqual((await readLayout()).slots, full.slice(0, 7));
+    assert.equal(await plus.count(), 1);
+    await pane(6).locator(".layout-trigger").click();
+    await choices.last().click();
+    assert.deepEqual((await readLayout()).slots, full);
+    assert.equal(await draft.inputValue(), "작성 중인 초안");
+
     await mount([null]);
     await add();
     assert.deepEqual((await readLayout()).slots, [null, null]);

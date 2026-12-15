@@ -407,6 +407,20 @@ test("an older report from the same Grid cannot bring back a view it already lef
   assert.deepEqual(state.writes, []);
 });
 
+test("the last two of eight visible chats mute and release their worktrees", async () => {
+  const { quiet, state } = fixture();
+  const report = { action: "report", frame: randomUUID(), seq: 1, focused: true };
+  const unknown = Array.from({ length: 6 }, (_, i) => ({
+    id: "unknown_" + i,
+    scope: hash(String(i)),
+  }));
+  const visible = [...unknown, ...shown("chat_a_one", "chat_b_one")];
+  await quiet.request({ ...report, chats: visible }, "p");
+  assert.deepEqual(state.muted, new Set([A, B]));
+  await quiet.request({ ...report, seq: 2, chats: [] }, "p");
+  assert.deepEqual(state.muted, new Set());
+});
+
 test("unknown chats are ignored and malformed requests are refused", async () => {
   const { quiet, set, state } = fixture();
   await set(true);
@@ -429,7 +443,7 @@ test("unknown chats are ignored and malformed requests are refused", async () =>
     { ...ok, seq: 1.5 },
     { ...ok, seq: 0 },
     { ...ok, chats: "chat_a_one" },
-    { ...ok, chats: Array(7).fill(chat) },
+    { ...ok, chats: Array.from({ length: 9 }, (_, i) => ({ ...chat, id: "grid_chat_" + i })) },
     { ...ok, chats: [{ ...chat, extra: 1 }] },
     { ...ok, chats: [{ ...chat, id: "../x" }] },
     { ...ok, chats: [{ ...chat, scope: "A".repeat(64) }] },

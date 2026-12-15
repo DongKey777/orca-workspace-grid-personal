@@ -21,8 +21,8 @@ const y = (...parts: Part[]): Group => ({ axis: "y", parts });
 const edges = ["left", "right", "up", "down"] as const;
 const zones = [...edges, "center"] as const;
 
-test("one through six chats start in a single row and survive saving", () => {
-  for (let count = 1; count <= 6; count++) {
+test("one through eight chats start in a single row and survive saving", () => {
+  for (let count = 1; count <= 8; count++) {
     const row = columns(count);
     assert(flat(row));
     assert.deepEqual(
@@ -30,7 +30,7 @@ test("one through six chats start in a single row and survive saving", () => {
       Array.from({ length: count }, (_, i) => i),
     );
     assert.deepEqual(readTile(JSON.parse(JSON.stringify(row)), count), row);
-    if (count < 6) assert.deepEqual(appendTile(row, count), columns(count + 1));
+    if (count < 8) assert.deepEqual(appendTile(row, count), columns(count + 1));
     else assert.equal(appendTile(row, count), row);
     assert.equal(appendTile(row, 0), row);
   }
@@ -153,7 +153,8 @@ test("decoding requires exactly the saved canonical slots and finite positive we
   const cycle = x([1, 0], [1, 1]);
   cycle.parts[0][1] = y([1, cycle], [1, 2]);
   assert.equal(readTile(cycle, 6), undefined);
-  assert.equal(readTile(x([1, 0], [1, 1], [1, 2], [1, 3], [1, 4], [1, 5], [1, 6]), 7), undefined);
+  const nine = x(...Array.from({ length: 9 }, (_, i): Part => [1, i]));
+  assert.equal(readTile(nine, 9), undefined);
 });
 
 function* layouts(count: number, axis: Axis, first = 0): Generator<Tile> {
@@ -244,27 +245,30 @@ test("repeatedly halving the same strip leaves remote width ratios intact and sa
   }
 });
 
-test("mixed edits and repeated snapshot restores preserve the slot count and identities", () => {
-  let seed = 3947;
-  function random(n: number) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return Math.floor((seed / 2 ** 32) * n);
-  }
-  let root = columns(6, [1, 4, 3, 7, 10, 2]);
-  for (let i = 0; i < 2000; i++) {
-    const from = random(6);
-    const target = random(6);
-    const zone = zones[random(zones.length)];
-    root = moveTile(root, from, { target, zone, outer: random(5) === 0 });
-    if (random(7) === 0) {
-      const rest = removeTile(root, target);
-      assert(rest !== null);
-      root = appendTile(rest, target);
+for (const count of [6, 7, 8]) {
+  test(`mixed edits and restores preserve all ${count} slot identities`, () => {
+    let seed = 3947;
+    function random(n: number) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
     }
-    assert.deepEqual(leaves(root).sort(), [0, 1, 2, 3, 4, 5]);
-    const saved = renumber(root);
-    const restored = readTile(JSON.parse(JSON.stringify(saved)), 6);
-    assert.deepEqual(restored, saved);
-    root = restored;
-  }
-});
+    const ids = Array.from({ length: count }, (_, i) => i);
+    let root = columns(count, [1, 4, 3, 7, 10, 2, 6, 5].slice(0, count));
+    for (let i = 0; i < 2000; i++) {
+      const from = random(count);
+      const target = random(count);
+      const zone = zones[random(zones.length)];
+      root = moveTile(root, from, { target, zone, outer: random(5) === 0 });
+      if (random(7) === 0) {
+        const rest = removeTile(root, target);
+        assert(rest !== null);
+        root = appendTile(rest, target);
+      }
+      assert.deepEqual(leaves(root).sort(), ids);
+      const saved = renumber(root);
+      const restored = readTile(JSON.parse(JSON.stringify(saved)), count);
+      assert.deepEqual(restored, saved);
+      root = restored;
+    }
+  });
+}
