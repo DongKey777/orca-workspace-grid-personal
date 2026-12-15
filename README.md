@@ -1,6 +1,6 @@
 # Orca Workspace Grid (Personal)
 
-I use this build of [Orca Workspace Grid](https://github.com/DongKey777/orca-workspace-grid) for **real-time streaming**. I can follow replies as they're written in up to six chats across different projects and worktrees.
+I use this build of [Orca Workspace Grid](https://github.com/DongKey777/orca-workspace-grid) for **real-time streaming**. I can follow replies as they're written in up to eight chats across different projects and worktrees.
 
 Streaming is optional. You can skip pairing and read messages as Orca saves them. The [community edition](https://orca.dev/plugins/dongkey777/orca-workspace-grid) uses saved history and requires no pairing.
 
@@ -30,7 +30,9 @@ Review the requested permissions and run the approval command Orca prints. Both 
 
 Click **⊞ Grid** in the status bar or press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>G</kbd>. Choose a chat in each pane or open your recent chats. Press the shortcut again to return to your previous workspace.
 
-Click **+** in the top right to add a column. You can have up to six chats side by side. Click a pane's title to switch chats or search across projects and worktrees.
+Click **+** in the top right to add a column. If the panes no longer fit, scroll sideways to reach them.
+
+Click a pane's title to switch chats. The picker and the left sidebar show nested worktrees, including parents with no chats of their own. Click the count under a worktree to fold its children. Search looks inside folded branches.
 
 Drag a title to the edge of another pane to split it, or to the center to swap places. To give a chat the full width below the others, drag its title straight down to the bottom of its own pane. The blue preview shows where it will land. Press Esc to cancel.
 
@@ -39,6 +41,8 @@ Drag a divider to resize the two panes next to it. Double-click to give them equ
 Type `/` in a chat to see its commands and skills. In Codex, `$` lists just the skills. Press Tab to complete a name. Pressing Enter on a command can run it immediately. Grid asks before opening the original chat for commands that need Orca's own controls.
 
 To switch models, click the model name next to the send button. Search for a model and press Enter to select it. The change applies to the next message in that chat. Your draft stays in the composer.
+
+By default, Grid keeps encrypted copies of image previews on this Mac for up to seven days, with a limit of 100 images or 32 MiB. This lets you reopen a preview after a temporary file disappears. Without a protected key, previews stay in memory. Turn off **분할 및 배치 → 이전 이미지 미리보기 보관** to clear saved previews and stop saving new ones.
 
 While Orca is in front and a chat is visible in Grid, Grid mutes notifications for that chat's worktree. This is on by default. It also mutes other chats, terminals, approval requests, and phone notifications from the same worktree. Notifications come back when you hide Grid, switch apps, or leave your Mac idle for 3 minutes. Grid mutes them again within a few seconds of your return, without a click. To turn this off, use **분할 및 배치 → 보이는 워크트리 알림 끄기**.
 
