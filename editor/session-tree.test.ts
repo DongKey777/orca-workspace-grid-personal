@@ -58,3 +58,205 @@ test("older hosts fall back to names and keep unnamed chats reachable", () => {
   assert.equal(projects[1].name, "기타 프로젝트");
   assert.equal(projects[1].children[0].name, "기타 작업 공간");
 });
+
+const workspace = (workspaceId: string, parentWorkspaceId?: string, projectId = "app") => ({
+  workspaceId,
+  workspace: workspaceId,
+  parentWorkspaceId,
+  projectId,
+  project: projectId,
+});
+const chat = (id: string, workspaceId: string, updatedAt = 1, projectId = "app") => ({
+  ...workspace(workspaceId, undefined, projectId),
+  id,
+  title: id,
+  updatedAt,
+  agent: "codex",
+  state: "idle",
+});
+
+test("an active grandchild keeps both empty ancestors, its sibling and no unrelated projects", () => {
+  const sessions = [chat("active", "leaf"), chat("newer", "other", 4)];
+  const [project] = sessionTree(sessions, "active", new Set(), [
+    workspace("sibling", "middle"),
+    workspace("middle", "root"),
+    workspace("unrelated", undefined, "elsewhere"),
+    workspace("other"),
+    workspace("root"),
+    workspace("leaf", "middle"),
+    workspace("empty"),
+  ]);
+  assert.deepEqual(
+    project.children.map((w) => w.name),
+    ["root", "other", "empty"],
+  );
+  const root = project.children[0];
+  const [middle] = root.branches;
+  assert.equal(middle.name, "middle");
+  assert.deepEqual([root.children, middle.children], [[], []]);
+  assert.deepEqual(
+    middle.branches.map((w) => w.name),
+    ["leaf", "sibling"],
+  );
+  assert.deepEqual(middle.branches[0].children, [sessions[0]]);
+  assert.ok(project.current && root.current && middle.current && middle.branches[0].current);
+  assert.ok(!middle.branches[1].current);
+});
+
+test("pins prioritize a family and order its direct chats without copying them to ancestors", () => {
+  const sessions = [
+    chat("newest", "other", 8),
+    chat("recent", "leaf", 7),
+    chat("neighbor", "sibling", 6),
+    chat("pin", "leaf"),
+    chat("parent", "root", 5),
+  ];
+  const [project] = sessionTree(sessions, null, new Set(["pin"]), [
+    workspace("sibling", "root"),
+    workspace("leaf", "root"),
+    workspace("root"),
+  ]);
+  const [root, other] = project.children;
+  assert.deepEqual([root.name, other.name], ["root", "other"]);
+  assert.deepEqual(
+    root.children.map((s) => s.id),
+    ["parent"],
+  );
+  assert.deepEqual(
+    root.branches.map((w) => w.name),
+    ["leaf", "sibling"],
+  );
+  assert.deepEqual(
+    root.branches[0].children.map((s) => s.id),
+    ["pin", "recent"],
+  );
+});
+
+test("a valid cross-project parent owns the display path while the child keeps its identity", () => {
+  const row = chat("active", "leaf", 4, "child");
+  const [flat] = sessionTree([row], null, new Set());
+  const child = workspace("leaf", "folder", "child");
+  const result = sessionTree([row], row.id, new Set(), [
+    child,
+    workspace("folder", undefined, "parent"),
+    workspace("sibling", "folder", "third"),
+    workspace("other", undefined, "child"),
+    workspace("unrelated", undefined, "unused"),
+  ]);
+  assert.deepEqual(
+    result.map((p) => p.name),
+    ["parent", "child"],
+  );
+  const root = result[0].children[0];
+  assert.equal(root.name, "folder");
+  assert.deepEqual(
+    root.branches.map((w) => w.name),
+    ["leaf", "sibling"],
+  );
+  assert.equal(root.branches[0].key, flat.children[0].key);
+  assert.equal(root.branches[0].info?.project, "child");
+  assert.deepEqual(
+    result[1].children.map((w) => w.name),
+    ["other"],
+  );
+});
+
+test("a rebound session occurs once and unknown IDs stay independent from matching labels", () => {
+  const latest = chat("same", "new", 10);
+  const legacy = { ...chat("fallback", "other"), workspaceId: undefined, workspace: "new" };
+  const result = sessionTree([chat("same", "old"), latest, legacy], latest.id, new Set(), [
+    workspace("old"),
+    workspace("new", "old"),
+    { ...workspace("other"), workspace: "new" },
+  ]);
+  const [old, independent, empty] = result[0].children;
+  assert.deepEqual(old.children, []);
+  assert.deepEqual(old.branches[0].children, [latest]);
+  assert.deepEqual(independent.children, [legacy]);
+  assert.equal(independent.info, undefined);
+  assert.notEqual(independent.key, old.branches[0].key);
+  assert.deepEqual(empty.children, []);
+});
+
+test("reject all edges in a cycle while keeping valid children of affected rows", () => {
+  const [project] = sessionTree(
+    [chat("active", "tip"), chat("recent", "b", 3)],
+    "active",
+    new Set(),
+    [
+      workspace("tip", "a"),
+      workspace("a", "b"),
+      workspace("b", "a"),
+      workspace("self", "self"),
+      workspace("orphan", "missing"),
+    ],
+  );
+  const [a, b, self, orphan] = project.children;
+  assert.deepEqual(
+    project.children.map((w) => w.name),
+    ["a", "b", "self", "orphan"],
+  );
+  assert.deepEqual(
+    a.branches[0].children.map((s) => s.id),
+    ["active"],
+  );
+  assert.ok(a.current && !b.current);
+  assert.deepEqual([b.branches, self.branches, orphan.branches], [[], [], []]);
+});
+
+test("ambiguous metadata cannot attach either side of a relation", () => {
+  const [project] = sessionTree([chat("direct", "dup"), chat("other", "child")], null, new Set(), [
+    workspace("root"),
+    workspace("dup", "root"),
+    workspace("dup"),
+    workspace("child", "dup"),
+  ]);
+  assert.deepEqual(
+    project.children.map((w) => w.name),
+    ["dup", "child", "root"],
+  );
+  assert.deepEqual(
+    project.children.map((w) => w.branches),
+    [[], [], []],
+  );
+});
+
+test("a ten-thousand-level catalogue uses no recursive calls and preserves every parent", () => {
+  const data = Array.from({ length: 10000 }, (_, i) =>
+    workspace(String(i), i ? String(i - 1) : undefined),
+  );
+  const [project] = sessionTree([chat("deep", "9999")], null, new Set(), data);
+  let [node] = project.children;
+  for (const info of data) {
+    assert.equal(node.name, info.workspace);
+    if (info.workspaceId !== "9999") [node] = node.branches;
+  }
+  assert.equal(node.children[0].id, "deep");
+});
+
+test("an empty sibling in a second project family still has its own ancestor", () => {
+  const projects = sessionTree([chat("active", "first")], null, new Set(), [
+    workspace("first"),
+    workspace("foreign", undefined, "elsewhere"),
+    workspace("empty", "foreign"),
+  ]);
+  assert.deepEqual(
+    projects.map((p) => p.name),
+    ["app", "elsewhere"],
+  );
+  assert.equal(projects[1].children[0].branches[0].name, "empty");
+});
+
+test("empty branches follow Orca's descending rank and preserve the catalogue", () => {
+  const rows = Object.freeze([
+    workspace("root"),
+    { ...workspace("old", "root"), sortOrder: 1 },
+    { ...workspace("new", "root"), sortOrder: 2 },
+    { ...workspace("pin", "root"), pinned: true },
+  ]);
+  const [project] = sessionTree([chat("one", "root")], null, new Set(), rows);
+  assert.deepEqual(
+    project.children[0].branches.map((w) => w.name),
+    ["pin", "new", "old"],
+  );
+});
