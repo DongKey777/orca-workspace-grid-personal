@@ -1,4 +1,6 @@
 import type { Attachment } from "./attachments";
+import { isSkillFileId, type SkillMark, type SkillRef } from "./command-data";
+import { skillMarkFits } from "./skill-marks";
 import type { ReplySnapshot } from "./reply";
 
 export type Draft = {
@@ -7,6 +9,7 @@ export type Draft = {
   files: Attachment[];
   reply?: ReplySnapshot;
   pick?: DraftPick;
+  skills?: SkillMark[];
   position?: [number, number];
   scroll?: { top: number; following: boolean };
   note?: string;
@@ -37,12 +40,39 @@ export function hasDraft(draft: Draft) {
 
 export function sendRoute(draft: Draft, key?: string) {
   if (!key)
-    return draft.scope || draft.files.length || draft.reply || draft.pick ? "blocked" : "cli";
-  // The CLI interprets a bare /compact as a command. The native message
-  // transport would send it to the model as literal text.
-  if (!draft.files.length && !draft.reply && draft.text.trimEnd().toLowerCase() === "/compact")
-    return draft.pick ? "blocked" : "cli";
+    return draft.scope || draft.files.length || draft.reply || draft.pick || draft.skills?.length
+      ? "blocked"
+      : "cli";
   return "native";
+}
+
+export function restoreSkills(text: string, stored: unknown): SkillMark[] | undefined {
+  if (!Array.isArray(stored) || !stored.length) return;
+  const marks: SkillMark[] = [];
+  for (const item of stored) {
+    if (
+      !item ||
+      typeof item.name !== "string" ||
+      !item.name ||
+      /[\s\x00-\x1f\x7f]/.test(item.name) ||
+      typeof item.token !== "string" ||
+      !skillMarkFits(text, item) ||
+      (item.file !== undefined && !isSkillFileId(item.file))
+    )
+      return;
+    const { at, token, name, file } = item;
+    marks.push({ at, token, name, ...(file ? { file } : {}) });
+  }
+  return marks;
+}
+
+export function skillRefs(text: string, marks: SkillMark[] = [], editing = false) {
+  const files = new Map<string, SkillRef>();
+  for (const mark of marks) {
+    if (mark.file && (editing || mark.token.startsWith("$")) && skillMarkFits(text, mark))
+      files.set(mark.file, { name: mark.name, file: mark.file });
+  }
+  return [...files.values()];
 }
 
 export type ModelKey = "model" | "effort" | "serviceTier" | "fastMode";

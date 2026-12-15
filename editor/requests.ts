@@ -27,7 +27,10 @@ export function createPacer(now = () => performance.now(), sleep = pause) {
 export const requestSlot = createPacer();
 
 export function errorCode(error: unknown) {
-  return (error as { code?: string })?.code;
+  const failure = error as { code?: string; message?: string } | undefined;
+  // Orca wraps worker codes outside its panel allowlist in action_failed.
+  if (failure?.code === "action_failed" && failure.message === "stale_skill") return "stale_skill";
+  return failure?.code;
 }
 
 // Read-only calls only. A lost reply to a send, save or tool action does not

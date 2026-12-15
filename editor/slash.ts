@@ -1,37 +1,27 @@
 import { confirmFile } from "./file-edit";
-import { element as el } from "./markdown";
 import type { SessionOptions } from "./options";
+import type { SessionPart } from "./command-data";
+import {
+  isStructuredAgentSessionHostCommand,
+  parseAgentSessionInteractionCommand,
+} from "./native-commands.mjs";
 import { newId } from "./sync";
 
 type Command = "clear" | "new" | "compact" | "goal" | "plan" | "default";
-type Choice = {
-  name: Command | "model" | "effort" | "resume" | "mcp" | "usage" | "fork" | "permissions";
-  label: string;
-  original?: boolean;
-};
-const choices: Choice[] = [
-  { name: "model", label: "모델 선택" },
-  { name: "effort", label: "추론 수준 선택" },
-  { name: "plan", label: "계획 모드로 전환" },
-  { name: "default", label: "기본 모드로 전환" },
-  { name: "compact", label: "대화 요약" },
-  { name: "goal", label: "목표 설정 · pause, resume, clear" },
-  { name: "clear", label: "대화 컨텍스트 초기화" },
-  { name: "new", label: "새 대화 시작" },
-  { name: "resume", label: "이전 대화 찾기", original: true },
-  { name: "fork", label: "대화 분기", original: true },
-  { name: "usage", label: "사용량 확인", original: true },
-  { name: "mcp", label: "MCP 서버 관리", original: true },
-  { name: "permissions", label: "권한 설정", original: true },
-];
+type Action =
+  | { name: Command | "model" | "effort"; argument: string; original?: false; prompt?: string }
+  | { name: string; argument: string; original: true };
 type Submit = {
   id: string;
   key?: string;
+  agent: string;
   text: string;
   attached: boolean;
+  pickedSkill: boolean;
+  catalog: () => Promise<SessionPart | undefined>;
   canRun: () => boolean;
 };
-type Outcome = { accepted: boolean; note?: string };
+type Outcome = { accepted: boolean; note?: string; prompt?: string };
 
 declare module "orca" {
   interface PluginRequests {
@@ -49,25 +39,36 @@ declare module "orca" {
   }
 }
 
-export function slashMatch(text: string) {
-  const parsed = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+export function slashMatch(text: string, agent: string, catalog?: SessionPart): Action | undefined {
+  const parsed = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(text.trimEnd());
   if (!parsed) return;
   const name = parsed[1].toLowerCase();
-  const choice = choices.find((c) => c.name === name);
-  if (!choice) return;
-  return { ...choice, argument: parsed[2]?.trim() ?? "" };
-}
-
-export function slashSuggestions(text: string) {
-  return /^\/[a-z]*$/i.test(text)
-    ? choices.filter((c) => c.name.startsWith(text.slice(1).toLowerCase()))
-    : [];
+  const argument = parsed[2]?.trim() ?? "";
+  const mode = catalog?.modes && parseAgentSessionInteractionCommand(agent, text);
+  if (mode) return { name: mode.mode, argument: "", prompt: mode.prompt || undefined };
+  if (
+    name === "resume" ||
+    (catalog?.commands.some((c) => c.name === name && c.orcaOwned) &&
+      (name === "usage" || name === "fork" || name === "side" || name === "btw"))
+  )
+    return { name, argument, original: true };
+  if (!isStructuredAgentSessionHostCommand(text, !!catalog?.goals, agent, [], !!catalog?.mcpPanel))
+    return;
+  if (name === "mcp") return { name, argument, original: true };
+  if (
+    name === "clear" ||
+    name === "new" ||
+    name === "compact" ||
+    name === "goal" ||
+    name === "model" ||
+    name === "effort"
+  )
+    return { name, argument };
 }
 
 function refused(note: string) {
   return { accepted: false, note };
 }
-let instance = 0;
 export function createSlash(
   input: HTMLTextAreaElement,
   reveal: () => Promise<void>,
@@ -78,152 +79,6 @@ export function createSlash(
 ) {
   const life = new AbortController();
   const { signal } = life;
-  const menu = el("div", "slash-menu");
-  menu.id = "slash-commands-" + ++instance;
-  menu.setAttribute("role", "listbox");
-  menu.setAttribute("aria-label", "채팅 명령어");
-  let index = 0,
-    composing = false,
-    pending = false;
-  let rows: Choice[] = [];
-  const close = () => {
-    menu.remove();
-    rows = [];
-    input.removeAttribute("aria-controls");
-    input.removeAttribute("aria-activedescendant");
-  };
-  function position() {
-    if (!menu.isConnected) return;
-    const r = input.getBoundingClientRect();
-    if (!r.width || !r.height || !input.isConnected || input.disabled) return close();
-    const above = r.top - 12,
-      below = innerHeight - r.bottom - 12;
-    const top = above >= Math.min(230, below);
-    menu.style.maxHeight = Math.max(40, Math.min(276, top ? above : below)) + "px";
-    menu.style.width = Math.min(Math.max(258, r.width + 16), 404, innerWidth - 12) + "px";
-    menu.style.left = Math.max(6, Math.min(r.left - 8, innerWidth - menu.offsetWidth - 6)) + "px";
-    menu.style.top = (top ? r.top - menu.offsetHeight - 6 : r.bottom + 6) + "px";
-  }
-  function point(i: number) {
-    index = i;
-    for (const [n, child] of Array.from(menu.children).entries())
-      child.setAttribute("aria-selected", String(n === index));
-    const item = menu.children[index];
-    if (item) {
-      input.setAttribute("aria-activedescendant", item.id);
-      item.scrollIntoView({ block: "nearest" });
-    }
-  }
-  function choose(row: Choice) {
-    if (signal.aborted || input.disabled || !input.isConnected || composing || !rows.includes(row))
-      return;
-    const value = "/" + row.name + (row.name === "compact" || row.name === "goal" ? " " : "");
-    input.value = value;
-    input.setSelectionRange(value.length, value.length);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    close();
-    input.focus({ preventScroll: true });
-  }
-  function update() {
-    close();
-    if (
-      composing ||
-      pending ||
-      input.disabled ||
-      document.activeElement !== input ||
-      input.selectionStart !== input.value.length
-    )
-      return;
-    rows = slashSuggestions(input.value);
-    if (!rows.length) return;
-    menu.replaceChildren();
-    for (const [i, row] of rows.entries()) {
-      const option = el("button");
-      option.type = "button";
-      option.tabIndex = -1;
-      option.id = menu.id + "-" + i;
-      option.setAttribute("role", "option");
-      option.append(el("span", "", "/" + row.name), el("span", "clip", row.label));
-      if (row.original) option.append(el("small", "", "Orca"));
-      option.onpointermove = () => {
-        if (i !== index) point(i);
-      };
-      option.onmousedown = (e) => e.preventDefault();
-      option.onclick = (e) => {
-        if (e.isTrusted) choose(row);
-      };
-      menu.append(option);
-    }
-    document.body.append(menu);
-    input.setAttribute("aria-controls", menu.id);
-    position();
-    point(0);
-  }
-  function keydown(e: KeyboardEvent) {
-    if (
-      !menu.isConnected ||
-      e.isComposing ||
-      composing ||
-      e.keyCode === 229 ||
-      e.shiftKey ||
-      e.ctrlKey ||
-      e.altKey ||
-      e.metaKey
-    )
-      return false;
-    if (e.key === "Escape") close();
-    else if (e.key === "ArrowUp" || e.key === "ArrowDown")
-      point((index + (e.key === "ArrowUp" ? -1 : 1) + rows.length) % rows.length);
-    else if (e.key === "Tab" || e.key === "Enter") {
-      const row = rows[index];
-      if (!row) return false;
-      if (e.key === "Enter" && row.name === input.value.slice(1).toLowerCase()) {
-        close();
-        return false;
-      }
-      if (e.isTrusted && !e.repeat) choose(row);
-    } else {
-      if (e.key === "ArrowLeft" || e.key === "Home") close();
-      return false;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    return true;
-  }
-  input.addEventListener(
-    "compositionstart",
-    () => {
-      composing = true;
-      close();
-    },
-    { signal },
-  );
-  input.addEventListener(
-    "compositionend",
-    () => {
-      composing = false;
-      update();
-    },
-    { signal },
-  );
-  input.addEventListener("input", update, { signal });
-  input.addEventListener(
-    "blur",
-    () => {
-      composing = false;
-      close();
-    },
-    { signal },
-  );
-  window.addEventListener("resize", position, { signal });
-  document.addEventListener(
-    "scroll",
-    (e) => {
-      if (menu.isConnected && e.target !== menu) position();
-    },
-    { signal, capture: true },
-  );
-  document.addEventListener("visibilitychange", close, { signal });
   async function original(name: string, canRun: Submit["canRun"]) {
     const ok = await confirmFile(
       "원본 채팅 열기",
@@ -238,13 +93,36 @@ export function createSlash(
       return refused("원본 채팅을 열 수 없어요.");
     }
   }
-  async function submit({ id, key, text, attached, canRun }: Submit): Promise<Outcome | undefined> {
-    const command = slashMatch(text);
+  let pending = false;
+  async function submit({
+    id,
+    key,
+    agent,
+    text,
+    attached,
+    pickedSkill,
+    catalog,
+    canRun,
+  }: Submit): Promise<Outcome | undefined> {
+    if (pickedSkill || !text.startsWith("/")) return;
+    if (pending || signal.aborted || !canRun()) return { accepted: false };
+    let command = slashMatch(text, agent);
+    if (!command && /^\/(?:goal|plan|default|fork|usage|mcp|side|btw)(?:\s|$)/i.test(text)) {
+      pending = true;
+      try {
+        const session = await catalog().catch(() => undefined);
+        if (signal.aborted || !canRun()) return { accepted: false };
+        if (!session) return refused("이 채팅의 명령을 확인할 수 없어요. 잠시 후 다시 시도하세요.");
+        command = slashMatch(text, agent, session);
+      } finally {
+        pending = false;
+      }
+    }
     if (!command) return;
-    close();
-    if (pending || signal.aborted || composing || !canRun()) return { accepted: false };
-    if (attached) return refused("명령을 실행하려면 첨부와 인용을 먼저 제거하세요.");
+    if (attached && (command.original || !command.prompt))
+      return refused("명령을 실행하려면 첨부와 인용을 먼저 제거하세요.");
     if (!key) return refused("채팅에 다시 연결한 뒤 명령을 실행하세요.");
+    if (command.original) return original(command.name, canRun);
     const { name, argument } = command;
     if (argument && (name === "clear" || name === "new"))
       return refused("/" + name + " 뒤에는 다른 내용을 입력할 수 없어요.");
@@ -278,15 +156,6 @@ export function createSlash(
         await change(name, value, data.version);
         return { accepted: true };
       }
-      if (
-        name === "resume" ||
-        name === "fork" ||
-        name === "usage" ||
-        name === "mcp" ||
-        name === "permissions" ||
-        ((name === "plan" || name === "default") && argument)
-      )
-        return await original(name, canRun);
       const goalClear = name === "goal" && argument.toLowerCase() === "clear";
       const confirmed = goalClear || name === "clear" || name === "new";
       if (confirmed) {
@@ -306,6 +175,7 @@ export function createSlash(
         { timeoutMs: 110000 },
       );
       if (!result.accepted) return refused("명령을 실행하지 못했어요.");
+      if (command.prompt) return { accepted: true, prompt: command.prompt };
       refresh();
       return { accepted: true, note: result.queued ? "대기열에 추가했어요." : undefined };
     } catch (err) {
@@ -323,21 +193,5 @@ export function createSlash(
       pending = false;
     }
   }
-  return {
-    keydown,
-    submit,
-    busy: () => pending,
-    dispose() {
-      life.abort();
-      close();
-    },
-  };
+  return { submit, busy: () => pending, dispose: () => life.abort() };
 }
-export const slashCss = `
-.slash-menu{display:flex;flex-direction:column;position:fixed;z-index:96;padding:4px;gap:1px;border-radius:10px;background:var(--orca-popover,var(--bg));border:1px solid var(--line);color:var(--orca-popover-foreground,var(--fg));overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;box-shadow:0 4px 12px #0002,0 1px 3px #0001}
-.slash-menu button{display:flex;align-items:center;justify-content:start;gap:10px;flex:none;width:100%;height:32px;padding:0 8px;font-size:13px}
-.slash-menu button[aria-selected=true]{background:var(--hover)}
-.slash-menu button span:first-child{font-weight:500}
-.slash-menu .clip,.slash-menu small{color:var(--muted);font-size:12px}
-.slash-menu small{margin-left:auto}
-`;

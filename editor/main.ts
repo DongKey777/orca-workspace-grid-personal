@@ -1,5 +1,7 @@
 import { createWorkerDock, workerDockCss, refreshWorkerClocks } from "./worker-dock";
-import { createSlash, slashCss } from "./slash";
+import { createSlash } from "./slash";
+import { createCommandMenu } from "./command-menu";
+import type { CommandTarget, SessionPart, SkillRef } from "./command-data";
 import { createFind, findCss } from "./find";
 import { restoreChat, backUpChat, flushChat } from "./chat-recovery";
 import { visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
@@ -62,6 +64,7 @@ import {
   deliveredPick,
   hasDraft,
   sendRoute,
+  skillRefs,
   type Draft,
   type DraftPick,
   type PickValues,
@@ -75,7 +78,6 @@ style(
     queueCss +
     workerDockCss +
     questionCss +
-    slashCss +
     findCss +
     markdownCss +
     imagesCss +
@@ -532,6 +534,37 @@ class Cell {
   promptSuggestion?: PromptSuggestion;
   question?: QuestionPrompt;
   compose = el("div", "compose");
+  commandAnchor = el("div");
+  commandTarget(card?: QueueCard): CommandTarget | undefined {
+    const { id, scope } = this;
+    const agent = id && lookup.get(id)?.agent;
+    if (
+      !id ||
+      !scope ||
+      !agent ||
+      !online ||
+      this.disposed ||
+      this.stale ||
+      scope !== this.draft.scope
+    )
+      return;
+    const next = card ? (card.editAgent ?? card.targetAgent) : this.draft.pick?.agent;
+    return {
+      id,
+      scope,
+      agent,
+      ...(next && next !== agent ? { pickedAgent: next } : {}),
+      ...(card ? { editing: true } : {}),
+    };
+  }
+  commands = createCommandMenu(this.input, this.commandAnchor, {
+    target: () => this.commandTarget(),
+    marks: () => this.draft.skills ?? [],
+    setMarks: (marks) => {
+      this.draft.skills = marks.length ? marks : undefined;
+    },
+    dispatch: (session) => void this.submit(false, session),
+  });
   questions = createQuestions(
     () => !this.disposed && active === this.index && !this.node.hidden && !menuOpen(),
     async (answer) => {
@@ -638,6 +671,7 @@ class Cell {
     )
       throw { code: "conflict" };
     this.draft.pick = pick;
+    this.commands.reset();
     if (!this.draft.uncertain) this.draft.note = undefined;
     this.backup();
     this.update();
@@ -892,12 +926,13 @@ class Cell {
     },
   );
   queue = createQueue(
-    (action, card, editId, text, files, move) =>
-      this.queueAction(action, card, editId, text, files, move),
+    (action, card, editId, text, files, move, refs) =>
+      this.queueAction(action, card, editId, text, files, move, refs),
     () => {
       if (!this.disposed && !this.input.disabled && active === this.index && !this.node.hidden)
         this.input.focus({ preventScroll: true });
     },
+    (card) => this.commandTarget(card),
   );
   where = el("span", "where clip");
   state = el("span", "state clip");
@@ -1088,7 +1123,14 @@ class Cell {
       if (e.isTrusted) connectionDialog();
     };
     this.context.append(this.workspaceButton, this.streamButton);
-    this.foot.append(this.questions.node, this.queue.node, this.note, compose, this.context);
+    this.foot.append(
+      this.questions.node,
+      this.queue.node,
+      this.note,
+      this.commandAnchor,
+      compose,
+      this.context,
+    );
     this.node.append(this.head, this.empty, this.body, this.foot);
     this.input.rows = 1;
     const remember = () => {
@@ -1126,7 +1168,7 @@ class Cell {
     this.input.onselect = remember;
     this.input.oninput = syncInput;
     this.input.onkeydown = (e) => {
-      if (this.slash.keydown(e)) return;
+      if (this.commands.keydown(e)) return;
       if (
         e.isTrusted &&
         !this.editing &&
@@ -1182,7 +1224,9 @@ class Cell {
             (this.recalled?.index ?? -1) + (e.key === "ArrowUp" ? 1 : -1),
           );
           this.input.value = items[index] ?? "";
+          this.draft.skills = undefined;
           this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+          this.commands.reset();
           this.input.dispatchEvent(new InputEvent("input"));
           if (index >= 0) this.recalled = { items, index };
           return;
@@ -1269,6 +1313,7 @@ class Cell {
     this.draft = next;
     this.input.value = next.text;
     if (next.position) this.input.setSelectionRange(...next.position);
+    this.commands.reset();
     this.attachments.reset(next.files);
     if (next.reply) this.reply.set(next.reply.author, next.reply.text);
     else this.reply.clear();
@@ -1282,6 +1327,7 @@ class Cell {
     this.readPending = undefined;
     void flushChat(this.draft);
     this.slash.dispose();
+    this.commands.dispose();
     this.finder.dispose();
     this.workerDock.dispose();
     this.cancelOlder();
@@ -1359,11 +1405,13 @@ class Cell {
     );
     this.compose.hidden = this.questions.blocking();
     this.input.disabled = blocked || this.questions.blocking();
+    if (this.input.disabled || !online || this.stale) this.commands.close();
     this.reply.setDisabled(this.input.disabled);
     this.where.hidden = !!this.settings;
     this.state.hidden = !!this.settings && !this.stale;
     if (s && this.draft.pick && s.agent !== this.draft.pick.pickedFromAgent) {
       this.draft.pick = undefined;
+      this.commands.reset();
       this.backup();
     }
     if (s && this.settings && this.settings.agent !== s.agent) {
@@ -1453,6 +1501,7 @@ class Cell {
     text?: string,
     files?: Attachment[],
     move?: QueueMove,
+    refs?: SkillRef[],
   ): Promise<{ leaseMs?: number }> {
     const id = this.id;
     const key = this.queueKeys.get(editId) ?? this.queueView?.key;
@@ -1482,6 +1531,7 @@ class Cell {
             fingerprint: card.fingerprint,
             ...(move ? { move } : {}),
             ...(attachments !== undefined ? { attachments } : {}),
+            ...(refs?.length ? { skillRefs: refs } : {}),
             ...(action === "sendAll" ? { batchKey: card.batchKey } : {}),
             ...(action === "resume" ? { batchKey: card.pauseKey } : {}),
             ...(text === undefined ? {} : { text }),
@@ -2061,9 +2111,10 @@ class Cell {
       }
     }
   }
-  async submit(steer = false) {
+  async submit(steer = false, menuSession?: SessionPart) {
     if (this.slash.busy()) return;
     const id = this.id;
+    const chat = id && lookup.get(id);
     const owner = this.draft;
     const draft = this.input.value;
     const files = this.attachments.items();
@@ -2075,18 +2126,29 @@ class Cell {
       this.send.disabled ||
       doc.readOnly ||
       !online ||
-      !lookup.has(id) ||
+      !chat ||
       sending.has(id) ||
       (!draft.trim() && !files.length) ||
       route === "blocked" ||
       owner.uncertain
     )
       return;
-    if (draft.trimStart().startsWith("/")) {
+    let message = draft;
+    const sendingAgent = chat.agent;
+    const pick = owner.pick;
+    const refs = skillRefs(draft, owner.skills);
+    if (refs.length > 16) {
+      owner.note = "한 번에 선택한 스킬 파일은 16개까지 보낼 수 있어요.";
+      this.update();
+      return;
+    }
+    if (draft.startsWith("/")) {
       const canRun = () =>
         !this.disposed &&
         this.id === id &&
         owner === this.draft &&
+        owner.pick === pick &&
+        sendingAgent === lookup.get(id)?.agent &&
         key === this.queueView?.key &&
         this.input.value === draft &&
         !this.changingOption &&
@@ -2100,12 +2162,18 @@ class Cell {
         id,
         key,
         text: draft,
+        agent: sendingAgent,
+        pickedSkill: !!owner.skills?.some((mark) => mark.at === 0 && draft.startsWith(mark.token)),
+        catalog: () => (menuSession ? Promise.resolve(menuSession) : this.commands.session()),
         attached: !!(files.length || owner.reply),
         canRun,
       });
-      if (command) {
+      if (command?.prompt) message = command.prompt;
+      else if (command) {
         if (command.accepted && owner === this.draft && this.input.value === draft) {
           this.input.value = "";
+          owner.skills = undefined;
+          this.commands.reset();
           this.input.dispatchEvent(new Event("input"));
         }
         if (command.note && owner === this.draft) owner.note = command.note;
@@ -2119,9 +2187,7 @@ class Cell {
       this.update();
       return;
     }
-    const text = this.reply.value(draft);
-    const sendingAgent = lookup.get(id)?.agent;
-    const pick = owner.pick;
+    const text = this.reply.value(message);
     const suggestionAtSend = this.promptSuggestion?.id;
     if (text.length > 16000) {
       owner.note = "인용문을 포함한 메시지가 16,000자를 넘어요. 내용을 줄인 뒤 보내세요.";
@@ -2170,6 +2236,7 @@ class Cell {
               nonce,
               attachments: parts,
               key,
+              ...(refs.length ? { skillRefs: refs } : {}),
               ...selection,
               ...(steer && !pick ? { steer: true } : {}),
             },
@@ -2188,6 +2255,7 @@ class Cell {
         : await dispatch(route === "native" ? [] : undefined);
       if (!response.accepted || response.id !== id) throw Error();
       owner.text = "";
+      owner.skills = undefined;
       owner.files = [];
       owner.reply = undefined;
       owner.note = undefined;
@@ -2200,6 +2268,7 @@ class Cell {
       this.recalled = undefined;
       if (files.length) this.attachments.reset([]);
       if (this.input.value === draft) this.input.value = "";
+      this.commands.reset();
       const receipt =
         response.delivery === "admitted_queued"
           ? steer && !pick
@@ -2217,9 +2286,9 @@ class Cell {
         }
       }, 3500);
     } catch (e) {
-      const code = (e as { code?: string }).code;
+      const code = errorCode(e);
       if (!dispatched) owner.note = "전송을 준비하지 못했어요. 초안을 유지했어요.";
-      else if (["invalid_params", "not_permitted", "too_large"].includes(code || ""))
+      else if (["invalid_params", "not_permitted", "too_large", "stale_skill"].includes(code || ""))
         owner.note = describeError(e);
       else {
         owner.uncertain = true;

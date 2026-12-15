@@ -1,4 +1,5 @@
 import type { WorkerItem } from "./worker-dock";
+import { errorCode } from "./requests";
 import type { QuestionPrompt, Answer } from "./questions";
 import type { Entry } from "./transcript";
 import type { FileSource, SideFile } from "./side-file";
@@ -6,6 +7,7 @@ import type { FileInfo, FileDestination } from "./file-menu";
 import type { SessionOptions } from "./options";
 import type { PickerAgents, PickerModels } from "./picker-data";
 import type { TargetSelection } from "./drafts";
+import type { SkillRef } from "./command-data";
 import type { QueueAction, QueueCard } from "./queue";
 export type QueueView = { key: string; cards: QueueCard[]; pause?: string };
 export type PromptSuggestion = { id: string; text: string };
@@ -190,6 +192,7 @@ declare module "orca" {
         text: string;
         attachments: string[];
         targetSelection?: TargetSelection;
+        skillRefs?: SkillRef[];
         fromAgent?: string;
         key: string;
         nonce: string;
@@ -228,6 +231,7 @@ declare module "orca" {
         editId: string;
         batchKey?: string;
         attachments?: (number | string)[];
+        skillRefs?: SkillRef[];
         move?: import("./queue").QueueMove;
         text?: string;
       };
@@ -251,8 +255,9 @@ declare module "orca" {
   }
 }
 export function describeError(e: unknown) {
-  const code = (e as { code?: string })?.code;
-  switch (code) {
+  switch (errorCode(e)) {
+    case "stale_skill":
+      return "선택한 스킬을 이 채팅에서 찾지 못했어요. /를 눌러 다시 선택하세요.";
     case "not_permitted":
       return "이 채팅을 찾을 수 없어요. 세션 목록을 확인하세요.";
     case "too_large":

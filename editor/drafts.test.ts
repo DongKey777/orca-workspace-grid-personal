@@ -1,5 +1,13 @@
 import { assert, test } from "orca/testing";
-import { createDraftStore, deliveredPick, hasDraft, restorePick, sendRoute } from "./drafts";
+import {
+  createDraftStore,
+  deliveredPick,
+  hasDraft,
+  restorePick,
+  restoreSkills,
+  skillRefs,
+  sendRoute,
+} from "./drafts";
 
 test("a selected agent follows the chat across pane moves, never a new chat in the same tab", () => {
   const get = createDraftStore();
@@ -21,7 +29,7 @@ test("a selected agent follows the chat across pane moves, never a new chat in t
   assert.throws(() => deliveredPick(kept, "another", true));
   assert.equal(get("tab", "after").pick, undefined);
   draft.text = "/compact";
-  assert.equal(sendRoute(draft, "key"), "blocked");
+  assert.equal(sendRoute(draft, "key"), "native");
 });
 
 test("restored selections cannot supply an access mode, account, or send options for the active agent", () => {
@@ -72,11 +80,11 @@ test("a temporary CLI fallback keeps the native draft but cannot redirect it thr
   assert.equal(sendRoute(select("cli-only")), "cli");
 });
 
-test("only a standalone /compact without quotes or files keeps command semantics", () => {
+test("the native resolver owns /compact without a second interpretation by the CLI", () => {
   const draft = createDraftStore()("tab", "scope");
   for (const text of ["/compact", "/COMPACT  ", "/Compact\n"]) {
     draft.text = text;
-    assert.equal(sendRoute(draft, "key"), "cli");
+    assert.equal(sendRoute(draft, "key"), "native");
   }
   for (const text of ["/compact 설명", " /compact", "질문", "/compact\n질문"]) {
     draft.text = text;
@@ -90,4 +98,21 @@ test("only a standalone /compact without quotes or files keeps command semantics
   draft.files = [{ kind: "stored", index: 0, name: "file.txt" }];
   assert.equal(sendRoute(draft, "key"), "native");
   assert.equal(sendRoute(draft), "blocked");
+});
+
+test("recovered picks retain only selected file IDs, never a path or a typed name", () => {
+  const mark = { name: "check", token: "$check", at: 0, file: "c".repeat(64) };
+  const marks = restoreSkills("$check $check /check", [
+    mark,
+    { ...mark, at: 7 },
+    { ...mark, at: 14, token: "/check", file: "b".repeat(64) },
+  ]);
+  assert.equal(marks?.length, 3);
+  assert.deepEqual(skillRefs("$check $check /check", marks), [{ name: "check", file: mark.file }]);
+  assert.equal(skillRefs("$check $check /check", marks, true).length, 2);
+  assert.deepEqual(skillRefs("$check-other", marks), []);
+  assert.deepEqual(skillRefs("$check"), []);
+  assert.equal(restoreSkills("$check", [{ ...mark, file: "/invalid/path" }]), undefined);
+  assert.equal(restoreSkills("deleted", [mark]), undefined);
+  assert.equal(sendRoute({ text: "$check", files: [], skills: marks }), "blocked");
 });

@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 ab5743a0ac24ac2d8b8f8b2d5fa3c482373d7d9463074d40340b2051c77c9c98
-// Payload SHA-256 8e9c0e848f4ad2652b0a221d224b913ee8e1578270ee05bf0f1b5b73a1e5fa36
+// Sources SHA-256 b39b0adf479bda769e543fd19d7a622e970eb11946e29cbb16f6ef1889667757
+// Payload SHA-256 f238f59d75c1ef9127741a23939d82dde5c24c7df89819cedf17e724bab590e8
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1128,7 +1128,9 @@ function createPacer(now = () => performance.now(), sleep = pause) {
 }
 var requestSlot = createPacer();
 function errorCode(error) {
-  return error?.code;
+  const failure = error;
+  if (failure?.code === "action_failed" && failure.message === "stale_skill") return "stale_skill";
+  return failure?.code;
 }
 async function readWithRetry(run, wait = pause) {
   for (let attempt = 0; ; attempt++) {
@@ -2791,167 +2793,31 @@ function confirmFile(title2, message, action2, discard) {
 }
 
 // editor/slash.ts
-var choices = [
-  { name: "model", label: "모델 선택" },
-  { name: "effort", label: "추론 수준 선택" },
-  { name: "plan", label: "계획 모드로 전환" },
-  { name: "default", label: "기본 모드로 전환" },
-  { name: "compact", label: "대화 요약" },
-  { name: "goal", label: "목표 설정 · pause, resume, clear" },
-  { name: "clear", label: "대화 컨텍스트 초기화" },
-  { name: "new", label: "새 대화 시작" },
-  { name: "resume", label: "이전 대화 찾기", original: true },
-  { name: "fork", label: "대화 분기", original: true },
-  { name: "usage", label: "사용량 확인", original: true },
-  { name: "mcp", label: "MCP 서버 관리", original: true },
-  { name: "permissions", label: "권한 설정", original: true }
-];
-function slashMatch(text) {
-  const parsed = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+import {
+  isStructuredAgentSessionHostCommand,
+  parseAgentSessionInteractionCommand
+} from "./native-commands.mjs";
+function slashMatch(text, agent, catalog) {
+  const parsed = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(text.trimEnd());
   if (!parsed) return;
   const name2 = parsed[1].toLowerCase();
-  const choice = choices.find((c) => c.name === name2);
-  if (!choice) return;
-  return { ...choice, argument: parsed[2]?.trim() ?? "" };
-}
-function slashSuggestions(text) {
-  return /^\/[a-z]*$/i.test(text) ? choices.filter((c) => c.name.startsWith(text.slice(1).toLowerCase())) : [];
+  const argument = parsed[2]?.trim() ?? "";
+  const mode = catalog?.modes && parseAgentSessionInteractionCommand(agent, text);
+  if (mode) return { name: mode.mode, argument: "", prompt: mode.prompt || void 0 };
+  if (name2 === "resume" || catalog?.commands.some((c) => c.name === name2 && c.orcaOwned) && (name2 === "usage" || name2 === "fork" || name2 === "side" || name2 === "btw"))
+    return { name: name2, argument, original: true };
+  if (!isStructuredAgentSessionHostCommand(text, !!catalog?.goals, agent, [], !!catalog?.mcpPanel))
+    return;
+  if (name2 === "mcp") return { name: name2, argument, original: true };
+  if (name2 === "clear" || name2 === "new" || name2 === "compact" || name2 === "goal" || name2 === "model" || name2 === "effort")
+    return { name: name2, argument };
 }
 function refused(note) {
   return { accepted: false, note };
 }
-var instance = 0;
 function createSlash(input, reveal, showModel, refresh, settings2, change) {
   const life = new AbortController();
   const { signal } = life;
-  const menu = element("div", "slash-menu");
-  menu.id = "slash-commands-" + ++instance;
-  menu.setAttribute("role", "listbox");
-  menu.setAttribute("aria-label", "채팅 명령어");
-  let index = 0, composing = false, pending = false;
-  let rows = [];
-  const close2 = () => {
-    menu.remove();
-    rows = [];
-    input.removeAttribute("aria-controls");
-    input.removeAttribute("aria-activedescendant");
-  };
-  function position2() {
-    if (!menu.isConnected) return;
-    const r = input.getBoundingClientRect();
-    if (!r.width || !r.height || !input.isConnected || input.disabled) return close2();
-    const above = r.top - 12, below = innerHeight - r.bottom - 12;
-    const top = above >= Math.min(230, below);
-    menu.style.maxHeight = Math.max(40, Math.min(276, top ? above : below)) + "px";
-    menu.style.width = Math.min(Math.max(258, r.width + 16), 404, innerWidth - 12) + "px";
-    menu.style.left = Math.max(6, Math.min(r.left - 8, innerWidth - menu.offsetWidth - 6)) + "px";
-    menu.style.top = (top ? r.top - menu.offsetHeight - 6 : r.bottom + 6) + "px";
-  }
-  function point(i) {
-    index = i;
-    for (const [n, child] of Array.from(menu.children).entries())
-      child.setAttribute("aria-selected", String(n === index));
-    const item = menu.children[index];
-    if (item) {
-      input.setAttribute("aria-activedescendant", item.id);
-      item.scrollIntoView({ block: "nearest" });
-    }
-  }
-  function choose2(row) {
-    if (signal.aborted || input.disabled || !input.isConnected || composing || !rows.includes(row))
-      return;
-    const value = "/" + row.name + (row.name === "compact" || row.name === "goal" ? " " : "");
-    input.value = value;
-    input.setSelectionRange(value.length, value.length);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    close2();
-    input.focus({ preventScroll: true });
-  }
-  function update() {
-    close2();
-    if (composing || pending || input.disabled || document.activeElement !== input || input.selectionStart !== input.value.length)
-      return;
-    rows = slashSuggestions(input.value);
-    if (!rows.length) return;
-    menu.replaceChildren();
-    for (const [i, row] of rows.entries()) {
-      const option = element("button");
-      option.type = "button";
-      option.tabIndex = -1;
-      option.id = menu.id + "-" + i;
-      option.setAttribute("role", "option");
-      option.append(element("span", "", "/" + row.name), element("span", "clip", row.label));
-      if (row.original) option.append(element("small", "", "Orca"));
-      option.onpointermove = () => {
-        if (i !== index) point(i);
-      };
-      option.onmousedown = (e) => e.preventDefault();
-      option.onclick = (e) => {
-        if (e.isTrusted) choose2(row);
-      };
-      menu.append(option);
-    }
-    document.body.append(menu);
-    input.setAttribute("aria-controls", menu.id);
-    position2();
-    point(0);
-  }
-  function keydown(e) {
-    if (!menu.isConnected || e.isComposing || composing || e.keyCode === 229 || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)
-      return false;
-    if (e.key === "Escape") close2();
-    else if (e.key === "ArrowUp" || e.key === "ArrowDown")
-      point((index + (e.key === "ArrowUp" ? -1 : 1) + rows.length) % rows.length);
-    else if (e.key === "Tab" || e.key === "Enter") {
-      const row = rows[index];
-      if (!row) return false;
-      if (e.key === "Enter" && row.name === input.value.slice(1).toLowerCase()) {
-        close2();
-        return false;
-      }
-      if (e.isTrusted && !e.repeat) choose2(row);
-    } else {
-      if (e.key === "ArrowLeft" || e.key === "Home") close2();
-      return false;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    return true;
-  }
-  input.addEventListener(
-    "compositionstart",
-    () => {
-      composing = true;
-      close2();
-    },
-    { signal }
-  );
-  input.addEventListener(
-    "compositionend",
-    () => {
-      composing = false;
-      update();
-    },
-    { signal }
-  );
-  input.addEventListener("input", update, { signal });
-  input.addEventListener(
-    "blur",
-    () => {
-      composing = false;
-      close2();
-    },
-    { signal }
-  );
-  window.addEventListener("resize", position2, { signal });
-  document.addEventListener(
-    "scroll",
-    (e) => {
-      if (menu.isConnected && e.target !== menu) position2();
-    },
-    { signal, capture: true }
-  );
-  document.addEventListener("visibilitychange", close2, { signal });
   async function original(name2, canRun) {
     const ok = await confirmFile(
       "원본 채팅 열기",
@@ -2966,13 +2832,36 @@ function createSlash(input, reveal, showModel, refresh, settings2, change) {
       return refused("원본 채팅을 열 수 없어요.");
     }
   }
-  async function submit({ id, key: key2, text, attached, canRun }) {
-    const command = slashMatch(text);
+  let pending = false;
+  async function submit({
+    id,
+    key: key2,
+    agent,
+    text,
+    attached,
+    pickedSkill,
+    catalog,
+    canRun
+  }) {
+    if (pickedSkill || !text.startsWith("/")) return;
+    if (pending || signal.aborted || !canRun()) return { accepted: false };
+    let command = slashMatch(text, agent);
+    if (!command && /^\/(?:goal|plan|default|fork|usage|mcp|side|btw)(?:\s|$)/i.test(text)) {
+      pending = true;
+      try {
+        const session = await catalog().catch(() => void 0);
+        if (signal.aborted || !canRun()) return { accepted: false };
+        if (!session) return refused("이 채팅의 명령을 확인할 수 없어요. 잠시 후 다시 시도하세요.");
+        command = slashMatch(text, agent, session);
+      } finally {
+        pending = false;
+      }
+    }
     if (!command) return;
-    close2();
-    if (pending || signal.aborted || composing || !canRun()) return { accepted: false };
-    if (attached) return refused("명령을 실행하려면 첨부와 인용을 먼저 제거하세요.");
+    if (attached && (command.original || !command.prompt))
+      return refused("명령을 실행하려면 첨부와 인용을 먼저 제거하세요.");
     if (!key2) return refused("채팅에 다시 연결한 뒤 명령을 실행하세요.");
+    if (command.original) return original(command.name, canRun);
     const { name: name2, argument } = command;
     if (argument && (name2 === "clear" || name2 === "new"))
       return refused("/" + name2 + " 뒤에는 다른 내용을 입력할 수 없어요.");
@@ -3003,8 +2892,6 @@ function createSlash(input, reveal, showModel, refresh, settings2, change) {
         await change(name2, value, data.version);
         return { accepted: true };
       }
-      if (name2 === "resume" || name2 === "fork" || name2 === "usage" || name2 === "mcp" || name2 === "permissions" || (name2 === "plan" || name2 === "default") && argument)
-        return await original(name2, canRun);
       const goalClear = name2 === "goal" && argument.toLowerCase() === "clear";
       const confirmed = goalClear || name2 === "clear" || name2 === "new";
       if (confirmed) {
@@ -3022,6 +2909,7 @@ function createSlash(input, reveal, showModel, refresh, settings2, change) {
         { timeoutMs: 11e4 }
       );
       if (!result.accepted) return refused("명령을 실행하지 못했어요.");
+      if (command.prompt) return { accepted: true, prompt: command.prompt };
       refresh();
       return { accepted: true, note: result.queued ? "대기열에 추가했어요." : void 0 };
     } catch (err) {
@@ -3039,29 +2927,422 @@ function createSlash(input, reveal, showModel, refresh, settings2, change) {
       pending = false;
     }
   }
+  return { submit, busy: () => pending, dispose: () => life.abort() };
+}
+
+// editor/command-data.ts
+function isSkillFileId(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+// editor/catalog-pages.ts
+var digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+function validate(page, part) {
+  if (page?.part !== part || page.cursor !== void 0 && !digest(page.cursor))
+    throw Error("conflict");
+  if (page.part === "scan") {
+    if (!Array.isArray(page.skills) || !page.skills.every((row) => typeof row?.name === "string" && isSkillFileId(row.skillFilePath)))
+      throw Error("conflict");
+    return;
+  }
+  if (typeof page.goals !== "boolean" || typeof page.modes !== "boolean" || typeof page.mcpPanel !== "boolean" || page.sideUnavailable !== void 0 && page.sideUnavailable !== true || page.commandsPending !== void 0 && typeof page.commandsPending !== "boolean" || !Array.isArray(page.commands) || !page.commands.every((row) => typeof row?.name === "string") || page.sessionSkills !== void 0 && (!Array.isArray(page.sessionSkills) || !page.sessionSkills.every(
+    (row) => typeof row?.name === "string" && (row.path === void 0 || isSkillFileId(row.path))
+  )))
+    throw Error("conflict");
+}
+async function readCatalog(input, signal) {
+  let merged;
+  let request2 = input;
+  const seen = /* @__PURE__ */ new Set();
+  for (; ; ) {
+    signal.throwIfAborted();
+    await requestSlot();
+    signal.throwIfAborted();
+    const page = await orca.plugin.request("grid.catalog", request2, { signal, timeoutMs: 25e3 });
+    signal.throwIfAborted();
+    validate(page, input.part);
+    const { cursor, ...data } = page;
+    if (!merged) merged = data;
+    else if (merged.part === "scan" && data.part === "scan") {
+      merged.skills.push(...data.skills);
+    } else if (merged.part === "session" && data.part === "session") {
+      if (merged.goals !== data.goals || merged.modes !== data.modes || merged.mcpPanel !== data.mcpPanel || merged.sideUnavailable !== data.sideUnavailable || merged.commandsPending !== data.commandsPending || !!merged.sessionSkills !== !!data.sessionSkills)
+        throw Error("conflict");
+      merged.commands.push(...data.commands);
+      if (data.sessionSkills) merged.sessionSkills?.push(...data.sessionSkills);
+    } else throw Error("conflict");
+    if (!cursor) return merged;
+    if (seen.has(cursor) || seen.size >= 128) throw Error("conflict");
+    seen.add(cursor);
+    request2 = { ...input, cursor };
+  }
+}
+
+// editor/command-menu.ts
+import {
+  applyPickerSuggestion,
+  deriveComposerAutocomplete,
+  editReplacesTriggerToken,
+  expandCompactSkillDiscovery,
+  getNativeChatAgentProfile,
+  isSkillPickerTriggered,
+  nativeChatPickerCommands,
+  preferredNativeChatPickerIndex,
+  prepareQueuedMessageEditText,
+  startAgentSessionCommandMenuQuery
+} from "./native-commands.mjs";
+import { mountSlashMenu } from "./native-picker.mjs";
+
+// editor/skill-marks.ts
+function skillMarkFits(text, { at, token, name: name2 }) {
+  return Number.isSafeInteger(at) && at >= 0 && (token === "$" + name2 || token === "/" + name2 && (!at || /\s/.test(text[at - 1]))) && text.startsWith(token, at) && !/[\w:-]/.test(text.charAt(at + token.length));
+}
+function editedSkillMarks(marks, previous, text, caret, selection) {
+  if (!marks.length || previous === text && selection?.[0] === selection?.[1]) return marks;
+  const delta = text.length - previous.length;
+  const from = Math.min(selection?.[0] ?? caret, caret, caret - delta);
+  const to = Math.max(selection?.[1] ?? 0, caret - delta);
+  const result = [];
+  for (let mark of marks) {
+    if (mark.at >= to) {
+      if (delta) mark = { ...mark, at: mark.at + delta };
+    } else if (mark.at + mark.token.length > from) continue;
+    if (skillMarkFits(text, mark)) result.push(mark);
+  }
+  return result.length === marks.length && result.every((mark, i) => mark === marks[i]) ? marks : result;
+}
+
+// editor/command-menu.ts
+var slashOnly = { skillPrefix: "/" };
+function commandFilter(target, session, scan2, error) {
+  const agent = target.pickedAgent ?? target.agent;
+  const profile = getNativeChatAgentProfile(agent) ?? (session ? null : slashOnly);
+  const skills = expandCompactSkillDiscovery([], session && scan2 ? scan2.skills : []);
+  const errorKind = session === null ? "host" : session ? error : void 0;
+  const status2 = errorKind ? "error" : session && scan2 ? "ready" : "loading";
+  const commands = nativeChatPickerCommands(agent, session?.commands ?? [], skills);
+  const reports = new Map(session?.sessionSkills?.map((item) => [item.path, item]));
+  const accepts = target.editing && session ? prepareQueuedMessageEditText(
+    target.agent,
+    session.commands,
+    session.goals,
+    session.modes,
+    session.mcpPanel
+  ) : void 0;
+  return (text, caret) => {
+    const view = deriveComposerAutocomplete(
+      text,
+      caret,
+      commands,
+      skills,
+      profile,
+      { skills, status: status2, errorKind },
+      null,
+      session?.sessionSkills,
+      accepts && ((name2) => accepts("/" + name2))
+    );
+    if (view.mode !== "slash") return;
+    for (const item of view.items) {
+      if (item.kind !== "skill" || !item.path) continue;
+      const report = reports.get(item.path);
+      if (item.location) item.location = report?.locationLabel;
+      if (report?.unavailableReason) item.unavailableReason = report.unavailableReason;
+    }
+    if (session === void 0 || session?.commandsPending) view.skillsChecking = true;
+    return view;
+  };
+}
+function pickAction({ view, target, session, navigated }, item, action2) {
+  if (!session) return "ignore";
+  if (item.kind === "skill") return item.unavailableReason ? "ignore" : "complete";
+  if (!view.dispatchable || target.editing) return "complete";
+  if (item.orcaOwned && (item.name === "side" || item.name === "btw"))
+    return session.sideUnavailable ? "ignore" : "complete";
+  if (action2 === "Tab" || item.name === "goal" && (session.goals || item.builtin))
+    return "complete";
+  if (action2 === "pointer") {
+    const panel = item.orcaOwned && ["resume", "usage", "mcp", "fork", "plan", "default"].includes(item.name);
+    return panel ? "dispatch" : "complete";
+  }
+  if ((view.skillsChecking || view.skillStatus === "loading") && !navigated && item.name !== view.query.toLowerCase())
+    return "ignore";
+  return "dispatch";
+}
+function sameTarget(a, b) {
+  return a.id === b?.id && a.scope === b.scope && a.agent === b.agent && a.pickedAgent === b.pickedAgent && a.editing === b.editing;
+}
+function catalogTarget({ id, scope, agent, pickedAgent }) {
+  return { id, scope, agent, ...pickedAgent && { pickedAgent } };
+}
+async function readSession(target, signal) {
+  const result = await readCatalog({ ...catalogTarget(target), part: "session" }, signal);
+  if (result.part !== "session") throw Error("Invalid command catalog");
+  return result;
+}
+var nextMenu = 0;
+function createCommandMenu(input, anchor, callbacks) {
+  const life = new AbortController();
+  const { signal } = life;
+  const listbox = "native-chat-picker-grid-" + ++nextMenu;
+  let popup;
+  let manual;
+  let composing = false;
+  let dismissed;
+  let previous = input.value;
+  let caret = input.selectionStart;
+  let selection;
+  function close2() {
+    if (!popup) return;
+    const old = popup;
+    popup = void 0;
+    old.query?.dispose();
+    old.controller.abort();
+    old.picker.dispose();
+    input.removeAttribute("aria-controls");
+    input.removeAttribute("aria-activedescendant");
+  }
+  function reset() {
+    close2();
+    manual?.abort();
+    previous = input.value;
+    caret = input.selectionStart;
+    selection = void 0;
+    dismissed = void 0;
+    composing = false;
+  }
+  async function session() {
+    const target = callbacks.target();
+    if (!target || signal.aborted) return;
+    const active3 = popup && sameTarget(popup.target, target) ? popup : void 0;
+    if (active3?.session) return active3.session;
+    manual?.abort();
+    const request2 = new AbortController();
+    manual = request2;
+    try {
+      const answer = await (active3?.pending ?? readSession(target, request2.signal));
+      if (!request2.signal.aborted && sameTarget(target, callbacks.target())) return answer;
+    } catch {
+      return void 0;
+    }
+  }
+  function paint(menu) {
+    menu.picker.update(menu.view, menu.active, listbox);
+    input.setAttribute("aria-controls", listbox);
+    if (menu.view.items.length)
+      input.setAttribute("aria-activedescendant", listbox + "-option-" + menu.active);
+    else input.removeAttribute("aria-activedescendant");
+  }
+  function refresh(menu) {
+    if (popup !== menu) return;
+    if (!sameTarget(menu.target, callbacks.target())) return close2();
+    menu.filter = commandFilter(menu.target, menu.session, menu.scan, menu.error);
+    update();
+  }
+  async function scan2(menu, refreshScan = false) {
+    const { signal: signal2 } = menu.controller;
+    try {
+      const result = await readCatalog(
+        {
+          ...catalogTarget(menu.target),
+          part: "scan",
+          ...refreshScan && { refresh: true }
+        },
+        signal2
+      );
+      if (result.part !== "scan") throw Error("Invalid skill catalog");
+      menu.scan = result;
+    } catch (error) {
+      if (signal2.aborted) return;
+      menu.error = errorCode(error) === "timeout" ? "timeout" : "host";
+    }
+    refresh(menu);
+  }
+  function open(target, filter, view) {
+    const menu = {
+      target,
+      filter,
+      view,
+      active: 0,
+      controller: new AbortController(),
+      picker: mountSlashMenu(anchor, {
+        choose: (index) => {
+          if (popup === menu) choose2(menu, index, "pointer");
+        },
+        retry: () => {
+          if (popup !== menu) return;
+          if (menu.session === null) {
+            menu.session = void 0;
+            menu.query?.invalidate();
+          } else if (menu.error) {
+            menu.error = void 0;
+            void scan2(menu, true);
+          }
+          refresh(menu);
+        }
+      })
+    };
+    popup = menu;
+    menu.query = startAgentSessionCommandMenuQuery(
+      () => {
+        menu.pending = readSession(target, menu.controller.signal);
+        return menu.pending.finally(() => {
+          menu.pending = void 0;
+        });
+      },
+      (answer) => {
+        menu.session = answer;
+        refresh(menu);
+      },
+      () => {
+        menu.session = null;
+        refresh(menu);
+      }
+    );
+    if (getNativeChatAgentProfile(target.pickedAgent ?? target.agent)) void scan2(menu);
+    return menu;
+  }
+  function ready() {
+    return !signal.aborted && !input.disabled && !input.readOnly && document.activeElement === input && input.selectionStart === input.selectionEnd;
+  }
+  function update() {
+    const moved = caret !== input.selectionStart || previous !== input.value;
+    caret = input.selectionStart === input.selectionEnd ? input.selectionStart : -1;
+    previous = input.value;
+    if (!ready()) return close2();
+    const target = callbacks.target();
+    if (!target) return close2();
+    if (popup && !sameTarget(popup.target, target)) close2();
+    const profile = getNativeChatAgentProfile(target.pickedAgent ?? target.agent);
+    if (!popup && !isSkillPickerTriggered(previous.slice(0, caret), profile ?? slashOnly)) {
+      dismissed = void 0;
+      return;
+    }
+    const filter = popup?.filter ?? commandFilter(target);
+    const view = filter(previous, caret);
+    if (!view) {
+      dismissed = moved ? void 0 : popup?.view.triggerKey;
+      return close2();
+    }
+    if (view.triggerKey === dismissed) return close2();
+    dismissed = void 0;
+    const menu = popup ?? open(target, filter, view);
+    menu.view = view;
+    const pinned2 = !moved && menu.navigated ? view.items.findIndex((item) => item.id === menu.navigated) : -1;
+    if (pinned2 < 0) menu.navigated = void 0;
+    menu.active = pinned2 < 0 ? preferredNativeChatPickerIndex(view.items, view.query) : pinned2;
+    paint(menu);
+  }
+  function choose2(menu, index, action2) {
+    const item = menu.view.items[index];
+    if (!item || !menu.session || composing) return;
+    const intent = pickAction(menu, item, action2);
+    if (intent === "ignore") return;
+    if (!ready() || previous !== input.value || caret !== input.selectionStart || !sameTarget(menu.target, callbacks.target()))
+      return close2();
+    const result = applyPickerSuggestion(previous, caret, item);
+    if (!result.insertedToken) return;
+    const at = result.caret - result.insertedToken.length - 1;
+    const marks = editedSkillMarks(callbacks.marks(), previous, result.draft, result.caret, [
+      at,
+      result.replacedEnd
+    ]);
+    if (item.kind === "skill") {
+      const mark = {
+        name: item.name,
+        token: item.token,
+        at,
+        ...item.path && { file: item.path }
+      };
+      callbacks.setMarks([...marks, mark].sort((a, b) => a.at - b.at));
+    } else callbacks.setMarks(marks);
+    close2();
+    selection = void 0;
+    dismissed = void 0;
+    const bare = intent === "dispatch" && result.draft.trimEnd() === item.token;
+    const draft = bare ? item.token : result.draft;
+    previous = draft;
+    caret = bare ? draft.length : result.caret;
+    input.value = draft;
+    input.setSelectionRange(caret, caret);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    if (intent === "dispatch" && (action2 !== "pointer" || bare) && input.value === draft && sameTarget(menu.target, callbacks.target()))
+      callbacks.dispatch?.(menu.session);
+  }
+  function keydown(e) {
+    if (composing || e.isComposing || e.keyCode === 229) return true;
+    if (!popup) return false;
+    const pick = !e.shiftKey && (e.key === "Tab" || e.key === "Enter");
+    if (!ready() || !sameTarget(popup.target, callbacks.target())) {
+      close2();
+      if (pick) e.preventDefault();
+      return pick;
+    }
+    if (previous !== input.value || caret !== input.selectionStart) update();
+    const menu = popup;
+    if (!menu) return false;
+    const count = menu.view.items.length;
+    if (e.key === "Escape") {
+      dismissed = menu.view.triggerKey;
+      close2();
+    } else if (count && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      menu.active = (menu.active + (e.key === "ArrowDown" ? 1 : -1) + count) % count;
+      menu.navigated = menu.view.items[menu.active].id;
+      paint(menu);
+    } else if (pick) {
+      if (!count && menu.view.skillStatus === "ready" && !menu.view.skillsChecking) return false;
+      if (count && e.isTrusted && !e.repeat)
+        choose2(menu, menu.active, e.key === "Enter" ? "Enter" : "Tab");
+    } else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+  function beforeInput() {
+    selection = [input.selectionStart, input.selectionEnd];
+  }
+  function onInput() {
+    if (!selection && previous === input.value && caret === input.selectionStart) return;
+    const marks = callbacks.marks();
+    const next = editedSkillMarks(marks, previous, input.value, input.selectionStart, selection);
+    if (next !== marks) callbacks.setMarks(next);
+    if (dismissed && (editReplacesTriggerToken(previous, input.value, dismissed) || selection?.[0] === 0 && selection[1] === previous.length))
+      dismissed = void 0;
+    selection = void 0;
+    update();
+  }
+  function selectionChanged() {
+    if (previous === input.value && (caret !== input.selectionStart || input.selectionEnd !== caret))
+      update();
+  }
+  function composition(e) {
+    composing = e.type === "compositionstart";
+    if (e.type === "blur") close2();
+  }
+  input.addEventListener("beforeinput", beforeInput, { signal });
+  input.addEventListener("input", onInput, { capture: true, signal });
+  input.addEventListener("selectionchange", selectionChanged, { signal });
+  input.addEventListener("compositionstart", composition, { signal });
+  input.addEventListener("compositionend", composition, { signal });
+  input.addEventListener("focus", update, { signal });
+  input.addEventListener("blur", composition, { signal });
+  document.addEventListener("visibilitychange", close2, { signal });
   return {
     keydown,
-    submit,
-    busy: () => pending,
+    session,
+    close: close2,
+    reset,
     dispose() {
       life.abort();
-      close2();
+      reset();
     }
   };
 }
-var slashCss = `
-.slash-menu{display:flex;flex-direction:column;position:fixed;z-index:96;padding:4px;gap:1px;border-radius:10px;background:var(--orca-popover,var(--bg));border:1px solid var(--line);color:var(--orca-popover-foreground,var(--fg));overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;box-shadow:0 4px 12px #0002,0 1px 3px #0001}
-.slash-menu button{display:flex;align-items:center;justify-content:start;gap:10px;flex:none;width:100%;height:32px;padding:0 8px;font-size:13px}
-.slash-menu button[aria-selected=true]{background:var(--hover)}
-.slash-menu button span:first-child{font-weight:500}
-.slash-menu .clip,.slash-menu small{color:var(--muted);font-size:12px}
-.slash-menu small{margin-left:auto}
-`;
 
 // editor/protocol.ts
 function describeError(e) {
-  const code = e?.code;
-  switch (code) {
+  switch (errorCode(e)) {
+    case "stale_skill":
+      return "선택한 스킬을 이 채팅에서 찾지 못했어요. /를 눌러 다시 선택하세요.";
     case "not_permitted":
       return "이 채팅을 찾을 수 없어요. 세션 목록을 확인하세요.";
     case "too_large":
@@ -4037,19 +4318,19 @@ function patchFor(entry, path) {
 
 // editor/transcript-details.ts
 async function load2(context, itemId, revision2, button2) {
-  let data = "", digest, total;
+  let data = "", digest2, total;
   do {
     const reply = await orca.plugin.request("grid.historyDetail", {
       ...context,
       itemId,
       revision: revision2,
       offset: data.length,
-      ...digest ? { digest } : {}
+      ...digest2 ? { digest: digest2 } : {}
     });
-    if (!button2.isConnected || !reply.content || reply.offset !== data.length || !Number.isSafeInteger(reply.total) || reply.total < 1 || reply.total > 4 * 1024 * 1024 || data.length + reply.content.length > reply.total || total !== void 0 && reply.total !== total || digest !== void 0 && reply.digest !== digest)
+    if (!button2.isConnected || !reply.content || reply.offset !== data.length || !Number.isSafeInteger(reply.total) || reply.total < 1 || reply.total > 4 * 1024 * 1024 || data.length + reply.content.length > reply.total || total !== void 0 && reply.total !== total || digest2 !== void 0 && reply.digest !== digest2)
       throw Error("conflict");
     total = reply.total;
-    digest = reply.digest;
+    digest2 = reply.digest;
     data += reply.content;
   } while (data.length < total);
   return JSON.parse(data);
@@ -6015,10 +6296,27 @@ function hasDraft(draft) {
 }
 function sendRoute(draft, key2) {
   if (!key2)
-    return draft.scope || draft.files.length || draft.reply || draft.pick ? "blocked" : "cli";
-  if (!draft.files.length && !draft.reply && draft.text.trimEnd().toLowerCase() === "/compact")
-    return draft.pick ? "blocked" : "cli";
+    return draft.scope || draft.files.length || draft.reply || draft.pick || draft.skills?.length ? "blocked" : "cli";
   return "native";
+}
+function restoreSkills(text, stored) {
+  if (!Array.isArray(stored) || !stored.length) return;
+  const marks = [];
+  for (const item of stored) {
+    if (!item || typeof item.name !== "string" || !item.name || /[\s\x00-\x1f\x7f]/.test(item.name) || typeof item.token !== "string" || !skillMarkFits(text, item) || item.file !== void 0 && !isSkillFileId(item.file))
+      return;
+    const { at, token, name: name2, file } = item;
+    marks.push({ at, token, name: name2, ...file ? { file } : {} });
+  }
+  return marks;
+}
+function skillRefs(text, marks = [], editing = false) {
+  const files = /* @__PURE__ */ new Map();
+  for (const mark of marks) {
+    if (mark.file && (editing || mark.token.startsWith("$")) && skillMarkFits(text, mark))
+      files.set(mark.file, { name: mark.name, file: mark.file });
+  }
+  return [...files.values()];
 }
 function name(s, limit) {
   return typeof s === "string" && !!s && s.length <= limit && s.trim() === s && !/[\x00-\x1f\x7f]/.test(s);
@@ -6072,9 +6370,12 @@ function restoreChat(draft, identity) {
       pastedText: true
     }));
     draft.pick = restorePick(next.pick);
+    draft.skills = restoreSkills(next.text, next.skills);
     if (next.pick !== void 0 && !draft.pick) {
       draft.uncertain = true;
       draft.note = "이전 에이전트 선택을 복원하지 못했어요. 전송할 모델을 확인하세요.";
+    } else if (next.skills?.length && !draft.skills) {
+      draft.note = "초안을 복원했어요. /를 눌러 스킬을 다시 선택하세요.";
     } else if (next.uncertain) {
       draft.uncertain = true;
       draft.note = "이전 전송 결과를 확인한 뒤 다시 보내세요.";
@@ -6117,6 +6418,7 @@ function backUpChat(draft, warning) {
   const data = {
     text: draft.text,
     pick: draft.pick,
+    skills: draft.skills,
     position: draft.position,
     reply: draft.reply,
     uncertain: draft.uncertain
@@ -6841,15 +7143,15 @@ function createQuestions(current, send, refresh, session = () => null) {
   }
   function paint() {
     if (!prompt || node.hidden) return;
-    const { index, choices: choices2 } = form;
-    const q = prompt.questions[index], choice = choices2[index];
-    const last = index === choices2.length - 1;
-    const skip = prompt.kind === "async" && !answered(index) && (!last || !choices2.some((_, i) => answered(i)));
+    const { index, choices } = form;
+    const q = prompt.questions[index], choice = choices[index];
+    const last = index === choices.length - 1;
+    const skip = prompt.kind === "async" && !answered(index) && (!last || !choices.some((_, i) => answered(i)));
     const missing = prompt.kind === "blocking" && prompt.questions.some((item, i) => !item.skippable && i !== index && !answered(i));
     confirm.textContent = prompt.pending ? "전달 확인 중…" : busy ? "전송 중…" : skip ? "건너뛰기" : last && !missing ? "제출" : "다음";
     confirm.classList.toggle("skip", skip);
     const required = prompt.kind === "blocking" && !q.skippable;
-    confirm.disabled = blocked() || required && !answered(index) || last && !skip && !choices2.some((_, i) => answered(i));
+    confirm.disabled = blocked() || required && !answered(index) || last && !skip && !choices.some((_, i) => answered(i));
     field.disabled = blocked();
     attachments?.setDisabled(blocked());
     node.setAttribute("aria-busy", String(busy || !!prompt.pending));
@@ -8687,7 +8989,7 @@ function backoff(ms, signal) {
 }
 async function load3(ref, signal) {
   const pieces = [];
-  let offset = 0, digest, type, total = 0;
+  let offset = 0, digest2, type, total = 0;
   do {
     signal.throwIfAborted();
     const part = await readWithRetry(
@@ -8697,7 +8999,7 @@ async function load3(ref, signal) {
         try {
           return await orca.plugin.request(
             "grid.image",
-            { key: ref.key, offset, ...digest ? { digest } : {} },
+            { key: ref.key, offset, ...digest2 ? { digest: digest2 } : {} },
             { timeoutMs: 16e3, signal }
           );
         } catch (error) {
@@ -8712,11 +9014,11 @@ async function load3(ref, signal) {
     if (!part) return null;
     if (part.key !== ref.key || part.offset !== offset || !Number.isSafeInteger(part.total) || part.total < 1 || part.total > Math.ceil(10 * 1024 * 1024 / 3) * 4 || !part.content.length || part.content.length > 512 * 1024 || part.content.length + offset > part.total || !/^[a-f0-9]{64}$/.test(part.digest))
       throw Error("Inconsistent image");
-    if (offset && (digest !== part.digest || type !== part.type || total !== part.total))
+    if (offset && (digest2 !== part.digest || type !== part.type || total !== part.total))
       return null;
     total = part.total;
     type = part.type;
-    digest = part.digest;
+    digest2 = part.digest;
     pieces.push(part.content);
     offset += part.content.length;
   } while (offset < total);
@@ -8795,7 +9097,7 @@ var paths2 = {
   send: "M21 3L3 10l8 3 3 8 7-18z M11 13L21 3",
   image: "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2 M21 15l-5-5L5 21 M10 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
 };
-function createQueue(act, focus2) {
+function createQueue(act, focus2, target) {
   const node = element("div", "queue");
   node.dataset.nativeChatQueue = "";
   node.hidden = true;
@@ -8893,9 +9195,17 @@ function createQueue(act, focus2) {
   tooLong.setAttribute("role", "status");
   actions.append(cancel, copy2, save);
   body.append(input, warning, tooLong, actions);
-  editor.append(heading, body);
+  const anchor = element("div");
+  editor.append(heading, anchor, body);
   let cards = [];
   let edit;
+  const commands = createCommandMenu(input, anchor, {
+    target: () => edit?.phase === "held" ? target(edit.card) : void 0,
+    marks: () => edit?.skills ?? [],
+    setMarks: (marks) => {
+      if (edit) edit.skills = marks;
+    }
+  });
   let removing;
   let delivery;
   let drag;
@@ -8905,11 +9215,11 @@ function createQueue(act, focus2) {
   let disposed = false;
   const expanded = /* @__PURE__ */ new Set();
   const widths = new ResizeObserver((entries) => {
-    for (const { target } of entries) {
-      const row = target.closest(".queue-row");
+    for (const { target: target2 } of entries) {
+      const row = target2.closest(".queue-row");
       const toggle = row?.querySelector(".queue-expand");
-      if (toggle && row && target.clientWidth && !expanded.has(row.dataset.queuedMessageId))
-        toggle.hidden = !row.querySelector(".reply-chip") && !target.textContent?.includes("\n") && target.scrollWidth <= target.clientWidth;
+      if (toggle && row && target2.clientWidth && !expanded.has(row.dataset.queuedMessageId))
+        toggle.hidden = !row.querySelector(".reply-chip") && !target2.textContent?.includes("\n") && target2.scrollWidth <= target2.clientWidth;
     }
   });
   function report(text = "") {
@@ -8976,6 +9286,7 @@ function createQueue(act, focus2) {
     if (edit) {
       const recovery = edit.phase === "recover";
       input.readOnly = edit.phase !== "held";
+      if (input.readOnly) commands.close();
       edit.attachments?.setDisabled(busy || input.readOnly);
       cancel.disabled = edit.phase === "saving";
       const cancelLabel = recovery ? "닫기" : "취소";
@@ -9026,6 +9337,7 @@ function createQueue(act, focus2) {
     body.querySelector(".reply-chip")?.remove();
     edit = void 0;
     input.value = "";
+    commands.reset();
     editor.remove();
     render();
     if (refocus && !disposed) focus2();
@@ -9099,6 +9411,7 @@ function createQueue(act, focus2) {
     }
     if (draft.quote) input.before(replyChip(draft.quote));
     input.value = draft.value;
+    commands.reset();
     warning.textContent = "";
     render();
     input.focus({ preventScroll: true });
@@ -9111,13 +9424,14 @@ function createQueue(act, focus2) {
       return;
     const text = current.draft.serialize(input.value);
     const attachments = changedAttachments(current);
-    if (text === current.card.text && !attachments) return closeEditor();
+    const refs = skillRefs(input.value, current.skills, true);
+    if (text === current.card.text && !attachments && !refs.length) return closeEditor();
     if (document.activeElement === save) input.focus({ preventScroll: true });
     current.phase = "saving";
     clearTimeout(current.timer);
     sync2();
     try {
-      current.pending = act("update", current.card, current.id, text, attachments);
+      current.pending = act("update", current.card, current.id, text, attachments, void 0, refs);
       await current.pending;
       if (disposed || edit !== current) return;
       cards = cards.map(
@@ -9132,15 +9446,24 @@ function createQueue(act, focus2) {
       );
       if (cards[0]?.batchKey) cards[0] = { ...cards[0], batchReady: false };
       closeEditor();
-    } catch {
+    } catch (error) {
+      if (errorCode(error) === "stale_skill" && edit === current && !disposed) {
+        warning.textContent = describeError(error);
+        current.pending = void 0;
+        current.phase = "held";
+        void hold(current, "renew");
+        return;
+      }
       recover(current, "저장 결과를 원본 채팅에서 확인하세요.");
     }
   }
   input.oninput = () => {
+    if (edit?.phase === "held") warning.textContent = "";
     sync2();
     sizeEditor();
   };
   input.onkeydown = (e) => {
+    if (commands.keydown(e)) return;
     if (!e.isTrusted || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape" && edit?.phase !== "saving") {
       e.preventDefault();
@@ -9223,16 +9546,16 @@ function createQueue(act, focus2) {
   function canMove(card) {
     return !disposed && writable && !edit && !delivery && !removing && !list.hidden && card.removable && cards.includes(card);
   }
-  async function move(card, anchor) {
-    if (card === anchor || !canMove(card) || !canMove(anchor)) return;
+  async function move(card, anchor2) {
+    if (card === anchor2 || !canMove(card) || !canMove(anchor2)) return;
     delivery = "moving";
     report();
     sync2();
     try {
       await act("move", card, newId(), void 0, void 0, {
-        anchorId: anchor.id,
-        anchorFingerprint: anchor.fingerprint,
-        direction: cards.indexOf(card) < cards.indexOf(anchor) ? "after" : "before"
+        anchorId: anchor2.id,
+        anchorFingerprint: anchor2.fingerprint,
+        direction: cards.indexOf(card) < cards.indexOf(anchor2) ? "after" : "before"
       });
     } catch {
       if (!disposed) report("메시지 순서를 변경하지 못했어요. 대기열을 확인하세요.");
@@ -9282,9 +9605,9 @@ function createQueue(act, focus2) {
       else if (e.clientY > bounds.bottom - 12) list.scrollTop += 12;
       const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest(".queue-row");
       if (!hit || hit === row || hit.parentElement !== list) return;
-      const anchor = cards.find((c) => c.id === hit.dataset.queuedMessageId);
-      if (!anchor || !canMove(anchor)) return;
-      hit.dataset.drop = cards.indexOf(card) < cards.indexOf(anchor) ? "after" : "before";
+      const anchor2 = cards.find((c) => c.id === hit.dataset.queuedMessageId);
+      if (!anchor2 || !canMove(anchor2)) return;
+      hit.dataset.drop = cards.indexOf(card) < cards.indexOf(anchor2) ? "after" : "before";
       drag.target = hit;
     };
     handle.onpointerup = (e) => {
@@ -9292,8 +9615,8 @@ function createQueue(act, focus2) {
       const hit = drag.target;
       cancelDrag();
       if (!hit || !hit.contains(document.elementFromPoint(e.clientX, e.clientY))) return;
-      const anchor = cards.find((c) => c.id === hit.dataset.queuedMessageId);
-      if (anchor) void move(card, anchor);
+      const anchor2 = cards.find((c) => c.id === hit.dataset.queuedMessageId);
+      if (anchor2) void move(card, anchor2);
     };
     handle.onlostpointercapture = handle.onpointercancel = (e) => {
       if (drag?.handle === handle && drag.pointer === e.pointerId) cancelDrag();
@@ -9429,7 +9752,7 @@ function createQueue(act, focus2) {
     working = isWorking;
     const changed = next.length !== cards.length || next.some((c, i) => {
       const old = cards[i];
-      return c.id !== old.id || c.fingerprint !== old.fingerprint || c.text !== old.text || c.editable !== old.editable || c.removable !== old.removable || c.sendable !== old.sendable || c.batchKey !== old.batchKey || c.pauseKey !== old.pauseKey || c.batchReady !== old.batchReady || c.files?.length !== old.files?.length || c.files?.some(
+      return c.id !== old.id || c.fingerprint !== old.fingerprint || c.targetAgent !== old.targetAgent || c.editAgent !== old.editAgent || c.text !== old.text || c.editable !== old.editable || c.removable !== old.removable || c.sendable !== old.sendable || c.batchKey !== old.batchKey || c.pauseKey !== old.pauseKey || c.batchReady !== old.batchReady || c.files?.length !== old.files?.length || c.files?.some(
         (name2, j) => name2 !== old.files?.[j] || c.fileKeys?.[j] !== old.fileKeys?.[j]
       ) || c.images !== old.images || c.imageRefs?.length !== old.imageRefs?.length || c.imageRefs?.some(
         (ref, j) => ref.key !== old.imageRefs?.[j]?.key || ref.alt !== old.imageRefs?.[j]?.alt
@@ -9445,7 +9768,7 @@ function createQueue(act, focus2) {
     if (edit && edit.phase !== "saving") {
       const current = cards.find((c) => c.id === edit?.card.id);
       if (!current) recover(edit, "이 메시지는 이미 전송되었거나 삭제되었습니다.");
-      else if (current.fingerprint !== edit.card.fingerprint || !current.editable)
+      else if (current.fingerprint !== edit.card.fingerprint || !current.editable || (current.editAgent ?? current.targetAgent) !== (edit.card.editAgent ?? edit.card.targetAgent))
         recover(edit, "편집하는 동안 이 메시지가 변경되었습니다.");
     }
     render();
@@ -9453,6 +9776,7 @@ function createQueue(act, focus2) {
   }
   function dispose() {
     disposed = true;
+    commands.dispose();
     cancelDrag();
     widths.disconnect();
     if (edit) {
@@ -10653,9 +10977,9 @@ function sessionMenu(anchor, session, events) {
     }
     if (!dialog.classList.contains("renaming") && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
-      const choices2 = Array.from(dialog.querySelectorAll("button"));
-      const i = choices2.indexOf(document.activeElement);
-      choices2[(i + (e.key === "ArrowUp" ? -1 : 1) + choices2.length) % choices2.length]?.focus();
+      const choices = Array.from(dialog.querySelectorAll("button"));
+      const i = choices.indexOf(document.activeElement);
+      choices[(i + (e.key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length]?.focus();
     }
   });
   let pending = false;
@@ -10717,12 +11041,12 @@ function sessionMenu(anchor, session, events) {
     const apply = element("button", "", "변경");
     cancel.type = apply.type = "button";
     cancel.onclick = dismiss;
-    const validate = () => {
+    const validate2 = () => {
       apply.disabled = !input.value.trim() || input.value.trim() === session.title || input.value.trim().length > 128;
     };
-    input.oninput = validate;
+    input.oninput = validate2;
     const commit = (e) => {
-      validate();
+      validate2();
       if (e.isTrusted && !apply.disabled) void perform("rename", input.value.trim());
     };
     input.onkeydown = (e) => {
@@ -10733,7 +11057,7 @@ function sessionMenu(anchor, session, events) {
     };
     apply.onclick = commit;
     actions.append(cancel, apply);
-    validate();
+    validate2();
     dialog.replaceChildren(label2, actions);
     input.focus();
     input.select();
@@ -10900,7 +11224,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
   }
   let search;
   let cursor = -1;
-  const choices2 = [];
+  const choices = [];
   const events = new AbortController();
   const { signal } = events;
   const dismiss = (restore2 = true) => {
@@ -10943,23 +11267,23 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
     box.style.bottom = flip ? offset + "px" : "auto";
   }
   function highlight2(index, scroll = false) {
-    if (!choices2.length) return;
-    choices2[cursor]?.row.setAttribute("aria-selected", "false");
-    cursor = (index + choices2.length) % choices2.length;
-    const row = choices2[cursor].row;
+    if (!choices.length) return;
+    choices[cursor]?.row.setAttribute("aria-selected", "false");
+    cursor = (index + choices.length) % choices.length;
+    const row = choices[cursor].row;
     row.setAttribute("aria-selected", "true");
     input.setAttribute("aria-activedescendant", row.id);
     if (scroll) {
       const bounds = list.getBoundingClientRect();
       const position3 = row.getBoundingClientRect();
-      const inset = choices2[cursor].parent < 0 ? 0 : parseFloat(getComputedStyle(list).scrollPaddingTop);
+      const inset = choices[cursor].parent < 0 ? 0 : parseFloat(getComputedStyle(list).scrollPaddingTop);
       if (position3.top < bounds.top + inset) list.scrollTop -= bounds.top + inset - position3.top;
       else if (position3.bottom > bounds.bottom) list.scrollTop += position3.bottom - bounds.bottom;
     }
   }
   function add(row, parent, key2) {
-    const index = choices2.length;
-    choices2.push({ row, parent, key: key2 });
+    const index = choices.length;
+    choices.push({ row, parent, key: key2 });
     row.id = list.id + "-" + index;
     row.setAttribute("role", "treeitem");
     row.setAttribute("aria-selected", "false");
@@ -10973,7 +11297,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
     const folded = search?.collapsed ?? collapsed;
     const scroll = keep ? list.scrollTop : 0;
     cursor = -1;
-    choices2.length = 0;
+    choices.length = 0;
     input.removeAttribute("aria-activedescendant");
     const fragment = document.createDocumentFragment();
     let target = -1;
@@ -11040,7 +11364,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
         }
       }
     }
-    if (!choices2.length) {
+    if (!choices.length) {
       const empty = element(
         "div",
         "picker-empty",
@@ -11077,7 +11401,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
       return before.state === s.state && before.updatedAt === s.updatedAt && sameSessionLabels(before, s);
     }))
       return;
-    const selectedKey = choices2[cursor]?.key;
+    const selectedKey = choices[cursor]?.key;
     sessions3 = latest;
     indexSessions();
     filter(selectedKey);
@@ -11090,7 +11414,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed) {
       dismiss();
       return;
     }
-    const choice = choices2[cursor];
+    const choice = choices[cursor];
     if (e.target !== input || !choice || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     const expanded = choice.row.getAttribute("aria-expanded");
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -11978,7 +12302,7 @@ function dragTitle(handle, owner, exchange) {
 // editor/main.ts
 setImageLoader(loadChatImage);
 style(
-  pickerCss + menuCss + railCss + queueCss + workerDockCss + questionCss + slashCss + findCss + markdownCss + imagesCss + fileMenuCss + filePaneCss + previewStyles + attachmentsCss + connectionCss + replyCss + suggestionCss + optionsCss
+  pickerCss + menuCss + railCss + queueCss + workerDockCss + questionCss + findCss + markdownCss + imagesCss + fileMenuCss + filePaneCss + previewStyles + attachmentsCss + connectionCss + replyCss + suggestionCss + optionsCss
 );
 void appearance();
 void loadFilePreference();
@@ -12520,7 +12844,14 @@ var Cell = class {
       if (e.isTrusted) connectionDialog();
     };
     this.context.append(this.workspaceButton, this.streamButton);
-    this.foot.append(this.questions.node, this.queue.node, this.note, compose, this.context);
+    this.foot.append(
+      this.questions.node,
+      this.queue.node,
+      this.note,
+      this.commandAnchor,
+      compose,
+      this.context
+    );
     this.node.append(this.head, this.empty, this.body, this.foot);
     this.input.rows = 1;
     const remember = () => {
@@ -12558,7 +12889,7 @@ var Cell = class {
     this.input.onselect = remember;
     this.input.oninput = syncInput;
     this.input.onkeydown = (e) => {
-      if (this.slash.keydown(e)) return;
+      if (this.commands.keydown(e)) return;
       if (e.isTrusted && !this.editing && !e.isComposing && e.keyCode !== 229 && !e.altKey && !menuOpen()) {
         if (e.key === "Escape" && this.turnKey && !this.reply.active() && !zoomed && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
           e.preventDefault();
@@ -12587,7 +12918,9 @@ var Cell = class {
             (this.recalled?.index ?? -1) + (e.key === "ArrowUp" ? 1 : -1)
           );
           this.input.value = items[index2] ?? "";
+          this.draft.skills = void 0;
           this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+          this.commands.reset();
           this.input.dispatchEvent(new InputEvent("input"));
           if (index2 >= 0) this.recalled = { items, index: index2 };
           return;
@@ -12615,6 +12948,29 @@ var Cell = class {
   promptSuggestion;
   question;
   compose = element("div", "compose");
+  commandAnchor = element("div");
+  commandTarget(card) {
+    const { id, scope } = this;
+    const agent = id && lookup.get(id)?.agent;
+    if (!id || !scope || !agent || !online || this.disposed || this.stale || scope !== this.draft.scope)
+      return;
+    const next = card ? card.editAgent ?? card.targetAgent : this.draft.pick?.agent;
+    return {
+      id,
+      scope,
+      agent,
+      ...next && next !== agent ? { pickedAgent: next } : {},
+      ...card ? { editing: true } : {}
+    };
+  }
+  commands = createCommandMenu(this.input, this.commandAnchor, {
+    target: () => this.commandTarget(),
+    marks: () => this.draft.skills ?? [],
+    setMarks: (marks) => {
+      this.draft.skills = marks.length ? marks : void 0;
+    },
+    dispatch: (session) => void this.submit(false, session)
+  });
   questions = createQuestions(
     () => !this.disposed && active2 === this.index && !this.node.hidden && !menuOpen(),
     async (answer) => {
@@ -12698,6 +13054,7 @@ var Cell = class {
     if (!id || this.disposed || !this.scope || this.scope !== this.draft.scope || doc.readOnly || !valid2 || !online || this.stale || sending.has(id) || pick && (pick.pickedFromAgent !== lookup.get(id)?.agent || !this.queueView?.key))
       throw { code: "conflict" };
     this.draft.pick = pick;
+    this.commands.reset();
     if (!this.draft.uncertain) this.draft.note = void 0;
     this.backup();
     this.update();
@@ -12908,11 +13265,12 @@ var Cell = class {
     }
   );
   queue = createQueue(
-    (action2, card, editId, text, files, move) => this.queueAction(action2, card, editId, text, files, move),
+    (action2, card, editId, text, files, move, refs) => this.queueAction(action2, card, editId, text, files, move, refs),
     () => {
       if (!this.disposed && !this.input.disabled && active2 === this.index && !this.node.hidden)
         this.input.focus({ preventScroll: true });
-    }
+    },
+    (card) => this.commandTarget(card)
   );
   where = element("span", "where clip");
   state = element("span", "state clip");
@@ -12977,6 +13335,7 @@ var Cell = class {
     this.draft = next;
     this.input.value = next.text;
     if (next.position) this.input.setSelectionRange(...next.position);
+    this.commands.reset();
     this.attachments.reset(next.files);
     if (next.reply) this.reply.set(next.reply.author, next.reply.text);
     else this.reply.clear();
@@ -12990,6 +13349,7 @@ var Cell = class {
     this.readPending = void 0;
     void flushChat(this.draft);
     this.slash.dispose();
+    this.commands.dispose();
     this.finder.dispose();
     this.workerDock.dispose();
     this.cancelOlder();
@@ -13052,11 +13412,13 @@ var Cell = class {
     );
     this.compose.hidden = this.questions.blocking();
     this.input.disabled = blocked || this.questions.blocking();
+    if (this.input.disabled || !online || this.stale) this.commands.close();
     this.reply.setDisabled(this.input.disabled);
     this.where.hidden = !!this.settings;
     this.state.hidden = !!this.settings && !this.stale;
     if (s && this.draft.pick && s.agent !== this.draft.pick.pickedFromAgent) {
       this.draft.pick = void 0;
+      this.commands.reset();
       this.backup();
     }
     if (s && this.settings && this.settings.agent !== s.agent) {
@@ -13116,7 +13478,7 @@ var Cell = class {
     const hideSend = !hideStop || !!this.draft.uncertain;
     if (hideSend !== this.send.hidden) this.send.hidden = hideSend;
   }
-  async queueAction(action2, card, editId, text, files, move) {
+  async queueAction(action2, card, editId, text, files, move, refs) {
     const id = this.id;
     const key2 = this.queueKeys.get(editId) ?? this.queueView?.key;
     if (!id || !key2) throw Error("unavailable");
@@ -13135,6 +13497,7 @@ var Cell = class {
           fingerprint: card.fingerprint,
           ...move ? { move } : {},
           ...attachments !== void 0 ? { attachments } : {},
+          ...refs?.length ? { skillRefs: refs } : {},
           ...action2 === "sendAll" ? { batchKey: card.batchKey } : {},
           ...action2 === "resume" ? { batchKey: card.pauseKey } : {},
           ...text === void 0 ? {} : { text }
@@ -13572,28 +13935,44 @@ var Cell = class {
       }
     }
   }
-  async submit(steer = false) {
+  async submit(steer = false, menuSession) {
     if (this.slash.busy()) return;
     const id = this.id;
+    const chat = id && lookup.get(id);
     const owner = this.draft;
     const draft = this.input.value;
     const files = this.attachments.items();
     const key2 = this.queueView?.key;
     const route = sendRoute(owner, key2);
-    if (!id || this.disposed || this.send.disabled || doc.readOnly || !online || !lookup.has(id) || sending.has(id) || !draft.trim() && !files.length || route === "blocked" || owner.uncertain)
+    if (!id || this.disposed || this.send.disabled || doc.readOnly || !online || !chat || sending.has(id) || !draft.trim() && !files.length || route === "blocked" || owner.uncertain)
       return;
-    if (draft.trimStart().startsWith("/")) {
-      const canRun = () => !this.disposed && this.id === id && owner === this.draft && key2 === this.queueView?.key && this.input.value === draft && !this.changingOption && !this.stale && lookup.has(id) && online && valid2 && !doc.readOnly && !sending.has(id);
+    let message = draft;
+    const sendingAgent = chat.agent;
+    const pick = owner.pick;
+    const refs = skillRefs(draft, owner.skills);
+    if (refs.length > 16) {
+      owner.note = "한 번에 선택한 스킬 파일은 16개까지 보낼 수 있어요.";
+      this.update();
+      return;
+    }
+    if (draft.startsWith("/")) {
+      const canRun = () => !this.disposed && this.id === id && owner === this.draft && owner.pick === pick && sendingAgent === lookup.get(id)?.agent && key2 === this.queueView?.key && this.input.value === draft && !this.changingOption && !this.stale && lookup.has(id) && online && valid2 && !doc.readOnly && !sending.has(id);
       const command = await this.slash.submit({
         id,
         key: key2,
         text: draft,
+        agent: sendingAgent,
+        pickedSkill: !!owner.skills?.some((mark) => mark.at === 0 && draft.startsWith(mark.token)),
+        catalog: () => menuSession ? Promise.resolve(menuSession) : this.commands.session(),
         attached: !!(files.length || owner.reply),
         canRun
       });
-      if (command) {
+      if (command?.prompt) message = command.prompt;
+      else if (command) {
         if (command.accepted && owner === this.draft && this.input.value === draft) {
           this.input.value = "";
+          owner.skills = void 0;
+          this.commands.reset();
           this.input.dispatchEvent(new Event("input"));
         }
         if (command.note && owner === this.draft) owner.note = command.note;
@@ -13607,9 +13986,7 @@ var Cell = class {
       this.update();
       return;
     }
-    const text = this.reply.value(draft);
-    const sendingAgent = lookup.get(id)?.agent;
-    const pick = owner.pick;
+    const text = this.reply.value(message);
     const suggestionAtSend = this.promptSuggestion?.id;
     if (text.length > 16e3) {
       owner.note = "인용문을 포함한 메시지가 16,000자를 넘어요. 내용을 줄인 뒤 보내세요.";
@@ -13644,6 +14021,7 @@ var Cell = class {
               nonce,
               attachments: parts,
               key: key2,
+              ...refs.length ? { skillRefs: refs } : {},
               ...selection,
               ...steer && !pick ? { steer: true } : {}
             },
@@ -13660,6 +14038,7 @@ var Cell = class {
       }) : await dispatch(route === "native" ? [] : void 0);
       if (!response.accepted || response.id !== id) throw Error();
       owner.text = "";
+      owner.skills = void 0;
       owner.files = [];
       owner.reply = void 0;
       owner.note = void 0;
@@ -13672,6 +14051,7 @@ var Cell = class {
       this.recalled = void 0;
       if (files.length) this.attachments.reset([]);
       if (this.input.value === draft) this.input.value = "";
+      this.commands.reset();
       const receipt = response.delivery === "admitted_queued" ? steer && !pick ? "전달 요청됨" : "대기열에 추가했어요." : "전송됨";
       owner.note = receipt;
       if (response.requestId) void this.followTurn(id, response.requestId);
@@ -13684,9 +14064,9 @@ var Cell = class {
         }
       }, 3500);
     } catch (e) {
-      const code = e.code;
+      const code = errorCode(e);
       if (!dispatched) owner.note = "전송을 준비하지 못했어요. 초안을 유지했어요.";
-      else if (["invalid_params", "not_permitted", "too_large"].includes(code || ""))
+      else if (["invalid_params", "not_permitted", "too_large", "stale_skill"].includes(code || ""))
         owner.note = describeError(e);
       else {
         owner.uncertain = true;

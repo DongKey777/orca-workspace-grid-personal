@@ -6,10 +6,16 @@ import { newId } from "./sync";
 import { button, icon } from "./view";
 import { createAttachments, type Attachment } from "./attachments";
 import type { ImageRef } from "./images";
+import { createCommandMenu } from "./command-menu";
+import type { CommandTarget, SkillMark, SkillRef } from "./command-data";
+import { skillRefs } from "./drafts";
+import { describeError } from "./protocol";
+import { errorCode } from "./requests";
 
 export type QueueCard = {
   id: string;
   targetAgent?: string;
+  editAgent?: string;
   text: string;
   fingerprint: string;
   editable: boolean;
@@ -46,6 +52,7 @@ type Act = (
   text?: string,
   attachments?: Attachment[],
   move?: QueueMove,
+  refs?: SkillRef[],
 ) => Promise<{ leaseMs?: number }>;
 type Edit = {
   card: QueueCard;
@@ -55,6 +62,7 @@ type Edit = {
   timer?: number;
   pending?: Promise<unknown>;
   attachments?: ReturnType<typeof createAttachments>;
+  skills?: SkillMark[];
 };
 
 export function queuedDraft(original: string) {
@@ -112,7 +120,11 @@ const paths = {
     "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2 M21 15l-5-5L5 21 M10 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
 };
 
-export function createQueue(act: Act, focus: () => void) {
+export function createQueue(
+  act: Act,
+  focus: () => void,
+  target: (card: QueueCard) => CommandTarget | undefined,
+) {
   const node = el("div", "queue");
   node.dataset.nativeChatQueue = "";
   node.hidden = true;
@@ -231,10 +243,18 @@ export function createQueue(act: Act, focus: () => void) {
   tooLong.setAttribute("role", "status");
   actions.append(cancel, copy, save);
   body.append(input, warning, tooLong, actions);
-  editor.append(heading, body);
+  const anchor = el("div");
+  editor.append(heading, anchor, body);
 
   let cards: QueueCard[] = [];
   let edit: Edit | undefined;
+  const commands = createCommandMenu(input, anchor, {
+    target: () => (edit?.phase === "held" ? target(edit.card) : undefined),
+    marks: () => edit?.skills ?? [],
+    setMarks: (marks) => {
+      if (edit) edit.skills = marks;
+    },
+  });
   let removing: string | undefined;
   let delivery: "sending" | "moving" | "checking" | undefined;
   let drag:
@@ -323,6 +343,7 @@ export function createQueue(act: Act, focus: () => void) {
     if (edit) {
       const recovery = edit.phase === "recover";
       input.readOnly = edit.phase !== "held";
+      if (input.readOnly) commands.close();
       edit.attachments?.setDisabled(busy || input.readOnly);
       cancel.disabled = edit.phase === "saving";
       const cancelLabel = recovery ? "닫기" : "취소";
@@ -382,6 +403,7 @@ export function createQueue(act: Act, focus: () => void) {
     body.querySelector(".reply-chip")?.remove();
     edit = undefined;
     input.value = "";
+    commands.reset();
     editor.remove();
     render();
     if (refocus && !disposed) focus();
@@ -457,6 +479,7 @@ export function createQueue(act: Act, focus: () => void) {
     }
     if (draft.quote) input.before(replyChip(draft.quote));
     input.value = draft.value;
+    commands.reset();
     warning.textContent = "";
     render();
     input.focus({ preventScroll: true });
@@ -476,13 +499,14 @@ export function createQueue(act: Act, focus: () => void) {
       return;
     const text = current.draft.serialize(input.value);
     const attachments = changedAttachments(current);
-    if (text === current.card.text && !attachments) return closeEditor();
+    const refs = skillRefs(input.value, current.skills, true);
+    if (text === current.card.text && !attachments && !refs.length) return closeEditor();
     if (document.activeElement === save) input.focus({ preventScroll: true });
     current.phase = "saving";
     clearTimeout(current.timer);
     sync();
     try {
-      current.pending = act("update", current.card, current.id, text, attachments);
+      current.pending = act("update", current.card, current.id, text, attachments, undefined, refs);
       await current.pending;
       if (disposed || edit !== current) return;
       cards = cards.map((c) =>
@@ -499,15 +523,24 @@ export function createQueue(act: Act, focus: () => void) {
       );
       if (cards[0]?.batchKey) cards[0] = { ...cards[0], batchReady: false };
       closeEditor();
-    } catch {
+    } catch (error) {
+      if (errorCode(error) === "stale_skill" && edit === current && !disposed) {
+        warning.textContent = describeError(error);
+        current.pending = undefined;
+        current.phase = "held";
+        void hold(current, "renew");
+        return;
+      }
       recover(current, "저장 결과를 원본 채팅에서 확인하세요.");
     }
   }
   input.oninput = () => {
+    if (edit?.phase === "held") warning.textContent = "";
     sync();
     sizeEditor();
   };
   input.onkeydown = (e) => {
+    if (commands.keydown(e)) return;
     if (!e.isTrusted || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape" && edit?.phase !== "saving") {
       e.preventDefault();
@@ -865,6 +898,8 @@ export function createQueue(act: Act, focus: () => void) {
         return (
           c.id !== old.id ||
           c.fingerprint !== old.fingerprint ||
+          c.targetAgent !== old.targetAgent ||
+          c.editAgent !== old.editAgent ||
           c.text !== old.text ||
           c.editable !== old.editable ||
           c.removable !== old.removable ||
@@ -894,7 +929,12 @@ export function createQueue(act: Act, focus: () => void) {
     if (edit && edit.phase !== "saving") {
       const current = cards.find((c) => c.id === edit?.card.id);
       if (!current) recover(edit, "이 메시지는 이미 전송되었거나 삭제되었습니다.");
-      else if (current.fingerprint !== edit.card.fingerprint || !current.editable)
+      else if (
+        current.fingerprint !== edit.card.fingerprint ||
+        !current.editable ||
+        (current.editAgent ?? current.targetAgent) !==
+          (edit.card.editAgent ?? edit.card.targetAgent)
+      )
         recover(edit, "편집하는 동안 이 메시지가 변경되었습니다.");
     }
     render();
@@ -902,6 +942,7 @@ export function createQueue(act: Act, focus: () => void) {
   }
   function dispose() {
     disposed = true;
+    commands.dispose();
     cancelDrag();
     widths.disconnect();
     if (edit) {

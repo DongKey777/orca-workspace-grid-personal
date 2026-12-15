@@ -1,5 +1,5 @@
 import { assert, test } from "orca/testing";
-import { createPacer, readWithRetry } from "./requests";
+import { createPacer, errorCode, readWithRetry } from "./requests";
 import { describeError } from "./protocol";
 
 test("six busy chats leave room for file and send actions in every 10-second window", async () => {
@@ -131,6 +131,14 @@ test("bounded recovery and permanent errors never retry indefinitely", async () 
   );
   assert.equal(missing, 1);
 });
+test("a rejected skill pick survives Orca's panel error envelope", () => {
+  const rejected = { code: "action_failed", message: "stale_skill" };
+  assert.equal(errorCode(rejected), "stale_skill");
+  assert.match(describeError(rejected), /스킬.*다시 선택/);
+  assert.equal(errorCode({ code: "action_failed", message: "other" }), "action_failed");
+  assert.equal(errorCode({ code: "timeout", message: "stale_skill" }), "timeout");
+});
+
 test("unrelated failures do not report a CLI outage", () => {
   for (const e of [
     new Error(),
