@@ -1,0 +1,232 @@
+import { assert, test } from "orca/testing";
+import { createGrid } from "./grid.mjs";
+import { createWorktreeCatalog } from "./worktree-catalog.mjs";
+
+const row = (id, fields) => ({
+  worktreeId: "r::/private/" + id,
+  repoId: "r",
+  repo: "Group",
+  displayName: id,
+  worktreeInstanceId: "instance-" + id,
+  ...fields,
+});
+const parent = (id, child) => ({
+  parentWorktreeId: "r::/private/" + id,
+  parentWorktreeInstanceId: "instance-" + id,
+  lineageWorktreeInstanceId: "instance-" + child,
+});
+const catalog = (worktrees, fields) =>
+  createWorktreeCatalog(async () => ({ worktrees, ...fields }))();
+
+test("worktree.ps preserves empty ancestors, siblings and cross-project labels without exposing host data", async () => {
+  const root = row("root", {
+    hostId: "local",
+    isMainWorktree: true,
+    isPinned: true,
+    sortOrder: -1,
+    lastActivityAt: 42,
+    childWorktreeIds: [row("middle").worktreeId],
+    preview: "private",
+    agents: [{ orcaSessionId: "private" }],
+  });
+  const middle = row("middle", { ...parent("root", "middle"), removing: true });
+  const leaf = row("leaf", {
+    ...parent("middle", "leaf"),
+    worktreeId: "b::/private/leaf",
+    repoId: "b",
+    repo: "C:\\private\\Web",
+    displayName: "feature/new",
+  });
+  const result = await catalog([
+    leaf,
+    root,
+    middle,
+    row("sibling"),
+    row("old", { isArchived: true }),
+  ]);
+  const [child, top, branch, sibling] = result.worktrees;
+  assert.equal(result.worktrees.length, 4);
+  const grid = createGrid(() => ({
+    agents: [
+      { kind: "chat", orcaSessionId: "session-a", worktreeId: leaf.worktreeId, hostId: "local" },
+    ],
+  }));
+  const [chat] = (await grid.list()).sessions;
+  assert.deepEqual(child, {
+    workspaceId: chat.workspaceId,
+    workspace: "feature/new",
+    projectId: chat.projectId,
+    project: "Web",
+    parentWorkspaceId: branch.workspaceId,
+  });
+  assert.equal(branch.parentWorkspaceId, top.workspaceId);
+  assert.equal(sibling.projectId, top.projectId);
+  assert.notEqual(top.projectId, child.projectId);
+  assert.match(top.workspaceId, /^[a-f0-9]{24}$/);
+  assert.deepEqual(top, {
+    workspaceId: top.workspaceId,
+    workspace: "root",
+    projectId: top.projectId,
+    project: "Group",
+    main: true,
+    pinned: true,
+    sortOrder: -1,
+    lastActivityAt: 42,
+  });
+  assert.doesNotMatch(JSON.stringify(result), /private|instance-|agents|worktreeId|preview/);
+});
+
+test("folder keys join agent.list even when the chat has no project, and check saved folder instances", async () => {
+  const folder = {
+    workspaceKind: "folder-workspace",
+    worktreeId: "folder:group",
+    repoId: "folder-workspace:project",
+    displayName: "/private/Folder",
+    repo: "Group",
+  };
+  const edge = { parentWorkspaceKey: "folder:group", parentInstanceId: "group" };
+  const {
+    worktrees: [top, valid, stale],
+  } = await catalog([
+    folder,
+    row("valid", { workspaceLineage: { ...edge, childInstanceId: "instance-valid" } }),
+    row("stale", { workspaceLineage: { ...edge, parentInstanceId: "prior" } }),
+  ]);
+  const grid = createGrid(() => ({
+    agents: [{ kind: "chat", orcaSessionId: "session-a", worktreeId: folder.worktreeId }],
+  }));
+  assert.equal(top.workspaceId, (await grid.list()).sessions[0].workspaceId);
+  assert.equal(top.workspace, "Folder");
+  assert.equal(valid.parentWorkspaceId, top.workspaceId);
+  assert.equal(stale.parentWorkspaceId, undefined);
+});
+
+test("only verified links survive ambiguous ids, stale instances, missing parents and host conflicts", async () => {
+  const { worktrees } = await catalog([
+    row("top", { childWorktreeIds: [row("unrelated").worktreeId] }),
+    row("top", { hostId: "ssh:two" }),
+    row("remote", { hostId: "ssh:two", ...parent("top", "remote") }),
+    row("legacy", { parentWorktreeId: row("top").worktreeId }),
+    row("other", { hostId: "ssh:three", ...parent("top", "other") }),
+    row("unrelated", { displayName: "top" }),
+    row("stale-child", { ...parent("top", "before") }),
+    row("stale-parent", { ...parent("top", "stale-parent"), parentWorktreeInstanceId: "before" }),
+    row("half", { ...parent("top", "half"), lineageWorktreeInstanceId: undefined }),
+    row("duplicate"),
+    row("duplicate", { worktreeInstanceId: "another" }),
+    row("ambiguous", { ...parent("duplicate", "ambiguous") }),
+    row("archived", { isArchived: true }),
+    row("orphan", { ...parent("archived", "orphan") }),
+    row("broken", { parentWorktreeId: row("missing").worktreeId }),
+    row("self", { ...parent("self", "self") }),
+    row("invalid", { hostId: {} }),
+    null,
+    { worktreeId: "" },
+  ]);
+  const [local, remote, child, legacy] = worktrees;
+  assert.notEqual(local.workspaceId, remote.workspaceId);
+  assert.equal(child.parentWorkspaceId, remote.workspaceId);
+  assert.equal(legacy.parentWorkspaceId, local.workspaceId);
+  assert.deepEqual(
+    worktrees.filter((w) => w.parentWorkspaceId).map((w) => w.workspace),
+    ["remote", "legacy"],
+  );
+  assert.ok(!worktrees.some((w) => ["archived", "duplicate", "invalid"].includes(w.workspace)));
+});
+
+test("a cycle detaches all its members while keeping their own valid children", async () => {
+  const {
+    worktrees: [valid, a, b, c],
+  } = await catalog([
+    row("valid", parent("a", "valid")),
+    row("a", parent("b", "a")),
+    row("b", parent("c", "b")),
+    row("c", parent("a", "c")),
+  ]);
+  assert.equal(valid.parentWorkspaceId, a.workspaceId);
+  assert.ok([a, b, c].every((w) => !w.parentWorkspaceId));
+});
+
+test("panel input is closed and malformed responses cannot become inventory", async () => {
+  let calls = 0;
+  const read = createWorktreeCatalog(async () => {
+    calls++;
+    return {};
+  });
+  for (const input of [null, [], "x", { fresh: 1 }, { method: "worktree.show" }, { limit: 3 }])
+    await assert.rejects(read(input), { code: "invalid_params" });
+  await assert.rejects(read({}, AbortSignal.abort()), { code: "cancelled" });
+  assert.equal(calls, 0);
+  await assert.rejects(read({}), { code: "action_failed" });
+  await assert.rejects(createWorktreeCatalog()(), { code: "unavailable" });
+  for (const fields of [
+    { truncated: true },
+    { totalCount: 2 },
+    { hostScope: { omittedHostIds: ["ssh:x"] } },
+  ])
+    assert.equal((await catalog([], fields)).partial, true);
+});
+
+test("one read per Grid survives a cancelled waiter and expires without holding errors", async (t) => {
+  let now = 1;
+  t.mock.method(Date, "now", () => now);
+  let calls = 0;
+  let finish;
+  const read = createWorktreeCatalog(async (signal) => {
+    calls++;
+    if (calls === 1) await new Promise((resolve) => (finish = resolve));
+    if (calls === 3) throw Object.assign(Error("unavailable"), { code: "unavailable" });
+    assert.equal(signal.aborted, false);
+    return { worktrees: [row(String(calls))] };
+  });
+  const controller = new AbortController();
+  const first = read({}, controller.signal);
+  const second = read({ fresh: true });
+  await Promise.resolve();
+  controller.abort();
+  await assert.rejects(first, { code: "cancelled" });
+  finish();
+  assert.equal((await second).worktrees[0].workspace, "1");
+  assert.equal((await read()).worktrees[0].workspace, "1");
+  assert.equal((await read({ fresh: true })).worktrees[0].workspace, "2");
+  now += 60_000;
+  await assert.rejects(read(), { code: "unavailable" });
+  assert.equal((await read()).worktrees[0].workspace, "4");
+});
+
+test("a stuck transport times out, aborts host work and permits a new read", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let first;
+  const read = createWorktreeCatalog((signal) => {
+    if (first) return { worktrees: [] };
+    first = signal;
+    return new Promise(() => {});
+  });
+  const pending = read();
+  t.mock.timers.tick(8_000);
+  await assert.rejects(pending, { code: "timeout" });
+  assert.equal(first.aborted, true);
+  assert.deepEqual(await read(), { worktrees: [] });
+});
+
+test("conflicting metadata, stale folders and raw path labels cannot cross into the panel", async () => {
+  const { worktrees } = await catalog([
+    row("head", { displayName: row("head").worktreeId, repo: "file:///private/Project" }),
+    row("hidden", { identity: { executionHostId: "ssh:elsewhere" } }),
+    row("stale", { identity: { instanceId: "former" } }),
+    row("unrelated", {
+      workspaceLineage: { parentWorkspaceKey: "folder:f", childInstanceId: "former" },
+    }),
+    { worktreeId: "folder:f", displayName: "Folder" },
+  ]);
+  assert.equal(worktrees.length, 3);
+  assert.doesNotMatch(JSON.stringify(worktrees), /private|hidden|instance|stale|parentWorkspaceId/);
+});
+
+test("an oversized projection cannot reach the panel", async () => {
+  await assert.rejects(catalog(Array(10_001).fill(null)), { code: "too_large" });
+  const large = Array.from({ length: 1200 }, (_, i) =>
+    row(String(i), { displayName: "한".repeat(220), repo: "글".repeat(220) }),
+  );
+  await assert.rejects(catalog(large), { code: "too_large" });
+});

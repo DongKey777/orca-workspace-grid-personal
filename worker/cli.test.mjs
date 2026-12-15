@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
-import { runCLI, runLocalOrca } from "./cli.mjs";
+import { readWorktrees, runCLI, runLocalOrca } from "./cli.mjs";
 import { callNative } from "./local.mjs";
 
 const profile = "/private/synthetic-orca";
@@ -90,7 +90,7 @@ function fixture(t) {
       assert.equal(row.authToken, state.token);
       state.requests.push({ method: row.method, params: row.params });
       if (state.respond) return state.respond(socket, row);
-      const result = row.method === "agent.list" ? listing : { worktree };
+      const result = state.result ?? (row.method === "agent.list" ? listing : { worktree });
       const reply = {
         id: row.id,
         _meta: { runtimeId: state.replyId ?? state.runtimeId },
@@ -129,6 +129,32 @@ test("the Grid inventory reads only the verified local host and preserves all ow
   ]);
   assert.equal(state.reads, 2);
   assert.deepEqual(state.commands, []);
+});
+
+test("one bounded worktree.ps read uses the verified profile without opening generic RPC", async (t) => {
+  const state = fixture(t);
+  state.result = { worktrees: [{ worktreeId: worktree.id, agents: [] }], totalCount: 1 };
+  assert.deepEqual(await readWorktrees(), state.result);
+  assert.deepEqual(state.requests, [{ method: "worktree.ps", params: { limit: 10000 } }]);
+  await assert.rejects(callNative(state.runtimeId, "worktree.ps", {}), { code: "not_permitted" });
+  state.result = {};
+  await assert.rejects(readWorktrees(), { code: "action_failed" });
+  state.refuse = "runtime_access_denied";
+  await assert.rejects(readWorktrees(), { code: "not_permitted" });
+  state.refuse = "rate_limited";
+  await assert.rejects(readWorktrees(), { code: "rate_limited" });
+  state.replyId = "other";
+  await assert.rejects(readWorktrees(), { code: "conflict" });
+  await assert.rejects(readWorktrees(AbortSignal.abort()), { code: "cancelled" });
+  assert.deepEqual(state.commands, []);
+});
+
+test("an unavailable worktree.ps falls back once to the same-profile one-shot CLI", async (t) => {
+  const state = fixture(t);
+  state.refuse = "method_not_found";
+  state.execute = (finish) => finish(null, JSON.stringify({ ok: true, result: { worktrees: [] } }));
+  assert.deepEqual(await readWorktrees(), { worktrees: [] });
+  assert.deepEqual(state.commands, [["worktree", "ps", "--limit", "10000", "--json"]]);
 });
 
 test("fresh reads follow a rotated runtime and reject old replies or revoked permissions", async (t) => {
