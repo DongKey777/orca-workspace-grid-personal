@@ -755,11 +755,37 @@ for (const mode of ["pending", "complete", "removed", "revised"]) {
     assert.equal(latest.entries.at(-1).sequence, 12);
     assert.deepEqual(await access("other-panel"), denied);
     assert.deepEqual(await access(panel), retained ? allowed : denied);
+    if (mode === "complete") {
+      await grid.read({ id, retainHistory: false, ifVersion: latest.version }, undefined, panel);
+      assert.deepEqual(await access(panel), denied);
+    }
     page.epoch = "epoch-b";
     await grid.read({ id }, undefined, panel);
     assert.deepEqual(await access(panel), denied);
   });
 }
+
+test("a disjoint live window retires a pending older page before it grants access", async () => {
+  const { grid, page } = fixture();
+  const panel = "reader";
+  page.items = [{ ...page.items[0], sequence: 90, itemId: "previous" }];
+  page.hasOlder = true;
+  const first = await grid.read({ id }, undefined, panel);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  page.before = async () => {
+    started.resolve();
+    await release.promise;
+    const entry = { itemId: "late", sequence: 89, ...message("assistant", inline) };
+    return { ok: true, page: { ...page, direction: "before", items: [entry] } };
+  };
+  const pending = grid.older({ id, token: first.older }, undefined, panel);
+  await started.promise;
+  page.items = [{ ...page.items[0], sequence: 300, itemId: "current" }];
+  await grid.read({ id, retainHistory: true }, undefined, panel);
+  release.resolve();
+  await assert.rejects(pending, { code: "conflict" });
+});
 
 test("an empty history page advances without listing all sessions again", async () => {
   const { grid, page, reads } = fixture();
