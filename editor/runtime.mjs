@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 48234b2e097e8f42268957f2ef34ac2c9c5366bb19961f5a4c8e134ea91acfd5
-// Payload SHA-256 0721c2b15f83034c731a06d6c579153f11a1263f97a1b9bb874f3b6613fa7f2f
+// Sources SHA-256 718abee8566000569279854541483284d8b030514af0e03e9f07ec92bd91d76e
+// Payload SHA-256 141302c2de98a5cd0054a19d38335271c84fbbf7173b7a53118109cb3dcac9fb
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -11487,6 +11487,39 @@ function ago(ts) {
   if (mins < 1440) return Math.floor(mins / 60) + "시간";
   return Math.floor(mins / 1440) + "일";
 }
+function sameTreeRows(before, after, searchByState = false) {
+  if (before.length !== after.length) return false;
+  const old = [];
+  const next = [];
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i], b = after[i];
+    if (a.key !== b.key || a.name !== b.name || a.current !== b.current || a.children.length !== b.children.length)
+      return false;
+    old.push(...a.children);
+    next.push(...b.children);
+  }
+  for (let i = 0; i < old.length; i++) {
+    const a = old[i], b = next[i];
+    if (a.key !== b.key || a.name !== b.name || a.current !== b.current || a.branches.length !== b.branches.length || a.children.length !== b.children.length || !a.children.every(
+      (s, k) => sameSessionLabels(s, b.children[k]) && (!searchByState || s.state === b.children[k].state)
+    ))
+      return false;
+    const x = a.info, y = b.info;
+    if (x !== y && (x?.workspaceId !== y?.workspaceId || x?.project !== y?.project || x?.projectId !== y?.projectId || x?.main !== y?.main || x?.unread !== y?.unread || x?.sleeping !== y?.sleeping || x?.collapsed !== y?.collapsed || !!x?.lastActivityAt !== !!y?.lastActivityAt))
+      return false;
+    old.push(...a.branches);
+    next.push(...b.branches);
+  }
+  return true;
+}
+function updateAges(ages, worktrees2) {
+  for (const info of worktrees2) {
+    const node = ages.get(info.workspaceId);
+    if (!node || !info.lastActivityAt) continue;
+    const time2 = ago(info.lastActivityAt);
+    if (node.textContent !== time2) node.textContent = time2;
+  }
+}
 function terms(value) {
   return value.normalize().toLowerCase().match(/\S+/g) ?? [];
 }
@@ -11565,7 +11598,7 @@ function guides(row, line) {
   for (let p = line.rail; p; p = p.rail)
     stroke("rail", "lineage-ancestor").style.setProperty("--ancestor", p.depth * indent + "px");
 }
-function workspaceCard(line, folded, toggle, surface) {
+function workspaceCard(line, folded, toggle, surface, ages) {
   const { item, name: name2, branchKey, count, chats } = line;
   const { info } = item;
   const picker2 = surface === "picker";
@@ -11601,7 +11634,11 @@ function workspaceCard(line, folded, toggle, surface) {
       )
     );
   }
-  if (info?.lastActivityAt) details.append(element("span", "lineage-age", ago(info.lastActivityAt)));
+  if (info?.lastActivityAt) {
+    const age = element("span", "lineage-age", ago(info.lastActivityAt));
+    ages.set(info.workspaceId, age);
+    details.append(age);
+  }
   if (interactive) {
     const key2 = chats.length ? item.key : branchKey;
     heading.ariaExpanded = String(expanded);
@@ -11811,16 +11848,12 @@ function label(s) {
 function sessionState(state) {
   return agentStatusLabel(state) ?? statusLabel(state);
 }
-function chatRow(s, selected, current) {
+function chatRow(s, selected, current, pick) {
   const row = element("div", "result compact-agent-row worktree-agent-row-hover");
   const agent = formatAgentTypeLabel(s.agent);
   const name2 = title(s);
-  const age = ago(s.updatedAt);
   const where = selected.indexOf(s.id);
   const location2 = s.id === current ? "현재" : where >= 0 ? where + 1 + "번 칸" : "";
-  const caption = [pinned.has(s.id) && "고정", agent, sessionState(s.state), age, location2].filter(Boolean).join(" · ");
-  row.title = name2 + "\n" + label(s) + " · " + caption;
-  row.setAttribute("aria-label", name2 + " · " + caption);
   if (s.id === current) {
     row.dataset.current = "true";
     row.setAttribute("aria-current", "true");
@@ -11828,11 +11861,36 @@ function chatRow(s, selected, current) {
   const line = element("span", "clip picker-content");
   line.append(element("span", "picker-name", name2));
   if (agent && agent !== name2) line.append(element("span", "picker-agent", " - " + agent));
-  row.append(agentStatusGlyph(s.state), agentGlyph(s.agent), line);
+  let session = s;
+  row.onclick = () => pick(session);
+  let status2 = agentStatusGlyph(s.state);
+  row.append(status2, agentGlyph(s.agent), line);
   if (pinned.has(s.id)) row.append(element("span", "picker-open", "고정"));
   if (location2) row.append(element("span", "picker-open", location2));
-  if (age) row.append(element("span", "picker-age", age));
-  return row;
+  let age;
+  const time2 = element("span", "picker-age");
+  function update(next) {
+    const text = ago(next.updatedAt);
+    const changed = session.state !== next.state;
+    session = next;
+    if (!changed && text === age) return;
+    if (changed) {
+      const fresh = agentStatusGlyph(next.state);
+      row.replaceChild(fresh, status2);
+      status2 = fresh;
+    }
+    if (age !== text) {
+      age = text;
+      time2.textContent = text;
+      if (!text) time2.remove();
+      else if (!time2.parentNode) row.append(time2);
+    }
+    const caption = [pinned.has(s.id) && "고정", agent, sessionState(next.state), text, location2].filter(Boolean).join(" · ");
+    row.title = name2 + "\n" + label(s) + " · " + caption;
+    row.setAttribute("aria-label", name2 + " · " + caption);
+  }
+  update(s);
+  return { row, update };
 }
 function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 = []) {
   const pane = origin.closest("[data-slot]");
@@ -11861,22 +11919,23 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   const notice2 = element("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요.");
   notice2.hidden = !partial2;
   box.append(notice2);
-  let tree;
+  let tree = sessionTree(sessions3, current, pinned, worktrees2);
+  const rows = /* @__PURE__ */ new Map();
+  const ages = /* @__PURE__ */ new Map();
   const searchIndex = /* @__PURE__ */ new Map();
-  function indexSessions() {
-    tree = sessionTree(sessions3, current, pinned, worktrees2);
-    searchIndex.clear();
-    for (const s of sessions3) {
-      const text = [
-        label(s),
-        title(s),
-        s.agent,
-        formatAgentTypeLabel(s.agent),
-        sessionState(s.state),
-        s.id
-      ];
-      searchIndex.set(s, text.join(" ").normalize().toLowerCase());
-    }
+  function searchText(s) {
+    const cached = searchIndex.get(s);
+    if (cached !== void 0) return cached;
+    const text = [
+      label(s),
+      title(s),
+      s.agent,
+      formatAgentTypeLabel(s.agent),
+      sessionState(s.state),
+      s.id
+    ].join(" ").normalize().toLowerCase();
+    searchIndex.set(s, text);
+    return text;
   }
   let query = [];
   const temporary = /* @__PURE__ */ new Set();
@@ -11900,30 +11959,27 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   function position2() {
     if (!anchor.isConnected) return dismiss(false);
     const rect = anchor.getBoundingClientRect();
+    const { innerWidth: innerWidth2, innerHeight: innerHeight2 } = window;
     const margin = 6;
-    const below = window.innerHeight - rect.bottom - 4 - margin;
+    const below = innerHeight2 - rect.bottom - 4 - margin;
     const above = rect.top - 4 - margin;
     const flip = below < 340 && above > below;
-    const height = Math.min(
-      430,
-      Math.max(150, flip ? above : below),
-      window.innerHeight - 2 * margin
-    );
-    const width = Math.min(pickerWidth, window.innerWidth - 2 * margin);
+    const height = Math.min(430, Math.max(150, flip ? above : below), innerHeight2 - 2 * margin);
+    const width = Math.min(pickerWidth, innerWidth2 - 2 * margin);
     box.style.width = width + "px";
     box.style.maxHeight = height + "px";
-    box.style.left = Math.max(margin, Math.min(Math.round(rect.left), window.innerWidth - margin - width)) + "px";
+    box.style.left = Math.max(margin, Math.min(Math.round(rect.left), innerWidth2 - margin - width)) + "px";
     const offset = Math.max(
       margin,
       Math.min(
-        Math.round(flip ? window.innerHeight - rect.top + 4 : rect.bottom + 4),
-        window.innerHeight - height - margin
+        Math.round(flip ? innerHeight2 - rect.top + 4 : rect.bottom + 4),
+        innerHeight2 - height - margin
       )
     );
     box.style.top = flip ? "auto" : offset + "px";
     box.style.bottom = flip ? offset + "px" : "auto";
   }
-  function highlight2(index, scroll = false) {
+  function highlight2(index, scroll = false, restoreTop) {
     if (!choices.length) return;
     function selected2(row2, on) {
       if (row2 instanceof HTMLButtonElement) row2.toggleAttribute("data-selected", on);
@@ -11935,6 +11991,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
     selected2(row, true);
     input.setAttribute("aria-activedescendant", row.id);
     if (scroll) {
+      if (restoreTop !== void 0) list.scrollTop = restoreTop;
       const bounds = list.getBoundingClientRect();
       const position3 = row.getBoundingClientRect();
       const inset = choices[cursor].parent < 0 ? 0 : parseFloat(getComputedStyle(list).scrollPaddingTop);
@@ -11962,6 +12019,8 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
     const scroll = keep ? list.scrollTop : 0;
     cursor = -1;
     choices.length = 0;
+    rows.clear();
+    ages.clear();
     input.removeAttribute("aria-activedescendant");
     const fragment = document.createDocumentFragment();
     list.classList.toggle("has-worktrees", !!worktrees2.length);
@@ -11983,7 +12042,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
       heading.setAttribute("aria-owns", group2.id);
     }
     for (const project of tree) {
-      const lines3 = projectLines(project, query, (s) => searchIndex.get(s), folded);
+      const lines3 = projectLines(project, query, searchText, folded);
       if (!lines3.length) continue;
       const frame2 = element("div", "picker-project");
       const heading = element("div", "picker-heading");
@@ -12014,7 +12073,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
       const badges = /* @__PURE__ */ new Map();
       for (const line of lines3) {
         const { depth, item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "picker");
+        const card = workspaceCard(line, folded, toggle, "picker", ages);
         const row = card.heading;
         group2.append(card.row);
         row.setAttribute("aria-level", String(depth + 2));
@@ -12040,12 +12099,13 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
         if (!card.expanded || !chats.length) continue;
         groupFor(row, card.group);
         for (const s of chats) {
-          const chat = chatRow(s, selected, current);
+          const view = chatRow(s, selected, current, choose2);
+          rows.set(s.id, view);
+          const chat = view.row;
           chat.setAttribute("aria-level", String(depth + 3));
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
           if (!query.length && s.id === current) target = chatIndex;
-          chat.onclick = () => choose2(s);
           card.group.append(chat);
         }
       }
@@ -12060,9 +12120,8 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
       fragment.append(empty);
     }
     list.replaceChildren(fragment);
-    list.scrollTop = scroll;
     const prior = keep ? choices.findIndex((choice) => choice.key === keep) : -1;
-    highlight2(prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat), true);
+    highlight2(prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat), true, scroll);
   }
   close2.onclick = () => dismiss();
   input.oninput = () => {
@@ -12072,17 +12131,23 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   };
   function update(latest, incomplete, catalogue = worktrees2) {
     if (signal.aborted) return;
-    notice2.hidden = !incomplete;
-    if (catalogue === worktrees2 && latest.length === sessions3.length && latest.every((s, i) => {
+    if (notice2.hidden !== !incomplete) notice2.hidden = !incomplete;
+    const unchanged = catalogue === worktrees2 && latest.length === sessions3.length && latest.every((s, i) => {
       const before = sessions3[i];
       return before.state === s.state && before.updatedAt === s.updatedAt && sameSessionLabels(before, s);
-    }))
-      return;
-    const selectedKey = choices[cursor]?.key;
-    sessions3 = latest;
-    worktrees2 = catalogue;
-    indexSessions();
-    draw2(selectedKey);
+    });
+    if (!unchanged) {
+      const prior = tree;
+      const sameMode = !!worktrees2.length === !!catalogue.length;
+      sessions3 = latest;
+      worktrees2 = catalogue;
+      tree = sessionTree(sessions3, current, pinned, worktrees2);
+      searchIndex.clear();
+      if (!sameMode || !sameTreeRows(prior, tree, query.length > 0))
+        return draw2(choices[cursor]?.key);
+    }
+    updateAges(ages, worktrees2);
+    for (const s of sessions3) rows.get(s.id)?.update(s);
   }
   box.onkeydown = (e) => {
     e.stopPropagation();
@@ -12129,7 +12194,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   document.addEventListener(
     "scroll",
     (e) => {
-      if (e.target !== list) position2();
+      if (e.target instanceof Node && e.target.contains(anchor)) position2();
     },
     { capture: true, signal }
   );
@@ -12137,7 +12202,6 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   origin.setAttribute("aria-expanded", "true");
   document.body.append(box);
   position2();
-  indexSessions();
   draw2();
   input.focus({ preventScroll: true });
   return { dismiss, update };
@@ -12222,6 +12286,7 @@ function createRail(pick, close2, refresh) {
   let sessions3 = [];
   let worktrees2 = [];
   let tree = [];
+  const ages = /* @__PURE__ */ new Map();
   const collapsed2 = branchFolds();
   const temporary = /* @__PURE__ */ new Set();
   let slots = [];
@@ -12391,7 +12456,7 @@ function createRail(pick, close2, refresh) {
     ].filter(Boolean).join(" · ");
     if (row.title !== tooltip) row.title = tooltip;
   }
-  function indexSessions() {
+  function indexSessions(projected) {
     const nextRows = /* @__PURE__ */ new Map();
     const nextGroups = /* @__PURE__ */ new Map();
     for (const s of sessions3) {
@@ -12425,7 +12490,7 @@ function createRail(pick, close2, refresh) {
     }
     rows = nextRows;
     groups = nextGroups;
-    tree = worktrees2.length ? sessionTree(sessions3, null, pinned, worktrees2) : [];
+    tree = projected ?? (worktrees2.length ? sessionTree(sessions3, null, pinned, worktrees2) : []);
     dirty2 = false;
   }
   function reconcile(parent2, children) {
@@ -12501,7 +12566,7 @@ function createRail(pick, close2, refresh) {
       if (folded.has(project.key)) continue;
       for (const line of lines3) {
         const { item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "rail");
+        const card = workspaceCard(line, folded, toggle, "rail", ages);
         card.row.classList.add("rail-group");
         card.row.ariaLabel = line.name;
         card.heading.dataset.key = item.key;
@@ -12517,13 +12582,14 @@ function createRail(pick, close2, refresh) {
     }
     return sections;
   }
-  function draw2(reset = false) {
+  function draw2(reset = false, projected) {
     const focus2 = document.activeElement;
     const focused = focus2 instanceof HTMLButtonElement && list.contains(focus2) ? focus2 : null;
     const top = reset ? 0 : list.scrollTop;
-    if (dirty2) indexSessions();
+    if (dirty2) indexSessions(projected);
     const query = terms(search.value);
     visible2.length = 0;
+    ages.clear();
     const sections = worktrees2.length ? projectSections(query) : flatSections(query);
     if (!sections.length) {
       const message = sessions3.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
@@ -12576,27 +12642,37 @@ function createRail(pick, close2, refresh) {
       notify();
     }
     sending2 = inFlight;
-    if (worktrees2 !== catalogue) {
-      worktrees2 = catalogue;
-      dirty2 = true;
-    }
-    if (!dirty2 && next !== sessions3) {
-      dirty2 = next.length !== sessions3.length;
-      for (let i = 0; !dirty2 && i < next.length; i++) {
-        const s = next[i], prev = sessions3[i];
-        dirty2 = !sameSessionLabels(s, prev);
-        if (!dirty2 && s.state !== prev.state) {
-          if (node.hidden) dirty2 = true;
-          else updateStatus(rows.get(s.id), s);
+    let projected;
+    if (!dirty2 && (next !== sessions3 || worktrees2 !== catalogue)) {
+      dirty2 = worktrees2 !== catalogue || next.length !== sessions3.length || next.some(
+        (s, i) => !sameSessionLabels(s, sessions3[i]) || worktrees2.length && s.updatedAt !== sessions3[i].updatedAt
+      );
+      if (dirty2 && worktrees2.length && catalogue.length && !node.hidden) {
+        projected = sessionTree(next, null, pinned, catalogue);
+        dirty2 = !sameTreeRows(tree, projected);
+        if (!dirty2) tree = projected;
+      }
+      if (!dirty2) {
+        if (!node.hidden) updateAges(ages, catalogue);
+        for (let i = 0; i < next.length; i++) {
+          const s = next[i];
+          if (!projected && sessions3[i].state === s.state) continue;
+          const item = rows.get(s.id);
+          if (node.hidden) {
+            dirty2 = true;
+            break;
+          }
+          if (item.indicator.dataset.state !== s.state) updateStatus(item, s);
         }
       }
     }
+    worktrees2 = catalogue;
     sessions3 = next;
     slots = selected;
     active3 = index;
     writable = enabled;
     if (node.hidden) return;
-    if (dirty2) draw2();
+    if (dirty2) draw2(false, projected);
     else markSlots();
   }
   return { node, search, update, remember, reopen };

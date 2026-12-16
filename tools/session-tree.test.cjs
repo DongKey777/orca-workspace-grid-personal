@@ -359,7 +359,7 @@ async function run() {
       paneKey: "test-order-" + i,
       repo: "프로젝트 정렬",
       workspace: "Order cases",
-      updatedAt: 11000 + i,
+      updatedAt: Date.now() - 600000 + i,
       state: "done",
     }));
     const stored = new Map();
@@ -402,20 +402,45 @@ async function run() {
         );
     }
     await assertVisibleOrder();
+    const retained = await page.evaluateHandle(() => ({
+      selected: document.querySelector(".picker .result[aria-selected=true]"),
+      another: document.querySelectorAll(".picker .result")[1],
+      card: document.querySelector(".rail-list .lineage-card"),
+    }));
     const touched = suite.shift();
-    suite.push({ ...touched, updatedAt: 12000, state: "working" });
+    suite.push({ ...touched, updatedAt: Date.now(), state: "working" });
     await refreshOrder();
     await page.waitForFunction(
       () => document.querySelector(".rail-session [data-state=working]") !== null,
     );
     await assertVisibleOrder();
-    assert.match(await active(), /^Build plan/);
+    assert.match(await active(), /^Build plan.*작업 중.*지금/);
+    assert.ok(await focused(input));
+    assert.ok(
+      await retained.evaluate(
+        ({ selected, another, card }) =>
+          selected.isConnected &&
+          another.isConnected &&
+          card.isConnected &&
+          selected.querySelector(".picker-age").textContent === "지금" &&
+          selected.querySelector("[data-grid-picker]").title === "작업 중",
+      ),
+      "a reply must update the status and age without detaching the selected chat or its neighbors",
+    );
+    await retained.dispose();
+    await input.fill("작업 중");
+    assert.equal(await results.count(), 1);
     grid = restartWorker();
     suite.at(-1).state = "waiting";
     await refreshOrder();
     await page.waitForFunction(
       () => document.querySelector(".rail-session [data-state=waiting]") !== null,
     );
+    assert.equal(await results.count(), 0);
+    await input.fill("입력 대기");
+    assert.equal(await results.count(), 1);
+    assert.match(await active(), /^Build plan.*입력 대기 중/);
+    await input.fill("");
     await assertVisibleOrder();
     assert.match(await active(), /^Build plan/);
     await input.press("ArrowDown");

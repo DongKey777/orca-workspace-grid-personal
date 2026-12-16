@@ -13,7 +13,9 @@ import {
   branchFolds,
   projectLines,
   projectMark,
+  sameTreeRows,
   terms,
+  updateAges,
   workspaceCard,
 } from "./lineage";
 import { element as el } from "./markdown";
@@ -69,6 +71,7 @@ export function createRail(
   let sessions: Session[] = [];
   let worktrees: readonly WorkspaceInfo[] = [];
   let tree: Project[] = [];
+  const ages = new Map<string, HTMLElement>();
   const collapsed = branchFolds();
   const temporary = new Set<string>();
   let slots: (string | null)[] = [];
@@ -256,7 +259,7 @@ export function createRail(
     if (row.title !== tooltip) row.title = tooltip;
   }
 
-  function indexSessions() {
+  function indexSessions(projected?: Project[]) {
     const nextRows = new Map<string, Row>();
     const nextGroups = new Map<string, HTMLElement>();
     for (const s of sessions) {
@@ -290,7 +293,7 @@ export function createRail(
     }
     rows = nextRows;
     groups = nextGroups;
-    tree = worktrees.length ? sessionTree(sessions, null, pinned, worktrees) : [];
+    tree = projected ?? (worktrees.length ? sessionTree(sessions, null, pinned, worktrees) : []);
     dirty = false;
   }
 
@@ -369,7 +372,7 @@ export function createRail(
       if (folded.has(project.key)) continue;
       for (const line of lines) {
         const { item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "rail");
+        const card = workspaceCard(line, folded, toggle, "rail", ages);
         card.row.classList.add("rail-group");
         card.row.ariaLabel = line.name;
         card.heading.dataset.key = item.key;
@@ -386,13 +389,14 @@ export function createRail(
     return sections;
   }
 
-  function draw(reset = false) {
+  function draw(reset = false, projected?: Project[]) {
     const focus = document.activeElement;
     const focused = focus instanceof HTMLButtonElement && list.contains(focus) ? focus : null;
     const top = reset ? 0 : list.scrollTop;
-    if (dirty) indexSessions();
+    if (dirty) indexSessions(projected);
     const query = terms(search.value);
     visible.length = 0;
+    ages.clear();
     const sections = worktrees.length ? projectSections(query) : flatSections(query);
     if (!sections.length) {
       const message = sessions.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
@@ -457,28 +461,42 @@ export function createRail(
       notify();
     }
     sending = inFlight;
-    if (worktrees !== catalogue) {
-      worktrees = catalogue;
-      dirty = true;
-    }
-    if (!dirty && next !== sessions) {
-      dirty = next.length !== sessions.length;
-      for (let i = 0; !dirty && i < next.length; i++) {
-        const s = next[i],
-          prev = sessions[i];
-        dirty = !sameSessionLabels(s, prev);
-        if (!dirty && s.state !== prev.state) {
-          if (node.hidden) dirty = true;
-          else updateStatus(rows.get(s.id)!, s);
+    let projected: Project[] | undefined;
+    if (!dirty && (next !== sessions || worktrees !== catalogue)) {
+      dirty =
+        worktrees !== catalogue ||
+        next.length !== sessions.length ||
+        next.some(
+          (s, i) =>
+            !sameSessionLabels(s, sessions[i]) ||
+            (worktrees.length && s.updatedAt !== sessions[i].updatedAt),
+        );
+      if (dirty && worktrees.length && catalogue.length && !node.hidden) {
+        projected = sessionTree(next, null, pinned, catalogue);
+        dirty = !sameTreeRows(tree, projected);
+        if (!dirty) tree = projected;
+      }
+      if (!dirty) {
+        if (!node.hidden) updateAges(ages, catalogue);
+        for (let i = 0; i < next.length; i++) {
+          const s = next[i];
+          if (!projected && sessions[i].state === s.state) continue;
+          const item = rows.get(s.id)!;
+          if (node.hidden) {
+            dirty = true;
+            break;
+          }
+          if (item.indicator.dataset.state !== s.state) updateStatus(item, s);
         }
       }
     }
+    worktrees = catalogue;
     sessions = next;
     slots = selected;
     active = index;
     writable = enabled;
     if (node.hidden) return;
-    if (dirty) draw();
+    if (dirty) draw(false, projected);
     else markSlots();
   }
   return { node, search, update, remember, reopen };
