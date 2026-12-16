@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 7e1407e9d490749ba52f731d327340f415568c0d7d62c5c3e8a4a9f0c18d0a76
-// Payload SHA-256 7b7b41d89f978472e754fdbc1fa1f6fba1bb18992f780f3adb9708b264b7a5af
+// Sources SHA-256 96368138b7e0a3999732e17bbc2a084c91fa579be1715836300a5d2fdff3e3b2
+// Payload SHA-256 a463e1746ff5090206b115bf986fac7bae3c6e7f73007b5a173b251d54fa6727
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -14770,9 +14770,9 @@ var Cell = class {
     this.suggestion.update(allowed ? this.promptSuggestion : void 0);
   }
   resumeFollowing() {
+    if (this.expandedHistory || this.olderRequest) this.expandedHistory = "returned";
     this.cancelOlder();
     this.following = true;
-    if (this.expandedHistory) this.expandedHistory = "returned";
   }
   followLatest() {
     this.resumeFollowing();
@@ -15115,9 +15115,15 @@ var Cell = class {
         if (this.disposed || this.id !== id || !lookup.has(id)) throw { code: "cancelled" };
         this.again = false;
         this.readPending = [];
+        const trim = this.expandedHistory === "returned" && this.canTrimHistory();
         return orca.plugin.request(
           "grid.read",
-          { id, limit: 100, ...this.version ? { ifVersion: this.version } : {} },
+          {
+            id,
+            limit: 100,
+            ...this.version && !trim ? { ifVersion: this.version } : {},
+            ...!this.loaded || trim ? { retainHistory: false } : this.olderRequest || this.expandedHistory ? { retainHistory: true } : {}
+          },
           { timeoutMs: 3e4 }
         );
       });

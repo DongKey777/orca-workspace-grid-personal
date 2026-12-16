@@ -65,22 +65,34 @@ export function createPreviews(call, targetFor, launch, { gridWorkspace, cli, im
     };
   }
 
-  function grant(caller, page, earlier = false) {
+  function grant(caller, page, earlier = false, retained) {
     if (!caller) return;
     const slot = JSON.stringify([caller, page.id]);
-    const previous = grants.get(slot);
-    if (earlier && previous?.scope !== page.scope) return;
-    const older = previous && previous.scope === page.scope ? previous.older : new Set();
-    const keys = earlier ? new Set(previous?.keys) : new Set();
+    const prior = grants.get(slot);
+    const previous = prior?.scope === page.scope ? prior : undefined;
+    if (earlier && !previous) return;
+    const older = retained ? new Set() : (previous?.older ?? new Set());
+    const rows = new Map(earlier ? previous.rows : undefined);
+    if (previous && retained?.size) {
+      for (const [id, files] of previous.rows) {
+        if (!retained.has(id)) continue;
+        rows.set(id, files);
+        for (const key of files) older.add(key);
+      }
+    }
+    const keys = new Set(earlier ? previous.keys : undefined);
     for (const entry of page.entries) {
-      if (entry.role !== "user") continue;
-      for (const { key } of entry.files ?? []) {
+      if (entry.role !== "user" || !entry.files?.length) continue;
+      const files = [];
+      for (const { key } of entry.files) {
         const ref = refs.get(key);
         if (ref && ref.id === page.id && ref.scope === page.scope) {
           keys.add(key);
           if (earlier) older.add(key);
+          files.push(key);
         }
       }
+      if (entry.itemId && files.length) rows.set(entry.itemId, files);
     }
     if (!earlier) {
       for (const card of page.queue?.cards ?? []) {
@@ -95,7 +107,8 @@ export function createPreviews(call, targetFor, launch, { gridWorkspace, cli, im
       else older.delete(key);
     }
     grants.delete(slot);
-    if (page.scope) grants.set(slot, { scope: page.scope, keys, older });
+    while (rows.size > 2048) rows.delete(rows.keys().next().value);
+    if (page.scope) grants.set(slot, { scope: page.scope, keys, older, rows });
     if (grants.size > 64) grants.delete(grants.keys().next().value);
   }
 

@@ -159,7 +159,7 @@ function recentImages() {
 
 // Match the editor's prepend and overlap logic. When the tail advances, an
 // expanded transcript still displays the prefix that just left the tail.
-function grantWindow(previous, page, earlier, refs) {
+function grantWindow(previous, page, earlier, refs, retained) {
   let rows = page.entries.map((row) => ({
     id: row.itemId,
     keys: row.images?.map((image) => image.key),
@@ -168,6 +168,11 @@ function grantWindow(previous, page, earlier, refs) {
   if (earlier) {
     const ids = new Set(previous?.rows.map((row) => row.id));
     rows = [...rows.filter((row) => row.id && !ids.has(row.id)), ...(previous?.rows ?? [])];
+  } else if (retained) {
+    if (previous && retained.size) {
+      rows = [...previous.rows.filter((row) => retained.has(row.id)), ...rows];
+      expanded = true;
+    }
   } else if (previous?.expanded && rows[0]?.id) {
     const overlap = previous.rows.findIndex((row) => row.id === rows[0].id);
     if (overlap >= 0) {
@@ -263,13 +268,13 @@ export function imageService(call, targetFor, store) {
   }
 
   // Each editor may load only references returned by its own latest history pages.
-  function grant(caller, page, earlier = false) {
+  function grant(caller, page, earlier = false, retained) {
     if (!caller) return;
     const slot = JSON.stringify([caller, page.id]);
     const previous = grants.get(slot);
     if (earlier && previous && previous.scope !== page.scope) return;
     const same = previous?.scope === page.scope ? previous : undefined;
-    const next = grantWindow(same, page, earlier, refs);
+    const next = grantWindow(same, page, earlier, refs, retained);
     grants.delete(slot);
     if (next.keys.size || next.expanded || page.older || next.rows.length) grants.set(slot, next);
     while (grants.size > 64) grants.delete(grants.keys().next().value);

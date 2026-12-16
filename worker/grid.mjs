@@ -628,21 +628,24 @@ export function createGrid(
       return;
     return target.worktreeId;
   }
-  function deliver(result, target, caller, ifVersion, earlier = false) {
+  function deliver(result, target, caller, request) {
     const { edge, ...data } = result;
+    const { ifVersion } = request;
+    const earlier = !!request.earlier;
+    const retained = pages.publish(caller, target, data, request);
     remember(data, target);
     const older =
       edge && target
         ? pages.register(data.id, target, { ...edge, sessionId: target.sessionId }, caller)
         : undefined;
-    images.grant(caller, data, earlier);
-    details.grant(caller, data, earlier);
-    visuals.grant(caller, data, target, earlier);
+    images.grant(caller, data, earlier, retained);
+    details.grant(caller, data, earlier, retained);
+    visuals.grant(caller, data, target, earlier, retained);
     if (target) {
       changes.grant(caller, data);
-      changes.messages.grant(caller, data, earlier);
+      changes.messages.grant(caller, data, earlier, retained);
     }
-    previews.grant(caller, data, earlier);
+    previews.grant(caller, data, earlier, retained);
     if (earlier)
       return { id: data.id, entries: data.entries, scope: data.scope, ...(older ? { older } : {}) };
     questions.grant(caller, data);
@@ -669,7 +672,8 @@ export function createGrid(
     return deliver(data, ...args);
   }
   async function older(input, signal, caller) {
-    const { page, target } = await pages.read(input, signal, caller);
+    const { page, target, window } = await pages.read(input, signal, caller);
+    if (!window) throw failure("conflict");
     const owner = cached?.owners.get(input.id);
     const raw = await nativeHistory(
       native,
@@ -682,13 +686,15 @@ export function createGrid(
     );
     delete raw.queue;
     const data = history(input.id, raw, 200);
-    const response = await deliverCurrent(owner, signal, data, target, caller, undefined, true);
+    const response = await deliverCurrent(owner, signal, data, target, caller, { earlier: window });
     if (response.older === input.token) delete response.older;
     return response;
   }
   async function read(input, signal, caller) {
-    validate(input, ["id", "limit", "ifVersion"]);
-    const { id, limit = 100, ifVersion } = input;
+    validate(input, ["id", "limit", "ifVersion", "retainHistory"]);
+    const { id, limit = 100, ifVersion, retainHistory } = input;
+    if (retainHistory !== undefined && typeof retainHistory !== "boolean")
+      throw failure("invalid_params");
     if (ifVersion !== undefined && (typeof ifVersion !== "string" || ifVersion.length > 128)) {
       throw failure("invalid_params");
     }
@@ -706,7 +712,10 @@ export function createGrid(
         await nativeHistory(native, target, id, limit, images, livePage, previews, questions),
         limit,
       );
-      const response = await deliverCurrent(owner, signal, data, target, caller, ifVersion);
+      const response = await deliverCurrent(owner, signal, data, target, caller, {
+        ifVersion,
+        retainHistory,
+      });
       if (frame.liveRevision) {
         live.confirm?.(id, caller, frame);
         response.liveRevision = frame.liveRevision;
@@ -731,7 +740,7 @@ export function createGrid(
       reads.set(key, result);
     }
     const data = await reads.get(key);
-    return deliverCurrent(owner, signal, data, target, caller, ifVersion);
+    return deliverCurrent(owner, signal, data, target, caller, { ifVersion, retainHistory });
   }
 
   async function send(input, signal) {

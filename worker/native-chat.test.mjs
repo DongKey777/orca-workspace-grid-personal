@@ -901,6 +901,9 @@ test("a panel page never strands a sibling on the wrong side of a shared sequenc
       ["a", "b"],
     );
     const oneGroup = await grid.read({ id, limit: 1 }, undefined, panel);
-    assert.deepEqual(oneGroup.entries.map((entry) => entry.itemId), ["a", "b"]);
+    assert.deepEqual(
+      oneGroup.entries.map((entry) => entry.itemId),
+      ["a", "b"],
+    );
   }
 });

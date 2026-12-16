@@ -1367,9 +1367,9 @@ class Cell {
     this.suggestion.update(allowed ? this.promptSuggestion : undefined);
   }
   private resumeFollowing() {
+    if (this.expandedHistory || this.olderRequest) this.expandedHistory = "returned";
     this.cancelOlder();
     this.following = true;
-    if (this.expandedHistory) this.expandedHistory = "returned";
   }
   private followLatest() {
     this.resumeFollowing();
@@ -1831,9 +1831,19 @@ class Cell {
         // The queued read already covers all stream notifications seen before dispatch.
         this.again = false;
         this.readPending = [];
+        const trim = this.expandedHistory === "returned" && this.canTrimHistory();
         return orca.plugin.request(
           "grid.read",
-          { id, limit: 100, ...(this.version ? { ifVersion: this.version } : {}) },
+          {
+            id,
+            limit: 100,
+            ...(this.version && !trim ? { ifVersion: this.version } : {}),
+            ...(!this.loaded || trim
+              ? { retainHistory: false }
+              : this.olderRequest || this.expandedHistory
+                ? { retainHistory: true }
+                : {}),
+          },
           { timeoutMs: 30000 },
         );
       });

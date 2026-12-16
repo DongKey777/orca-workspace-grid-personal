@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 const SESSION = /^[A-Za-z0-9_-]{8,128}$/;
 const MAX_TOKENS = 1024;
 const PAGE_LIMIT = 50;
+const WINDOW_EDGE = 2048;
 
 function refuse(code) {
   throw Object.assign(new Error(code), { code });
@@ -30,6 +31,38 @@ export function historyBoundary(page) {
 export function createOlder(call, targetFor) {
   const secret = randomBytes(32);
   const tokens = new Map();
+  const windows = new Map();
+
+  function publish(caller, target, page, { earlier, retainHistory }) {
+    if (!caller) return;
+    const key = JSON.stringify([caller, page.id]);
+    let current = windows.get(key);
+    if (!page.scope || current?.scope !== page.scope || current.generation !== target?.generation)
+      current = undefined;
+    const ids = page.entries.map((row) => row.itemId);
+    let retained;
+    if (earlier) {
+      if (current !== earlier) refuse("conflict");
+      const visible = new Set(current.ids);
+      current.ids = [...ids.filter((id) => id && !visible.has(id)), ...current.ids];
+      current.browsing = true;
+    } else {
+      const browsing = retainHistory ?? current?.browsing;
+      const overlap = browsing && current && ids[0] ? current.ids.indexOf(ids[0]) : -1;
+      retained = new Set(overlap > 0 ? current.ids.slice(0, overlap) : []);
+      if (retained.size) for (const id of ids) retained.delete(id);
+      windows.delete(key);
+      if (!page.scope || !target) return retained;
+      if (overlap < 0) current = { scope: page.scope, generation: target.generation };
+      current.ids = retained.size ? [...retained, ...ids] : ids;
+      current.browsing = overlap >= 0;
+      windows.set(key, current);
+    }
+    if (current.ids.length > 2 * WINDOW_EDGE)
+      current.ids = [...current.ids.slice(0, WINDOW_EDGE), ...current.ids.slice(-WINDOW_EDGE)];
+    if (windows.size > 64) windows.delete(windows.keys().next().value);
+    return retained;
+  }
 
   function register(id, target, page, caller) {
     const scope = owner(target);
@@ -68,6 +101,8 @@ export function createOlder(call, targetFor) {
     const target = await targetFor(id, signal, false);
     if (signal?.aborted) refuse("cancelled");
     if (owner(target) !== entry.scope || !tokens.has(token)) refuse("conflict");
+    const window = windows.get(JSON.stringify([caller, id]));
+    if (window && window.generation === target.generation) window.browsing = true;
     const result = await call(
       target.runtimeId,
       "agentSession.history",
@@ -95,8 +130,8 @@ export function createOlder(call, targetFor) {
     if (owner(current) !== entry.scope || !tokens.has(token)) refuse("conflict");
     const next = historyBoundary(page);
     const more = next < entry.cursor.sequence && register(id, target, page, caller);
-    return { page, target, ...(more ? { token: more } : {}) };
+    return { page, target, window, ...(more ? { token: more } : {}) };
   }
 
-  return { register, read };
+  return { register, read, publish };
 }

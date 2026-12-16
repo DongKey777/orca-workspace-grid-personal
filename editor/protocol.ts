@@ -242,7 +242,7 @@ declare module "orca" {
       output: { worktrees: WorkspaceInfo[]; partial?: boolean };
     };
     "grid.read": {
-      input: { id: string; limit: number; ifVersion?: string };
+      input: { id: string; limit: number; ifVersion?: string; retainHistory?: boolean };
       output: History & { liveRevision?: string };
     };
     "grid.queue": {
