@@ -48,20 +48,24 @@ async function codeSurface(
   copy: WorkingCopy,
   name: string,
   mode: Exclude<EditorMode, "rich">,
+  signal: AbortSignal,
 ): Promise<Surface> {
   let baseline = copy.conflict?.text ?? copy.base.text;
   let notice: string | undefined;
   if (mode === "git") {
-    const source = await orca.plugin.request("grid.openFile", {
-      ...copy.source,
-      destination: "head",
-    });
+    const source = await orca.plugin.request(
+      "grid.openFile",
+      { ...copy.source, destination: "head" },
+      { signal },
+    );
+    signal.throwIfAborted();
     if (!("head" in source) || source.head === "unavailable") throw Error("git_unavailable");
     baseline = source.text;
     if (source.head === "untracked") notice = "HEAD에 없는 새 파일입니다.";
     else if (baseline === copy.text) notice = "마지막 커밋과 내용이 같습니다.";
   }
   const { editor, languages } = await import("./monaco-local.mjs");
+  signal.throwIfAborted();
   if (!themeInitialized) {
     const apply = () => {
       const styles = getComputedStyle(document.documentElement);
@@ -184,8 +188,10 @@ async function richSurface(
   copy: WorkingCopy,
   relative: string,
   follow: FollowFile,
+  signal: AbortSignal,
 ): Promise<Surface | null> {
   const { createRich } = await import("./rich-local.mjs");
+  signal.throwIfAborted();
   const node = el("div", "file-rich-editor");
   const bar = el("div", "rich-format");
   const viewport = el("div", "transcript rich-document");
@@ -291,13 +297,14 @@ export async function fileEditor(
   relative: string,
   mode: EditorMode,
   follow: FollowFile,
+  signal: AbortSignal,
 ): Promise<Surface | null> {
   if (mode === "rich") {
     if (copy.text.length <= 128 * 1024)
-      return richSurface(copy, relative, follow).catch(() => null);
-    const raw = await codeSurface(copy, relative.split("/").at(-1)!, "source");
+      return richSurface(copy, relative, follow, signal).catch(() => null);
+    const raw = await codeSurface(copy, relative.split("/").at(-1)!, "source", signal);
     raw.notice = "긴 문서라 소스 편집기로 열었어요.";
     return raw;
   }
-  return codeSurface(copy, relative.split("/").at(-1)!, mode);
+  return codeSurface(copy, relative.split("/").at(-1)!, mode, signal);
 }

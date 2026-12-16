@@ -1100,6 +1100,11 @@ async function editableFiles(page) {
     const request = orca.plugin.request;
     orca.plugin.request = async (method, a) => {
       const file = state.disk[a.href];
+      if (method === "grid.openFile" && a.destination === "head" && file) {
+        state.headReads = (state.headReads ?? 0) + 1;
+        await new Promise((resolve) => { state.finishHead = resolve; });
+        return { head: "ok", text: "const n = 0;\n" };
+      }
       if (method === "grid.openFile" && a.destination === "side" && file)
         return { kind: "text", path: "/project/" + file.relative, ...file };
       if (method !== "grid.saveFile") return request(method, a);
@@ -1173,6 +1178,17 @@ async function editableFiles(page) {
 
   await open(code);
   await source.waitFor();
+  await pane.locator('[data-mode="git"]').click();
+  await page.waitForFunction(() => !!testGrid.finishHead);
+  await pane.locator(".file-tab:not(.active) button.icon").click();
+  await pane.locator(".file-tab:not(.active)").waitFor({ state: "detached" });
+  await page.evaluate(() => testGrid.finishHead());
+  await pane.locator(".monaco-diff-editor").waitFor();
+  await pane.locator(".file-tab.active .file-select").click();
+  assert.equal(await page.evaluate(() => testGrid.headReads), 1);
+  await pane.locator('[data-mode="source"]').click();
+  await source.waitFor();
+  console.log("PASS closing a sibling tab during a Git read keeps the selected editor alive");
   await page.keyboard.insertText("/*하나*/");
   await dirty.waitFor();
   await page.keyboard.press(undo);

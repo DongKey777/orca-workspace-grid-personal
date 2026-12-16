@@ -185,6 +185,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
   const documents: Tab[] = [];
   let selected: Tab | undefined;
   let ticket = 0;
+  let mountController: AbortController | undefined;
   let owner: HTMLElement | undefined;
   let closing = false;
   const title = (tab: Tab) => tab.file.relative.split("/").at(-1)!;
@@ -381,6 +382,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
         paintTabs();
         return;
       }
+      mountController?.abort();
       selected = undefined;
       if (documents.length) {
         activate(documents.at(-1)!);
@@ -575,7 +577,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     status(tab);
   }
   const follow: FollowFile = (child, hint) => void open(child, undefined, hint);
-  async function mount(tab: Tab, jump: boolean, takeFocus: boolean, seq: number): Promise<void> {
+  async function mount(tab: Tab, jump: boolean, takeFocus: boolean, signal: AbortSignal): Promise<void> {
     const { copy, mode, file, source } = tab;
     const editing = copy && mode !== "preview";
     body.classList.toggle("transcript", !editing);
@@ -590,8 +592,8 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       if (!activeSurface) {
         body.replaceChildren(el("div", "side-info", "편집기 여는 중…"));
         try {
-          const surface = await fileEditor(copy, file.relative, mode, follow);
-          if (seq !== ticket || selected !== tab) {
+          const surface = await fileEditor(copy, file.relative, mode, follow, signal);
+          if (signal.aborted || selected !== tab) {
             surface?.dispose();
             return;
           }
@@ -599,7 +601,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
             tab.noRich = true;
             tab.mode = "preview";
             toolbar(tab);
-            return mount(tab, false, canFocus(), seq);
+            return mount(tab, false, canFocus(), signal);
           }
           if (mode !== surface.mode) {
             tab.noRich = true;
@@ -615,7 +617,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
           }
           activeSurface = surface;
         } catch {
-          if (seq !== ticket) return;
+          if (signal.aborted || selected !== tab) return;
           if (mode === "git") {
             switchMode(tab, "changes");
             tab.transient = "Git 기준을 읽지 못해 저장 전 변경을 표시합니다.";
@@ -653,7 +655,9 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     }
   }
   function activate(tab: Tab, jump = false, takeFocus = true) {
-    const seq = ++ticket;
+    ++ticket;
+    mountController?.abort();
+    mountController = new AbortController();
     remember();
     if (selected?.comparison) {
       selected.comparison.dispose();
@@ -671,7 +675,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       (file.line ? "  ·  " + file.line + ":" + (file.column ?? 1) : "");
     path.title = file.path;
     toolbar(tab);
-    void mount(tab, jump, takeFocus, seq);
+    void mount(tab, jump, takeFocus, mountController.signal);
   }
   async function open(
     source: FileSource,
@@ -846,6 +850,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     flush,
     dispose() {
       disposed = true;
+      mountController?.abort();
       life.abort();
       stopResizing();
       clearInterval(watcher);

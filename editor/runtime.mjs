@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 d85642a0687a688e9c4d47f2e8149a061e6804b80aa2273341c38ec97b2c8a76
-// Payload SHA-256 8725441f09b36cf45d9a9c8f55e691fc07537e88ec17cbb769c15fe172e5926e
+// Sources SHA-256 666f9d01ff2bc575891d466f7ff117ae9de285744e43055ce8e15bee677d1f88
+// Payload SHA-256 5780231107f195e5f535027dc7cf4b5a1bcf774e187d800c690b505bc2b8481e
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -8420,20 +8420,23 @@ function updateTypography(t) {
 }
 var dark = () => document.documentElement.classList.contains("dark");
 var themeInitialized = false;
-async function codeSurface(copy2, name2, mode) {
+async function codeSurface(copy2, name2, mode, signal) {
   let baseline = copy2.conflict?.text ?? copy2.base.text;
   let notice2;
   if (mode === "git") {
-    const source = await orca.plugin.request("grid.openFile", {
-      ...copy2.source,
-      destination: "head"
-    });
+    const source = await orca.plugin.request(
+      "grid.openFile",
+      { ...copy2.source, destination: "head" },
+      { signal }
+    );
+    signal.throwIfAborted();
     if (!("head" in source) || source.head === "unavailable") throw Error("git_unavailable");
     baseline = source.text;
     if (source.head === "untracked") notice2 = "HEAD에 없는 새 파일입니다.";
     else if (baseline === copy2.text) notice2 = "마지막 커밋과 내용이 같습니다.";
   }
   const { editor, languages: languages2 } = await import("./monaco-local.mjs");
+  signal.throwIfAborted();
   if (!themeInitialized) {
     const apply2 = () => {
       const styles = getComputedStyle(document.documentElement);
@@ -8543,8 +8546,9 @@ var richActions = [
   ["bulletList", "글머리 기호 목록", "• ≡"],
   ["orderedList", "번호 매기기 목록", "1. ≡"]
 ];
-async function richSurface(copy2, relative, follow) {
+async function richSurface(copy2, relative, follow, signal) {
   const { createRich } = await import("./rich-local.mjs");
+  signal.throwIfAborted();
   const node = element("div", "file-rich-editor");
   const bar = element("div", "rich-format");
   const viewport = element("div", "transcript rich-document");
@@ -8645,15 +8649,15 @@ async function richSurface(copy2, relative, follow) {
     }
   };
 }
-async function fileEditor(copy2, relative, mode, follow) {
+async function fileEditor(copy2, relative, mode, follow, signal) {
   if (mode === "rich") {
     if (copy2.text.length <= 128 * 1024)
-      return richSurface(copy2, relative, follow).catch(() => null);
-    const raw = await codeSurface(copy2, relative.split("/").at(-1), "source");
+      return richSurface(copy2, relative, follow, signal).catch(() => null);
+    const raw = await codeSurface(copy2, relative.split("/").at(-1), "source", signal);
     raw.notice = "긴 문서라 소스 편집기로 열었어요.";
     return raw;
   }
-  return codeSurface(copy2, relative.split("/").at(-1), mode);
+  return codeSurface(copy2, relative.split("/").at(-1), mode, signal);
 }
 
 // editor/file-pane.ts
@@ -8804,6 +8808,7 @@ function createFilePane(frame2, reveal, writable) {
   const documents = [];
   let selected;
   let ticket = 0;
+  let mountController;
   let owner;
   let closing = false;
   const title2 = (tab) => tab.file.relative.split("/").at(-1);
@@ -8986,6 +8991,7 @@ function createFilePane(frame2, reveal, writable) {
         paintTabs();
         return;
       }
+      mountController?.abort();
       selected = void 0;
       if (documents.length) {
         activate(documents.at(-1));
@@ -9164,7 +9170,7 @@ function createFilePane(frame2, reveal, writable) {
     status2(tab);
   }
   const follow = (child, hint) => void open(child, void 0, hint);
-  async function mount(tab, jump, takeFocus, seq) {
+  async function mount(tab, jump, takeFocus, signal) {
     const { copy: copy2, mode, file, source } = tab;
     const editing = copy2 && mode !== "preview";
     body.classList.toggle("transcript", !editing);
@@ -9176,8 +9182,8 @@ function createFilePane(frame2, reveal, writable) {
       if (!activeSurface) {
         body.replaceChildren(element("div", "side-info", "편집기 여는 중…"));
         try {
-          const surface = await fileEditor(copy2, file.relative, mode, follow);
-          if (seq !== ticket || selected !== tab) {
+          const surface = await fileEditor(copy2, file.relative, mode, follow, signal);
+          if (signal.aborted || selected !== tab) {
             surface?.dispose();
             return;
           }
@@ -9185,7 +9191,7 @@ function createFilePane(frame2, reveal, writable) {
             tab.noRich = true;
             tab.mode = "preview";
             toolbar(tab);
-            return mount(tab, false, canFocus(), seq);
+            return mount(tab, false, canFocus(), signal);
           }
           if (mode !== surface.mode) {
             tab.noRich = true;
@@ -9201,7 +9207,7 @@ function createFilePane(frame2, reveal, writable) {
           }
           activeSurface = surface;
         } catch {
-          if (seq !== ticket) return;
+          if (signal.aborted || selected !== tab) return;
           if (mode === "git") {
             switchMode(tab, "changes");
             tab.transient = "Git 기준을 읽지 못해 저장 전 변경을 표시합니다.";
@@ -9239,7 +9245,9 @@ function createFilePane(frame2, reveal, writable) {
     }
   }
   function activate(tab, jump = false, takeFocus = true) {
-    const seq = ++ticket;
+    ++ticket;
+    mountController?.abort();
+    mountController = new AbortController();
     remember();
     if (selected?.comparison) {
       selected.comparison.dispose();
@@ -9255,7 +9263,7 @@ function createFilePane(frame2, reveal, writable) {
     path.textContent = file.relative.split("/").join("  ›  ") + (file.line ? "  ·  " + file.line + ":" + (file.column ?? 1) : "");
     path.title = file.path;
     toolbar(tab);
-    void mount(tab, jump, takeFocus, seq);
+    void mount(tab, jump, takeFocus, mountController.signal);
   }
   async function open(source, anchor, { refresh, previewMarkdown } = {}) {
     if (closing) return;
@@ -9417,6 +9425,7 @@ function createFilePane(frame2, reveal, writable) {
     flush,
     dispose() {
       disposed = true;
+      mountController?.abort();
       life.abort();
       stopResizing();
       clearInterval(watcher);
