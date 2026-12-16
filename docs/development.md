@@ -33,6 +33,9 @@ node tools/file-actions.test.cjs
 node tools/file-preview.test.cjs
 node tools/composer-input.test.cjs
 node tools/transcript.test.cjs
+node tools/arrangement.test.cjs
+node tools/motion.test.cjs
+node tools/session-tree.test.cjs
 node tools/rail.test.cjs
 node tools/visible-workspaces.test.cjs
 node tools/ui-smoke.cjs
@@ -52,7 +55,9 @@ GRID_RESULTS=test-results/mixed GRID_COUNTS=1,2,6 node tools/browser/benchmark.c
 
 각 창 구성에서 두 빌드의 실행 순서를 매번 바꿔 5회씩 측정합니다. 모의 세션 108개 중 각 칸에 97개 기록을 불러오고, 답변을 18번 갱신한 뒤 한글 입력과 세션 전환을 확인합니다. 사용자 계정이나 실제 대화는 사용하지 않습니다.
 
-`runs.json`의 시간 단위는 밀리초입니다. `first.ready`는 모든 칸에 마지막 메시지가 보이고 입력할 수 있을 때까지 걸린 시간입니다. `streamSync`는 한 번의 동시 갱신을 처리한 시간의 중앙값이고, `stream.TaskDuration`은 측정 구간 전체에서 브라우저 메인 스레드가 작업한 시간입니다. 네트워크나 모델의 응답 대기 시간은 포함하지 않습니다.
+긴 대화에서는 마지막 몇 턴이 먼저 그려집니다. `tools/motion.test.cjs`는 위로 스크롤할 때 읽던 위치가 유지되는지, 검색에서 첫 답변도 찾을 수 있는지 확인합니다. 8분할에서는 본문과 초안 요청 순서, 가려진 탭의 구독 해제와 복귀 후 갱신, 동작 줄이기 설정도 검사합니다.
+
+`runs.json`의 시간 단위는 밀리초입니다. `first.ready`는 모든 칸에 마지막 메시지가 보이고 입력할 수 있을 때까지 걸린 시간입니다. 모델 버튼까지 준비되는 시간을 비교하려면 각 실행의 `readyButtons.extra`를 더하세요. `streamSync`는 한 번의 동시 갱신을 처리한 시간의 중앙값이고, `stream.TaskDuration`은 측정 구간 전체에서 브라우저 메인 스레드가 작업한 시간입니다. 네트워크나 모델의 응답 대기 시간은 포함하지 않습니다.
 
 `GRID_MIXED=0`은 일반 문장만 추가합니다. CPU 프로파일과 DOM 변경 횟수는 `GRID_TRACE=1`로 별도 폴더에 기록하세요. 추적 중에는 측정값이 달라집니다. CI에서는 답변 누락과 순서, 스크롤, 초안 복원을 확인하며 시간에 따른 합격 기준은 두지 않습니다.
 
