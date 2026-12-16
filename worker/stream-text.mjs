@@ -1,4 +1,4 @@
-// Orca v1.4.308 src/shared/agent-session/view/live-read/agent-session-text-append.ts
+// Orca v1.4.311 src/shared/agent-session/view/live-read/agent-session-text-append.ts
 var MAX_REPLY_APPEND_BASES = 8;
 var MAX_TEXT_APPEND_BASES = 16;
 function growingText(item, rules) {

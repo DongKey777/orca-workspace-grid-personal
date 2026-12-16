@@ -7,14 +7,14 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
-const commit = "793dd75aa78902f328be633ec0dff17550b74cb3";
-const vendor = join(root, "vendor", "orca-1.4.308");
-const manifestHash = "b33fbada3cc551b8466b5ebe7c4a9028e180617b3052c30b67ae82ebe72ba46a";
+const commit = "5ab18171c12851e0b51cde5a23745be43c55a80e";
+const vendor = join(root, "vendor", "orca-1.4.311");
+const manifestHash = "fa369064f716b6821ccd7179330fe13186ad70a4e32d268d4686875859b16f76";
 const sharedPath = /^src\/shared\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.ts$/;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const expected = {
-  "stream-runtime.mjs": "b750596b18efb44fb918d05f62572d7aa19d5988f93de65c3943c778a1897597",
-  "stream-text.mjs": "db25b5768486129035765082fd36321df273707331df73dc45fa1d3f913f0cb2",
+  "stream-runtime.mjs": "f83d76ba91323b493291395db4741c0957b4b51f7c337e673cf7eb5ebe98f65a",
+  "stream-text.mjs": "411e7faadb594fff37f6b7c2ff0230d5549d25597b95c856bcefc7303813b65c",
 };
 function readRegular(folder, file) {
   const path = join(folder, file);
@@ -97,7 +97,7 @@ function exportSources(orca, files, destination) {
 
 async function verifyBuild(orca, names, destination) {
   const git = (...args) => execFileSync("git", ["-C", orca, ...args], { encoding: "utf8" }).trim();
-  assert.equal(git("rev-parse", "HEAD"), commit, "Expected Orca v1.4.308");
+  assert.equal(git("rev-parse", "HEAD"), commit, "Expected Orca v1.4.311");
   git(
     "diff",
     "--quiet",
@@ -137,7 +137,7 @@ async function verifyBuild(orca, names, destination) {
     },
     plugins: [socketOptions],
     banner: {
-      js: '// Orca v1.4.308 shared runtime client. See LICENSE and STREAM-NOTICES.txt.\nimport { createRequire as __gridRequire } from "node:module"; const require = __gridRequire(import.meta.url), __dirname = import.meta.dirname, __filename = import.meta.filename;',
+      js: '// Orca v1.4.311 shared runtime client. See LICENSE and STREAM-NOTICES.txt.\nimport { createRequire as __gridRequire } from "node:module"; const require = __gridRequire(import.meta.url), __dirname = import.meta.dirname, __filename = import.meta.filename;',
     },
     minifySyntax: true,
     minifyWhitespace: true,
@@ -154,7 +154,7 @@ async function verifyBuild(orca, names, destination) {
   const built = {
     "stream-runtime.mjs": client.outputFiles[0].contents,
     "stream-text.mjs": Buffer.from(
-      reader.outputFiles[0].text.replace("// " + source, "// Orca v1.4.308 " + source),
+      reader.outputFiles[0].text.replace("// " + source, "// Orca v1.4.311 " + source),
     ),
   };
   for (const [file, bytes] of Object.entries(built)) {
