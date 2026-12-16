@@ -27,6 +27,7 @@ export type WorkspaceInfo = {
   sleeping?: boolean;
   unread?: boolean;
   manualRank?: number;
+  sidebarRank?: number;
   projectRank?: number;
   collapsed?: boolean;
 };
@@ -41,6 +42,7 @@ export type Session = {
   agent: string;
   state: string;
   updatedAt: number;
+  sidebarOrder?: number;
 };
 export type ReplyAppend = {
   id: string;

@@ -22,7 +22,22 @@ export type SessionBranch = Project | Worktree;
 
 type Entry = { projectKey: string; projectName: string; tree: Worktree };
 
-function manualOrder(a: Worktree, b: Worktree) {
+export function sortSidebarChats(chats: Session[], pins: ReadonlySet<string>) {
+  chats.sort(
+    (a, b) =>
+      Number(pins.has(b.id)) - Number(pins.has(a.id)) ||
+      (a.sidebarOrder ?? Infinity) - (b.sidebarOrder ?? Infinity),
+  );
+}
+
+function workspaceOrder(a: Worktree, b: Worktree) {
+  if (a.info?.sidebarRank !== undefined || b.info?.sidebarRank !== undefined) {
+    const manual = a.info?.manualRank !== undefined || b.info?.manualRank !== undefined;
+    return (
+      (manual ? 0 : Number(!!b.info?.main) - Number(!!a.info?.main)) ||
+      (a.info?.sidebarRank ?? Infinity) - (b.info?.sidebarRank ?? Infinity)
+    );
+  }
   const left = a.info?.manualRank;
   const right = b.info?.manualRank;
   if (left === undefined || right === undefined)
@@ -80,6 +95,7 @@ export function sessionTree(
     const project = tree.info?.projectId || s.projectId;
     if (project) chatProjects.add(project);
   }
+  for (const { tree } of entries.values()) sortSidebarChats(tree.children, pins);
 
   const empty = worktrees.filter((w) => catalog.get(w.workspaceId) === w && !entries.has(w));
   empty.sort(
@@ -129,9 +145,9 @@ export function sessionTree(
       project.children.push(tree);
     }
   }
-  if (worktrees.some((w) => w.manualRank !== undefined)) {
-    for (const entry of entries.values()) entry.tree.branches.sort(manualOrder);
-    for (const project of projects.values()) project.children.sort(manualOrder);
+  if (worktrees.some((w) => w.manualRank !== undefined || w.sidebarRank !== undefined)) {
+    for (const entry of entries.values()) entry.tree.branches.sort(workspaceOrder);
+    for (const project of projects.values()) project.children.sort(workspaceOrder);
   }
   return [...projects.values()]
     .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))

@@ -101,7 +101,30 @@ function projectLabel(row) {
   return locationLabel(project);
 }
 
-function inventory(data, bindings) {
+function sidebarOrder(allowed, bindings, previous) {
+  const worktrees = new Map();
+  for (const [id, { group, key }] of bindings) {
+    const session = allowed.get(id);
+    if (!session) continue;
+    if (!worktrees.has(group)) worktrees.set(group, []);
+    worktrees.get(group).push({ session, key, prior: previous?.get(key) });
+  }
+  const next = new Map();
+  for (const chats of worktrees.values()) {
+    // agent.list omits start times. Keep continuous chats in their first observed
+    // order across status updates, leaving new chats in the slots Orca gave them.
+    const known = chats.filter((c) => c.prior !== undefined).sort((a, b) => a.prior - b.prior);
+    let index = 0;
+    for (const [position, chat] of chats.entries()) {
+      const { session, key } = chat.prior === undefined ? chat : known[index++];
+      session.sidebarOrder = position;
+      next.set(key, position);
+    }
+  }
+  return next;
+}
+
+function inventory(data, bindings, previous) {
   if (!Array.isArray(data?.agents)) throw failure("action_failed");
   const allowed = new Map();
   const terminals = new Set();
@@ -121,12 +144,20 @@ function inventory(data, bindings) {
         ? a.worktreeId.split("::", 1)[0]
         : undefined;
     const projectId = identity(a.hostId, a.projectId ?? a.repoId ?? repository ?? a.repo);
-    bindings.set(id, [a.hostId ?? "local", a.worktreeId, a.agent]);
+    const host = a.hostId ?? "local";
+    const workspace = locationLabel(a.workspace);
+    const group = workspaceId ?? JSON.stringify([host, projectId || project, workspace]);
+    bindings.delete(id);
+    bindings.set(id, {
+      route: [host, a.worktreeId, a.agent],
+      group,
+      key: JSON.stringify([group, id, identity(host, a.paneKey)]),
+    });
     allowed.set(id, {
       id,
       title: label(a.title),
       agent: label(a.agent, 80),
-      workspace: locationLabel(a.workspace),
+      workspace,
       ...(project ? { project } : {}),
       ...(projectId ? { projectId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
@@ -135,6 +166,7 @@ function inventory(data, bindings) {
     });
   }
   for (const id of terminals) allowed.delete(id);
+  const sidebar = sidebarOrder(allowed, bindings, previous);
   const sessions = Array.from(allowed.values()).sort((a, b) => b.updatedAt - a.updatedAt);
   const groups = new Map();
   const labelKey = (s) => JSON.stringify([s.project, s.workspace]);
@@ -148,7 +180,7 @@ function inventory(data, bindings) {
       s.disambiguator = (s.workspaceId || s.projectId || s.id).slice(0, 6);
   if (Buffer.byteLength(JSON.stringify(sessions)) > MAX_RESPONSE) throw failure("too_large");
   const partial = !!(data.truncated || data.hostScope?.omittedHostIds?.length);
-  return { sessions, ...(partial ? { partial } : {}) };
+  return { rows: { sessions, ...(partial ? { partial } : {}) }, sidebar };
 }
 
 function project(entry) {
@@ -296,19 +328,20 @@ export function createGrid(
         .then((data) => sessionAction.overlay(data))
         .then((data) => {
           const bindings = new Map();
-          const rows = inventory(data, bindings);
+          const previousOrder = cached?.runtimeId === data?.runtimeId ? cached?.sidebar : undefined;
+          const { rows, sidebar } = inventory(data, bindings, previousOrder);
           const targets = localTargets(data);
           // /clear can replace a conversation without replacing its visible tab.
           // Keep a generation only while the same chat stays continuously present.
           const owners = new Map();
           for (const { id } of rows.sessions) {
             const target = targets.get(id);
-            const key = JSON.stringify([data.runtimeId, target?.sessionId, ...bindings.get(id)]);
+            const key = JSON.stringify([data.runtimeId, target?.sessionId, ...bindings.get(id).route]);
             const previous = cached?.owners.get(id);
             owners.set(id, previous?.key === key ? previous : { key, generation: ++generation });
             if (target) target.generation = owners.get(id).generation;
           }
-          cached = { rows, targets, runtimeId: data.runtimeId, at: Date.now(), owners };
+          cached = { rows, targets, runtimeId: data.runtimeId, at: Date.now(), owners, sidebar };
           live?.reconcile(data.runtimeId, cached.targets);
           return rows;
         })

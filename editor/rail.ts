@@ -19,7 +19,7 @@ import {
 import { element as el } from "./markdown";
 import { label } from "./picker";
 import { statusLabel, type Session, type WorkspaceInfo } from "./protocol";
-import { sessionTree, type Project } from "./session-tree";
+import { sessionTree, sortSidebarChats, type Project } from "./session-tree";
 import { button, icon, sameSessionLabels, subtitle, title } from "./view";
 
 export function createRail(
@@ -259,7 +259,7 @@ export function createRail(
   function indexSessions() {
     const nextRows = new Map<string, Row>();
     const nextGroups = new Map<string, HTMLElement>();
-    for (const s of byPin(sessions, pinned)) {
+    for (const s of sessions) {
       const item = rows.get(s.id) ?? makeRow(s.id);
       const { row, more, caption, mark } = item;
       const name = title(s);
@@ -310,10 +310,10 @@ export function createRail(
   }
 
   function flatSections(terms: string[]) {
-    const sections = new Map<HTMLElement, HTMLElement[]>();
-    for (const item of rows.values()) {
+    const sections = new Map<HTMLElement, Session[]>();
+    for (const s of byPin(sessions, pinned)) {
+      const item = rows.get(s.id)!;
       if (!terms.every((term) => item.text.includes(term))) continue;
-      visible.push(item);
       const group = groups.get(item.key)!;
       let children = sections.get(group);
       if (!children) {
@@ -323,13 +323,23 @@ export function createRail(
           heading.title = item.name;
           heading.textContent = item.name;
         }
-        children = [heading];
+        children = [];
         sections.set(group, children);
       }
-      children.push(item.wrap);
+      children.push(s);
+    }
+    for (const [group, children] of sections) {
+      sortSidebarChats(children, pinned);
+      const elements = [group.firstElementChild as HTMLElement];
+      for (const s of children) {
+        const item = rows.get(s.id)!;
+        visible.push(item);
+        elements.push(item.wrap);
+      }
+      reconcile(group, elements);
     }
     for (const group of groups.values()) {
-      reconcile(group, sections.get(group) ?? [group.firstElementChild as HTMLElement]);
+      if (!sections.has(group)) reconcile(group, [group.firstElementChild as HTMLElement]);
     }
     return [...sections.keys()];
   }

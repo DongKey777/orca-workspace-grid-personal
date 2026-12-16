@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { posix, win32 } from "node:path";
+import { buildWorkspaceRowComparator, recentActivityWithCreateGrace } from "./native-sidebar.mjs";
 
 export const WORKTREE_LIMIT = 10_000;
 const TTL_MS = 10_000;
@@ -78,6 +80,58 @@ function removeCycles(parents) {
   }
 }
 
+function sortLabel(row) {
+  const name = typeof row.displayName === "string" && row.displayName.trim();
+  if (name) return name;
+  if (typeof row.path !== "string") return row.worktreeId;
+  return (row.path.startsWith("/") ? posix : win32).basename(row.path).trim() || row.worktreeId;
+}
+
+function sidebarRanks(rows, parents, order) {
+  if (!["manual", "recent", "name", "repo", "smart"].includes(order)) return;
+  const now = Date.now();
+  const sorted = [];
+  for (const [id, row] of rows) {
+    if (!row) continue;
+    const rank = row.manualOrder ?? row.sortOrder;
+    sorted.push({
+      id,
+      label: sortLabel(row),
+      repo: typeof row.repo === "string" ? row.repo : "",
+      key: (row.hostId ?? "") + "|" + row.worktreeId,
+      manual: Number.isFinite(rank) ? rank : null,
+      recent: recentActivityWithCreateGrace(
+        Number.isFinite(row.lastActivityAt) ? row.lastActivityAt : 0,
+        row.createdAt,
+        now,
+      ),
+      smart: Number.isFinite(row.sortOrder) ? row.sortOrder : 0,
+    });
+  }
+  sorted.sort(
+    buildWorkspaceRowComparator(order, {
+      label: (w) => w.label,
+      repoLabel: (w) => w.repo,
+      identity: (w) => w.key,
+      manualRank: (w) => w.manual,
+      recentActivity: (w) => w.recent,
+      // Like Orca's mobile reader, use the desktop's saved rank for Smart.
+      compareSmart: (a, b) => b.smart - a.smart,
+    }),
+  );
+  if (order === "manual") return new Map(sorted.map(({ id }, index) => [id, index]));
+  // A child brings its whole path forward. Only siblings compare ranks.
+  const ranks = new Map();
+  for (let { id } of sorted) {
+    const rank = ranks.size;
+    while (id && !ranks.has(id)) {
+      ranks.set(id, rank);
+      id = parents.get(id);
+    }
+  }
+  return ranks;
+}
+
 function project(data, view) {
   if (!Array.isArray(data?.worktrees)) throw failure("action_failed");
   if (data.worktrees.length > WORKTREE_LIMIT) throw failure("too_large");
@@ -112,6 +166,7 @@ function project(data, view) {
     if (parent) parents.set(id, parent);
   }
   removeCycles(parents);
+  const ranks = sidebarRanks(rows, parents, view?.worktreeOrder);
 
   const worktrees = [];
   const collapsed = new Set(Array.isArray(view?.folds) ? view.folds : []);
@@ -146,6 +201,7 @@ function project(data, view) {
       ...(row.unread === true ? { unread: true } : {}),
       ...(collapsed.has("lineage:" + nativeKey) ? { collapsed: true } : {}),
       ...(projects.has(repo) ? { projectRank: projects.get(repo) } : {}),
+      ...(ranks ? { sidebarRank: ranks.get(workspaceId) } : {}),
       ...(view?.worktreeOrder === "manual" && Number.isFinite(rank) ? { manualRank: rank } : {}),
       ...(Number.isFinite(row.sortOrder) ? { sortOrder: row.sortOrder } : {}),
       ...(Number.isFinite(row.lastActivityAt) ? { lastActivityAt: row.lastActivityAt } : {}),

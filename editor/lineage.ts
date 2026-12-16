@@ -1,4 +1,5 @@
 import { glyph } from "./glyph";
+import { suggestRepoMonogram } from "./native-picker.mjs";
 import { element as el } from "./markdown";
 import type { Session, WorkspaceInfo } from "./protocol";
 import { workspaceGroup } from "./session-actions";
@@ -121,11 +122,9 @@ export function projectLines(
 export function projectMark(name: string) {
   const mark = el("span", "lineage-mark");
   mark.ariaHidden = "true";
-  const words = name.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").match(/[\p{L}\p{N}]+/gu) ?? [];
-  const initials =
-    words.length > 1 ? words.map((word) => Array.from(word)[0]) : Array.from(words[0] || "?");
-  mark.dataset.mark = initials.slice(0, 2).join("").toUpperCase();
-  if (/[^A-Z0-9]|[WM]/.test(mark.dataset.mark)) mark.style.fontSize = "8px";
+  mark.dataset.mark = suggestRepoMonogram(name);
+  if (mark.dataset.mark.length > 1 && /[^A-Z0-9]|[WM]/.test(mark.dataset.mark))
+    mark.style.fontSize = "8px";
   return mark;
 }
 

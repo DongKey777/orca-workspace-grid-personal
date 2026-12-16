@@ -43,6 +43,7 @@ export function sameSessionLabels(a: Session, b: Session) {
     a.projectId === b.projectId &&
     a.workspaceId === b.workspaceId &&
     a.disambiguator === b.disambiguator &&
+    a.sidebarOrder === b.sidebarOrder &&
     a.agent === b.agent
   );
 }
