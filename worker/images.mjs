@@ -6,13 +6,14 @@ const PART = 512 * 1024;
 const MAX_REFS = 2048;
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_DATA = Math.ceil(MAX_BYTES / 3) * 4;
-const types = new Map([
-  ["image/png", 0x89],
-  ["image/jpeg", 0xff],
-  ["image/gif", 0x47],
-  ["image/webp", 0x52],
-  ["image/bmp", 0x42],
+const typeByFirstByte = new Map([
+  [0x89, "image/png"],
+  [0xff, "image/jpeg"],
+  [0x47, "image/gif"],
+  [0x52, "image/webp"],
+  [0x42, "image/bmp"],
 ]);
+const types = new Set(typeByFirstByte.values());
 const mime = (value) =>
   typeof value === "string" ? value.toLowerCase().replace(/^image\/jpg$/, "image/jpeg") : undefined;
 function fail(code = "unavailable", message = code) {
@@ -59,9 +60,9 @@ export function toolImages(body) {
   return Array.from(sources, (path) => ({ path }));
 }
 
-function raster(content, type) {
+function raster(content, declared, { fromHost = false } = {}) {
   if (
-    !types.has(type) ||
+    !types.has(declared) ||
     typeof content !== "string" ||
     !content ||
     content.length > MAX_DATA ||
@@ -69,7 +70,14 @@ function raster(content, type) {
   )
     fail();
   const data = Buffer.from(content, "base64");
-  if (data[0] !== types.get(type) || data.length > MAX_BYTES || data.toString("base64") !== content)
+  // Orca can label a JPEG as image/png when the file has a .png extension.
+  const type = typeByFirstByte.get(data[0]);
+  if (
+    !type ||
+    (!fromHost && type !== declared) ||
+    data.length > MAX_BYTES ||
+    data.toString("base64") !== content
+  )
     fail();
   const dimensions = readRasterImageDimensions(data);
   if (
@@ -129,7 +137,7 @@ async function readPreview(call, source, fresh) {
     hostError(error);
   }
   if (preview?.isImage !== true || preview.isBinary !== true) fail("not_permitted");
-  return raster(preview.content, mime(preview.mimeType));
+  return raster(preview.content, mime(preview.mimeType), { fromHost: true });
 }
 
 // Keep this budget independent of the number of open panes and active transfers.
