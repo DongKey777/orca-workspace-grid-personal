@@ -112,6 +112,45 @@ test("queued, embedded and incomplete references never touch persistent storage"
   assert.equal(store.data.size, 0);
 });
 
+test("a JPEG labeled PNG by Orca opens on first read, retry and restart", async () => {
+  const jpeg =
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z";
+  const store = archive();
+  const { row, grant, read, host, calls } = fixture(store);
+  const item = row("view");
+  grant([item]);
+  host.response = preview(jpeg);
+  const image = await read(item);
+  assert.equal(image.type, "image/jpeg");
+  assert.equal(image.content, jpeg);
+  assert.deepEqual(await read(item, 0, undefined, panel, { fresh: true }), image);
+  assert.equal(calls.length, 2);
+
+  const next = fixture(store);
+  const restored = next.row("view");
+  next.grant([restored]);
+  next.host.response = null;
+  const cached = await next.read(restored);
+  assert.equal(cached.type, "image/jpeg");
+  assert.equal(cached.content, jpeg);
+});
+
+test("only supported host rasters can override a mismatched image label", async () => {
+  const { row, grant, read, host } = fixture();
+  const item = row("view");
+  const inline = row("inline", null, 1, "epoch", "data:image/jpeg;base64," + first);
+  grant([item, inline]);
+  await assert.rejects(read(inline), { code: "unavailable" });
+  host.response = { ...preview(first), mimeType: "image/svg+xml" };
+  await assert.rejects(read(item), { code: "unavailable" });
+  host.response = preview(Buffer.from("ffd8ff", "hex").toString("base64"));
+  await assert.rejects(read(item));
+  const oversized = Buffer.from(first, "base64");
+  oversized.writeUInt32BE(32769, 16);
+  host.response = { ...preview(oversized.toString("base64")), mimeType: "image/jpeg" };
+  await assert.rejects(read(item), { code: "too_large" });
+});
+
 test("manual retry replaces a failed decode in both memory and the next runtime", async () => {
   const store = archive();
   const { row, grant, read, host, calls } = fixture(store);
