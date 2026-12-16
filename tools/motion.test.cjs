@@ -85,6 +85,29 @@ function host(count) {
   };
 }
 
+function pagedHistory() {
+  const id = "example-chat-0";
+  const request = orca.plugin.request;
+  const row = (n) => ({ kind: "message", role: "assistant", itemId: "m" + n, text: "Row " + n });
+  const entries = Array.from({ length: 40 }, (_, i) => row(i));
+  const timeline = { id, scope: id, entries, older: "first", state: "working", live: true };
+  testGrid.pages = [];
+  testGrid.advance = (mode) => {
+    if (mode === "scope") timeline.scope = "new";
+    timeline.entries = [...entries.slice(mode === "reset" ? entries.length : 1), row(40)];
+    timeline.older = "second";
+    testGrid.changed({ ids: [id] });
+  };
+  orca.plugin.request = async (method, input, options) => {
+    if (method === "grid.read") return structuredClone({ ...timeline, version: timeline.older });
+    if (method !== "grid.older") return request(method, input, options);
+    testGrid.pages.push(input.token);
+    return new Promise((resolve) => {
+      testGrid.release = () => resolve({ id, scope: id, entries: [row(-1)] });
+    });
+  };
+}
+
 async function run() {
   const { outputFiles } = await build({
     entryPoints: [join(__dirname, "../editor", process.env.GRID_SOURCE ? "main.ts" : "entry.ts")],
@@ -117,10 +140,11 @@ async function run() {
       errors.push(r.request().url().slice(0, 60));
       return r.abort();
     });
-    const mount = async (count) => {
+    const mount = async (count, setup) => {
       await page.goto("data:text/html,<!doctype html><html><body></body></html>");
       await page.evaluate(mockOrca, { saved: { seen: true }, remembered: true, backups: {} });
       await page.evaluate(host, count);
+      if (setup) await page.evaluate(setup);
       await page.addScriptTag({ type: "module", content: outputFiles[0].text });
       await page.waitForFunction(
         (n) => document.querySelectorAll(".pane .compose textarea:enabled").length === n,
@@ -245,6 +269,37 @@ async function run() {
     console.log(
       "PASS switching away from a partially displayed history preserves the reader's scroll position",
     );
+    for (const mode of ["overlap", "bottom", "latest", "reset", "scope"]) {
+      await mount(1, pagedHistory);
+      await checkBottom();
+      await stream.hover();
+      await page.mouse.wheel(0, -10000);
+      await page.waitForFunction(() => !!testGrid.release);
+      const status = pane.locator(".history-status");
+      assert(await status.isVisible());
+      const first = stream.locator('[data-message-id="m0"]');
+      const top = (await first.boundingBox()).y;
+      if (mode === "bottom") await page.mouse.wheel(0, 10000);
+      if (mode === "latest") await pane.locator(".latest").click();
+      const returned = mode === "bottom" || mode === "latest";
+      if (returned) {
+        await checkBottom();
+        await paint();
+        assert(await status.isHidden());
+      }
+      await page.evaluate((mode) => testGrid.advance(mode), mode);
+      await stream.getByText("Row 40", { exact: true }).waitFor();
+      await page.evaluate(() => testGrid.release());
+      await paint();
+      assert.deepEqual(await page.evaluate(() => testGrid.pages), ["first"], mode);
+      assert(await status.isHidden());
+      const retained = mode === "overlap" ? 1 : 0;
+      assert.equal(await stream.getByText("Row -1", { exact: true }).count(), retained, mode);
+      assert.equal(await first.count(), retained, mode);
+      if (retained) assert(Math.abs((await first.boundingBox()).y - top) < 2);
+      if (returned) await checkBottom();
+    }
+    console.log("PASS live updates keep one overlapping history request and retire stale pages");
     await mount(8);
     await page.waitForFunction(
       () => testGrid.calls.filter(([m]) => m === "grid.options").length >= 8,
