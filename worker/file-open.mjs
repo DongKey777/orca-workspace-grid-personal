@@ -1,6 +1,9 @@
 import { chatScope } from "./native-chat.mjs";
 import {
   containsPrivateKey,
+  contents,
+  isGitDocumentPath,
+  maxBytes,
   privatePaths,
   readSideFile,
   readVerifiedBytes,
@@ -8,6 +11,7 @@ import {
 } from "./side-file.mjs";
 import { classifyLinkedFile } from "./file-policy.mjs";
 import { readGitHead } from "./git-head.mjs";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { realpath, lstat, readlink } from "node:fs/promises";
@@ -241,8 +245,8 @@ async function launchMacFile(args, signal, location, verify) {
         if (error.killed || signal?.aborted) throw error;
       }
     }
-    await verify();
   }
+  await verify();
   await execute("/usr/bin/open", args, options);
 }
 
@@ -289,6 +293,16 @@ export async function fileSystemAction(
     return { path, system: true, html, ...(reveal ? { reveal: true } : {}) };
   }
   const showInFinder = destination === "finder" || reveal;
+  return launchVerified(path, info, signal, launch, { showInFinder, line, column, verifyGrant });
+}
+
+async function launchVerified(
+  path,
+  info,
+  signal,
+  launch,
+  { showInFinder, line, column, verifyGrant },
+) {
   try {
     const location = !showInFinder && line ? { line, ...(column ? { column } : {}) } : undefined;
     await launch(showInFinder ? ["-R", path] : [path], signal, location, async () => {
@@ -354,9 +368,9 @@ function equivalent(a, b) {
   return typeof a === "string" && typeof b === "string" && a.normalize() === b.normalize();
 }
 
-async function citedOwner(path, origin, target, native, cli, signal) {
+async function citedOwner(path, origin, target, native, cli, signal, document) {
   const absolute = resolve(origin.path, path);
-  if (await privatePaths([absolute])) refuse("not_permitted", "file_unsupported");
+  if (!document && (await privatePaths([absolute]))) refuse("not_permitted", "file_unsupported");
   const owner = await native(
     target.runtimeId,
     "files.resolveTerminalPath",
@@ -387,7 +401,9 @@ async function citedOwner(path, origin, target, native, cli, signal) {
       resolve(await realpath(dirname(absolute)).catch(fileError), basename(absolute)),
       canonical,
     ) ||
-    (await privatePaths([canonical]))
+    (document
+      ? approved.kind !== "worktree-file" || !equivalent(absolute, canonical)
+      : await privatePaths([canonical]))
   )
     refuse("not_permitted", "file_outside");
   if (approved.kind === "worktree-file") {
@@ -437,6 +453,7 @@ export async function resolveChatFile(
   caller,
   changes,
   imageGrant,
+  allowDocument = false,
 ) {
   const { id, scope, href } = input;
   if (input.fromChange !== undefined && input.fromChange !== true) refuse("invalid_params");
@@ -476,14 +493,15 @@ export async function resolveChatFile(
   const shown = await cli(["worktree", "show", "--worktree", "id:" + worktreeId], signal);
   const selector = selectorFor(shown?.worktree, worktreeId);
   check(signal);
+  const candidate = resolve(shown.worktree.path, path);
+  const document = allowDocument && !!caller && cited && (await isGitDocumentPath(candidate));
   let local;
   try {
     local = await localFile(shown.worktree.path, path);
   } catch (error) {
-    const candidate = resolve(shown.worktree.path, path);
     if (error.message !== "file_outside" || !caller || inside(shown.worktree.path, candidate))
       throw error;
-    const lookup = () => citedOwner(path, shown.worktree, target, native, cli, signal);
+    const lookup = () => citedOwner(path, shown.worktree, target, native, cli, signal, document);
     let owner;
     if (imageGrant || (cited && (await changes?.messages?.verify(caller, input, target, signal)))) {
       imageGrant?.();
@@ -507,14 +525,23 @@ export async function resolveChatFile(
       }
     } else throw error;
     check(signal);
+    if (document) return { ...owner, runtimeId, line, column, gitDocument: true };
     return { ...owner, runtimeId, line, column };
   }
+  if (document && !local.direct) refuse("not_permitted", "file_unsupported");
+  if (document && (await changes?.messages?.verify(caller, input, target, signal)))
+    return { ...local, selector, runtimeId, line, column, worktreeId, gitDocument: true };
   return { ...local, selector, runtimeId, line, column, worktreeId };
 }
 
 export async function readChatSide(input, signal, targetFor, native, cli, caller, changes) {
+  const resolved = await resolveChatFile(input, signal, targetFor, native, cli, caller, changes);
+  return readResolvedSide(resolved, input, signal, caller);
+}
+
+async function readResolvedSide(resolved, input, signal, caller) {
   const { file, name, direct, selector, runtimeId, line, column, root, readOnlyChange, artifact } =
-    await resolveChatFile(input, signal, targetFor, native, cli, caller, changes);
+    resolved;
   if (unsafe.test(file)) refuse("invalid_params");
   const target = {
     path: file,
@@ -567,6 +594,73 @@ export async function openFileBrowser(file, source, gridWorkspace, cli, signal) 
   return { opened: true };
 }
 
+// A short-lived confirmation never grants write access. Resolve the live message and
+// workspace again on the second request, then compare the exact file before launching.
+const pendingDocuments = new Map();
+
+async function openGitDocument(resolved, input, signal, caller, launch, pending) {
+  const { file, name, names, direct, line, column, worktreeId } = resolved;
+  if (
+    !direct ||
+    bundle.test(file) ||
+    !name.split("/").includes(".git") ||
+    !names.every((path) => equivalent(path, file)) ||
+    !(await isGitDocumentPath(file))
+  )
+    refuse("not_permitted", "file_unsupported");
+  const info = await lstat(file, { bigint: true }).catch(fileError);
+  if (!info.isFile() || info.nlink !== 1n || info.mode & 0o111n || info.size > BigInt(maxBytes))
+    refuse("not_permitted", "file_unsupported");
+  const data = await readVerifiedBytes(file, info, signal, maxBytes).catch((error) => {
+    check(signal);
+    fileError(error);
+  });
+  const preview = contents(data);
+  if (
+    preview.kind !== "text" ||
+    classifyLinkedFile({
+      names,
+      isFile: true,
+      isDirectory: false,
+      mode: Number(info.mode),
+      head: data.subarray(0, 4096),
+    }) !== "open"
+  )
+    refuse("not_permitted", "file_unsupported");
+  check(signal);
+  if (input.destination === "side")
+    return {
+      ...preview,
+      path: file,
+      relative: name,
+      protectedDocument: true,
+      ...(line && { line }),
+      ...(column && { column }),
+    };
+  if (input.destination === "info")
+    return { path: file, system: true, html: false, protectedDocument: true };
+  const key = JSON.stringify([
+    caller,
+    input.id,
+    input.scope,
+    input.fromMessage,
+    input.href,
+    worktreeId,
+    file,
+  ]);
+  if (input.destination !== "system") refuse("invalid_params");
+  if (!pending) {
+    const confirmation = randomUUID();
+    if (pendingDocuments.size >= 32) pendingDocuments.delete(pendingDocuments.keys().next().value);
+    pendingDocuments.set(confirmation, { key, info, expires: Date.now() + 60_000 });
+    setTimeout(() => pendingDocuments.delete(confirmation), 60_000).unref();
+    return { confirmation, path: file };
+  }
+  if (pending.key !== key || !sameFile(pending.info, info) || Date.now() >= pending.expires)
+    refuse("conflict");
+  return launchVerified(file, info, signal, launch, { line, column });
+}
+
 export async function openChatFile(
   input,
   signal,
@@ -576,23 +670,40 @@ export async function openChatFile(
   { gridWorkspace, launch = launchMacFile, caller, changes } = {},
 ) {
   const { destination = "editor" } = input;
+  if (!["side", "head", "editor", "system", "finder", "browser", "info"].includes(destination))
+    refuse("invalid_params");
+  let pending;
+  if (input.confirmation !== undefined) {
+    pending = pendingDocuments.get(input.confirmation);
+    pendingDocuments.delete(input.confirmation);
+    if (!pending || destination !== "system") refuse("conflict");
+  }
+  const source = destination === "browser" ? await gridWorkspace?.() : undefined;
+  const resolved = await resolveChatFile(
+    input,
+    signal,
+    targetFor,
+    native,
+    cli,
+    caller,
+    changes,
+    undefined,
+    ["side", "system", "info"].includes(destination),
+  );
+  if (resolved.gitDocument)
+    return openGitDocument(resolved, input, signal, caller, launch, pending);
+  if (pending) refuse("conflict");
   if (destination === "side" || destination === "head") {
-    const { preview, root, direct, readOnlyChange } = await readChatSide(
+    const { preview, root, direct, readOnlyChange } = await readResolvedSide(
+      resolved,
       input,
       signal,
-      targetFor,
-      native,
-      cli,
       caller,
-      changes,
     );
     if (destination === "side") return preview;
     if (readOnlyChange || !direct || preview.kind !== "text") return { head: "unavailable" };
     return readGitHead(root, preview.path, signal);
   }
-  if (!["editor", "system", "finder", "browser", "info"].includes(destination))
-    refuse("invalid_params");
-  const source = destination === "browser" ? await gridWorkspace?.() : undefined;
   const {
     name,
     file,
@@ -604,7 +715,7 @@ export async function openChatFile(
     external,
     readOnlyChange,
     artifact,
-  } = await resolveChatFile(input, signal, targetFor, native, cli, caller, changes);
+  } = resolved;
   if (destination !== "browser" && destination !== "editor")
     return fileSystemAction(file, destination, signal, launch, { names, line, column });
   if ((readOnlyChange || artifact) && !(artifact && destination === "browser"))
