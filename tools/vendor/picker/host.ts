@@ -81,6 +81,7 @@ export const i18n = {
     return getIntlLocale();
   },
 };
+export const RepoBadgeMark = () => null;
 export const WslHostMark = () => null;
 export const useWslHostDistro = () => undefined;
 export const sayAgentSessionFailureTranslated = (key: string, options: { agent: string }) =>

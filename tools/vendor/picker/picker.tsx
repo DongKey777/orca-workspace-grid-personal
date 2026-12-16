@@ -21,6 +21,7 @@ import type {
 } from "@shared/native-chat/input/native-chat-session-options";
 import type { AgentPickerEntry } from "@shared/agent-launch/picker/agent-launch-picker";
 export { unlistedModelLabel } from "@shared/agent-session/options/model-catalog/model-id-label";
+export { suggestRepoMonogram } from "@shared/repository/appearance/repo-monogram";
 export { formatAgentTypeLabel } from "@shared/agent-status/presentation/agent-type-label";
 
 const glyphs = new Map<string, Element>();

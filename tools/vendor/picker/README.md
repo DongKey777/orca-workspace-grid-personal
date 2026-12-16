@@ -1,10 +1,10 @@
 # Native pickers for Workspace Grid Personal
 
-Grid bundles the following components from [Orca 1.4.310](https://github.com/stablyai/orca/tree/7c936cc5dd3f0223d0841aba906aa9f738243b04) with one copy of React.
+Grid bundles the following components from [Orca 1.4.311](https://github.com/stablyai/orca/tree/5ab18171c12851e0b51cde5a23745be43c55a80e) with one copy of React.
 
-- [NativeChatPickerMenu](https://github.com/stablyai/orca/blob/7c936cc5dd3f0223d0841aba906aa9f738243b04/src/renderer/src/components/native-chat/composer/pickers/NativeChatAutocompleteMenus.tsx) displays commands and skills. The build checks the source digest and keeps the slash menu and its option renderer unchanged. It omits the separate mention menu in the same file.
-- [NativeChatSessionOptionPickers](https://github.com/stablyai/orca/blob/7c936cc5dd3f0223d0841aba906aa9f738243b04/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPickers.tsx) provides agent tabs, model search, legacy models, the effort slider, and the pending switch notice.
-- [AgentTypeIcon](https://github.com/stablyai/orca/blob/7c936cc5dd3f0223d0841aba906aa9f738243b04/src/renderer/src/components/agent/icons/agent-type-icon.tsx) and [AgentStateDot](https://github.com/stablyai/orca/blob/7c936cc5dd3f0223d0841aba906aa9f738243b04/src/renderer/src/components/agent/status/AgentStateDot.tsx) supply the session tree icons. Grid caches the icons locally and clones them for each row.
+- [NativeChatPickerMenu](https://github.com/stablyai/orca/blob/5ab18171c12851e0b51cde5a23745be43c55a80e/src/renderer/src/components/native-chat/composer/pickers/NativeChatAutocompleteMenus.tsx) displays commands and skills. The build checks the source digest and keeps the slash menu and its option renderer unchanged. It omits the separate mention menu in the same file.
+- [NativeChatSessionOptionPickers](https://github.com/stablyai/orca/blob/5ab18171c12851e0b51cde5a23745be43c55a80e/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPickers.tsx) provides agent tabs, model search, legacy models, the effort slider, and the pending switch notice.
+- [AgentTypeIcon](https://github.com/stablyai/orca/blob/5ab18171c12851e0b51cde5a23745be43c55a80e/src/renderer/src/components/agent/icons/agent-type-icon.tsx) and [AgentStateDot](https://github.com/stablyai/orca/blob/5ab18171c12851e0b51cde5a23745be43c55a80e/src/renderer/src/components/agent/status/AgentStateDot.tsx) supply the session tree icons. Grid caches the icons locally and clones them for each row.
 
 ## Verify the bundle
 
@@ -18,15 +18,15 @@ node tools/vendor/commands.mjs --check
 To compare a fresh build byte for byte, check out the linked Orca commit in a separate directory and install its locked dependencies. Pass the path to that checkout. The build reads Orca's source and dependencies locally.
 
 ```sh
-node tools/vendor/picker/build.cjs ../orca-1.4.310
-node tools/vendor/commands.mjs ../orca-1.4.310
+node tools/vendor/picker/build.cjs ../orca-1.4.311
+node tools/vendor/commands.mjs ../orca-1.4.311
 ```
 
 Use `--write` only when updating the picker. Review the changed notices and generated modules before publishing.
 
 ```sh
-node tools/vendor/picker/build.cjs ../orca-1.4.310 --write
-node tools/vendor/commands.mjs ../orca-1.4.310 --write
+node tools/vendor/picker/build.cjs ../orca-1.4.311 --write
+node tools/vendor/commands.mjs ../orca-1.4.311 --write
 node tools/vendor/picker/build.cjs --check
 node tools/vendor/commands.mjs --check
 ```
@@ -41,4 +41,4 @@ The worker requests session commands and worktree skills when you open the menu.
 - For a change within the current agent, one callback applies the model before its dependent options. Each write uses the version returned by the preceding one.
 - A different agent stays on the draft until the next send. The worker validates the destination and supported settings for the chat's workspace before forwarding the selection to Orca. [Permissions and data handling](../../../SECURITY.md) cover what can cross providers.
 
-[PICKER-NOTICES.txt](../../../PICKER-NOTICES.txt) credits Orca and the bundled libraries. The earlier Orca revision there covers Grid's file handling and visual documents.
+[PICKER-NOTICES.txt](../../../PICKER-NOTICES.txt) credits Orca and the bundled libraries. Grid uses the same revision for project initials, file handling and visual documents. The commands build also exports Orca’s workspace row comparator and recent activity rule in `worker/native-sidebar.mjs`.

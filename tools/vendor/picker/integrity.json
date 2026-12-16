@@ -1,11 +1,11 @@
 {
-  "tools/vendor/picker/build.cjs": "50c1da358f009532130d8c3ced4f2c871170fdc02af004e626401add6b4fc70f",
-  "tools/vendor/picker/host.ts": "0d6908f2d26566e4b1ab49ea09d09c81c2c2a437b9e1bf8828569f0c5fbdd3f2",
-  "tools/vendor/picker/picker.tsx": "e3c8506a27a1748615a907262a0c7c000c5ab9f00a922eef0ca891b7f5d3130e",
+  "tools/vendor/picker/build.cjs": "7bbe5111ef4571f92cdf238050d62f069a732ecb8a20af59168c0a38cf7c7622",
+  "tools/vendor/picker/host.ts": "07970c8259d22486d7de3a95f2c8babca22c7526c77460835126f8e40e8cde06",
+  "tools/vendor/picker/picker.tsx": "fa0aeda411653e565c920f9e37e9d7574d8bb49f8ba96abc80d3db20ff9c8b0e",
   "tools/vendor/picker/styles.cjs": "cd565b29c2bef8665956fe56c2d9dee1fddb32db0d43e87bf2ea98d240b347f5",
-  "editor/native-picker.d.mts": "53ff4ba4470167f406a3edcfb895510b872dd4a25bc8a85bc9249aae5ea6803c",
+  "editor/native-picker.d.mts": "81d60c7caf2cd5db6d9ece62196bf0e56ce430a3255fdf7e0eba19ae02055fd0",
   "editor/native-picker-style.d.mts": "03a689bf0480c5ae866ceffd483cb1c1ece26486e4d3956d5b57ec484fdbd2e2",
-  "editor/native-picker.mjs": "2f9f3e26d6d29f111eb4251b378c472f60dceb27bc7c8cc98305f29c24eef6cf",
-  "editor/native-picker-style.mjs": "26305f7dcef1bc7a7e463d5409552826a7a73f082613d41426cbb86d4dfd530d",
-  "PICKER-NOTICES.txt": "b59886763fa2d73988f0ca341d5d28c828afe2b157e59a47e5dbb47fe1f26abd"
+  "editor/native-picker.mjs": "6b114123d9514dcc0e14baf723bdf0d118e2580bce5c67066c2d4defbe7b4aaf",
+  "editor/native-picker-style.mjs": "6b6bd02a01bf40b72bbd5a84215205b9df5e73236bfa8290e566008e130c1392",
+  "PICKER-NOTICES.txt": "c0bf0edd0d07f915df1d16ac7823f78bb99711a588eb0fa2136ef0546ee656ee"
 }

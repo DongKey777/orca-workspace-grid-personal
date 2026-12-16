@@ -1,9 +1,10 @@
 {
-  "commit": "7c936cc5dd3f0223d0841aba906aa9f738243b04",
+  "commit": "5ab18171c12851e0b51cde5a23745be43c55a80e",
   "sources": {
-    "src/renderer/src/i18n/locales/ko.json": "6b8e502fb067d37bb740cb4a5158f1aae6cd04f59639cb887aca962150ed0e81",
+    "src/renderer/src/i18n/locales/ko.json": "5772a9e3933cabe53d4c43cb5e698e06312a48e36cca30ad8f7d3faff07b6c50",
     "src/shared/agent-session/failures/structured-agent-session-composer-failure.ts": "cd107fa0e7a1f4cfd604abdad95bf7b7478c386c196c7f700e2e2eb015b621d9",
-    "src/shared/agent-session/options/model-catalog/model-id-label.ts": "0430a896231f579adcca5c6240a7f2784ba154e8d37264a12f0ce0bba48aace3",
+    "src/shared/agent-session/options/model-catalog/dsh-model-id.ts": "3edfbfc56d1897f706965f22fd7b41567942a3ed418d45e7a2ab63e815d7f505",
+    "src/shared/agent-session/options/model-catalog/model-id-label.ts": "c21110d890ffecb9febf49843ac231e663fd7b34942aa091ef72aa49c9262c3c",
     "src/shared/agent-session/options/permissions/agent-session-interaction-mode.ts": "4b3bb3c943fbf8d35c756cf48315db01f1a19e072b5179b2ccf911353248068c",
     "src/shared/agent-session/requests/agent-session-command-menu-query.ts": "1d37c544e45ffbfb8aee4fae7d6d73f929f086ae7383aa8a2e61d830fa5ee5b7",
     "src/shared/agent-session/requests/structured-agent-session-send-mutation.ts": "057289a7743e2685e02e4025005e62fee744e5657f8914d4b7c3d41134a858ec",
@@ -16,7 +17,7 @@
     "src/shared/file-links/file-uri-path.ts": "a9bcb49e544cb13a42705d2a041704f1ccf89b726f0094dd089c1e54d5f0fa92",
     "src/shared/file-listing/file-name-sort.ts": "a7b5afd462cc44f9563227d01849de73875b07043043091637fe70acbb49cac6",
     "src/shared/i18n/locale-text-collators.ts": "98f20db45d2d67de41f7757775754300759972bbaaf7074633b3b11f3fbbbc33",
-    "src/shared/native-chat/input/commands/native-chat-agent-profiles.ts": "948b8ae90df1d38ad1da5a18ee4ade7f10ad1b7496fa2e2a18459c90f401cab3",
+    "src/shared/native-chat/input/commands/native-chat-agent-profiles.ts": "c7f8a1a404d84e341491d6edc7a2558d1cd50e7e6f7eb9bab6801b87e27ada1b",
     "src/shared/native-chat/input/commands/native-chat-orca-commands.ts": "b63834c87357d81ace1821744d39dd68c9bacd4fd04149ce67249b8022dc4990",
     "src/shared/native-chat/input/commands/native-chat-side-chat-command.ts": "62576b7a9cbdc69075ab8f56c8d505927b1a581fb1c63cce0f049553234aeeab",
     "src/shared/native-chat/input/commands/native-chat-skill-visibility.ts": "13433054725947a5fff975aaaaea864b961e0d587ea28011c8f6c6b4177280cd",
@@ -31,19 +32,22 @@
     "src/shared/native-chat/input/queued-messages/queued-message-edit-command.ts": "58e89c300cb44f7af4cf86f839d51e4c3c11e741d7f5cd1ca60bad249f379e9b",
     "src/shared/native-chat/transcript/turns/native-chat-fork-offer.ts": "ef020739f8475e9e3cb2ef324221a85db0c9cf1cdb2aaab69e00e4fc5782716d",
     "src/shared/quick-open/quick-open-identifier-boundaries.ts": "69dab931d476f19f8f34840db7a00936fbcdd864344ddfd846125340974b989a",
-    "src/shared/quick-open/quick-open-path-search.ts": "c50b82b515f561cb8bf08c21d886eaf56b74ff527b8470ef401d8d273f1c7d01",
+    "src/shared/quick-open/quick-open-path-search.ts": "f1541a0c1a1e9813a403dffe19ccfb7d6d641edd012179fec098ffca28d558b4",
     "src/shared/quick-open/quick-open-result-heap.ts": "2132e27fd6f0f788ae326894356ffe50dbd262fc23ce5bf95a8b72763407d4b3",
-    "src/shared/quick-open/quick-open-separator-match.ts": "5fffc1da7a87fa1aebf3f31a8d2fe769236d5b4e93f0de085cf24730ceb6d4d1",
+    "src/shared/quick-open/quick-open-separator-match.ts": "312c61aed2a0c7aaefbc5ac58a5049c4bdab67e8dc7db49e7fa15239e1626014",
     "src/shared/rpc-contract/structured-agent-session/structured-agent-session-message-params.ts": "5c4e153102a8282bc40d82529f2422797a8976fc0a8b516bb396a6b3fee0f09a",
+    "src/shared/sidebar-list/sorting/text-order.ts": "2eca84f7ae0e4574ba4e8bc133de2af153d3ae295306810848660c4d70ba390a",
     "src/shared/skills/discovery/compact-skill-discovery.ts": "4c9f05b777babf67f5020685ad40496323d0f0b6babc338cc0cd93cb4a24e7ce",
     "src/shared/terminal/input/image-paste-following-text.ts": "b7977c489449b20c6f90c08abd3e6e6725727363dc235ee19639c244188c8706",
     "src/shared/text/display-text-safety.ts": "56eb76d1752260720b21af53368f85a3e9593fe573d128e45649f0da072962d2",
     "src/shared/text/surrogate-safe-text-slice.ts": "8f2dc586d10788ad99af9b55c1fbe7c1644004386d29f641ccc238fd8158a1bc",
-    "src/shared/text/utf8-byte-limits.ts": "119247a404d74a4ba6a311cc4e1f6e1d9502e16926fc23d1f803baa282331fc6"
+    "src/shared/text/utf8-byte-limits.ts": "119247a404d74a4ba6a311cc4e1f6e1d9502e16926fc23d1f803baa282331fc6",
+    "src/shared/workspace-view/workspace-row-sort.ts": "16c574b674906710764372ad67b3eb07f4753c6adfd8ca27358fabadf76f988c"
   },
   "output": {
-    "tools/vendor/commands.mjs": "a228f95c4f497ee0647ed5f6e456bc4ab336d7ab1e61b32a193e5d4f34af6f4a",
-    "editor/native-commands.mjs": "344b6458ef2940b604059d93cdc718eb86dcc66c90b01a12911774ddbb0d1474",
-    "worker/native-commands.mjs": "37a4c5b121d7190dfeaffea85fa363fa9a999c37af56b0d8054c56133e9f4d62"
+    "tools/vendor/commands.mjs": "226a2bf465465885ec5552f0d5fd76260989108b7aef9803cb8e2522fe1a0725",
+    "editor/native-commands.mjs": "8e6fc761cef0e9041be7c0437ee979cedd2363c7667799f069f7aac16c461751",
+    "worker/native-commands.mjs": "7e5deb1e0a0e20f543ba25e2ef68b48aaf388ffd8e05eea613b9b7560777f7f4",
+    "worker/native-sidebar.mjs": "92d062b3fc0ca06f16148d9edbf7137030c73c189537bc5af26c6d93628e3b3f"
   }
 }

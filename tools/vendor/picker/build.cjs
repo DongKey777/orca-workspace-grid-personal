@@ -16,8 +16,8 @@ const sources = [
 const script = "editor/native-picker.mjs";
 const style = "editor/native-picker-style.mjs";
 const notices = "PICKER-NOTICES.txt";
-const version = "1.4.310";
-const upstream = "7c936cc5dd3f0223d0841aba906aa9f738243b04";
+const version = "1.4.311";
+const upstream = "5ab18171c12851e0b51cde5a23745be43c55a80e";
 const read = (dir, name) => fs.readFileSync(resolve(dir, name), "utf8");
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -44,6 +44,7 @@ const replacements = new Set([
   "native-chat-view-memory",
   "i18n",
   "agent-catalog",
+  "RepoBadgeLabel",
   "WslHostMark",
   "agent-session-failure-words-text",
 ]);
@@ -134,7 +135,7 @@ function licenses(native, files) {
     .map(([text, names]) => [...names].sort().join("\n") + "\n\n" + text)
     .sort();
   blocks.unshift(
-    `Orca 1.4.309\nhttps://github.com/stablyai/orca/tree/6c21a7f1b26fa222553c9dbaffd73342982b6369\nFile handling and visual documents\n\nOrca ${version}\nhttps://github.com/stablyai/orca/tree/${upstream}\nModel picker, command and skill menu, and agent icons\n\n${orcaLicense}`,
+    `Orca ${version}\nhttps://github.com/stablyai/orca/tree/${upstream}\nModel picker, command and skill menu, sidebar order, project initials, agent icons, file handling and visual documents\n\n${orcaLicense}`,
   );
   return blocks.join("\n\n" + "-".repeat(70) + "\n\n") + "\n";
 }
@@ -154,7 +155,7 @@ async function bundle(native) {
   function keep(value, key = "") {
     if (typeof value === "string") {
       if (
-        /^(agentPicker\.|auto\.components\.AgentStateDot\.|components\.native-chat\.(composer|harnessSwitch|slashCommandDescriptions)\.|components\.native-chat\.failureWords\.agentCommandNotRunnable|common\.cancel|auto\.components\.tab\.bar\.QuickLaunchButton\.)/.test(
+        /^(agentPicker\.|agentOptions\.modelDescription\.|auto\.components\.AgentStateDot\.|components\.native-chat\.(composer|harnessSwitch|slashCommandDescriptions)\.|components\.native-chat\.failureWords\.agentCommandNotRunnable|common\.cancel|auto\.components\.tab\.bar\.QuickLaunchButton\.)/.test(
           key,
         )
       )

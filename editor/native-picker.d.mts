@@ -3,6 +3,7 @@ import type { PickValues } from "./drafts";
 import type { AgentEntry, SessionDescriptor } from "./picker-data";
 
 export function unlistedModelLabel(agent: string, id: string): string;
+export function suggestRepoMonogram(displayName: string, taken?: Iterable<string>): string;
 export function agentGlyph(agent: string): Node;
 export function agentStatusLabel(state: string): string | undefined;
 export function agentStatusGlyph(state: string): Node;
