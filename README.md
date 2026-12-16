@@ -17,7 +17,7 @@ Grid runs a Node.js worker with your macOS account's permissions. This build als
 
 ## Install
 
-You'll need macOS, Orca 1.4.310 or later, and the Orca CLI. [Download the Personal ZIP](https://github.com/DongKey777/orca-workspace-grid-personal/archive/refs/heads/main.zip), extract it into a new folder, and run these commands from the folder containing `orca-plugin.json`.
+You'll need macOS, Orca 1.4.310 or later, and the Orca CLI. This version has been tested with Orca 1.4.310 and 1.4.311. [Download the Personal ZIP](https://github.com/DongKey777/orca-workspace-grid-personal/archive/refs/heads/main.zip), extract it into a new folder, and run these commands from the folder containing `orca-plugin.json`.
 
 ```sh
 orca plugin inspect .
@@ -33,6 +33,8 @@ Click **⊞ Grid** in the status bar or press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd
 Click **+** in the top right to add a column. If the panes no longer fit, scroll sideways to reach them.
 
 Click a pane's title to switch chats. The picker and the left sidebar show nested worktrees, including parents with no chats of their own. Click the count under a worktree to fold its children. Search looks inside folded branches.
+
+Grid starts with the chat order Orca reports for each worktree. A new reply leaves that chat in place. Chats you pin in Grid stay at the top. **최근 채팅 열기** still picks chats by recent activity.
 
 Drag a title to the edge of another pane to split it, or to the center to swap places. To give a chat the full width below the others, drag its title straight down to the bottom of its own pane. The blue preview shows where it will land. Press Esc to cancel.
 
