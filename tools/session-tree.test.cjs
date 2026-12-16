@@ -362,7 +362,21 @@ async function run() {
       updatedAt: 11000 + i,
       state: "done",
     }));
-    const grid = createGrid(() => ({ runtimeId: "example", agents: suite }));
+    const stored = new Map();
+    const storage = {
+      get: async (key) => stored.get(key) ?? null,
+      set: async (key, value) => stored.set(key, value),
+    };
+    const restartWorker = () =>
+      createGrid(
+        () => ({ runtimeId: "example", agents: suite }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        storage,
+      );
+    let grid = restartWorker();
     async function refreshOrder() {
       const { sessions } = await grid.list({ fresh: true });
       await page.evaluate((sessions) => {
@@ -396,13 +410,21 @@ async function run() {
     );
     await assertVisibleOrder();
     assert.match(await active(), /^Build plan/);
+    grid = restartWorker();
+    suite.at(-1).state = "waiting";
+    await refreshOrder();
+    await page.waitForFunction(
+      () => document.querySelector(".rail-session [data-state=waiting]") !== null,
+    );
+    await assertVisibleOrder();
+    assert.match(await active(), /^Build plan/);
     await input.press("ArrowDown");
     assert.match(await active(), /^Read logs/);
     await input.press("ArrowDown");
     assert.match(await active(), /^Test failure/);
     await input.press("Enter");
     await page.waitForFunction(() => testGrid.reads.includes("example-order-2"));
-    console.log("PASS native chat order in the picker, rail and keyboard after a new reply");
+    console.log("PASS native picker, rail and keyboard order after a reply and worker replacement");
     assert.deepEqual(errors, []);
     console.log(
       "PASS empty and populated panes, nested workspaces, live reparenting, search, IME, keyboard, focus and narrow layout",

@@ -67,6 +67,7 @@ function fixture(t) {
     state.reads++;
     return JSON.stringify({
       runtimeId: state.runtimeId,
+      startedAt: state.startedAt,
       authToken: state.token,
       transports: state.transports ?? [{ kind: "unix", endpoint: state.endpoint ?? endpoint }],
     });
@@ -129,6 +130,14 @@ test("the Grid inventory reads only the verified local host and preserves all ow
   ]);
   assert.equal(state.reads, 2);
   assert.deepEqual(state.commands, []);
+});
+
+test("a local list carries the current runtime's start time for restored chats", async (t) => {
+  const host = fixture(t);
+  host.startedAt = 1200;
+  assert.equal((await runCLI(["list"])).runtimeStartedAt, 1200);
+  host.startedAt = "1200";
+  assert.equal((await runCLI(["list"])).runtimeStartedAt, undefined);
 });
 
 test("one bounded worktree.ps read uses the verified profile without opening generic RPC", async (t) => {
