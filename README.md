@@ -4,10 +4,23 @@ I use this build of [Orca Workspace Grid](https://github.com/DongKey777/orca-wor
 
 Streaming is optional. You can skip pairing and read messages as Orca saves them. The [community edition](https://orca.dev/plugins/dongkey777/orca-workspace-grid) uses saved history and requires no pairing.
 
+## A 27-second tour
+
+Watch two replies stream in, add a third chat, then drag its tab to split a pane. The demo uses sample conversations.
+
+https://github.com/user-attachments/assets/e2b3bcbf-146f-4efb-8cb0-1fc94d990c31
+
+[Download the video (MP4, 1.6 MB)](https://github.com/DongKey777/orca-workspace-grid-personal/releases/download/v0.18.24/orca-workspace-grid-personal.mp4)
+
+<details>
+<summary>View a screenshot</summary>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/grid-dark.png">
   <img src="docs/grid.png" alt="Three Orca chats about search results, duplicate orders, and a quickstart guide. Each has a different draft reply.">
 </picture>
+
+</details>
 
 ## Before you connect
 
