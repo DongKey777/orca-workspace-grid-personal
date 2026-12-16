@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 0b5c8c29decd5dec2edd2a024f66d2bd842812a0c9cd781bb485c87d2037e4f0
-// Payload SHA-256 f69819e1eb7c9cd0ffe69e37017924b340d2a554dea0e10d8c07d44e41993165
+// Sources SHA-256 ccad744c3f4e609ade94559286b5c898b787be1dd1af025204894a48cbf105a0
+// Payload SHA-256 9504297c11588d9de3873385708dc2736ba7753d45ad2af149fbb20728da3565
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -6165,6 +6165,7 @@ function style(extras) {
  .body,.foot{font-family:var(--chat-font);letter-spacing:0}
  .body{position:relative;min-height:0;flex:1}
  .transcript{height:100%;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;margin:auto}
+ .body>.transcript{overflow-anchor:none}
  .history-status{position:absolute;top:4px;left:50%;transform:translateX(-50%);z-index:1;pointer-events:none;width:max-content;max-width:calc(100% - 24px);padding:3px 9px;border-radius:8px;background:var(--chat-canvas);color:var(--muted);font-size:12px;text-align:center;box-shadow:0 1px 4px #0001}
  .body:has(>.find-dock:not([hidden]))>.history-status{top:44px}
  .latest{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border:1px solid var(--line);border-radius:50%;background:var(--bg);box-shadow:0 1px 5px #0001;width:29px;height:29px}
@@ -14248,11 +14249,13 @@ var Cell = class {
       if (this.node.hidden || !this.stream.clientHeight) return;
       const top = this.stream.scrollTop;
       const gap = this.stream.scrollHeight - this.stream.clientHeight - top;
-      if (gap <= 4) this.following = true;
-      else if (top < this.previousTop) this.following = false;
+      if (gap <= 4) {
+        if (this.olderRequest && top > this.previousTop) this.cancelOlder();
+        this.following = !this.olderRequest;
+      } else if (top < this.previousTop) this.following = false;
       const atBottom = gap < 48 && this.unreadFrom === void 0;
       if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
-      if (this.historyStatus.hidden && top < this.previousTop && top < 600 && (!this.following || top <= 1))
+      if (this.historyStatus.hidden && !this.following && top < this.previousTop && top < 600)
         void this.fetchOlder();
       if (!this.historyStatus.hidden && !this.olderRequest && (top > 600 || this.following))
         this.historyStatus.hidden = true;
@@ -14262,11 +14265,7 @@ var Cell = class {
       }
     };
     this.bottom.hidden = true;
-    this.bottom.onclick = () => {
-      this.following = true;
-      this.clearUnread();
-      this.end();
-    };
+    this.bottom.onclick = () => this.followLatest();
     this.observer = new ResizeObserver(() => {
       if (this.historyStart && this.stream.clientHeight && this.stream.scrollHeight < this.stream.clientHeight + 600)
         this.showLoadedHistory();
@@ -14769,6 +14768,12 @@ var Cell = class {
     const allowed = this.id && this.live && online && !this.stale && !this.disposed && !this.editing && !this.changingOption && this.questions.node.hidden && !this.queue.editing() && !this.queueView?.cards.length && !this.queueView?.pause && !this.attachments.items().length && !this.draft.uncertain && !sending.has(this.id) && this.observedState === "done" && this.promptSuggestion?.id !== this.submittedSuggestion;
     this.suggestion.update(allowed ? this.promptSuggestion : void 0);
   }
+  followLatest() {
+    this.cancelOlder();
+    this.following = true;
+    this.clearUnread();
+    this.end();
+  }
   end() {
     if (this.following && !this.disposed) {
       this.stream.scrollTop = this.stream.scrollHeight;
@@ -15158,13 +15163,15 @@ var Cell = class {
       }
       this.scope = data.scope;
       if (data.scope) void filesPane.resume(id, data.scope);
-      if (this.expandedHistory && data.entries.length) {
-        const firstId = data.entries[0].itemId;
+      if (this.expandedHistory || this.olderRequest) {
+        const firstId = data.entries[0]?.itemId;
         const overlap = firstId ? this.entries.findIndex((row) => row.itemId === firstId) : -1;
-        if (overlap >= 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
-        else this.expandedHistory = false;
+        if (overlap < 0) {
+          this.expandedHistory = false;
+          this.cancelOlder();
+        } else if (overlap > 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
       }
-      if (!this.expandedHistory) this.older = data.older;
+      if (!this.expandedHistory && !this.olderRequest) this.older = data.older;
       const scroll = this.following ? 0 : this.stream.scrollTop;
       const edge = this.following ? 0 : this.stream.getBoundingClientRect().top;
       const anchor = !this.following && !first ? Array.from(this.stream.children).find(
@@ -15331,12 +15338,11 @@ var Cell = class {
         const result = await readWithRetry(
           async () => {
             await requestSlot();
-            if (!active3() || this.older !== token) return;
+            if (!active3()) return;
             return orca.plugin.request("grid.older", { id, token }, { signal: controller.signal });
           }
         );
         if (!active3()) return;
-        if (this.older !== token) continue;
         if (!result || result.id !== id || result.scope !== scope) return;
         const ids2 = new Set(this.entries.map((entry) => entry.itemId));
         const rows = result.entries.filter(({ itemId }) => {
@@ -15556,8 +15562,7 @@ var Cell = class {
       const receipt = response.delivery === "admitted_queued" ? steer && !pick ? "전달 요청됨" : "대기열에 추가했어요." : "전송됨";
       owner.note = receipt;
       if (response.requestId) void this.followTurn(id, response.requestId);
-      this.clearUnread();
-      this.following = true;
+      this.followLatest();
       setTimeout(() => {
         if (owner.note === receipt) {
           owner.note = void 0;

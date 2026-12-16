@@ -1158,16 +1158,13 @@ class Cell {
       if (this.node.hidden || !this.stream.clientHeight) return;
       const top = this.stream.scrollTop;
       const gap = this.stream.scrollHeight - this.stream.clientHeight - top;
-      if (gap <= 4) this.following = true;
-      else if (top < this.previousTop) this.following = false;
+      if (gap <= 4) {
+        if (this.olderRequest && top > this.previousTop) this.cancelOlder();
+        this.following = !this.olderRequest;
+      } else if (top < this.previousTop) this.following = false;
       const atBottom = gap < 48 && this.unreadFrom === undefined;
       if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
-      if (
-        this.historyStatus.hidden &&
-        top < this.previousTop &&
-        top < 600 &&
-        (!this.following || top <= 1)
-      )
+      if (this.historyStatus.hidden && !this.following && top < this.previousTop && top < 600)
         void this.fetchOlder();
       if (!this.historyStatus.hidden && !this.olderRequest && (top > 600 || this.following))
         this.historyStatus.hidden = true;
@@ -1183,11 +1180,7 @@ class Cell {
       }
     };
     this.bottom.hidden = true;
-    this.bottom.onclick = () => {
-      this.following = true;
-      this.clearUnread();
-      this.end();
-    };
+    this.bottom.onclick = () => this.followLatest();
     this.observer = new ResizeObserver(() => {
       if (
         this.historyStart &&
@@ -1371,6 +1364,12 @@ class Cell {
       this.observedState === "done" &&
       this.promptSuggestion?.id !== this.submittedSuggestion;
     this.suggestion.update(allowed ? this.promptSuggestion : undefined);
+  }
+  private followLatest() {
+    this.cancelOlder();
+    this.following = true;
+    this.clearUnread();
+    this.end();
   }
   end() {
     if (this.following && !this.disposed) {
@@ -1880,13 +1879,15 @@ class Cell {
       }
       this.scope = data.scope;
       if (data.scope) void filesPane.resume(id, data.scope);
-      if (this.expandedHistory && data.entries.length) {
-        const firstId = data.entries[0].itemId;
+      if (this.expandedHistory || this.olderRequest) {
+        const firstId = data.entries[0]?.itemId;
         const overlap = firstId ? this.entries.findIndex((row) => row.itemId === firstId) : -1;
-        if (overlap >= 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
-        else this.expandedHistory = false;
+        if (overlap < 0) {
+          this.expandedHistory = false;
+          this.cancelOlder();
+        } else if (overlap > 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
       }
-      if (!this.expandedHistory) this.older = data.older;
+      if (!this.expandedHistory && !this.olderRequest) this.older = data.older;
       const scroll = this.following ? 0 : this.stream.scrollTop;
       const edge = this.following ? 0 : this.stream.getBoundingClientRect().top;
       const anchor =
@@ -2099,12 +2100,11 @@ class Cell {
         const result: OlderPage | undefined = await readWithRetry(
           async (): Promise<OlderPage | undefined> => {
             await requestSlot();
-            if (!active() || this.older !== token) return;
+            if (!active()) return;
             return orca.plugin.request("grid.older", { id, token }, { signal: controller.signal });
           },
         );
         if (!active()) return;
-        if (this.older !== token) continue;
         if (!result || result.id !== id || result.scope !== scope) return;
         const ids = new Set(this.entries.map((entry) => entry.itemId));
         const rows = result.entries.filter(({ itemId }) => {
@@ -2409,8 +2409,7 @@ class Cell {
           : "전송됨";
       owner.note = receipt;
       if (response.requestId) void this.followTurn(id, response.requestId);
-      this.clearUnread();
-      this.following = true;
+      this.followLatest();
       setTimeout(() => {
         if (owner.note === receipt) {
           owner.note = undefined;
