@@ -1842,6 +1842,9 @@ async function run() {
     });
     const stale = second.locator(".note.error");
     await stale.waitFor();
+    const holdReveal = await page.addStyleTag({
+      content: ".file-pane { animation-play-state: paused !important }",
+    });
     await refs.first().click({ modifiers: ["Meta"] });
     await pane.locator(".side-markdown h1").waitFor();
     await page.evaluate(() => {
@@ -1864,6 +1867,17 @@ async function run() {
       const rect = await grip.boundingBox();
       const x = Math.round(rect.x + rect.width / 2);
       const y = Math.round(rect.y + rect.height / 2);
+      if (!cancel) {
+        await pane.evaluate((node) => node.getAnimations().forEach((a) => a.finish()));
+        await holdReveal.evaluate((style) => style.remove());
+        assert.equal((await grip.boundingBox()).x, rect.x, "The file divider moved during reveal");
+        assert(
+          await grip.evaluate(
+            (node, point) => document.elementFromPoint(point.x, point.y) === node,
+            { x, y },
+          ),
+        );
+      }
       await grip.evaluate((node) =>
         node.addEventListener(
           "pointerdown",
@@ -1875,6 +1889,7 @@ async function run() {
       );
       await page.mouse.move(x, y);
       await page.mouse.down();
+      assert(await grip.evaluate((node) => node.classList.contains("drag")));
       await grip.evaluate(
         async (node, { x, cancel }) => {
           const dispatch = (type, clientX) =>

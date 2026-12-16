@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 31c8b6a5579324679ec90fb1298c700a49f5d33a0db98abf878a0a3fadbbd1fd
-// Payload SHA-256 9c547093c6019711f08a691126153ec0137dfc332ad6ae5e20618eccef18f7e9
+// Sources SHA-256 d1530c5673199349a7435b81d4157d0adea29006b424931d12fc21240ef96a06
+// Payload SHA-256 15baa7003d8446bc8bb5e5f5926970136f2402cd3169c5db8dac8b23bea21ab6
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -6170,12 +6170,10 @@ function style(extras) {
  @keyframes pulse{50%{opacity:.45}}
  @media(prefers-reduced-motion:reduce){.dot[data-state=working]{animation:none}}
  @keyframes grid-appear{from{opacity:.72}to{opacity:1}}
- @keyframes grid-reveal{from{opacity:.68;translate:var(--grid-enter-x,0) var(--grid-enter-y,-3px)}to{opacity:1;translate:0 0}}
+ @keyframes grid-reveal{from{opacity:.68;translate:0 -3px}to{opacity:1;translate:0 0}}
  @media(prefers-reduced-motion:no-preference){
-  .picker,.layout-menu,.file-menu,.session-options,.find-dock,.session-rail,.file-pane{animation:grid-reveal 115ms cubic-bezier(.2,.8,.2,1)}
-  .session-rail{--grid-enter-x:-6px;--grid-enter-y:0}
-  .file-pane{--grid-enter-x:6px;--grid-enter-y:0}
-  .pane,.grid-drag-tab,[data-grid-drop]{animation:grid-appear 105ms ease-out}
+  .picker,.layout-menu,.file-menu,.session-options,.find-dock{animation:grid-reveal 115ms cubic-bezier(.2,.8,.2,1)}
+  .pane,.session-rail,.file-pane,.grid-drag-tab,[data-grid-drop]{animation:grid-appear 105ms ease-out}
  }
  .status{display:flex;align-items:center;gap:8px;justify-content:center}
  .foot{max-width:var(--reader-width);padding:8px 0 10px}

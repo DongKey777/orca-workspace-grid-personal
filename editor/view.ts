@@ -149,12 +149,10 @@ export function style(extras: string) {
  @keyframes pulse{50%{opacity:.45}}
  @media(prefers-reduced-motion:reduce){.dot[data-state=working]{animation:none}}
  @keyframes grid-appear{from{opacity:.72}to{opacity:1}}
- @keyframes grid-reveal{from{opacity:.68;translate:var(--grid-enter-x,0) var(--grid-enter-y,-3px)}to{opacity:1;translate:0 0}}
+ @keyframes grid-reveal{from{opacity:.68;translate:0 -3px}to{opacity:1;translate:0 0}}
  @media(prefers-reduced-motion:no-preference){
-  .picker,.layout-menu,.file-menu,.session-options,.find-dock,.session-rail,.file-pane{animation:grid-reveal 115ms cubic-bezier(.2,.8,.2,1)}
-  .session-rail{--grid-enter-x:-6px;--grid-enter-y:0}
-  .file-pane{--grid-enter-x:6px;--grid-enter-y:0}
-  .pane,.grid-drag-tab,[data-grid-drop]{animation:grid-appear 105ms ease-out}
+  .picker,.layout-menu,.file-menu,.session-options,.find-dock{animation:grid-reveal 115ms cubic-bezier(.2,.8,.2,1)}
+  .pane,.session-rail,.file-pane,.grid-drag-tab,[data-grid-drop]{animation:grid-appear 105ms ease-out}
  }
  .status{display:flex;align-items:center;gap:8px;justify-content:center}
  .foot{max-width:var(--reader-width);padding:8px 0 10px}
