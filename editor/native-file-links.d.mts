@@ -5,7 +5,13 @@ export function nativeChatAttachmentPreviewKind(
   path: string,
 ): PreviewKind | "csv" | "text" | "none";
 export function textOnlyLabelsCopiedFiles(text: string, files: readonly string[]): boolean;
-export type LinkNode = { type: string; value?: string; url?: string; children?: LinkNode[] };
+export type LinkNode = {
+  type: string;
+  value?: string;
+  url?: string;
+  data?: unknown;
+  children?: LinkNode[];
+};
 export type DetectedFile = {
   displayText: string;
   pathText: string;
@@ -17,11 +23,13 @@ export type DetectedFile = {
 export function linkNativeChatFilePaths(
   tree: LinkNode,
   exists: (link: DetectedFile) => boolean,
+  windowsHost?: boolean,
+  rootName?: string,
 ): void;
 export function routeNativeChatHref(
-  href?: string,
+  href?: string | null,
 ):
-  | { kind: "file"; pathText: string; line: number | null; column: number | null }
+  | { kind: "file"; pathText: string; line: number | null; column: number | null; pathKind?: "literal" }
   | { kind: "web"; url: string }
   | { kind: "none" };
 export function assertRasterImagePreviewWithinLimits(

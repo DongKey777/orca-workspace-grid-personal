@@ -15,7 +15,7 @@ const command =
 
 function pathKey(href) {
   if (typeof href !== "string" || !href || href.length > 8192 || href !== href.trim()) return;
-  const raw = href.replace(/^file:\/\/(?=\/)/i, "");
+  const raw = href.replace(/^(?:file:\/\/|sandbox:)\/(?!\/)/i, "/");
   const suffix = location.exec(raw);
   if (suffix) {
     const [, line, column, end, last] = suffix;

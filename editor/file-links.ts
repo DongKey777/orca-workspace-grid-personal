@@ -19,6 +19,8 @@ export function fileHref(raw: string, source: "link" | "code" | "prose" | "tool"
   let href = raw.trim();
   if (source === "link" && href.startsWith("<") && href.endsWith(">")) href = href.slice(1, -1);
   if (!href || href.length > 4096 || /[\\\x00-\x1f\x7f]|%2f/i.test(href)) return;
+  // Keep the encoded path intact so the checks below see traversal and line suffixes.
+  href = href.replace(/^sandbox:\/(?!\/)/i, "file:///");
   const uri = /^file:\/\/\/(?!\/)/i.test(href);
   let path = href.replace(location, "");
   const position = path !== href;

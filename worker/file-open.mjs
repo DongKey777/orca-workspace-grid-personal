@@ -36,7 +36,7 @@ export function parseFileLink(href, home = homedir(), allowParent = false) {
     refuse("invalid_params");
 
   // Do not let URL normalization erase a '..' before we can reject it.
-  const raw = href.replace(/^file:\/\/(?=\/)/i, "");
+  const raw = href.replace(/^(?:file:\/\/|sandbox:)\/(?!\/)/i, "/");
   const mark = /(?:#L(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C[1-9]\d*)?)?|:(\d+)(?::(\d+))?)$/i.exec(raw);
   const encoded = mark ? raw.slice(0, mark.index) : raw;
   if (/[?#]|%2f/i.test(encoded)) refuse("invalid_params");

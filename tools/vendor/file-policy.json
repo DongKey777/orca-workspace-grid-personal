@@ -1,5 +1,5 @@
 {
-  "commit": "6c21a7f1b26fa222553c9dbaffd73342982b6369",
+  "commit": "5ab18171c12851e0b51cde5a23745be43c55a80e",
   "sources": {
     "src/main/ipc/shell/launchable-file-type.ts": "b1be30dd9c0916346afb3d7ae9f79aad7ed07a48c676f23c1cce45e494b3a6ec",
     "src/shared/concurrency/priority-semaphore.ts": "5fbfb296b56ac67cd3a934043716077444c4820b09dc40de276afca36a54e79b",
@@ -9,7 +9,7 @@
     "src/shared/file-access/wsl-paths.ts": "f00faf0c68409f91b90efd72a9cf7eb3be008d28f8e3797d27f6a5aaec9ca8e3",
     "src/shared/file-links/explicit-file-link-target.ts": "e3b38fcb84471da621043fa3f45dd6d0ed18855cb87245f133139ae90bfda987",
     "src/shared/file-links/extensionless-filenames.ts": "ff56d687e220b1f77f58f77e19cbbc95fd2aeacc2c8ccd67d3f326f72b2ae76c",
-    "src/shared/file-links/file-link-location.ts": "e337d1e2ae3b050927ac5d604d6b86646b8253d5c771b5f58a2e40bd27bf5266",
+    "src/shared/file-links/file-link-location.ts": "65b3062a4e0cdfbb178f37c19806e6da63a0d49e25303158f7faba2f2fe9a2bf",
     "src/shared/file-links/file-link-path-normalization.ts": "61cab1ddcccf5ee87c9fe27f18e7923ec0552d745894432da25059a78617bf17",
     "src/shared/file-links/file-uri-path.ts": "a9bcb49e544cb13a42705d2a041704f1ccf89b726f0094dd089c1e54d5f0fa92",
     "src/shared/file-preview/binary-file-extensions.ts": "daa18ee55b77856790ddffae4ffc47be2f287187e91cb58fe6ee0cf455809fcb",
@@ -21,8 +21,9 @@
     "src/shared/file-preview/raster-image-dimensions.ts": "44d2b5b0c0ad673c13ea6d722ba6e3379e7c14ce72f1a77940b355d4ff398e0b",
     "src/shared/file-preview/raster-image-preview-limits.ts": "ebfa7e760bd6e79af374d18ca2699dde6b5fd3ad643ff1dd55cbab07e5375a5a",
     "src/shared/native-chat/attachments/native-chat-attachment-preview-kind.ts": "2e749e47694f21431a36d58ab741d88c745ba840b600b57eb95eb5a4cc6bbd5a",
-    "src/shared/native-chat/file-access/native-chat-file-link-tree.ts": "a3562d6168b8eebf65db1805a2e4982bf0e67e44b5c61fe7215b6d8052907c5a",
-    "src/shared/native-chat/file-access/native-chat-href-routing.ts": "995569ceb39cdcff42ea520118c670b562ce63a37d96d95b1bbe6b2f8877a039",
+    "src/shared/native-chat/file-access/native-chat-file-link-tree.ts": "74980e1775e52463f16c3112663b3a31a24ab6e613754e814247162e283433ee",
+    "src/shared/native-chat/file-access/native-chat-href-routing.ts": "6479c5a12ea4c648f49086cda0eadca6220258f335d2fb43e95880eaab2f3464",
+    "src/shared/native-chat/file-access/native-chat-root-name.ts": "4e5fbf7bf2fb4657d9467733f315027d3b343a1a84dd271f740093c6176c5ab1",
     "src/shared/native-chat/input/composer/agent-inline-image-types.ts": "31bd0c6df81cf33cbe50579328aa459d3a538ae608c851e5a1be92f2c66eda88",
     "src/shared/native-chat/input/composer/native-chat-clipboard-event.ts": "f0d2bffc4f12b2e2c111bb62c6421c182074e8c7c279de4906334b090514b00f",
     "src/shared/native-chat/visuals/native-chat-visual-csp.ts": "c0351efbb75944b45718d50bdec60f854e5179d042268964380e73bd794f173f",
@@ -34,12 +35,13 @@
     "src/shared/native-chat/visuals/native-chat-visual-theme.ts": "4b7845fe02aaf9c2473b81bcc79303e23466195c2f3875df19e4c29c49a77e2e",
     "src/shared/plugins/frames/plugin-panel-design-tokens.ts": "afc950e26e6ace80f5780b141662ce6dfc96012c15620070ce5b04c75f4cada5",
     "src/shared/plugins/frames/plugin-save-as-extensions.ts": "e32a1d9aaf87802511c1524ad72bc6cbed340165e86eb390053cf1365fc4e5e4",
-    "src/shared/terminal/links/terminal-bare-file-link-detection.ts": "9ed91f3c3c585409eea68a6ad72d99e684d60904a28695cb510e98a8d4e2d13a",
-    "src/shared/terminal/links/terminal-file-link-detection-ranges.ts": "538885000a66d42b214c01e64c9b856313c4c02fc089e339a1afe67d551e570d",
-    "src/shared/terminal/links/terminal-file-link-line-suffix.ts": "66b9c25993d6dbb30c98eea256d3f24b4f09fd2d6bdb417cb748da3fe5a5730f",
-    "src/shared/terminal/links/terminal-file-uri-link.ts": "c80e446c11a04f234cea427174f373fcd7834b48cda231c38f70111ded8762a9",
+    "src/shared/terminal/links/terminal-bare-file-link-detection.ts": "6e8f4c0321371de48bf556776a2453d123b2e44f284b5763b8dc2bd9f4432fbb",
+    "src/shared/terminal/links/terminal-file-link-detection-ranges.ts": "f72bac46648927c1f15ec2ec15b146873e612b91c13e0273bf09829633825fb5",
+    "src/shared/terminal/links/terminal-file-link-file-label-location.ts": "bbdaaeb85018d277d0fdab47499ff9360d4acddfb5e0769979e221e140a4090f",
+    "src/shared/terminal/links/terminal-file-link-line-suffix.ts": "e5ecf6a92c675e7dbcf64697ab6d4efa68391905ced23279cfabe10f33cd4513",
+    "src/shared/terminal/links/terminal-file-uri-link.ts": "ada8baf159cf29d26cffdf21cbab38eadc60f09a95a4020dba40d09533927c17",
     "src/shared/terminal/links/terminal-file-url-target.ts": "9e85542f186b32e9569ffbbdf4b137acab136db1b8e1bc266f930f354d93541b",
-    "src/shared/terminal/links/terminal-links.ts": "bfb977fe43f57eae17c5f4a86e27fa0ceab4df1bc7f0a20a778832b233ba9191",
+    "src/shared/terminal/links/terminal-links.ts": "88aa98dafabe6b4ad079b08fbc2654af3d7ec850caeadb208883dba1b26613e1",
     "src/shared/terminal/links/terminal-markdown-file-links.ts": "f6200ad39bda9630f4a98ef4fba0fbb2478ad133274bac4c82f6885f93cadf6d",
     "src/shared/terminal/links/terminal-spaced-path-candidates.ts": "83dd0539450df4b6666a81cc0833e6a99fb72e7892e7b24c365c07c11d1dc2be",
     "src/shared/text/longest-non-overlapping-matches.ts": "5d00f56102cdee34fd1204b19ccdfd0e05f19d9d9f92282b6cd6452cb68ec0f0",
@@ -47,9 +49,9 @@
     "src/shared/validation/positive-safe-integer.ts": "224b621cfe237390dcf2f81db66eab5c5c0886320dbde484c038edc9ccfdb871"
   },
   "output": {
-    "tools/vendor/file-policy.mjs": "47e0f7236a406ce8ecee392dbac21e1ad47b2929839cfcc1792060e9ee4523d2",
-    "worker/file-policy.mjs": "369fcbd1eb06594bc4e287c036c039633e6eacae5a11c3a4b1fc416de2a0076a",
-    "editor/native-file-links.mjs": "206dc02ff7e9c947d50fcac90bf1cefa5af2890cd31e0a1489f2912936141d85",
-    "editor/native-visual.mjs": "ae09bc6c89647406c4df51dd0766aca5370f2a91fea5bf3df9e75ba37df62a42"
+    "tools/vendor/file-policy.mjs": "265f3cf6a2ce4bb56f49e794d65be6de426f4f106e115f165f4d7cccf5ec2f86",
+    "worker/file-policy.mjs": "4a71851d2e372d6c963e85cd8408a521b1fa97287a83b61de70108f635200367",
+    "editor/native-file-links.mjs": "b97a2c9c52d0659fedf2fd55711fa51c1499ccd032da76d51486fe32271c7751",
+    "editor/native-visual.mjs": "69ac158f02ecad82cc77d0854e3e7cfe89b0455bafe3e9023dd11e565aee533a"
   }
 }
