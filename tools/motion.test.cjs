@@ -1,0 +1,325 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { existsSync } = require("node:fs");
+const { join } = require("node:path");
+const { build } = require("esbuild");
+const { chromium } = require("playwright");
+const { mockOrca } = require("./ui-smoke.cjs");
+
+function host(count) {
+  const sessions = Array.from({ length: 10 }, (_, index) => ({
+    id: "example-chat-" + index,
+    title: "Session " + index,
+    project: "Demo",
+    agent: "codex",
+    workspace: "branch " + index,
+    state: "working",
+    updatedAt: 12345,
+  }));
+  const slots = sessions.slice(0, count).map((s) => s.id);
+  testGrid.storage["grid.layout.v2.default"] = JSON.stringify({ version: 2, slots, splits: {} });
+  const invoke = orca.plugin.request;
+  const rows = Array.from({ length: 42 }, (_, i) => [
+    { kind: "message", role: "user", turn: String(i), itemId: "p" + i, text: "Prompt number " + i },
+    {
+      kind: "message",
+      role: "assistant",
+      turn: String(i),
+      itemId: "a" + i,
+      text:
+        i === 0
+          ? "First loaded answer"
+          : "Reply " + i + "\n\n" + "This is a paragraph in the panel. ".repeat(12),
+    },
+  ]).flat();
+  const calls = (testGrid.calls = []);
+  testGrid.visibility = "visible";
+  document.hasFocus = () => testGrid.visibility === "visible";
+  Object.defineProperty(document, "webkitVisibilityState", {
+    get: () => testGrid.visibility,
+    configurable: true,
+  });
+  testGrid.show = (value) => {
+    testGrid.visibility = value;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  testGrid.emit = (part) => {
+    const item = rows.at(-1);
+    const patch = {
+      id: slots[0],
+      itemId: item.itemId,
+      from: item.text.slice(-6),
+      offset: item.text.length,
+      text: part,
+      role: item.role,
+      to: part.slice(-6),
+    };
+    item.text += part;
+    testGrid.changed({ ids: [slots[0]], appends: [patch] });
+  };
+  orca.plugin.request = async (method, input, options) => {
+    calls.push([method, input?.id ?? input?.ids ?? input?.action]);
+    if (method === "grid.list") return { sessions: structuredClone(sessions) };
+    if (method === "grid.visible") return {};
+    if (method === "grid.read") {
+      const text = rows.at(-1).text;
+      if (input.ifVersion === text)
+        return { id: input.id, unchanged: true, version: text, liveRevision: text.slice(-6) };
+      const original = await invoke(method, input, options);
+      return {
+        ...original,
+        state: "working",
+        live: true,
+        activeTurn: "41",
+        entries: structuredClone(rows),
+        liveRevision: text.slice(-6),
+        version: text,
+      };
+    }
+    return invoke(method, input, options);
+  };
+}
+
+async function run() {
+  const { outputFiles } = await build({
+    entryPoints: [join(__dirname, "../editor", process.env.GRID_SOURCE ? "main.ts" : "entry.ts")],
+    bundle: true,
+    write: false,
+    platform: "browser",
+    format: "esm",
+  });
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: [
+      process.env.CHROME_PATH,
+      chromium.executablePath(),
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ].find((f) => f && existsSync(f)),
+    args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
+      "--disable-background-networking",
+      "--no-first-run",
+      "--disable-extensions",
+    ],
+  });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1480, height: 884 } });
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/*", (r) => {
+      errors.push(r.request().url().slice(0, 60));
+      return r.abort();
+    });
+    const mount = async (count) => {
+      await page.goto("data:text/html,<!doctype html><html><body></body></html>");
+      await page.evaluate(mockOrca, { saved: { seen: true }, remembered: true, backups: {} });
+      await page.evaluate(host, count);
+      await page.addScriptTag({ type: "module", content: outputFiles[0].text });
+      await page.waitForFunction(
+        (n) => document.querySelectorAll(".pane .compose textarea:enabled").length === n,
+        count,
+      );
+    };
+    const paint = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+    const checkBottom = () =>
+      page.waitForFunction(() =>
+        [...document.querySelectorAll(".transcript")].every(
+          (n) => n.scrollHeight - n.clientHeight - n.scrollTop < 4,
+        ),
+      );
+    await mount(3);
+    await checkBottom();
+    const pane = page.locator('[data-slot="0"].pane');
+    const stream = pane.locator(".transcript");
+    const early = stream.locator('[data-message-id="a0"]');
+    const late = stream.locator('[data-message-id="a41"]');
+    await late.waitFor();
+    assert.equal(await early.count(), 0);
+    await page.evaluate(() => testGrid.emit(" visible"));
+    assert((await late.textContent()).includes("visible"));
+    await checkBottom();
+    const mark = await stream.evaluate((n) => {
+      n.scrollTop = 408;
+      const edge = n.getBoundingClientRect().top;
+      const row = [...n.children].find(
+        (el) => el.dataset.messageId && el.getBoundingClientRect().bottom > edge,
+      );
+      return { id: row.dataset.messageId, offset: row.getBoundingClientRect().top - edge };
+    });
+    await early.waitFor({ state: "attached" });
+    await paint();
+    const offset = await stream.evaluate(
+      (n, id) =>
+        n.querySelector('[data-message-id="' + id + '"]').getBoundingClientRect().top -
+        n.getBoundingClientRect().top,
+      mark.id,
+    );
+    assert(
+      Math.abs(offset - mark.offset) <= 1.5,
+      "The visible message moved when older rows appeared",
+    );
+    assert.equal(await stream.locator("[data-message-id]").count(), 84);
+    assert.equal(
+      await page.evaluate(() => testGrid.calls.filter(([k]) => k === "grid.older").length),
+      0,
+    );
+    const second = page.locator('[data-slot="1"].pane');
+    await second.locator(".find-trigger").click();
+    await second.locator(".find-dock input").fill("First loaded answer");
+    await second.locator('[data-message-id="a0"]').waitFor({ state: "attached" });
+    await page.waitForFunction(
+      () => document.querySelector('[data-slot="1"] .transcript').scrollTop < 200,
+    );
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator('[data-slot="2"] [data-message-id="a0"]').count(), 0);
+    console.log(
+      "PASS older rows appear without a request, preserve the anchor and remain searchable in their pane",
+    );
+    const third = page.locator('[data-slot="2"].pane');
+    const rememberedTop = await third.locator(".transcript").evaluate((n) => {
+      n.scrollTop -= 200;
+      return n.scrollTop;
+    });
+    assert(rememberedTop > 600);
+    await paint();
+    for (const title of ["Session 3", "Session 2"]) {
+      await third.locator(".choose").click();
+      await page
+        .locator(".picker-name")
+        .filter({ hasText: new RegExp("^" + title + "$") })
+        .click();
+      await third.locator(".compose textarea:enabled").waitFor();
+      await paint();
+    }
+    assert.equal(await third.locator(".transcript").evaluate((n) => n.scrollTop), rememberedTop);
+    console.log(
+      "PASS switching away from a partially displayed history preserves the reader's scroll position",
+    );
+    await mount(8);
+    await page.waitForFunction(
+      () => testGrid.calls.filter(([m]) => m === "grid.options").length >= 8,
+    );
+    const calls = await page.evaluate(() => testGrid.calls);
+    const firstOptions = calls.findIndex(([method]) => method === "grid.options");
+    assert.equal(
+      calls.slice(0, firstOptions).filter(([method]) => method === "grid.read").length,
+      8,
+    );
+    assert.equal(
+      calls
+        .slice(0, firstOptions)
+        .filter(([method, act]) => method === "grid.backup" && act === "read").length,
+      8,
+    );
+    assert.equal(await page.locator(".pane .compose textarea:enabled").count(), 8);
+    console.log(
+      "PASS eight histories and their drafts use the first request slots before model refreshes",
+    );
+    const input = pane.locator(".compose textarea");
+    await input.fill("keep this draft");
+    await page.evaluate(() => testGrid.show("hidden"));
+    await paint();
+    const park = await page.evaluate(() => {
+      testGrid.emit(" missed");
+      return testGrid.calls.filter(([m]) => m === "grid.visible").at(-1)[1];
+    });
+    assert.deepEqual(park, []);
+    assert(!(await late.textContent()).includes("missed"));
+    await page.evaluate(() => testGrid.show("visible"));
+    await page.waitForFunction(() =>
+      document
+        .querySelector('[data-slot="0"] [data-message-id="a41"]')
+        .textContent.includes("missed"),
+    );
+    await checkBottom();
+    assert.equal(await input.inputValue(), "keep this draft");
+    assert.equal(
+      await page.evaluate(
+        () => testGrid.calls.filter(([m]) => m === "grid.visible").at(-1)[1].length,
+      ),
+      8,
+    );
+    assert.equal(await page.evaluate(() => testGrid.sends.length), 0);
+    console.log(
+      "PASS a hidden webview gives up its live subscription, restores missed text and keeps the draft",
+    );
+    await page.evaluate(() => {
+      const last = document.querySelector('.pane[data-slot="7"]');
+      last.querySelector(".maximize").click();
+      last.querySelector(".maximize").click();
+      last.querySelector(".close").click();
+      document.querySelector(".add-pane").click();
+      [...document.querySelectorAll(".picker .result")]
+        .find((row) => row.querySelector(".picker-name").textContent === "Session 7")
+        .click();
+    });
+    await page.waitForFunction(
+      () => document.querySelectorAll(".pane .compose textarea:enabled").length === 8,
+    );
+    await paint();
+    await page.evaluate(() => testGrid.emit(" after resize"));
+    await page.waitForFunction(() =>
+      document
+        .querySelector('[data-slot="0"] [data-message-id="a41"]')
+        .textContent.includes("after resize"),
+    );
+    await paint();
+    const gaps = await page
+      .locator(".pane .transcript")
+      .evaluateAll((items) => items.map((n) => n.scrollHeight - n.clientHeight - n.scrollTop));
+    assert(
+      gaps.every((gap) => gap < 5),
+      "Lost the latest answer after restoring a column " + gaps,
+    );
+    console.log(
+      "PASS resize and restore in one frame keep every following pane on the latest answer",
+    );
+    for (const reduce of [false, true]) {
+      await page.emulateMedia({ reducedMotion: reduce ? "reduce" : "no-preference" });
+      const result = await page.evaluate(() => {
+        const pane = document.querySelector('[data-slot="0"]');
+        const view = pane.querySelector(".transcript");
+        const zoom = pane.querySelector(".maximize");
+        zoom.click();
+        const moved = view
+          .getAnimations()
+          .some((a) => a.effect.getKeyframes().some((frame) => frame.translate));
+        const full = pane.clientWidth === document.querySelector(".grid").clientWidth;
+        zoom.click();
+        pane.querySelector(".choose").click();
+        const opened = document
+          .querySelector(".picker")
+          .getAnimations()
+          .some((a) => a.animationName === "grid-reveal");
+        return { moved, opened, full };
+      });
+      assert.deepEqual(result, { moved: !reduce, opened: !reduce, full: true });
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(
+        () =>
+          !document.querySelector(".picker") &&
+          !document.querySelector(".transcript").getAnimations().length,
+      );
+      assert.equal(await input.inputValue(), "keep this draft");
+    }
+    console.log(
+      "PASS immediate zoom, pane motion, menu entrance, reduced motion and draft retention",
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+run().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

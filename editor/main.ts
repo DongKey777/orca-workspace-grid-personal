@@ -31,6 +31,8 @@ import {
 import { previewStyles } from "./attachment-preview";
 import { createFilePane, filePaneCss } from "./file-pane";
 import { appendTranscript, renderTranscript, refreshElapsed, type Entry } from "./transcript";
+import { recentHistoryStart } from "./responses";
+import { prepareMove } from "./motion";
 import { imagesCss, preview, setImageLoader } from "./images";
 import { loadChatImage } from "./image-loader";
 import { createQueue, queueCss, type QueueCard, type QueueAction, type QueueMove } from "./queue";
@@ -41,7 +43,7 @@ import { offerStreamWelcome } from "./welcome";
 import { createOptions, optionsCss, type SessionOptions } from "./options";
 import { suggestionField, suggestionCss } from "./suggestion";
 import { registerGridShortcut } from "./grid-shortcut";
-import { visibleWorkspaces } from "./visible-workspaces";
+import { pageHidden, visibleWorkspaces } from "./visible-workspaces";
 import {
   type Session,
   type WorkspaceInfo,
@@ -170,10 +172,19 @@ const filesPane = createFilePane(
   () => valid && !doc.readOnly && !muted,
 );
 
-const doc = await start();
+const [doc, railOpen] = await Promise.all([
+  start(),
+  compact.matches ? false : orca.storage.get(railKey).catch(() => false),
+]);
 let board: Board = { version: 1, slots: [null], splits: {} };
 let valid = false;
 let muted = false;
+// Electron can keep the host window visible while its Grid tab is parked.
+// Focus wins over a stale WebKit visibility flag after a macOS wake.
+function suspended() {
+  return document.hidden || (pageHidden() && !document.hasFocus());
+}
+let parked = suspended();
 let storageKey = "";
 const write = createWriter(orca.storage);
 let sharedLayout: ReturnType<typeof followLayout> | undefined;
@@ -432,10 +443,12 @@ function setBoard({ board: next, active: index }: Placement) {
     position();
     return;
   }
+  const moved = prepareMove(cells);
   board = next;
   active = Math.max(0, Math.min(index, slots.length - 1));
   operationError = "";
   draw();
+  moved?.(cells);
   persist();
   rememberFocus();
   return true;
@@ -472,8 +485,10 @@ function toggleZoom(index: number) {
   sessionPicker?.dismiss();
   menuClose?.();
   focus(index);
+  const moved = prepareMove(cells);
   zoomed = !zoomed;
   position();
+  moved?.(cells);
   const cell = cells[index];
   cell.node.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (!cell.input.disabled) giveFocus(index);
@@ -667,6 +682,7 @@ class Cell {
   version?: string;
   liveRevision?: string;
   entries: Entry[] = [];
+  private historyStart = 0;
   scope?: string;
   older?: string;
   private olderRequest?: AbortController;
@@ -936,6 +952,7 @@ class Cell {
     () => {
       this.following = false;
     },
+    () => this.showLoadedHistory(),
   );
   restoring = false;
   backupWarning = "";
@@ -1101,7 +1118,7 @@ class Cell {
           event.deltaY >= 0 ||
           Math.abs(event.deltaX) > Math.abs(event.deltaY) ||
           this.stream.scrollTop > (this.historyStatus.hidden ? 1 : 600) ||
-          !this.older
+          (!this.older && !this.historyStart)
         )
           return;
         for (
@@ -1122,6 +1139,8 @@ class Cell {
       { passive: true },
     );
     this.stream.addEventListener("keydown", (event) => {
+      if (event.key === "Home" || ((event.ctrlKey || event.metaKey) && event.code === "KeyA"))
+        this.showLoadedHistory();
       if (
         event.target === this.stream &&
         this.stream.scrollTop <= 1 &&
@@ -1139,7 +1158,8 @@ class Cell {
       const gap = this.stream.scrollHeight - this.stream.clientHeight - top;
       if (gap <= 4) this.following = true;
       else if (top < this.previousTop) this.following = false;
-      this.bottom.hidden = gap < 48 && this.unreadFrom === undefined;
+      const atBottom = gap < 48 && this.unreadFrom === undefined;
+      if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
       if (
         this.historyStatus.hidden &&
         top < this.previousTop &&
@@ -1147,7 +1167,8 @@ class Cell {
         (!this.following || top <= 1)
       )
         void this.fetchOlder();
-      if (!this.olderRequest && (top > 600 || this.following)) this.historyStatus.hidden = true;
+      if (!this.historyStatus.hidden && !this.olderRequest && (top > 600 || this.following))
+        this.historyStatus.hidden = true;
       this.previousTop = top;
       if (
         this.following &&
@@ -1165,7 +1186,15 @@ class Cell {
       this.clearUnread();
       this.end();
     };
-    this.observer = new ResizeObserver(() => this.end());
+    this.observer = new ResizeObserver(() => {
+      if (
+        this.historyStart &&
+        this.stream.clientHeight &&
+        this.stream.scrollHeight < this.stream.clientHeight + 600
+      )
+        this.showLoadedHistory();
+      else this.end();
+    });
     this.observer.observe(this.stream);
     this.node.addEventListener("keydown", this.questions.keydown);
     const compose = this.compose;
@@ -1383,7 +1412,11 @@ class Cell {
     if (!this.loaded) return;
     this.draft.position = [this.input.selectionStart, this.input.selectionEnd];
     if (!this.node.hidden)
-      this.draft.scroll = { following: this.following, top: this.stream.scrollTop };
+      this.draft.scroll = {
+        following: this.following,
+        top: this.stream.scrollTop,
+        firstItem: this.historyStart ? this.entries[this.historyStart].itemId : undefined,
+      };
   }
   restoreDraft(next: Draft) {
     this.rememberDraft();
@@ -1425,7 +1458,8 @@ class Cell {
   update() {
     const id = this.id;
     const s = id && lookup.get(id);
-    const info = s ? title(s) : this.id ? "세션 다시 선택" : "세션 선택";
+    const restoring = !!id && !s && !lastList;
+    const info = s ? title(s) : restoring ? "불러오는 중…" : id ? "세션 다시 선택" : "세션 선택";
     const label =
       info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
     const signature = label + (s ? s.state : "");
@@ -1478,7 +1512,7 @@ class Cell {
       this.pick.disabled =
         !writeable() || !!(id && sending.has(id));
     this.remove.hidden = board.slots.length === 1 && !this.id;
-    this.empty.hidden = !!s;
+    this.empty.hidden = !!s || restoring;
     this.body.hidden = this.foot.hidden = !s;
     const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
     this.questions.update(
@@ -1729,10 +1763,7 @@ class Cell {
     else this.renderHistory();
     return true;
   }
-  async refresh(force = false) {
-    const id = this.id;
-    const s = id && lookup.get(id);
-    if (!id || !s || this.disposed || !online || this.node.hidden) return;
+  private refreshOptions(id: string) {
     if (
       !this.changingOption &&
       !this.options.picking() &&
@@ -1762,6 +1793,12 @@ class Cell {
           },
         );
     }
+  }
+  async refresh(force = false) {
+    const id = this.id;
+    const s = id && lookup.get(id);
+    if (!id || !s || this.disposed || !online || this.node.hidden) return;
+    if (this.loaded) this.refreshOptions(id);
     if (this.readPending) {
       this.again = this.again || force;
       return;
@@ -1863,8 +1900,8 @@ class Cell {
         else this.expandedHistory = false;
       }
       if (!this.expandedHistory) this.older = data.older;
-      const scroll = this.stream.scrollTop;
-      const edge = this.stream.getBoundingClientRect().top;
+      const scroll = this.following ? 0 : this.stream.scrollTop;
+      const edge = this.following ? 0 : this.stream.getBoundingClientRect().top;
       const anchor =
         !this.following && !first
           ? Array.from(this.stream.children).find(
@@ -1883,6 +1920,17 @@ class Cell {
           this.bottom.classList.add("has-unread");
           this.bottom.replaceChildren(icon("down"), document.createTextNode("새 메시지"));
         }
+      }
+      if (first && this.following && this.finder.bar.hidden) {
+        this.historyStart = recentHistoryStart(data.entries, data.activeTurn);
+      } else if (first || this.historyStart) {
+        const firstShown = first
+          ? this.draft.scroll?.firstItem
+          : this.entries[this.historyStart].itemId;
+        const next = firstShown ? data.entries.findIndex((row) => row.itemId === firstShown) : 0;
+        this.historyStart = this.finder.bar.hidden
+          ? recentHistoryStart(data.entries, data.activeTurn, Math.min(next, this.unreadFrom ?? next))
+          : 0;
       }
       this.entries = data.entries;
       this.live = !!data.live;
@@ -1917,7 +1965,8 @@ class Cell {
         this.bottom.hidden =
           this.unreadFrom === undefined &&
           this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
-      } else this.end();
+      } else if (!first) this.end();
+      if (first) this.refreshOptions(id);
       received = data.liveRevision;
     } catch (e) {
       if (this.disposed) return;
@@ -1949,7 +1998,8 @@ class Cell {
     }
   }
   renderHistory() {
-    renderTranscript(this.stream, this.entries, {
+    const entries = this.historyStart ? this.entries.slice(this.historyStart) : this.entries;
+    renderTranscript(this.stream, entries, {
       ...this.renderState,
       observer: this.observer,
       context: this.id && this.scope ? { id: this.id, scope: this.scope } : undefined,
@@ -1969,8 +2019,8 @@ class Cell {
               this.reply.set(author, text, row);
               this.input.focus({ preventScroll: true });
             },
-      unreadFrom: this.unreadFrom,
-      older: !!this.older,
+      unreadFrom: this.unreadFrom === undefined ? undefined : this.unreadFrom - this.historyStart,
+      older: !!this.older || this.historyStart > 0,
     });
     this.finder.update();
   }
@@ -1980,7 +2030,13 @@ class Cell {
     this.historyStatus.hidden = true;
   }
 
-  private prependHistory(entries: Entry[]) {
+  private showLoadedHistory() {
+    if (!this.historyStart) return;
+    this.historyStart = 0;
+    this.prependHistory();
+  }
+
+  private prependHistory(entries?: Entry[]) {
     const stream = this.stream;
     const edge = stream.getBoundingClientRect().top;
     const anchor = Array.from(stream.children).find(
@@ -1989,10 +2045,12 @@ class Cell {
     const offset = anchor?.getBoundingClientRect().top;
     const height = stream.scrollHeight,
       top = stream.scrollTop;
-    this.entries = [...entries, ...this.entries];
-    this.expandedHistory = true;
-    this.renderState.truncated = false;
-    if (this.unreadFrom !== undefined) this.unreadFrom += entries.length;
+    if (entries) {
+      this.entries = [...entries, ...this.entries];
+      this.expandedHistory = true;
+      this.renderState.truncated = false;
+      if (this.unreadFrom !== undefined) this.unreadFrom += entries.length;
+    }
     this.renderHistory();
     if (this.following) this.end();
     else {
@@ -2007,6 +2065,11 @@ class Cell {
   }
 
   async fetchOlder() {
+    if (this.historyStart) {
+      this.following = false;
+      this.showLoadedHistory();
+      return;
+    }
     const id = this.id,
       scope = this.scope;
     if (
@@ -2409,7 +2472,7 @@ let visibleKey: string | undefined;
 let visibleAt = 0;
 function reportVisible() {
   const ids =
-    muted || document.hidden ? [] : cells.flatMap((c) => (c.id && !c.node.hidden ? [c.id] : []));
+    muted || suspended() ? [] : cells.flatMap((c) => (c.id && !c.node.hidden ? [c.id] : []));
   // The worker lease lasts 30 s. Renew early and send every visibility change immediately.
   const key = JSON.stringify(ids);
   const now = performance.now();
@@ -2421,7 +2484,7 @@ function reportVisible() {
   });
 }
 orca.plugin.on("grid.changed", ({ ids, appends }) => {
-  if (muted || document.hidden || !Array.isArray(ids)) return;
+  if (muted || suspended() || !Array.isArray(ids)) return;
   const patches = [];
   for (const cell of cells) {
     if (!cell.id || cell.node.hidden || !ids.includes(cell.id)) continue;
@@ -2471,13 +2534,15 @@ function position() {
   root.style.minWidth = min.width + "px";
   root.style.minHeight = min.height + "px";
   const nodes = shown.map((c) => c.node);
-  if (layout?.reuse(nodes, tree)) return;
-  disposeLayout();
-  layout = layoutGrid(root, nodes, tree, (next) => {
-    if (!writeable() || zoomed) return;
-    board = saveTree(board, next);
-    persist();
-  });
+  if (!layout?.reuse(nodes, tree)) {
+    disposeLayout();
+    layout = layoutGrid(root, nodes, tree, (next) => {
+      if (!writeable() || zoomed) return;
+      board = saveTree(board, next);
+      persist();
+    });
+  }
+  for (const cell of shown) if (cell.loaded) cell.end();
 }
 function draw() {
   menuClose?.();
@@ -2555,12 +2620,14 @@ async function load(text: string) {
     return;
   }
   try {
-    const restored = await restore(orca.storage, seed);
+    const key = layoutKey(seed);
+    const [restored, index] = await Promise.all([
+      restore(orca.storage, seed),
+      orca.storage.get(key + ".focus").catch(() => null),
+    ]);
     if (gen !== revision) return;
-    storageKey = layoutKey(seed);
+    storageKey = key;
     board = restored;
-    const index = await orca.storage.get(focusKey()).catch(() => null);
-    if (gen !== revision) return;
     active =
       typeof index === "number" &&
       Number.isInteger(index) &&
@@ -2653,22 +2720,37 @@ registerGridShortcut((message) => {
   }, 6000);
 });
 doc.onReplace((value) => void load(value));
-async function tick() {
+function syncVisibility() {
+  const hidden = suspended();
+  if (muted || hidden === parked) return;
+  parked = hidden;
+  reportVisible();
+  if (parked) {
+    void flushDrafts();
+  } else if (valid) {
+    sharedLayout?.refresh();
+    void poll(true);
+  }
+}
+function tick() {
   if (muted) return;
-  if (!document.hidden && valid) {
+  syncVisibility();
+  if (!parked && valid) {
     sharedLayout?.resume();
     for (const c of cells) {
       if (c.node.hidden) continue;
       refreshElapsed(c.stream);
       refreshWorkerClocks(c.body);
     }
-    if (Date.now() - lastList >= (online ? 3500 : 12000)) void poll();
-    else for (const c of cells) void c.refresh();
+    if (!listFlight) {
+      if (Date.now() - lastList >= (online ? 3500 : 12000)) void poll();
+      else for (const c of cells) void c.refresh();
+    }
   }
   if (!muted)
     setTimeout(
       tick,
-      document.hidden
+      parked
         ? 4500
         : cells.some(
               (c) =>
@@ -2686,15 +2768,11 @@ async function flushDrafts() {
 }
 const draftFlush = orca.on?.("editor.flush", flushDrafts);
 window.addEventListener("blur", () => void flushDrafts());
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) void flushDrafts();
-  reportVisible();
-  if (!document.hidden) {
-    sharedLayout?.refresh();
-    void poll(true);
-  }
+document.addEventListener("visibilitychange", syncVisibility);
+window.addEventListener("focus", () => {
+  if (parked) syncVisibility();
+  else sharedLayout?.refresh();
 });
-window.addEventListener("focus", () => sharedLayout?.refresh());
 window.addEventListener(
   "pagehide",
   () => {
@@ -2710,7 +2788,7 @@ window.addEventListener(
   },
   { once: true },
 );
-if (!compact.matches && (await orca.storage.get(railKey).catch(() => null)) === true)
+if (!compact.matches && railOpen === true)
   showRail(true, false);
 await load(doc.value);
 await poll();

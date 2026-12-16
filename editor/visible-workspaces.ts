@@ -7,7 +7,7 @@ type Listener = (status: QuietStatus | undefined, saving: boolean) => void;
 const RETRY_MS = [2000, 5000, 15000, 30000];
 
 // Orca's webview pins document.hidden to the window; webkitVisibilityState keeps Chromium's real state.
-function pageHidden() {
+export function pageHidden() {
   return document.hidden || (document as Document & { webkitVisibilityState?: string }).webkitVisibilityState === "hidden";
 }
 

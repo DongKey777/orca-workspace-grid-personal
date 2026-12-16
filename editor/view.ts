@@ -148,6 +148,14 @@ export function style(extras: string) {
  .dot[data-state=working]{animation:pulse 1.65s ease-in-out infinite}
  @keyframes pulse{50%{opacity:.45}}
  @media(prefers-reduced-motion:reduce){.dot[data-state=working]{animation:none}}
+ @keyframes grid-appear{from{opacity:.72}to{opacity:1}}
+ @keyframes grid-reveal{from{opacity:.68;translate:var(--grid-enter-x,0) var(--grid-enter-y,-3px)}to{opacity:1;translate:0 0}}
+ @media(prefers-reduced-motion:no-preference){
+  .picker,.layout-menu,.file-menu,.session-options,.find-dock,.session-rail,.file-pane{animation:grid-reveal 115ms cubic-bezier(.2,.8,.2,1)}
+  .session-rail{--grid-enter-x:-6px;--grid-enter-y:0}
+  .file-pane{--grid-enter-x:6px;--grid-enter-y:0}
+  .pane,.grid-drag-tab,[data-grid-drop]{animation:grid-appear 105ms ease-out}
+ }
  .status{display:flex;align-items:center;gap:8px;justify-content:center}
  .foot{max-width:var(--reader-width);padding:8px 0 10px}
  .compose{--composer-faint:light-dark(var(--muted),color-mix(in srgb,var(--muted) 83%,var(--chat-canvas)));background:light-dark(var(--chat-canvas),color-mix(in srgb,var(--fg) 4%,transparent));border:1px solid light-dark(color-mix(in srgb,var(--fg) 11%,transparent),color-mix(in srgb,var(--fg) 9%,transparent));border-radius:14px;box-shadow:0 1px 2px #0000000d;padding:6px;contain:paint}
