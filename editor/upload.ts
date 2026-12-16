@@ -1,4 +1,5 @@
 import { requestSlot } from "./requests";
+import { checkImage, imageType } from "./attachment-image";
 import type { Attachment } from "./attachments";
 
 const chunkSize = 36 * 1024;
@@ -15,12 +16,14 @@ function release(id: string, token: string) {
 }
 
 async function stage(id: string, file: File, check: () => Promise<void>) {
+  const type = imageType(file);
+  const image = type ? await checkImage(file, type) : undefined;
   await check();
   const { token } = await orca.plugin.request("grid.upload", {
     id,
     action: "start",
     size: file.size,
-    name: file.name,
+    name: image?.name ?? file.name,
   });
   if (!token) throw Error("upload unavailable");
   try {

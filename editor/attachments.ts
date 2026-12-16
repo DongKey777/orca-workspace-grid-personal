@@ -1,16 +1,15 @@
 import { element as el } from "./markdown";
 import { imageStrip, preview, type ImageRef } from "./images";
+import { checkImage, imageType, inlineImageAccept } from "./attachment-image";
 import { button } from "./view";
 import { fileIcon, glyph } from "./glyph";
 import { isMarkdown, markdownPreview, pdfViewer, tablePreview } from "./side-file";
 import { highlight } from "./syntax";
 import { openFileError } from "./file-links";
 import {
-  assertRasterImagePreviewWithinLimits,
   filePreviewForPath,
   nativeChatAttachmentPreviewKind,
   playableBrowserMediaMimeType,
-  RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES,
   textOnlyLabelsCopiedFiles,
 } from "./native-file-links.mjs";
 import { shouldAttachText, TEXT_LIMIT } from "./composer-input";
@@ -36,33 +35,6 @@ export const draftFiles = new WeakMap<
   HTMLButtonElement,
   { file: File; show: (open?: OpenCopy) => void }
 >();
-const inlineTypes = new Map([
-  ["png", "image/png"],
-  ["jpg", "image/jpeg"],
-  ["jpeg", "image/jpeg"],
-  ["gif", "image/gif"],
-  ["webp", "image/webp"],
-]);
-
-function imageType(file: File) {
-  return inlineTypes.get(file.name.match(/\.([a-z]+)$/i)?.[1].toLowerCase() ?? "");
-}
-
-const checkedImages = new WeakMap<File, Promise<boolean>>();
-function canPreviewImage(file: File, type: string) {
-  const checked = checkedImages.get(file);
-  if (checked) return checked;
-  const result = file
-    .slice(0, RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES)
-    .arrayBuffer()
-    .then((bytes) => {
-      assertRasterImagePreviewWithinLimits(new Uint8Array(bytes), type);
-      return true;
-    })
-    .catch(() => false);
-  checkedImages.set(file, result);
-  return result;
-}
 
 function fileChip(name: string) {
   const chip = button("파일 열기 · " + name, "attachment-file");
@@ -131,20 +103,24 @@ function draftPreview(file: File, openCopy?: OpenCopy) {
     viewer.focus({ preventScroll: true });
   } else if (media) {
     const mime = playableBrowserMediaMimeType(media.mimeType);
-    const url = URL.createObjectURL(file.slice(0, file.size, mime));
     const player = media.kind === "image" ? el("img") : el(media.kind);
+    let url: string | undefined;
+    const load = (type: string) => {
+      url = URL.createObjectURL(file.slice(0, file.size, type));
+      player.src = url;
+    };
     if (player instanceof HTMLImageElement) {
       player.alt = file.name;
       player.draggable = false;
-      void canPreviewImage(file, mime).then((allowed) => {
+      void checkImage(file, mime).then((info) => {
         if (!view.open) return;
-        if (allowed) player.src = url;
+        if (info) load(info.mimeType);
         else unavailable();
       });
     } else {
       player.controls = true;
       player.preload = "metadata";
-      player.src = url;
+      load(mime);
     }
     player.onerror = unavailable;
     body.append(player);
@@ -157,7 +133,7 @@ function draftPreview(file: File, openCopy?: OpenCopy) {
           player.removeAttribute("src");
           player.load();
         }
-        URL.revokeObjectURL(url);
+        if (url) URL.revokeObjectURL(url);
       },
       { once: true },
     );
@@ -302,10 +278,10 @@ export function createAttachments(
       thumb.disabled = false;
     };
     image.onerror = () => thumb.replaceWith(chip);
-    void canPreviewImage(file, type).then((allowed) => {
+    void checkImage(file, type).then((info) => {
       if (!tiles.contains(thumb)) return;
-      if (!allowed) return thumb.replaceWith(chip);
-      const url = URL.createObjectURL(file.slice(0, file.size, type));
+      if (!info) return thumb.replaceWith(chip);
+      const url = URL.createObjectURL(file.slice(0, file.size, info.mimeType));
       urls.add(url);
       image.src = url;
     });
@@ -373,7 +349,7 @@ export function createAttachments(
     field.type = "file";
     field.hidden = true;
     field.multiple = true;
-    if (options.imagesOnly) field.accept = Array.from(new Set(inlineTypes.values())).join(",");
+    if (options.imagesOnly) field.accept = inlineImageAccept;
     field.onchange = () => {
       if (picker !== field) return;
       const files = Array.from(field.files ?? []);

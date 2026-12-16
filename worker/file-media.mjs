@@ -3,7 +3,14 @@ import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { filePreviewForPath } from "./file-policy.mjs";
 import { readRasterImageDimensions } from "./raster.mjs";
-import { containsPrivateKey, privatePaths, readVerifiedBytes, sameFile } from "./side-file.mjs";
+import { matchesRasterType, rasterMimeType } from "./raster-type.mjs";
+import {
+  containsPrivateKey,
+  maxBytes as sideFileLimit,
+  privatePaths,
+  readVerifiedBytes,
+  sameFile,
+} from "./side-file.mjs";
 
 const part = 512 * 1024;
 const maxBytes = 50 * 1024 * 1024;
@@ -109,17 +116,10 @@ async function checkHeader(data, { path, before, preview }, signal) {
   if (["video/mp4", "audio/mp4", "video/quicktime", "image/avif"].includes(mimeType))
     return checkIsoMedia(data, size, mimeType);
   if (mimeType.startsWith("image/")) {
-    const first = {
-      "image/png": 0x89,
-      "image/jpeg": 0xff,
-      "image/gif": 0x47,
-      "image/webp": 0x52,
-      "image/bmp": 0x42,
-      "image/x-icon": 0,
-    }[mimeType];
-    if (data[0] !== first) fail();
+    const rasterType = rasterMimeType(data);
+    if (!matchesRasterType(rasterType, mimeType, size > sideFileLimit)) fail();
     let image = readRasterImageDimensions(data);
-    if (!image && size > data.length && ["image/jpeg", "image/x-icon"].includes(mimeType)) {
+    if (!image && size > data.length && ["image/jpeg", "image/x-icon"].includes(rasterType)) {
       const header = await readVerifiedBytes(path, before, signal, 8 * 1024 * 1024);
       image = readRasterImageDimensions(header);
     }

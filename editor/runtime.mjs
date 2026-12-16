@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 d1530c5673199349a7435b81d4157d0adea29006b424931d12fc21240ef96a06
-// Payload SHA-256 15baa7003d8446bc8bb5e5f5926970136f2402cd3169c5db8dac8b23bea21ab6
+// Sources SHA-256 0b5c8c29decd5dec2edd2a024f66d2bd842812a0c9cd781bb485c87d2037e4f0
+// Payload SHA-256 f69819e1eb7c9cd0ffe69e37017924b340d2a554dea0e10d8c07d44e41993165
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1452,6 +1452,40 @@ var pdfViewerCss = `
 @container(max-width:340px){.grid-pdf .pdf-caption{display:none}.grid-pdf .pdf-tools{padding:5px}}
 `;
 
+// editor/attachment-image.ts
+import {
+  assertRasterImagePreviewWithinLimits,
+  detectImageFileSignature,
+  RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES,
+  sanitizeAgentSessionAttachmentName
+} from "./native-file-links.mjs";
+var inlineTypes = /* @__PURE__ */ new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"]
+]);
+var inlineImageAccept = Array.from(new Set(inlineTypes.values())).join(",");
+function imageType(file) {
+  return inlineTypes.get(file.name.match(/\.([a-z]+)$/i)?.[1].toLowerCase() ?? "");
+}
+var checkedImages = /* @__PURE__ */ new WeakMap();
+function checkImage(file, type) {
+  const checked = checkedImages.get(file);
+  if (checked) return checked;
+  const result = file.slice(0, RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES).arrayBuffer().then((buffer) => {
+    const bytes = new Uint8Array(buffer);
+    const valid3 = assertRasterImagePreviewWithinLimits(bytes, type);
+    const signature = valid3 && imageType(file) && detectImageFileSignature(bytes);
+    if (!signature || signature.mimeType === type) return { mimeType: type, name: file.name };
+    const name2 = file.name.slice(0, file.name.lastIndexOf(".") + 1) + signature.extension;
+    return { mimeType: signature.mimeType, name: sanitizeAgentSessionAttachmentName(name2) };
+  }).catch(() => void 0);
+  checkedImages.set(file, result);
+  return result;
+}
+
 // editor/upload.ts
 var chunkSize = 36 * 1024;
 function base64(chunk) {
@@ -1466,12 +1500,14 @@ function release(id, token) {
   });
 }
 async function stage(id, file, check4) {
+  const type = imageType(file);
+  const image = type ? await checkImage(file, type) : void 0;
   await check4();
   const { token } = await orca.plugin.request("grid.upload", {
     id,
     action: "start",
     size: file.size,
-    name: file.name
+    name: image?.name ?? file.name
   });
   if (!token) throw Error("upload unavailable");
   try {
@@ -1819,6 +1855,7 @@ var fileMenuCss = `
 
 // editor/side-file.ts
 import {
+  detectImageFileSignature as detectImageFileSignature2,
   filePreviewForPath,
   nativeChatAttachmentPreviewKind as nativeChatAttachmentPreviewKind2,
   playableBrowserMediaMimeType
@@ -2090,6 +2127,8 @@ async function loadFileMedia(source, mime, signal) {
       if (raw.length !== Math.min(512 * 1024, size - offset)) throw Error("file_changed");
       const bytes = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      if (!offset && mime.startsWith("image/"))
+        mime = detectImageFileSignature2(bytes)?.mimeType ?? mime;
       parts.push(new Blob([bytes]));
       offset += bytes.length;
     } while (offset < size);
@@ -7013,37 +7052,14 @@ function visualEdge(input, edge) {
 
 // editor/attachments.ts
 import {
-  assertRasterImagePreviewWithinLimits,
   filePreviewForPath as filePreviewForPath2,
   nativeChatAttachmentPreviewKind as nativeChatAttachmentPreviewKind3,
   playableBrowserMediaMimeType as playableBrowserMediaMimeType2,
-  RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES,
   textOnlyLabelsCopiedFiles
 } from "./native-file-links.mjs";
 var composers = /* @__PURE__ */ new WeakMap();
 var MiB = 1024 * 1024;
 var draftFiles = /* @__PURE__ */ new WeakMap();
-var inlineTypes = /* @__PURE__ */ new Map([
-  ["png", "image/png"],
-  ["jpg", "image/jpeg"],
-  ["jpeg", "image/jpeg"],
-  ["gif", "image/gif"],
-  ["webp", "image/webp"]
-]);
-function imageType(file) {
-  return inlineTypes.get(file.name.match(/\.([a-z]+)$/i)?.[1].toLowerCase() ?? "");
-}
-var checkedImages = /* @__PURE__ */ new WeakMap();
-function canPreviewImage(file, type) {
-  const checked = checkedImages.get(file);
-  if (checked) return checked;
-  const result = file.slice(0, RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES).arrayBuffer().then((bytes) => {
-    assertRasterImagePreviewWithinLimits(new Uint8Array(bytes), type);
-    return true;
-  }).catch(() => false);
-  checkedImages.set(file, result);
-  return result;
-}
 function fileChip(name2) {
   const chip = button("파일 열기 · " + name2, "attachment-file");
   chip.setAttribute("aria-haspopup", "dialog");
@@ -7109,20 +7125,24 @@ function draftPreview(file, openCopy) {
     viewer.focus({ preventScroll: true });
   } else if (media) {
     const mime = playableBrowserMediaMimeType2(media.mimeType);
-    const url = URL.createObjectURL(file.slice(0, file.size, mime));
     const player = media.kind === "image" ? element("img") : element(media.kind);
+    let url;
+    const load5 = (type) => {
+      url = URL.createObjectURL(file.slice(0, file.size, type));
+      player.src = url;
+    };
     if (player instanceof HTMLImageElement) {
       player.alt = file.name;
       player.draggable = false;
-      void canPreviewImage(file, mime).then((allowed) => {
+      void checkImage(file, mime).then((info) => {
         if (!view.open) return;
-        if (allowed) player.src = url;
+        if (info) load5(info.mimeType);
         else unavailable();
       });
     } else {
       player.controls = true;
       player.preload = "metadata";
-      player.src = url;
+      load5(mime);
     }
     player.onerror = unavailable;
     body.append(player);
@@ -7135,7 +7155,7 @@ function draftPreview(file, openCopy) {
           player.removeAttribute("src");
           player.load();
         }
-        URL.revokeObjectURL(url);
+        if (url) URL.revokeObjectURL(url);
       },
       { once: true }
     );
@@ -7259,10 +7279,10 @@ function createAttachments(input, dropZone, onChange, options = {}) {
       thumb.disabled = false;
     };
     image.onerror = () => thumb.replaceWith(chip);
-    void canPreviewImage(file, type).then((allowed) => {
+    void checkImage(file, type).then((info) => {
       if (!tiles.contains(thumb)) return;
-      if (!allowed) return thumb.replaceWith(chip);
-      const url = URL.createObjectURL(file.slice(0, file.size, type));
+      if (!info) return thumb.replaceWith(chip);
+      const url = URL.createObjectURL(file.slice(0, file.size, info.mimeType));
       urls.add(url);
       image.src = url;
     });
@@ -7322,7 +7342,7 @@ function createAttachments(input, dropZone, onChange, options = {}) {
     field.type = "file";
     field.hidden = true;
     field.multiple = true;
-    if (options.imagesOnly) field.accept = Array.from(new Set(inlineTypes.values())).join(",");
+    if (options.imagesOnly) field.accept = inlineImageAccept;
     field.onchange = () => {
       if (picker2 !== field) return;
       const files = Array.from(field.files ?? []);

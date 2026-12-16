@@ -1,4 +1,9 @@
 type PreviewKind = "image" | "audio" | "video" | "pdf";
+export function detectImageFileSignature(bytes: Uint8Array): {
+  mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  extension: "png" | "jpg" | "gif" | "webp";
+} | null;
+export function sanitizeAgentSessionAttachmentName(name: string): string;
 export function filePreviewForPath(path: string): { kind: PreviewKind; mimeType: string } | null;
 export function playableBrowserMediaMimeType(type: string): string;
 export function nativeChatAttachmentPreviewKind(

@@ -5,6 +5,7 @@ import { element as el, fileButton, markdown } from "./markdown";
 import { fileHref, openFileError } from "./file-links";
 import { activateFile, fileRequest, fileShortcut } from "./file-menu";
 import {
+  detectImageFileSignature,
   filePreviewForPath,
   nativeChatAttachmentPreviewKind,
   playableBrowserMediaMimeType,
@@ -351,6 +352,8 @@ export async function loadFileMedia(source: FileSource, mime: string, signal?: A
       if (raw.length !== Math.min(512 * 1024, size - offset)) throw Error("file_changed");
       const bytes = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      if (!offset && mime.startsWith("image/"))
+        mime = detectImageFileSignature(bytes)?.mimeType ?? mime;
       parts.push(new Blob([bytes]));
       offset += bytes.length;
     } while (offset < size);

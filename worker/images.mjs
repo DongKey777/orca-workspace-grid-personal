@@ -1,19 +1,13 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { basename, isAbsolute } from "node:path";
 import { readRasterImageDimensions } from "./raster.mjs";
+import { matchesRasterType, rasterMimeType } from "./raster-type.mjs";
 
 const PART = 512 * 1024;
 const MAX_REFS = 2048;
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_DATA = Math.ceil(MAX_BYTES / 3) * 4;
-const typeByFirstByte = new Map([
-  [0x89, "image/png"],
-  [0xff, "image/jpeg"],
-  [0x47, "image/gif"],
-  [0x52, "image/webp"],
-  [0x42, "image/bmp"],
-]);
-const types = new Set(typeByFirstByte.values());
+const types = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]);
 const mime = (value) =>
   typeof value === "string" ? value.toLowerCase().replace(/^image\/jpg$/, "image/jpeg") : undefined;
 function fail(code = "unavailable", message = code) {
@@ -71,10 +65,9 @@ function raster(content, declared, { fromHost = false } = {}) {
     fail();
   const data = Buffer.from(content, "base64");
   // Orca can label a JPEG as image/png when the file has a .png extension.
-  const type = typeByFirstByte.get(data[0]);
+  const type = rasterMimeType(data);
   if (
-    !type ||
-    (!fromHost && type !== declared) ||
+    !matchesRasterType(type, declared, fromHost) ||
     data.length > MAX_BYTES ||
     data.toString("base64") !== content
   )
