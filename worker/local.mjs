@@ -91,8 +91,8 @@ function profileConnection() {
   const sock = lstatSync(endpoint);
   if (!sock.isSocket() || sock.uid !== uid || sock.mode & 0o077) throw failure("not_permitted");
   const webSocket = metadata.transports?.find((t) => t.kind === "websocket")?.endpoint;
-  const { runtimeId, authToken, pid } = metadata;
-  return { endpoint, authToken, runtimeId, webSocket, pid };
+  const { runtimeId, authToken, pid, startedAt } = metadata;
+  return { endpoint, authToken, runtimeId, webSocket, pid, startedAt };
 }
 
 function connection(runtimeId) {
@@ -133,7 +133,13 @@ export async function readLocalInventory({ worktree, limit } = {}, signal) {
   if (worktree === undefined) {
     const result = await request(target, "agent.list", {}, signal);
     if (!Array.isArray(result?.agents)) throw failure("action_failed");
-    return { ...result, runtimeId: target.runtimeId };
+    return {
+      ...result,
+      runtimeId: target.runtimeId,
+      ...(Number.isSafeInteger(target.startedAt) && target.startedAt > 0
+        ? { runtimeStartedAt: target.startedAt }
+        : {}),
+    };
   }
   const result = await request(
     target,
