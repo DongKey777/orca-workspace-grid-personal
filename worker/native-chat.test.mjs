@@ -74,9 +74,13 @@ function fixture(imageStore) {
         if (params.direction === "before") reads.before++;
         assert.equal(params.sessionId, page.sessionId);
         if (page.offline) throw Error("unavailable");
+        if (params.direction === "before" && page.before) return page.before();
         return { ok: true, page };
       }
       received.push({ method, params });
+      if (method === "agentSession.item" && page.fullItem) return { item: page.fullItem };
+      if (method === "agentSessionAttachment.readTextChunk" && page.fullItem)
+        return { size: 1, bytesRead: 1, contentBase64: "QQ==", eof: true };
       if (method === "status.get")
         return {
           runtimeId,
@@ -689,6 +693,73 @@ test("queued uploads are scoped to the panel and revoked when the queue clears",
   await grid.read({ id }, undefined, panel);
   await assert.rejects(grid.preview({ key }, undefined, panel), { code: "not_permitted" });
 });
+
+for (const mode of ["pending", "complete", "removed", "revised"]) {
+  test(`images, attachments and details follow visible rows during paging (${mode})`, async () => {
+    const { grid, page } = fixture();
+    const panel = "reader";
+    const row = (sequence) => ({
+      itemId: "row-" + sequence,
+      sequence,
+      revision: 1,
+      ...message("assistant", words("row " + sequence)),
+    });
+    const file = "@/example/agent-session-attachments/" + randomUUID() + "/notes.txt";
+    const entry = {
+      ...row(10),
+      shortened: true,
+      ...message("user", words("Short\n" + file), inline),
+    };
+    page.fullItem = { ...row(10), ...message("user", words("Full text")) };
+    const retained = mode === "pending" || mode === "complete";
+    page.items = retained ? [entry, row(11)] : [row(9), entry, row(11)];
+    page.hasOlder = true;
+    const first = await grid.read({ id }, undefined, panel);
+    const { itemId, revision, files, images } = first.entries.find((r) => r.sequence === 10);
+    const access = (caller) =>
+      Promise.all(
+        [
+          grid.image({ key: images[0].key, offset: 0 }, undefined, caller).then((r) => r.content),
+          grid.preview({ key: files[0].key }, undefined, caller).then((r) => r.text),
+          grid
+            .historyDetail(
+              { id, scope: first.scope, itemId, revision, offset: 0 },
+              undefined,
+              caller,
+            )
+            .then((r) => JSON.parse(r.content).text),
+        ].map((result) => result.catch((error) => error.code)),
+      );
+    const allowed = [pixel, "A", "Full text"];
+    const denied = Array(3).fill("not_permitted");
+    assert.deepEqual(await access(panel), allowed);
+    const started = Promise.withResolvers(),
+      release = Promise.withResolvers();
+    page.before = async () => {
+      started.resolve();
+      await release.promise;
+      return { ok: true, page: { ...page, direction: "before", items: [row(8)] } };
+    };
+    const previous = grid.older({ id, token: first.older }, undefined, panel);
+    await started.promise;
+    if (mode === "complete") {
+      release.resolve();
+      await previous;
+    }
+    page.items = [row(11), row(12)];
+    if (mode === "removed") page.items.unshift(row(9));
+    if (mode === "revised") page.items.unshift(row(9), { ...row(10), revision: 2 });
+    const latest = await grid.read({ id, ifVersion: first.version }, undefined, panel);
+    release.resolve();
+    assert.equal((await previous).entries[0].sequence, 8);
+    assert.equal(latest.entries.at(-1).sequence, 12);
+    assert.deepEqual(await access("other-panel"), denied);
+    assert.deepEqual(await access(panel), retained ? allowed : denied);
+    page.epoch = "epoch-b";
+    await grid.read({ id }, undefined, panel);
+    assert.deepEqual(await access(panel), denied);
+  });
+}
 
 test("an empty history page advances without listing all sessions again", async () => {
   const { grid, page, reads } = fixture();
