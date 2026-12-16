@@ -690,7 +690,7 @@ class Cell {
   private historyKey?: string;
   private olderRequest?: AbortController;
   private historyStatus = el("div", "history-status");
-  expandedHistory = false;
+  private expandedHistory?: "reading" | "returned";
   renderState: Parameters<typeof renderTranscript>[2] = { state: "", truncated: false };
   settings?: SessionOptions;
   optionsRead = 0;
@@ -1160,8 +1160,8 @@ class Cell {
       const top = this.stream.scrollTop;
       const gap = this.stream.scrollHeight - this.stream.clientHeight - top;
       if (gap <= 4) {
-        if (this.olderRequest && top > this.previousTop) this.cancelOlder();
-        this.following = !this.olderRequest;
+        if (top > this.previousTop) this.resumeFollowing();
+        else this.following = !this.olderRequest;
       } else if (top < this.previousTop) this.following = false;
       const atBottom = gap < 48 && this.unreadFrom === undefined;
       if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
@@ -1366,9 +1366,13 @@ class Cell {
       this.promptSuggestion?.id !== this.submittedSuggestion;
     this.suggestion.update(allowed ? this.promptSuggestion : undefined);
   }
-  private followLatest() {
+  private resumeFollowing() {
     this.cancelOlder();
     this.following = true;
+    if (this.expandedHistory) this.expandedHistory = "returned";
+  }
+  private followLatest() {
+    this.resumeFollowing();
     this.clearUnread();
     this.end();
   }
@@ -1388,6 +1392,7 @@ class Cell {
     if (divider) {
       this.observer.unobserve(divider);
       divider.remove();
+      if (this.following) this.previousTop = this.stream.scrollTop;
     }
   }
   rememberDraft() {
@@ -1871,7 +1876,7 @@ class Cell {
         this.recalled = undefined;
       }
       if (this.scope !== data.scope || this.historyKey !== data.historyKey) {
-        this.expandedHistory = false;
+        this.expandedHistory = undefined;
         this.cancelOlder();
         this.historyKey = data.historyKey;
       }
@@ -1883,11 +1888,13 @@ class Cell {
       }
       this.scope = data.scope;
       if (data.scope) void filesPane.resume(id, data.scope);
+      if (this.expandedHistory === "returned" && this.canTrimHistory())
+        this.expandedHistory = undefined;
       if (this.expandedHistory || this.olderRequest) {
         const firstId = data.entries[0]?.itemId;
         const overlap = firstId ? this.entries.findIndex((row) => row.itemId === firstId) : -1;
         if (overlap < 0) {
-          this.expandedHistory = false;
+          this.expandedHistory = undefined;
           this.cancelOlder();
         } else if (overlap > 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
       }
@@ -2016,6 +2023,13 @@ class Cell {
     });
     this.finder.update();
   }
+  private canTrimHistory() {
+    if (!this.following || this.olderRequest || !this.finder.bar.hidden) return false;
+    const focus = document.activeElement;
+    if (focus !== this.stream && this.stream.contains(focus)) return false;
+    const selection = document.getSelection();
+    return !selection || selection.isCollapsed || !selection.containsNode(this.stream, true);
+  }
   private cancelOlder() {
     this.olderRequest?.abort();
     this.olderRequest = undefined;
@@ -2039,7 +2053,7 @@ class Cell {
       top = stream.scrollTop;
     if (entries) {
       this.entries = [...entries, ...this.entries];
-      this.expandedHistory = true;
+      this.expandedHistory = "reading";
       this.renderState.truncated = false;
       if (this.unreadFrom !== undefined) this.unreadFrom += entries.length;
     }
@@ -2121,7 +2135,7 @@ class Cell {
           this.prependHistory(rows);
           break;
         }
-        this.expandedHistory = true;
+        this.expandedHistory = "reading";
         if (this.following) break;
       }
     } catch {

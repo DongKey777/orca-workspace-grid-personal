@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 cd00960217b6c5a74def76878ca89f0a908118168e8efd2f7a8621788297a172
-// Payload SHA-256 d055cda6361ff1bf193f4ecc6fffc5debfac14732dff8de0f18e6c592e0f190f
+// Sources SHA-256 7e1407e9d490749ba52f731d327340f415568c0d7d62c5c3e8a4a9f0c18d0a76
+// Payload SHA-256 7b7b41d89f978472e754fdbc1fa1f6fba1bb18992f780f3adb9708b264b7a5af
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -14250,8 +14250,8 @@ var Cell = class {
       const top = this.stream.scrollTop;
       const gap = this.stream.scrollHeight - this.stream.clientHeight - top;
       if (gap <= 4) {
-        if (this.olderRequest && top > this.previousTop) this.cancelOlder();
-        this.following = !this.olderRequest;
+        if (top > this.previousTop) this.resumeFollowing();
+        else this.following = !this.olderRequest;
       } else if (top < this.previousTop) this.following = false;
       const atBottom = gap < 48 && this.unreadFrom === void 0;
       if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
@@ -14490,7 +14490,7 @@ var Cell = class {
   historyKey;
   olderRequest;
   historyStatus = element("div", "history-status");
-  expandedHistory = false;
+  expandedHistory;
   renderState = { state: "", truncated: false };
   settings;
   optionsRead = 0;
@@ -14769,9 +14769,13 @@ var Cell = class {
     const allowed = this.id && this.live && online && !this.stale && !this.disposed && !this.editing && !this.changingOption && this.questions.node.hidden && !this.queue.editing() && !this.queueView?.cards.length && !this.queueView?.pause && !this.attachments.items().length && !this.draft.uncertain && !sending.has(this.id) && this.observedState === "done" && this.promptSuggestion?.id !== this.submittedSuggestion;
     this.suggestion.update(allowed ? this.promptSuggestion : void 0);
   }
-  followLatest() {
+  resumeFollowing() {
     this.cancelOlder();
     this.following = true;
+    if (this.expandedHistory) this.expandedHistory = "returned";
+  }
+  followLatest() {
+    this.resumeFollowing();
     this.clearUnread();
     this.end();
   }
@@ -14791,6 +14795,7 @@ var Cell = class {
     if (divider) {
       this.observer.unobserve(divider);
       divider.remove();
+      if (this.following) this.previousTop = this.stream.scrollTop;
     }
   }
   rememberDraft() {
@@ -15155,7 +15160,7 @@ var Cell = class {
         this.recalled = void 0;
       }
       if (this.scope !== data.scope || this.historyKey !== data.historyKey) {
-        this.expandedHistory = false;
+        this.expandedHistory = void 0;
         this.cancelOlder();
         this.historyKey = data.historyKey;
       }
@@ -15167,11 +15172,13 @@ var Cell = class {
       }
       this.scope = data.scope;
       if (data.scope) void filesPane.resume(id, data.scope);
+      if (this.expandedHistory === "returned" && this.canTrimHistory())
+        this.expandedHistory = void 0;
       if (this.expandedHistory || this.olderRequest) {
         const firstId = data.entries[0]?.itemId;
         const overlap = firstId ? this.entries.findIndex((row) => row.itemId === firstId) : -1;
         if (overlap < 0) {
-          this.expandedHistory = false;
+          this.expandedHistory = void 0;
           this.cancelOlder();
         } else if (overlap > 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
       }
@@ -15280,6 +15287,13 @@ var Cell = class {
     });
     this.finder.update();
   }
+  canTrimHistory() {
+    if (!this.following || this.olderRequest || !this.finder.bar.hidden) return false;
+    const focus2 = document.activeElement;
+    if (focus2 !== this.stream && this.stream.contains(focus2)) return false;
+    const selection = document.getSelection();
+    return !selection || selection.isCollapsed || !selection.containsNode(this.stream, true);
+  }
   cancelOlder() {
     this.olderRequest?.abort();
     this.olderRequest = void 0;
@@ -15300,7 +15314,7 @@ var Cell = class {
     const height = stream.scrollHeight, top = stream.scrollTop;
     if (entries) {
       this.entries = [...entries, ...this.entries];
-      this.expandedHistory = true;
+      this.expandedHistory = "reading";
       this.renderState.truncated = false;
       if (this.unreadFrom !== void 0) this.unreadFrom += entries.length;
     }
@@ -15359,7 +15373,7 @@ var Cell = class {
           this.prependHistory(rows);
           break;
         }
-        this.expandedHistory = true;
+        this.expandedHistory = "reading";
         if (this.following) break;
       }
     } catch {
