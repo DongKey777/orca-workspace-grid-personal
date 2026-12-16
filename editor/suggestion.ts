@@ -83,8 +83,8 @@ export function suggestionField(input: HTMLTextAreaElement) {
     if (e.isTrusted && (e.detail === 0 || pressed === shown?.id)) accept();
     pressed = undefined;
   };
-  function keydown(e: KeyboardEvent) {
-    if (!e.isTrusted || !acceptsSuggestionKey(e) || !accept()) return false;
+  function keydown(e: KeyboardEvent, menuOpen: () => boolean) {
+    if (!shown || !e.isTrusted || !acceptsSuggestionKey(e) || menuOpen() || !accept()) return false;
     e.preventDefault();
     e.stopPropagation();
     return true;

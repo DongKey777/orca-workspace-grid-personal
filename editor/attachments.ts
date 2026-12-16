@@ -247,10 +247,11 @@ export function createAttachments(
   function report(text = "") {
     if (input.value.length > limit)
       text += (text ? " " : "") + "메시지가 16,000자를 넘어요. 줄이거나 파일로 첨부하세요.";
-    warning.textContent = text;
-    warning.hidden = !text;
-    tiles.hidden = !selection.length;
-    node.hidden = !text && !selection.length;
+    if (warning.textContent !== text) warning.textContent = text;
+    if (warning.hidden !== !text) warning.hidden = !text;
+    if (tiles.hidden !== !selection.length) tiles.hidden = !selection.length;
+    const hidden = !text && !selection.length;
+    if (node.hidden !== hidden) node.hidden = hidden;
   }
 
   function clear() {

@@ -149,6 +149,8 @@ async function run() {
     assert.equal(result.text, "first" + long);
     assert.equal(result.items.length, 4);
     assert.match(result.warning, /16,000/);
+    const alert = page.getByRole("alert");
+    assert.match(await alert.innerText(), /원문을 넣었어요.*16,000/);
     await page.evaluate(() => {
       const { input, control } = window.fixture;
       input.value = "";
@@ -156,12 +158,15 @@ async function run() {
       control.reset([]);
     });
     await page.keyboard.insertText("A".repeat(16000));
+    assert.equal(await alert.count(), 0);
     await page.keyboard.insertText("B");
     result = await state();
     assert.equal(result.text, "A".repeat(16000) + "B");
     assert.match(result.warning, /16,000/);
+    assert.match(await alert.innerText(), /^메시지가 16,000/);
     await page.keyboard.press("Backspace");
     assert.equal((await state()).warning, "");
+    assert.equal(await alert.count(), 0);
     const allowed = await page.evaluate(() => {
       const { input } = window.fixture;
       return input.dispatchEvent(

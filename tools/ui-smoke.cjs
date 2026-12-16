@@ -268,6 +268,93 @@ async function commandMenu(page, mount) {
   console.log("PASS slash commands and selected skill references follow the chat");
 }
 
+async function editQueue(page, mount) {
+  await mount({ seen: true });
+  await page.evaluate(() => {
+    const request = orca.plugin.request;
+    testGrid.edits = [];
+    const cards = Array.from({ length: 6 }, (_, i) => ({
+      id: "q" + i,
+      fingerprint: "fp" + i,
+      text: "Task " + i,
+      editable: true,
+      removable: true,
+      sendable: true,
+    }));
+    orca.plugin.request = async (method, input, options) => {
+      if (method === "grid.queue") {
+        testGrid.edits.push([input.action, input.messageId, input.text ?? ""]);
+        return { leaseMs: 120000 };
+      }
+      const result = await request(method, input, options);
+      if (method === "grid.read" && input.id === "example-chat-0") result.queue.cards = cards;
+      if (method === "grid.read" && input.id === "example-chat-1") {
+        result.live = true;
+        result.promptSuggestion = { id: "next", text: "추가로 확인해 줘" };
+      }
+      return result;
+    };
+  });
+  await page.locator(".recent:visible").first().click();
+  const pane = page.locator('[data-slot="0"].pane');
+  const row = pane.locator(".queue-row").first();
+  const compose = pane.locator(".compose textarea");
+  await compose.fill("입력 중인 초안");
+  const sibling = page
+    .locator(".pane")
+    .filter({ has: page.locator(".choose", { hasText: "Second" }) });
+  const suggestion = sibling.locator(".compose textarea");
+  await sibling.getByPlaceholder("추가로 확인해 줘").waitFor();
+  await suggestion.focus();
+  await suggestion.dispatchEvent("compositionstart");
+  await suggestion.press("ArrowRight");
+  assert.equal(await suggestion.inputValue(), "");
+  await suggestion.dispatchEvent("compositionend");
+  await suggestion.press("Tab");
+  assert.equal(await suggestion.inputValue(), "추가로 확인해 줘");
+  await row.hover();
+  await row.locator(".queue-edit").click();
+  const editor = pane.locator(".queue-editor");
+  const field = editor.locator("textarea:not([readonly])");
+  await field.waitFor();
+  const save = editor.locator(".queue-save");
+  await field.fill("문단 정리 ".repeat(12));
+  const wide = await field.evaluate((n) => n.clientHeight);
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 720, height: original.height });
+  await page.waitForFunction((wide) => {
+    const input = document.querySelector(".queue-editor textarea");
+    return input.clientHeight > wide && input.scrollHeight <= input.clientHeight + 1;
+  }, wide);
+  await page.setViewportSize(original);
+  await field.fill("가".repeat(10240));
+  await page.keyboard.insertText("가".repeat(10239));
+  assert.ok(await save.isEnabled());
+  await page.keyboard.insertText("가");
+  assert.equal((await field.inputValue()).length, 20480);
+  assert.ok(await save.isDisabled());
+  await editor.getByText("너무 길어서", { exact: false }).waitFor();
+  await field.fill("");
+  assert.ok(await save.isDisabled());
+  await field.dispatchEvent("compositionstart");
+  await field.press("Enter");
+  assert.deepEqual(await page.evaluate(() => testGrid.edits), [["acquire", "q0", ""]]);
+  await field.dispatchEvent("compositionend");
+  await field.fill("한글 수정");
+  assert.ok(await save.isEnabled());
+  await field.press("Enter");
+  await page.waitForFunction(() => testGrid.edits.at(-1)?.[0] === "release");
+  assert.deepEqual(await page.evaluate(() => testGrid.edits), [
+    ["acquire", "q0", ""],
+    ["update", "q0", "한글 수정"],
+    ["release", "q0", ""],
+  ]);
+  assert.equal(await compose.inputValue(), "입력 중인 초안");
+  assert.equal(await suggestion.inputValue(), "추가로 확인해 줘");
+  assert.equal(await page.evaluate(() => testGrid.sends.length), 0);
+  console.log("PASS queue editor reflow, byte limit, IME, save and independent draft");
+}
+
 async function modelPicker(page) {
   await page.evaluate(() => {
     const request = orca.plugin.request;
@@ -1616,6 +1703,7 @@ async function run() {
     console.log("PASS optional live setup, no automatic pairing or chat reads, skip remembered");
 
     await commandMenu(page, mount);
+    await editQueue(page, mount);
     await mount({ seen: true });
     await modelPicker(page);
     await agentPicker(page, mount);

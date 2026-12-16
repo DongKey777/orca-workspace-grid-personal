@@ -231,6 +231,7 @@ export function createQueue(
   const heading = el("div", "queue-heading");
   const body = el("div", "queue-compose");
   const input = el("textarea");
+  const nativeSizing = CSS.supports("field-sizing", "content");
   input.rows = 1;
   input.setAttribute("aria-label", "메시지 편집 중");
   const actions = el("div", "queue-actions");
@@ -265,16 +266,27 @@ export function createQueue(
   let writable = false;
   let disposed = false;
   const expanded = new Set<string>();
-  const widths = new ResizeObserver((entries) => {
+  const sizes = new ResizeObserver((entries) => {
+    const changes: [HTMLButtonElement, boolean][] = [];
+    let editorResized = false;
     for (const { target } of entries) {
+      if (target === editor) {
+        editorResized = true;
+        continue;
+      }
       const row = target.closest<HTMLElement>(".queue-row");
-      const toggle = row?.querySelector<HTMLButtonElement>(".queue-expand");
-      if (toggle && row && target.clientWidth && !expanded.has(row.dataset.queuedMessageId!))
-        toggle.hidden =
-          !row.querySelector(".reply-chip") &&
-          !target.textContent?.includes("\n") &&
-          target.scrollWidth <= target.clientWidth;
+      if (!row || expanded.has(row.dataset.queuedMessageId!)) continue;
+      const width = target.clientWidth;
+      if (!width) continue;
+      const toggle = row.querySelector<HTMLButtonElement>(".queue-expand");
+      const hidden =
+        !row.querySelector(".reply-chip") &&
+        !target.textContent?.includes("\n") &&
+        target.scrollWidth <= width;
+      if (toggle && toggle.hidden !== hidden) changes.push([toggle, hidden]);
     }
+    if (editorResized && edit && !list.hidden) sizeEditor();
+    for (const [toggle, hidden] of changes) toggle.hidden = hidden;
   });
 
   function report(text = "") {
@@ -288,6 +300,26 @@ export function createQueue(
     };
     notice.append(el("span", "", text), dismiss);
   }
+  const isBusy = () => !writable || !!removing || !!delivery;
+  function validateDraft(current: Edit) {
+    // JSON can escape one UTF-16 code unit as six bytes. Leave room for Orca's envelope.
+    const limit = 60 * 1024;
+    const text = current.draft.serialize(input.value);
+    const oversized =
+      text.length > limit ||
+      (text.length * 6 + 2 > limit &&
+        new TextEncoder().encode(JSON.stringify(text)).byteLength > limit);
+    const hideLimit = !oversized || !!warning.textContent;
+    if (tooLong.hidden !== hideLimit) tooLong.hidden = hideLimit;
+    if (warning.hidden !== !warning.textContent) warning.hidden = !warning.textContent;
+    const disabled =
+      isBusy() ||
+      !!current.pending ||
+      input.readOnly ||
+      oversized ||
+      (!input.value.trim() && !(current.attachments?.items().length ?? imageCount(current.card)));
+    if (save.disabled !== disabled) save.disabled = disabled;
+  }
   function sync() {
     const count = cards.length;
     node.hidden = !count && !edit && notice.hidden;
@@ -297,7 +329,7 @@ export function createQueue(
       return;
     }
     const title = pause ? "일시 중지됨" : "대기 중";
-    const busy = !writable || !!removing || !!delivery;
+    const busy = isBusy();
     if (busy || edit || list.hidden) cancelDrag();
     for (const grip of list.querySelectorAll<HTMLButtonElement>(".queue-grip")) {
       grip.disabled = !writable || !!edit;
@@ -354,18 +386,7 @@ export function createQueue(
       }
       copy.hidden = !recovery;
       save.hidden = recovery;
-      // The worker's 64 KiB limit includes the JSON envelope and escaped text.
-      const encoded = JSON.stringify(edit.draft.serialize(input.value));
-      const oversized = new TextEncoder().encode(encoded).byteLength > 60 * 1024;
-      tooLong.hidden = !oversized || !!warning.textContent;
-      const imageTotal = edit.attachments?.items().length ?? imageCount(edit.card);
-      save.disabled =
-        busy ||
-        !!edit.pending ||
-        input.readOnly ||
-        oversized ||
-        (!input.value.trim() && !imageTotal);
-      warning.hidden = !warning.textContent;
+      validateDraft(edit);
     }
   }
   function setFolded(value: boolean) {
@@ -409,8 +430,10 @@ export function createQueue(
     if (refocus && !disposed) focus();
   }
   function sizeEditor() {
-    input.style.height = "auto";
-    input.style.height = input.scrollHeight + "px";
+    if (!nativeSizing) {
+      input.style.height = "auto";
+      input.style.height = input.scrollHeight + "px";
+    }
     const top = editor.offsetTop;
     const end = top + editor.offsetHeight;
     if (top < list.scrollTop) list.scrollTop = top;
@@ -483,7 +506,6 @@ export function createQueue(
     warning.textContent = "";
     render();
     input.focus({ preventScroll: true });
-    sizeEditor();
     void hold(edit, "acquire");
   }
   async function commit() {
@@ -535,9 +557,10 @@ export function createQueue(
     }
   }
   input.oninput = () => {
-    if (edit?.phase === "held") warning.textContent = "";
-    sync();
-    sizeEditor();
+    if (!edit) return;
+    if (edit.phase === "held" && warning.textContent) warning.textContent = "";
+    validateDraft(edit);
+    if (!nativeSizing) sizeEditor();
   };
   input.onkeydown = (e) => {
     if (commands.keydown(e)) return;
@@ -847,7 +870,7 @@ export function createQueue(
       row.append(submit);
     }
     expand(expanded.has(card.id));
-    widths.observe(text);
+    sizes.observe(text);
     return row;
   }
 
@@ -858,7 +881,7 @@ export function createQueue(
       list.contains(document.activeElement) && document.activeElement?.matches(".queue-grip")
         ? document.activeElement.parentElement?.dataset.queuedMessageId
         : undefined;
-    widths.disconnect();
+    sizes.disconnect();
     // Keep the editor mounted while the host reorders or replaces its siblings.
     for (const child of Array.from(list.children)) if (child !== editor) child.remove();
     const before = edit && cards.findIndex((c) => c.id === edit?.card.id);
@@ -871,8 +894,10 @@ export function createQueue(
     });
     for (const id of expanded) if (!cards.some((c) => c.id === id)) expanded.delete(id);
     sync();
-    if (edit) sizeEditor();
-    else {
+    if (edit) {
+      if (nativeSizing) sizes.observe(editor);
+      else sizeEditor();
+    } else {
       list.scrollTop = scroll;
       if (focused)
         list.querySelectorAll<HTMLButtonElement>(".queue-grip").forEach((b) => {
@@ -944,7 +969,7 @@ export function createQueue(
     disposed = true;
     commands.dispose();
     cancelDrag();
-    widths.disconnect();
+    sizes.disconnect();
     if (edit) {
       release(edit);
       disposeAttachments(edit);
@@ -1003,7 +1028,7 @@ export const queueCss = `
 .queue-images{gap:2px}
 .queue-heading{min-height:28px;flex-wrap:wrap}
 .queue-compose{border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--orca-card,var(--bg));box-shadow:0 1px 2px #0000000d}
-.queue-compose textarea{font:var(--chat-size)/var(--chat-line) var(--chat-font);padding:4px 8px;min-height:28px;max-height:min(calc(8lh + 8px),23cqh);overflow-y:auto}
+.queue-compose textarea{field-sizing:content;font:var(--chat-size)/var(--chat-line) var(--chat-font);padding:4px 8px;min-height:28px;max-height:min(calc(8lh + 8px),23cqh);overflow-y:auto}
 .queue-actions{justify-content:flex-end;margin-top:4px;gap:6px}
 .queue-actions .attachment-trigger{margin-right:auto}
 .queue-actions button:not(.attachment-trigger){height:32px;padding:0 10px;font-weight:500}

@@ -442,7 +442,6 @@ export function createQuestions(
     if (
       e.defaultPrevented ||
       !e.isTrusted ||
-      !interactive() ||
       !prompt ||
       e.isComposing ||
       composing ||
@@ -459,6 +458,7 @@ export function createQuestions(
       (!/^[1-9]$/.test(e.key) || target.closest("textarea,input,[contenteditable=true],button"))
     )
       return;
+    if (!interactive()) return;
     const typed = target === field;
     if (e.key === "Escape" && node.contains(target)) {
       cancel();

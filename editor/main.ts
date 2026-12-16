@@ -532,14 +532,18 @@ function layoutMenu(cell: Cell) {
   });
 }
 document.addEventListener("keydown", (e) => {
-  if (
-    e.isComposing ||
-    e.keyCode === 229 ||
-    menuOpen() ||
-    !cells[active] ||
-    root.matches(".dragging,.resizing")
-  )
-    return;
+  if (e.isComposing || e.keyCode === 229 || !cells[active]) return;
+  const reopen =
+    e.isTrusted &&
+    e.metaKey &&
+    e.shiftKey &&
+    !e.altKey &&
+    !e.ctrlKey &&
+    e.code === "KeyT" &&
+    !e.repeat;
+  const navigate = e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey;
+  if (e.key !== "Escape" && !reopen && !navigate) return;
+  if (menuOpen() || root.matches(".dragging,.resizing")) return;
   if (e.key === "Escape" && cells[active].reply.active() && !cells[active].input.disabled) {
     e.preventDefault();
     cells[active].reply.clear();
@@ -551,22 +555,12 @@ document.addEventListener("keydown", (e) => {
     toggleZoom(active);
     return;
   }
-  if (
-    e.isTrusted &&
-    e.metaKey &&
-    e.shiftKey &&
-    !e.altKey &&
-    !e.ctrlKey &&
-    e.code === "KeyT" &&
-    !e.repeat &&
-    writeable() &&
-    !filesPaneFocused()
-  ) {
+  if (reopen && writeable() && !filesPaneFocused()) {
     e.preventDefault();
     void rail.reopen();
     return;
   }
-  if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) return;
+  if (!navigate) return;
   if (e.code.startsWith("Arrow")) {
     const { boxes } = geometry(boardTree(board), stage.clientWidth, stage.clientHeight);
     giveFocus(neighbor(boxes, active, e.code));
@@ -1286,15 +1280,9 @@ class Cell {
     this.input.onselect = remember;
     this.input.oninput = syncInput;
     this.input.onkeydown = (e) => {
-      if (this.commands.keydown(e)) return;
-      if (
-        e.isTrusted &&
-        !this.editing &&
-        !e.isComposing &&
-        e.keyCode !== 229 &&
-        !e.altKey &&
-        !menuOpen()
-      ) {
+      if (this.commands.keydown(e) || this.editing || e.isComposing || e.keyCode === 229) return;
+      const steer = (e.metaKey || e.ctrlKey) && e.key === "Enter";
+      if (e.isTrusted && !e.altKey && (e.key === "Escape" || steer) && !menuOpen()) {
         if (
           e.key === "Escape" &&
           this.turnKey &&
@@ -1309,7 +1297,7 @@ class Cell {
           if (!e.repeat) void this.interrupt(true);
           return;
         }
-        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        if (steer) {
           e.preventDefault();
           e.stopPropagation();
           if (!e.repeat) {
@@ -1320,17 +1308,14 @@ class Cell {
           return;
         }
       }
-      if (!this.editing && !menuOpen() && this.suggestion.keydown(e)) return;
+      if (this.suggestion.keydown(e, menuOpen)) return;
       if (
-        !this.editing &&
-        !e.isComposing &&
-        e.keyCode !== 229 &&
+        (e.key === "ArrowUp" || e.key === "ArrowDown") &&
         !e.shiftKey &&
         !e.altKey &&
         !e.metaKey &&
         !e.ctrlKey &&
         !this.attachments.items().length &&
-        (e.key === "ArrowUp" || e.key === "ArrowDown") &&
         (this.recalled || (!this.input.value && e.key === "ArrowUp")) &&
         visualEdge(this.input, e.key === "ArrowUp" ? "start" : "end")
       ) {
@@ -1350,17 +1335,7 @@ class Cell {
           return;
         }
       }
-      if (
-        this.editing ||
-        e.isComposing ||
-        e.keyCode === 229 ||
-        e.key !== "Enter" ||
-        e.shiftKey ||
-        e.altKey ||
-        e.metaKey ||
-        e.ctrlKey
-      )
-        return;
+      if (e.key !== "Enter" || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
       e.preventDefault();
       if (e.isTrusted && !e.repeat) void this.submit();
     };
@@ -1370,7 +1345,6 @@ class Cell {
     this.stop.onclick = (e) => {
       if (e.isTrusted && e.detail < 2) void this.interrupt();
     };
-    this.send.title = "Enter로 전송 · Shift+Enter로 줄바꿈";
     this.update();
   }
   grow() {
@@ -1490,7 +1464,7 @@ class Cell {
       this.workspaceButton.title = this.workspaceLabel.textContent + " · 원본 채팅 열기";
     }
     const working = s && (this.observedState ?? s.state) === "working";
-    this.state.textContent =
+    const state =
       s && !this.loaded && !this.stale
         ? "불러오는 중…"
         : s &&
@@ -1498,19 +1472,22 @@ class Cell {
             (this.observedState ?? s.state) !== "idle"
           ? statusLabel(this.observedState ?? s.state)
           : "";
-    this.state.title = this.live ? "실시간 응답 연결됨" : "저장된 대화 자동 갱신";
-    this.context.hidden = !this.settings;
+    if (this.state.textContent !== state) this.state.textContent = state;
+    const liveTitle = this.live ? "실시간 응답 연결됨" : "저장된 대화 자동 갱신";
+    if (this.state.title !== liveTitle) {
+      this.state.title = liveTitle;
+      this.streamButton.setAttribute("aria-pressed", String(this.live));
+      this.streamButton.title = liveTitle + " · 연결 설정";
+      this.streamButton.setAttribute("aria-label", this.streamButton.title);
+    }
     this.workspaceButton.disabled = !this.queueView?.key || !online;
-    this.streamButton.setAttribute("aria-pressed", String(this.live));
-    this.streamButton.title = this.state.title + " · 연결 설정";
-    this.streamButton.setAttribute("aria-label", this.streamButton.title);
     this.recentButton.hidden =
       this.index !== board.slots.indexOf(null) || !online || !sessions.length;
     this.recentButton.disabled = !writeable();
-    this.send.title = working ? "대기열에 추가 (Enter)" : "전송 (Enter) · 줄바꿈 (Shift+Enter)";
     const mode = working ? "queued" : "send";
     if (this.send.dataset.mode !== mode) {
       this.send.dataset.mode = mode;
+      this.send.title = working ? "대기열에 추가 (Enter)" : "전송 (Enter) · 줄바꿈 (Shift+Enter)";
       this.send.setAttribute("aria-label", working ? "대기열에 추가" : "메시지 전송");
       this.send.replaceChildren(icon("send"));
     }
@@ -1531,8 +1508,6 @@ class Cell {
     this.input.disabled = blocked || this.questions.blocking();
     if (this.input.disabled || !online || this.stale) this.commands.close();
     this.reply.setDisabled(this.input.disabled);
-    this.where.hidden = !!this.settings;
-    this.state.hidden = !!this.settings && !this.stale;
     if (s && this.draft.pick && s.agent !== this.draft.pick.pickedFromAgent) {
       this.draft.pick = undefined;
       this.commands.reset();
@@ -1543,6 +1518,10 @@ class Cell {
       ++this.optionRevision;
       this.optionsRead = 0;
     }
+    if (this.context.hidden !== !this.settings) this.context.hidden = !this.settings;
+    if (this.where.hidden !== !!this.settings) this.where.hidden = !!this.settings;
+    const hideState = !!this.settings && !this.stale;
+    if (this.state.hidden !== hideState) this.state.hidden = hideState;
     const queuedAgent = this.queueView?.cards.find(
       (card) => card.targetAgent && s && card.targetAgent !== s.agent,
     )?.targetAgent;
@@ -1585,7 +1564,7 @@ class Cell {
           : "") ||
       (this.queueView?.cards.length ? "" : this.waitNotice) ||
       "";
-    this.note.hidden = !warning;
+    if (this.note.hidden !== !warning) this.note.hidden = !warning;
     this.note.classList.toggle("error", !!this.stale || !!this.draft.uncertain);
     if (warning) this.note.textContent = warning;
     if (id && this.draft.uncertain) {
