@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 666f9d01ff2bc575891d466f7ff117ae9de285744e43055ce8e15bee677d1f88
-// Payload SHA-256 5780231107f195e5f535027dc7cf4b5a1bcf774e187d800c690b505bc2b8481e
+// Sources SHA-256 31c8b6a5579324679ec90fb1298c700a49f5d33a0db98abf878a0a3fadbbd1fd
+// Payload SHA-256 9c547093c6019711f08a691126153ec0137dfc332ad6ae5e20618eccef18f7e9
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -978,7 +978,7 @@ function createWorkerDock(stream) {
     if (drawn === signature) return;
     drawn = signature;
     const selected = list.contains(document.activeElement) ? document.activeElement.dataset.workerDockRow : void 0;
-    const scroll = list.scrollTop;
+    const scroll = card.hidden ? 0 : list.scrollTop;
     const mixed = workers.some((w) => w.kind === "agent") && workers.some((w) => w.kind === "task");
     const rows = [];
     let group2;
@@ -1019,7 +1019,7 @@ function createWorkerDock(stream) {
       rows.push(row);
     }
     list.replaceChildren(...rows);
-    list.scrollTop = scroll;
+    if (scroll) list.scrollTop = scroll;
     if (selected) {
       const active3 = rows.find(
         (r) => r.dataset.workerDockRow === selected && r.matches("button:enabled")
@@ -1031,10 +1031,10 @@ function createWorkerDock(stream) {
     if (event.target instanceof Node && !node.contains(event.target)) close2();
   }
   function close2() {
+    if (card.hidden) return;
     card.hidden = true;
     drawn = "";
     list.replaceChildren();
-    list.scrollTop = 0;
     pill.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", outside, true);
     document.removeEventListener("focusin", outside, true);
@@ -1063,11 +1063,13 @@ function createWorkerDock(stream) {
     event.stopPropagation();
   };
   function update(next, nextScope) {
-    if (scope !== nextScope || !next.length) close2();
+    const empty = next.length === 0;
+    if (empty && node.hidden) return;
+    if (scope !== nextScope || empty) close2();
     scope = nextScope;
     workers = [...next].sort(compareWorkers);
-    node.hidden = !workers.length;
-    if (!workers.length) {
+    if (node.hidden !== empty) node.hidden = empty;
+    if (empty) {
       title2.textContent = "";
       pill.removeAttribute("aria-label");
       pill.removeAttribute("title");
@@ -15200,7 +15202,7 @@ var Cell = class {
           this.stream.scrollTop += anchor.getBoundingClientRect().top - offset;
         } else this.stream.scrollTop = first ? this.draft.scroll?.top ?? 0 : scroll;
         this.bottom.hidden = this.unreadFrom === void 0 && this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
-      } else if (!first) this.end();
+      }
       if (first) this.refreshOptions(id);
       received2 = data.liveRevision;
     } catch (e) {

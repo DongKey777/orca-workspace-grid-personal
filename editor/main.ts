@@ -1952,7 +1952,7 @@ class Cell {
         this.bottom.hidden =
           this.unreadFrom === undefined &&
           this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
-      } else if (!first) this.end();
+      }
       if (first) this.refreshOptions(id);
       received = data.liveRevision;
     } catch (e) {

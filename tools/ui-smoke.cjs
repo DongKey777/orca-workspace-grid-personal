@@ -861,9 +861,24 @@ async function workerCounts(page) {
   await pill.waitFor({ state: "hidden" });
   assert.match(await header.innerText(), /하위 에이전트 10개 실행\s*· 1개 실패/);
   assert.equal(await tally.innerText(), "전체 10개 · 8개 완료 · 1개 실패 · 1개 중지됨");
+  await pill.evaluate((button) => {
+    testGrid.dockChanges = 0;
+    testGrid.dockObserver = new MutationObserver((changes) => {
+      testGrid.dockChanges += changes.length;
+    });
+    testGrid.dockObserver.observe(button.parentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+    });
+  });
   await update(Array(10).fill("completed"));
   await header.filter({ hasText: "완료됨" }).waitFor();
   assert.equal(await tally.innerText(), "전체 10개 · 10개 완료");
+  assert.equal(await page.evaluate(() => {
+    testGrid.dockObserver.disconnect();
+    return testGrid.dockChanges;
+  }), 0);
   console.log("PASS ten agents, live dock subset, mixed outcomes and final totals");
 }
 

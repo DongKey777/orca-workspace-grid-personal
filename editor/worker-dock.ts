@@ -166,7 +166,7 @@ export function createWorkerDock(stream: HTMLElement) {
     const selected = list.contains(document.activeElement)
       ? (document.activeElement as HTMLElement).dataset.workerDockRow
       : undefined;
-    const scroll = list.scrollTop;
+    const scroll = card.hidden ? 0 : list.scrollTop;
     const mixed = workers.some((w) => w.kind === "agent") && workers.some((w) => w.kind === "task");
     const rows: HTMLElement[] = [];
     let group: WorkerItem["kind"] | undefined;
@@ -207,7 +207,7 @@ export function createWorkerDock(stream: HTMLElement) {
       rows.push(row);
     }
     list.replaceChildren(...rows);
-    list.scrollTop = scroll;
+    if (scroll) list.scrollTop = scroll;
     if (selected) {
       const active = rows.find(
         (r) => r.dataset.workerDockRow === selected && r.matches("button:enabled"),
@@ -219,10 +219,10 @@ export function createWorkerDock(stream: HTMLElement) {
     if (event.target instanceof Node && !node.contains(event.target)) close();
   }
   function close() {
+    if (card.hidden) return;
     card.hidden = true;
     drawn = "";
     list.replaceChildren();
-    list.scrollTop = 0;
     pill.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", outside, true);
     document.removeEventListener("focusin", outside, true);
@@ -252,11 +252,13 @@ export function createWorkerDock(stream: HTMLElement) {
   };
 
   function update(next: WorkerItem[], nextScope?: string) {
-    if (scope !== nextScope || !next.length) close();
+    const empty = next.length === 0;
+    if (empty && node.hidden) return;
+    if (scope !== nextScope || empty) close();
     scope = nextScope;
     workers = [...next].sort(compareWorkers);
-    node.hidden = !workers.length;
-    if (!workers.length) {
+    if (node.hidden !== empty) node.hidden = empty;
+    if (empty) {
       title.textContent = "";
       pill.removeAttribute("aria-label");
       pill.removeAttribute("title");

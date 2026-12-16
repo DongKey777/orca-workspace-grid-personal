@@ -58,6 +58,10 @@ function host(count) {
     item.text += part;
     testGrid.changed({ ids: [slots[0]], appends: [patch] });
   };
+  testGrid.snapshot = () => {
+    rows.at(-1).text += "\n\n" + "A full page arrived. ".repeat(150);
+    testGrid.changed({ ids: [...slots] });
+  };
   orca.plugin.request = async (method, input, options) => {
     calls.push([method, input?.id ?? input?.ids ?? input?.action]);
     if (method === "grid.list") return { sessions: structuredClone(sessions) };
@@ -276,6 +280,14 @@ async function run() {
       document
         .querySelector('[data-slot="0"] [data-message-id="a41"]')
         .textContent.includes("missed"),
+    );
+    await checkBottom();
+    assert.equal(await input.inputValue(), "keep this draft");
+    await page.evaluate(() => testGrid.snapshot());
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.pane [data-message-id="a41"]')].every(
+        (n) => n.textContent.includes("A full page arrived."),
+      ),
     );
     await checkBottom();
     assert.equal(await input.inputValue(), "keep this draft");
