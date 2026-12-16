@@ -5,7 +5,7 @@ import childProcess from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import { readWorktrees, runCLI, runLocalOrca } from "./cli.mjs";
-import { callNative } from "./local.mjs";
+import { callNative, callProfile, openGridEditor } from "./local.mjs";
 
 const profile = "/private/synthetic-orca";
 const endpoint = profile + "/runtime.sock";
@@ -295,6 +295,54 @@ test("a mutation still requires the specified runtime and has no second attempt"
   });
   assert.deepEqual(state.requests, [{ method: "agentSession.send", params: {} }]);
   assert.deepEqual(state.commands, []);
+});
+
+test("Grid opens its editor through the local profile without exposing a general plugin call", async (t) => {
+  const state = fixture(t);
+  const params = {
+    pluginKey: "local.workspace-grid",
+    filePath: "/private/Grid/Grid.workspace-grid",
+  };
+  state.result = { ...params, kind: "editor", editorId: "workspace-grid" };
+  const result = await openGridEditor({ ...params, panelId: "other" }, undefined, assert.fail);
+  assert.deepEqual(result, state.result);
+  await assert.rejects(callProfile("plugins.open", params), { code: "not_permitted" });
+  await assert.rejects(callNative(state.runtimeId, "plugins.open", params), {
+    code: "not_permitted",
+  });
+  assert.deepEqual(state.requests, [{ method: "plugins.open", params }]);
+});
+
+test("an editor launch falls back only before dispatch and never after a refusal or lost reply", async (t) => {
+  const state = fixture(t);
+  let fallback = 0;
+  const open = (signal) =>
+    openGridEditor(
+      { pluginKey: "local.workspace-grid", filePath: "/private/Grid/Grid.workspace-grid" },
+      signal,
+      () => ++fallback,
+    );
+  state.fileError = "ENOENT";
+  assert.equal(await open(), 1);
+  await assert.rejects(open(AbortSignal.abort()), { code: "cancelled" });
+  state.fileError = "EACCES";
+  await assert.rejects(open(), { code: "not_permitted" });
+  state.fileError = undefined;
+  state.socketMode = 0o660;
+  await assert.rejects(open(), { code: "not_permitted" });
+  assert.deepEqual(state.requests, []);
+  state.socketMode = 0o600;
+  state.refuse = "runtime_access_denied";
+  await assert.rejects(open(), { code: "action_failed" });
+  state.replyId = "different";
+  await assert.rejects(open(), { code: "conflict" });
+  state.respond = (socket) => socket.emit("end");
+  await assert.rejects(open(), { code: "unavailable" });
+  const controller = new AbortController();
+  state.respond = () => controller.abort();
+  await assert.rejects(open(controller.signal), { code: "cancelled" });
+  assert.equal(state.requests.length, 4);
+  assert.equal(fallback, 1);
 });
 
 test("flags and writes stay on their original path and are never retried", async (t) => {

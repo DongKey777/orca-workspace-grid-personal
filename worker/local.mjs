@@ -116,15 +116,19 @@ export function localDesktop(runtimeId) {
   return { pid, port: localPort(webSocket), shared: webSocket.startsWith("ws://0.0.0.0:") };
 }
 
-export async function readLocalInventory({ worktree, limit } = {}, signal) {
+function availableProfile(signal) {
   if (signal?.aborted) throw failure("cancelled");
-  let target;
   try {
-    target = profileConnection();
+    return profileConnection();
   } catch (error) {
-    if (error.code === "ENOENT" || error.code === "unavailable") throw failure("unavailable");
+    if (error.code === "ENOENT" || error.code === "unavailable") return;
     throw failure("not_permitted");
   }
+}
+
+export async function readLocalInventory({ worktree, limit } = {}, signal) {
+  const target = availableProfile(signal);
+  if (!target) throw failure("unavailable");
   if (limit !== undefined) {
     const result = await request(target, "worktree.ps", { limit }, signal);
     if (!Array.isArray(result?.worktrees)) throw failure("action_failed");
@@ -149,6 +153,13 @@ export async function readLocalInventory({ worktree, limit } = {}, signal) {
   );
   if (!result?.worktree?.id) throw failure("action_failed");
   return result;
+}
+
+export async function openGridEditor({ pluginKey, filePath }, signal, fallback) {
+  const target = availableProfile(signal);
+  if (!target) return fallback();
+  // Orca can spend 10 s opening a cold editor. A lost reply must not reopen it.
+  return request(target, "plugins.open", { pluginKey, filePath }, signal, 12000);
 }
 
 // Keep personal settings, checkout paths and credentials inside the worker.
@@ -204,7 +215,7 @@ function inventoryError(code) {
 }
 
 // One request per local connection. A broken response never replays a mutation.
-function request(target, method, params, signal) {
+function request(target, method, params, signal, defaultTimeoutMs = 7000) {
   const inventory =
     method === "agent.list" || method === "worktree.show" || method === "worktree.ps";
   return new Promise((resolve, reject) => {
@@ -222,7 +233,7 @@ function request(target, method, params, signal) {
       ? 90000
       : ["agentSession.commands", "skills.discover"].includes(method)
         ? 18000
-        : 7000;
+        : defaultTimeoutMs;
     const timeout = setTimeout(() => stop("timeout"), timeoutMs);
     const cancel = () => stop("cancelled");
     const stop = (code, result) => {
