@@ -228,12 +228,16 @@ async function run() {
     previews.grant(caller, { id, scope, entries, queue });
     const changes = { messages: createChatLinks(rpc) };
     changes.messages.grant(caller, { id, scope, entries });
+    const mediaRequests = [];
     const handlers = {
       "grid.image": (a) => pictures.read(a, undefined, caller),
       "grid.openFile": (a) =>
         openChatFile(a, undefined, targetFor, rpc, cli, { gridWorkspace, launch, caller, changes }),
       "grid.attachmentAction": (a) => previews.action(a, undefined, caller),
-      "grid.fileMedia": (a) => media(a, undefined, caller),
+      "grid.fileMedia": (a) => {
+        mediaRequests.push(a);
+        return media(a, undefined, caller);
+      },
       "grid.preview": (a) => previews.read(a, undefined, caller),
       "grid.draftAction": (a) => previews.draftAction(a, undefined, caller, uploads.resolve),
       "grid.upload": (a) => uploads.upload(a, undefined, caller),
@@ -469,8 +473,34 @@ async function run() {
     await side.locator(".grid-pdf canvas").first().waitFor();
     await side.getByText("미리보기", { exact: true }).last().waitFor();
     await capture("pdf", side);
+    const activeTab = side.locator(".file-tab.active .file-select");
+    const pdf = await side.locator(".grid-pdf").elementHandle();
+    const initial = mediaRequests.length;
+    await activeTab.click();
+    assert.equal(await pdf.evaluate((node) => node.isConnected), true);
+    assert.equal(mediaRequests.length, initial);
+    const width = await side.evaluate((node) => node.offsetWidth);
+    const grip = await side.locator(".file-divider").boundingBox();
+    const x = grip.x + grip.width / 2;
+    const y = grip.y + grip.height / 3;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 45, y);
+    await page.waitForFunction((w) => document.querySelector(".file-pane").offsetWidth > w, width);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    assert.equal(await side.evaluate((node) => node.offsetWidth), width);
+    assert.equal(await pdf.evaluate((node) => node.isConnected), true);
+    assert.equal(mediaRequests.length, initial);
+    await pdf.dispose();
     await text("voice.wav").click({ modifiers: ["Meta"] });
     await page.waitForFunction(() => document.querySelector(".file-pane audio")?.duration === 1);
+    await side.locator("audio").evaluate((node) => (node.currentTime = 0.5));
+    await activeTab.click();
+    assert.equal(await side.locator("audio").evaluate((node) => node.currentTime), 0.5);
+    console.log(
+      "PASS reselecting a file keeps its PDF and audio position, Escape cancels resizing",
+    );
     await text("movie.webm").click({ modifiers: ["Meta"] });
     await page.waitForFunction(() => {
       const video = document.querySelector(".file-pane video");

@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 78cec3819e9f4ee7d5538474b89c1a015c60e120c20b9b0da88e9fb576bb22e9
-// Payload SHA-256 876bec863ca940d108b866850c781d74679ab2aae938b554352c24955914ec45
+// Sources SHA-256 d85642a0687a688e9c4d47f2e8149a061e6804b80aa2273341c38ec97b2c8a76
+// Payload SHA-256 8725441f09b36cf45d9a9c8f55e691fc07537e88ec17cbb769c15fe172e5926e
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -2252,7 +2252,8 @@ function markdownPreview(text, context) {
     if (documentLink(source, relative, link.title))
       link.replaceWith(fileButton(link.textContent ?? link.title, link.title));
   }
-  const pictures = [];
+  const pictures = /* @__PURE__ */ new Map();
+  let remaining = 4;
   for (const button2 of prose2.querySelectorAll("button[data-file-href]")) {
     const href = button2.dataset.fileHref;
     const child = documentLink(source, relative, href);
@@ -2260,25 +2261,32 @@ function markdownPreview(text, context) {
       button2.replaceWith(button2.textContent ?? "");
       continue;
     }
-    if (button2.hasAttribute("data-markdown-image") && !/^(?:~|\/|file:)/i.test(href) && /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(href)) {
-      if (pictures.length < 4) pictures.push({ button: button2, ref: child });
+    if (remaining > 0 && button2.hasAttribute("data-markdown-image") && !/^(?:~|\/|file:)/i.test(href) && /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(href)) {
+      remaining--;
+      const existing = pictures.get(href);
+      if (existing) existing.buttons.push(button2);
+      else pictures.set(href, { buttons: [button2], ref: child });
     }
     button2.onclick = null;
     bindDocumentLink(button2, child, follow);
   }
-  if (pictures.length)
+  if (pictures.size)
     queueMicrotask(async () => {
-      for (const { button: button2, ref } of pictures) {
-        if (!button2.isConnected) return;
+      for (const { buttons, ref } of pictures.values()) {
+        if (!prose2.isConnected) return;
         try {
           const pic = await loadSideFile(ref);
-          if (!button2.isConnected || pic.kind !== "image") continue;
+          if (!prose2.isConnected || pic.kind !== "image") continue;
           const img = element("img");
-          img.alt = button2.textContent ?? "";
           img.src = "data:" + pic.mime + ";base64," + pic.content;
           await img.decode();
-          button2.classList.add("side-picture");
-          button2.replaceChildren(img);
+          for (const button2 of buttons) {
+            if (!button2.isConnected) continue;
+            const tile = img.parentNode ? img.cloneNode() : img;
+            tile.alt = button2.textContent ?? "";
+            button2.classList.add("side-picture");
+            button2.replaceChildren(tile);
+          }
         } catch {
         }
       }
@@ -4048,15 +4056,34 @@ function imageIssue(error) {
   if (issue?.code === "timeout") return "응답 지연";
   return "열기 실패";
 }
+function join(group2) {
+  group2.readers++;
+  return () => {
+    if (--group2.readers === 0) group2.controller.abort();
+  };
+}
+async function decodeTile(loader, ref, signal, fresh) {
+  const src = await loader(ref, signal, fresh);
+  signal.throwIfAborted();
+  if (!raster(src)) throw Error("image format");
+  const img = element("img");
+  img.draggable = false;
+  img.decoding = "async";
+  img.src = src;
+  await img.decode();
+  return img;
+}
 var tag = "workspace-grid-images";
 var strips = /* @__PURE__ */ new WeakMap();
 function attach(strip) {
   const tiles = strips.get(strip);
+  const pending = /* @__PURE__ */ new Map();
   let dialog;
   let disposed = false;
   function unload(tile) {
-    tile.request?.abort();
-    tile.request = void 0;
+    if (!tile.release && tile.button.disabled) return;
+    tile.release?.();
+    tile.release = void 0;
     const b = tile.button;
     b.disabled = true;
     b.onclick = null;
@@ -4086,12 +4113,21 @@ function attach(strip) {
     };
   }
   async function read(tile, fresh = false) {
-    if (!load || disposed || !strip.isConnected || document.hidden || tile.request) return;
+    if (!load || disposed || !strip.isConnected || document.hidden || tile.release) return;
     if (tile.failure && performance.now() < tile.failure.until)
       return showIssue(tile, tile.failure.text);
     tile.failure = void 0;
     const { button: b, ref } = tile;
-    const request2 = tile.request = new AbortController();
+    let transfer = pending.get(ref.key);
+    if (fresh || !transfer || transfer.group.controller.signal.aborted) {
+      const controller = new AbortController();
+      transfer = {
+        group: { controller, readers: 0 },
+        image: decodeTile(load, ref, controller.signal, fresh)
+      };
+      pending.set(ref.key, transfer);
+    }
+    const release2 = tile.release = join(transfer.group);
     const label2 = ref.alt || "이미지";
     b.disabled = true;
     b.setAttribute("aria-busy", "true");
@@ -4100,16 +4136,10 @@ function attach(strip) {
       element("span", "clip", label2)
     );
     try {
-      const src = await load(ref, request2.signal, fresh);
-      if (request2.signal.aborted) return;
-      if (!raster(src)) throw Error("image format");
-      const img = element("img");
+      const original = await transfer.image;
+      if (tile.release !== release2 || !b.isConnected) return;
+      const img = original.parentNode ? original.cloneNode() : original;
       img.alt = label2;
-      img.draggable = false;
-      img.decoding = "async";
-      img.src = src;
-      await img.decode();
-      if (request2.signal.aborted || !b.isConnected) return;
       b.replaceChildren(img);
       b.title = label2;
       b.setAttribute("aria-label", "이미지 보기 · " + label2);
@@ -4131,13 +4161,15 @@ function attach(strip) {
       };
       b.dispatchEvent(new Event("grid-image-size", { bubbles: true }));
     } catch (error) {
-      if (request2.signal.aborted || !b.isConnected) return;
+      if (tile.release !== release2 || !b.isConnected) return;
       const expired = typeof error === "object" && error !== null && "message" in error && error.message === "image_reference_expired";
       const text = expired ? "대화 갱신 필요" : imageIssue(error);
       tile.failure = { text, until: performance.now() + 15e3 };
       showIssue(tile, text);
       if (fresh && expired) b.dispatchEvent(new Event("grid-image-expired", { bubbles: true }));
       return;
+    } finally {
+      if (pending.get(ref.key) === transfer) pending.delete(ref.key);
     }
     b.removeAttribute("aria-busy");
     b.disabled = false;
@@ -8650,17 +8682,25 @@ function resizePane(panel, frame2) {
   let width = initialWidth;
   let touched = false;
   let drag;
-  function size(value, save = false) {
+  const rail2 = frame2.querySelector(".session-rail");
+  function measure() {
     const total2 = frame2.clientWidth || 1;
-    const rail3 = frame2.querySelector(".session-rail");
-    const space = total2 - (rail3 && getComputedStyle(rail3).position !== "absolute" ? rail3.offsetWidth : 0);
+    const space = total2 - (rail2 && getComputedStyle(rail2).position !== "absolute" ? rail2.offsetWidth : 0);
     const min = Math.min(250, space * 0.48) * 100 / total2;
     const max = Math.max(min, (space - Math.min(280, space * 0.4)) * 100 / total2);
-    const pct = Math.min(max, Math.max(min, value));
+    return { total: total2, min, max };
+  }
+  let bounds = measure();
+  function percent(attr, value) {
+    const text = String(Math.round(value));
+    if (divider.getAttribute(attr) !== text) divider.setAttribute(attr, text);
+  }
+  function size(value, save = false) {
+    const pct = Math.min(bounds.max, Math.max(bounds.min, value));
     panel.style.flexBasis = pct + "%";
-    divider.setAttribute("aria-valuemin", String(Math.round(min)));
-    divider.setAttribute("aria-valuemax", String(Math.round(max)));
-    divider.setAttribute("aria-valuenow", String(Math.round(pct)));
+    percent("aria-valuemin", bounds.min);
+    percent("aria-valuemax", bounds.max);
+    percent("aria-valuenow", pct);
     if (save) {
       width = pct;
       touched = true;
@@ -8676,19 +8716,34 @@ function resizePane(panel, frame2) {
   }).catch(() => {
   });
   const observer = new ResizeObserver(() => {
+    bounds = measure();
     if (!drag) size(width);
   });
   observer.observe(frame2);
-  const rail2 = frame2.querySelector(".session-rail");
   if (rail2) observer.observe(rail2);
   divider.onpointerdown = (e) => {
     if (e.button !== 0 || drag) return;
     e.preventDefault();
+    bounds = measure();
     divider.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth, x: e.clientX };
+    const events = new AbortController();
+    const { signal } = events;
+    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth, x: e.clientX, events };
     divider.classList.add("drag");
+    window.addEventListener("blur", cancel, { signal });
+    document.addEventListener("visibilitychange", cancel, { signal });
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key !== "Escape" || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      },
+      { capture: true, signal }
+    );
   };
-  const dragWidth = (current, x) => (current.px + current.start - x) * 100 / (frame2.clientWidth || 1);
+  const dragWidth = (current, x) => (current.px + current.start - x) * 100 / bounds.total;
   divider.onpointermove = (e) => {
     if (drag?.id !== e.pointerId) return;
     drag.x = e.clientX;
@@ -8698,25 +8753,39 @@ function resizePane(panel, frame2) {
       size(dragWidth(drag, drag.x));
     });
   };
-  const finish = (event, commit) => {
-    if (drag?.id !== event.pointerId) return;
+  function finish(x) {
+    if (!drag) return;
     if (drag.frame !== void 0) cancelAnimationFrame(drag.frame);
-    const value = commit ? dragWidth(drag, event.clientX) : width;
+    const value = x === void 0 ? width : dragWidth(drag, x);
+    const { id, events } = drag;
     drag = void 0;
+    events.abort();
+    if (divider.hasPointerCapture(id)) divider.releasePointerCapture(id);
     divider.classList.remove("drag");
-    size(value, commit);
+    size(value, x !== void 0);
+  }
+  function cancel() {
+    finish();
+  }
+  divider.onpointerup = (e) => {
+    if (drag?.id === e.pointerId) finish(e.clientX);
   };
-  divider.onpointerup = (e) => finish(e, true);
-  divider.onpointercancel = divider.onlostpointercapture = (e) => finish(e, false);
+  divider.onpointercancel = divider.onlostpointercapture = (e) => {
+    if (drag?.id === e.pointerId) cancel();
+  };
   divider.ondblclick = () => size(initialWidth, true);
   divider.onkeydown = (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    if (drag || e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     e.stopPropagation();
-    size(panel.offsetWidth * 100 / frame2.clientWidth + (e.key === "ArrowLeft" ? 2 : -2), true);
+    size(panel.offsetWidth * 100 / bounds.total + (e.key === "ArrowLeft" ? 2 : -2), true);
   };
   panel.prepend(divider);
   size(width);
+  return () => {
+    observer.disconnect();
+    cancel();
+  };
 }
 function createFilePane(frame2, reveal, writable) {
   const panel = element("aside", "file-pane");
@@ -8944,7 +9013,12 @@ function createFilePane(frame2, reveal, writable) {
       select2.append(glyph(fileIcon), element("span", "clip", name2));
       select2.setAttribute("aria-pressed", String(tab === selected));
       select2.onclick = () => {
-        activate(tab);
+        if (tab !== selected || panel.hasAttribute("aria-busy")) activate(tab);
+        else {
+          const surface = tab.comparison ?? tab.surface;
+          if (surface?.node.isConnected) surface.focus();
+          else body.focus({ preventScroll: true });
+        }
         observe();
       };
       strip.append(
@@ -9291,7 +9365,7 @@ function createFilePane(frame2, reveal, writable) {
   pathBar.append(path, actions);
   panel.append(header2, pathBar, note, body);
   frame2.append(panel);
-  resizePane(panel, frame2);
+  const stopResizing = resizePane(panel, frame2);
   void orca.storage.get(autosaveKey).then((value) => {
     autosave = value === true;
   }).catch(() => {
@@ -9344,12 +9418,14 @@ function createFilePane(frame2, reveal, writable) {
     dispose() {
       disposed = true;
       life.abort();
+      stopResizing();
       clearInterval(watcher);
       ++ticket;
       documents.forEach((tab) => {
         tab.stop();
         dispose(tab);
       });
+      panel.remove();
     }
   };
 }

@@ -536,7 +536,8 @@ export function markdownPreview(
     if (documentLink(source, relative, link.title))
       link.replaceWith(fileButton(link.textContent ?? link.title, link.title));
   }
-  const pictures: { button: HTMLButtonElement; ref: FileSource }[] = [];
+  const pictures = new Map<string, { buttons: HTMLButtonElement[]; ref: FileSource }>();
+  let remaining = 4;
   for (const button of prose.querySelectorAll<HTMLButtonElement>("button[data-file-href]")) {
     const href = button.dataset.fileHref!;
     const child = documentLink(source, relative, href);
@@ -545,28 +546,36 @@ export function markdownPreview(
       continue;
     }
     if (
+      remaining > 0 &&
       button.hasAttribute("data-markdown-image") &&
       !/^(?:~|\/|file:)/i.test(href) &&
       /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(href)
     ) {
-      if (pictures.length < 4) pictures.push({ button, ref: child });
+      remaining--;
+      const existing = pictures.get(href);
+      if (existing) existing.buttons.push(button);
+      else pictures.set(href, { buttons: [button], ref: child });
     }
     button.onclick = null;
     bindDocumentLink(button, child, follow);
   }
-  if (pictures.length)
+  if (pictures.size)
     queueMicrotask(async () => {
-      for (const { button, ref } of pictures) {
-        if (!button.isConnected) return;
+      for (const { buttons, ref } of pictures.values()) {
+        if (!prose.isConnected) return;
         try {
           const pic = await loadSideFile(ref);
-          if (!button.isConnected || pic.kind !== "image") continue;
+          if (!prose.isConnected || pic.kind !== "image") continue;
           const img = el("img");
-          img.alt = button.textContent ?? "";
           img.src = "data:" + pic.mime + ";base64," + pic.content;
           await img.decode();
-          button.classList.add("side-picture");
-          button.replaceChildren(img);
+          for (const button of buttons) {
+            if (!button.isConnected) continue;
+            const tile = img.parentNode ? (img.cloneNode() as HTMLImageElement) : img;
+            tile.alt = button.textContent ?? "";
+            button.classList.add("side-picture");
+            button.replaceChildren(tile);
+          }
         } catch {
           // Keep the explicit file link when an embedded local image is unavailable.
         }
