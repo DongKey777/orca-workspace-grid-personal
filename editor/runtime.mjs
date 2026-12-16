@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 3e38ea61e00dde844c3017eb601802440c3df12f2ec518963cde8b309f82b61c
-// Payload SHA-256 0c21b8e61cffb4c71f384620cd180f99114304d1424232f1f1996119ff38a637
+// Sources SHA-256 48234b2e097e8f42268957f2ef34ac2c9c5366bb19961f5a4c8e134ea91acfd5
+// Payload SHA-256 0721c2b15f83034c731a06d6c579153f11a1263f97a1b9bb874f3b6613fa7f2f
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -91,6 +91,7 @@ function fileHref(raw, source) {
   let href = raw.trim();
   if (source === "link" && href.startsWith("<") && href.endsWith(">")) href = href.slice(1, -1);
   if (!href || href.length > 4096 || /[\\\x00-\x1f\x7f]|%2f/i.test(href)) return;
+  href = href.replace(/^sandbox:\/(?!\/)/i, "file:///");
   const uri = /^file:\/\/\/(?!\/)/i.test(href);
   let path = href.replace(location, "");
   const position2 = path !== href;
@@ -5952,7 +5953,7 @@ function button(label2, css, glyph3) {
   return b;
 }
 function sameSessionLabels(a, b) {
-  return a.id === b.id && a.title === b.title && a.project === b.project && a.workspace === b.workspace && a.projectId === b.projectId && a.workspaceId === b.workspaceId && a.disambiguator === b.disambiguator && a.agent === b.agent;
+  return a.id === b.id && a.title === b.title && a.project === b.project && a.workspace === b.workspace && a.projectId === b.projectId && a.workspaceId === b.workspaceId && a.disambiguator === b.disambiguator && a.sidebarOrder === b.sidebarOrder && a.agent === b.agent;
 }
 function title(s) {
   return s.title || s.workspace || s.agent || "채팅";
@@ -11276,6 +11277,9 @@ function visibleWorkspaces(stage3, panes) {
   return { update, listen, toggle };
 }
 
+// editor/lineage.ts
+import { suggestRepoMonogram } from "./native-picker.mjs";
+
 // editor/session-actions.ts
 function workspaceGroup(s) {
   const project = s.projectId || s.project || "";
@@ -11537,10 +11541,9 @@ function projectLines(project, query, text, folded) {
 function projectMark(name2) {
   const mark = element("span", "lineage-mark");
   mark.ariaHidden = "true";
-  const words = name2.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").match(/[\p{L}\p{N}]+/gu) ?? [];
-  const initials = words.length > 1 ? words.map((word) => Array.from(word)[0]) : Array.from(words[0] || "?");
-  mark.dataset.mark = initials.slice(0, 2).join("").toUpperCase();
-  if (/[^A-Z0-9]|[WM]/.test(mark.dataset.mark)) mark.style.fontSize = "8px";
+  mark.dataset.mark = suggestRepoMonogram(name2);
+  if (mark.dataset.mark.length > 1 && /[^A-Z0-9]|[WM]/.test(mark.dataset.mark))
+    mark.style.fontSize = "8px";
   return mark;
 }
 function guides(row, line) {
@@ -11681,7 +11684,16 @@ import {
 } from "./native-picker.mjs";
 
 // editor/session-tree.ts
-function manualOrder(a, b) {
+function sortSidebarChats(chats, pins) {
+  chats.sort(
+    (a, b) => Number(pins.has(b.id)) - Number(pins.has(a.id)) || (a.sidebarOrder ?? Infinity) - (b.sidebarOrder ?? Infinity)
+  );
+}
+function workspaceOrder(a, b) {
+  if (a.info?.sidebarRank !== void 0 || b.info?.sidebarRank !== void 0) {
+    const manual = a.info?.manualRank !== void 0 || b.info?.manualRank !== void 0;
+    return (manual ? 0 : Number(!!b.info?.main) - Number(!!a.info?.main)) || (a.info?.sidebarRank ?? Infinity) - (b.info?.sidebarRank ?? Infinity);
+  }
   const left = a.info?.manualRank;
   const right = b.info?.manualRank;
   if (left === void 0 || right === void 0)
@@ -11731,6 +11743,7 @@ function sessionTree(sessions3, current, pins, worktrees2 = []) {
     const project = tree.info?.projectId || s.projectId;
     if (project) chatProjects.add(project);
   }
+  for (const { tree } of entries.values()) sortSidebarChats(tree.children, pins);
   const empty = worktrees2.filter((w) => catalog.get(w.workspaceId) === w && !entries.has(w));
   empty.sort(
     (a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.sortOrder ?? 0) - (a.sortOrder ?? 0) || (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0)
@@ -11774,9 +11787,9 @@ function sessionTree(sessions3, current, pins, worktrees2 = []) {
       project.children.push(tree);
     }
   }
-  if (worktrees2.some((w) => w.manualRank !== void 0)) {
-    for (const entry of entries.values()) entry.tree.branches.sort(manualOrder);
-    for (const project of projects.values()) project.children.sort(manualOrder);
+  if (worktrees2.some((w) => w.manualRank !== void 0 || w.sidebarRank !== void 0)) {
+    for (const entry of entries.values()) entry.tree.branches.sort(workspaceOrder);
+    for (const project of projects.values()) project.children.sort(workspaceOrder);
   }
   return [...projects.values()].sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity)).filter((project) => {
     const pending = [...project.children];
@@ -12381,7 +12394,7 @@ function createRail(pick, close2, refresh) {
   function indexSessions() {
     const nextRows = /* @__PURE__ */ new Map();
     const nextGroups = /* @__PURE__ */ new Map();
-    for (const s of byPin(sessions3, pinned)) {
+    for (const s of sessions3) {
       const item = rows.get(s.id) ?? makeRow(s.id);
       const { row, more, caption, mark } = item;
       const name2 = title(s);
@@ -12431,9 +12444,9 @@ function createRail(pick, close2, refresh) {
   }
   function flatSections(terms2) {
     const sections = /* @__PURE__ */ new Map();
-    for (const item of rows.values()) {
+    for (const s of byPin(sessions3, pinned)) {
+      const item = rows.get(s.id);
       if (!terms2.every((term) => item.text.includes(term))) continue;
-      visible2.push(item);
       const group2 = groups.get(item.key);
       let children = sections.get(group2);
       if (!children) {
@@ -12443,13 +12456,23 @@ function createRail(pick, close2, refresh) {
           heading.title = item.name;
           heading.textContent = item.name;
         }
-        children = [heading];
+        children = [];
         sections.set(group2, children);
       }
-      children.push(item.wrap);
+      children.push(s);
+    }
+    for (const [group2, children] of sections) {
+      sortSidebarChats(children, pinned);
+      const elements = [group2.firstElementChild];
+      for (const s of children) {
+        const item = rows.get(s.id);
+        visible2.push(item);
+        elements.push(item.wrap);
+      }
+      reconcile(group2, elements);
     }
     for (const group2 of groups.values()) {
-      reconcile(group2, sections.get(group2) ?? [group2.firstElementChild]);
+      if (!sections.has(group2)) reconcile(group2, [group2.firstElementChild]);
     }
     return [...sections.keys()];
   }
