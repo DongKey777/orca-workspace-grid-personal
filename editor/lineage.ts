@@ -157,6 +157,10 @@ export function projectLines(
       branchKey: "branches:" + item.key,
     };
     lines.push(line);
+    if (!remaining.length && folded.has(line.branchKey)) {
+      line.count = item.branches.length;
+      continue;
+    }
     for (let i = item.branches.length - 1; i >= 0; i--)
       pending.push({ item: item.branches[i], parent: line });
   }

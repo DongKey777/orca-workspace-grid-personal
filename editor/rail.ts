@@ -28,6 +28,7 @@ export function createRail(
   pick: (s: Session) => void,
   close: () => void,
   refresh: (id?: string) => Promise<void>,
+  sessionFor: (id: string) => Session | undefined,
 ) {
   const node = el("aside", "session-rail");
   node.setAttribute("aria-label", "그리드 세션");
@@ -81,6 +82,11 @@ export function createRail(
   let rows = new Map<string, Row>();
   let groups = new Map<string, HTMLElement>();
   const visible: Row[] = [];
+  const positions = new Map<HTMLButtonElement, number>();
+  function show(item: Row) {
+    positions.set(item.row, visible.length);
+    visible.push(item);
+  }
   const empty = el("div", "picker-empty");
   empty.setAttribute("role", "status");
   let sending: ReadonlySet<string> = new Set();
@@ -97,7 +103,7 @@ export function createRail(
   function recoverable() {
     for (const id of removed) {
       if (!slots.includes(id)) {
-        const s = sessions.find((row) => row.id === id);
+        const s = sessionFor(id);
         if (s) return s;
       }
     }
@@ -193,25 +199,26 @@ export function createRail(
     more.setAttribute("aria-haspopup", "dialog");
     wrap.append(row, more);
     row.onclick = () => {
-      const s = sessions.find((item) => item.id === id);
+      const s = sessionFor(id);
       if (s && writable && !row.disabled) pick(s);
     };
     function menu() {
-      const s = sessions.find((item) => item.id === id);
+      const s = sessionFor(id);
       if (!s || !writable || sending.has(id)) return;
       const key = workspaceGroup(s);
       const index = active,
         prior = slots[active];
-      const canRun = () =>
-        writable &&
-        !sending.has(id) &&
-        sessions.some(
-          (next) =>
-            next.id === id &&
-            workspaceGroup(next) === key &&
-            next.agent === s.agent &&
-            next.title === s.title,
+      const canRun = () => {
+        const next = sessionFor(id);
+        return (
+          writable &&
+          !sending.has(id) &&
+          !!next &&
+          workspaceGroup(next) === key &&
+          next.agent === s.agent &&
+          next.title === s.title
         );
+      };
       sessionMenu(more, s, {
         canRun,
         pin: () => {
@@ -336,7 +343,7 @@ export function createRail(
       const elements = [group.firstElementChild as HTMLElement];
       for (const s of children) {
         const item = rows.get(s.id)!;
-        visible.push(item);
+        show(item);
         elements.push(item.wrap);
       }
       reconcile(group, elements);
@@ -381,7 +388,7 @@ export function createRail(
         if (!card.expanded) continue;
         for (const chat of chats) {
           const item = rows.get(chat.id)!;
-          visible.push(item);
+          show(item);
           card.group.append(item.wrap);
         }
       }
@@ -396,6 +403,7 @@ export function createRail(
     if (dirty) indexSessions(projected);
     const query = terms(search.value);
     visible.length = 0;
+    positions.clear();
     ages.clear();
     const sections = worktrees.length ? projectSections(query) : flatSections(query);
     if (!sections.length) {
@@ -433,18 +441,23 @@ export function createRail(
     }
     if (!writable || !visible.length || e.target === collapse) return;
     if (e.key !== "Enter" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = visible.map(({ row }) => row).filter((row) => !row.disabled);
-    if (!items.length || !(e.target === search || items.includes(e.target as HTMLButtonElement)))
-      return;
-    if (e.key === "Enter" && e.target === search) {
-      e.preventDefault();
-      if (!e.repeat) items[0].click();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const i = items.indexOf(e.target as HTMLButtonElement);
-      const next = e.key === "ArrowDown" ? i + 1 : i < 0 ? items.length - 1 : i - 1;
-      (items[next] ?? search).focus();
+    const step = e.key === "ArrowUp" ? -1 : 1;
+    let index = step < 0 ? visible.length : -1;
+    if (e.target !== search) {
+      if (e.key === "Enter" || !(e.target instanceof HTMLButtonElement) || e.target.disabled)
+        return;
+      const current = positions.get(e.target);
+      if (current === undefined) return;
+      index = current;
     }
+    do index += step;
+    while (visible[index]?.row.disabled);
+    const next = visible[index]?.row;
+    if (!next && e.target === search) return;
+    e.preventDefault();
+    if (e.key === "Enter") {
+      if (!e.repeat) next?.click();
+    } else (next ?? search).focus();
   };
 
   function update(

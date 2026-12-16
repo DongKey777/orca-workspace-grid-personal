@@ -144,6 +144,7 @@ const rail = createRail(
       }
     }
   },
+  (id) => lookup.get(id),
 );
 rail.node.id = "grid-sessions";
 rail.node.hidden = true;
@@ -222,6 +223,8 @@ let lookup = new Map<string, Session>();
 let lastList = 0;
 let online = false;
 let listFlight: Promise<void> | undefined;
+let readingChoices = false;
+let choicesAfter = -Infinity;
 let cells: Cell[] = [];
 const quiet = visibleWorkspaces(stage, () =>
   valid && online && !muted
@@ -263,9 +266,14 @@ function closeRail() {
   showRail(false);
   giveFocus(active);
 }
+function refreshChoices() {
+  if (muted || suspended() || !valid || !online) return;
+  if (!listFlight && performance.now() >= choicesAfter) void poll(true, "inventory");
+  void refreshWorktrees();
+}
 function showRail(open: boolean, interactive = true) {
   rail.node.hidden = !open;
-  if (open) void refreshWorktrees();
+  if (open && interactive) refreshChoices();
   railButton.hidden = open;
   railButton.setAttribute("aria-expanded", String(open));
   updateRail();
@@ -399,7 +407,7 @@ function choose(index: number, anchor: HTMLElement) {
   sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
-  void refreshWorktrees();
+  refreshChoices();
   const gen = revision;
   sessionPicker = picker(
     sessions,
@@ -2664,8 +2672,11 @@ const welcome = offerStreamWelcome(
     !document.hidden &&
     board.slots.every((slot) => !slot),
 );
-function poll(force = false, changedAgent?: Cell): Promise<void> {
+function poll(force = false, target?: Cell | "inventory"): Promise<void> {
+  if (listFlight && readingChoices && force && target !== "inventory")
+    return listFlight.then(() => poll(true, target));
   if (listFlight) return listFlight;
+  readingChoices = target === "inventory";
   reportVisible();
   listFlight = (async () => {
     let previous: ReadonlyMap<string, Session> | undefined;
@@ -2677,12 +2688,12 @@ function poll(force = false, changedAgent?: Cell): Promise<void> {
         });
       });
       partial = !!data.partial;
-      if (online && (!force || changedAgent)) previous = lookup;
+      if (online && (!force || target)) previous = lookup;
       sessions = data.sessions;
       lookup = new Map(sessions.map((x) => [x.id, x]));
       sessionPicker?.update(sessions, partial, worktrees);
       if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
-        void refreshWorktrees(force && !changedAgent);
+        void refreshWorktrees(force && !target);
       online = true;
       lastList = Date.now();
       connectionError = "";
@@ -2692,11 +2703,14 @@ function poll(force = false, changedAgent?: Cell): Promise<void> {
       online = false;
       connectionError = describeError(e);
     } finally {
+      if (readingChoices) choicesAfter = performance.now() + 1000;
+      readingChoices = false;
       listFlight = undefined;
       controls(previous);
       quiet.update();
     }
-    if (changedAgent) void changedAgent.refresh();
+    if (target === "inventory") return;
+    if (target) void target.refresh();
     else for (const c of cells) void c.refresh(force);
     void welcome();
   })();

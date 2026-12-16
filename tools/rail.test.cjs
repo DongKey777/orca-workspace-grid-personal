@@ -71,6 +71,7 @@ async function run() {
         (s) => picks.push(s),
         () => closed++,
         async () => {},
+        (id) => sessions.find((s) => s.id === id),
       );
       document.body.append(rail.node);
       const sessions = Array.from({ length: 12 }, (_, i) => ({

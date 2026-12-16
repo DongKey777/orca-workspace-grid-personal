@@ -197,8 +197,8 @@ export function picker(
     const row = choices[cursor].row;
     selected(row, true);
     input.setAttribute("aria-activedescendant", row.id);
+    if (restoreTop !== undefined) list.scrollTop = restoreTop;
     if (scroll) {
-      if (restoreTop !== undefined) list.scrollTop = restoreTop;
       const bounds = list.getBoundingClientRect();
       const position = row.getBoundingClientRect();
       const inset =
@@ -222,7 +222,7 @@ export function picker(
     row.onmousedown = (e) => e.preventDefault();
     return index;
   }
-  function draw(keep?: string) {
+  function draw(keep?: string, preserveScroll = false) {
     const folded = query.length ? temporary : collapsed.read(worktrees);
     const scroll = keep ? list.scrollTop : 0;
     cursor = -1;
@@ -331,7 +331,11 @@ export function picker(
     }
     list.replaceChildren(fragment);
     const prior = keep ? choices.findIndex((choice) => choice.key === keep) : -1;
-    highlight(prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat), true, scroll);
+    highlight(
+      prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat),
+      !preserveScroll || prior < 0,
+      scroll,
+    );
   }
   close.onclick = () => dismiss();
   input.oninput = () => {
@@ -361,7 +365,7 @@ export function picker(
       tree = sessionTree(sessions, current, pinned, worktrees);
       searchIndex.clear();
       if (!sameMode || !sameTreeRows(prior, tree, query.length > 0))
-        return draw(choices[cursor]?.key);
+        return draw(choices[cursor]?.key, true);
     }
     updateAges(ages, worktrees);
     for (const s of sessions) rows.get(s.id)?.update(s);

@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 f24b8d5de6133ce81890892adfb384d2f3e5f932799e8f5ef958e4c531092d85
-// Payload SHA-256 ff639f66321fd658a50bb44bd78c2f419987c894707ac87a6eb8877340b0e3db
+// Sources SHA-256 0ce85ce7dc05db6becc5b4766fd775a38be0cfdae1e0fcfbfc2df8f62e567476
+// Payload SHA-256 650dd58883a847ff240c259139ae3eddfce10cf09f55d6bbb4af05dd89d664e0
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -11630,6 +11630,10 @@ function projectLines(project, query, text, folded) {
       branchKey: "branches:" + item.key
     };
     lines3.push(line);
+    if (!remaining.length && folded.has(line.branchKey)) {
+      line.count = item.branches.length;
+      continue;
+    }
     for (let i = item.branches.length - 1; i >= 0; i--)
       pending.push({ item: item.branches[i], parent: line });
   }
@@ -12067,8 +12071,8 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
     const row = choices[cursor].row;
     selected2(row, true);
     input.setAttribute("aria-activedescendant", row.id);
+    if (restoreTop !== void 0) list.scrollTop = restoreTop;
     if (scroll) {
-      if (restoreTop !== void 0) list.scrollTop = restoreTop;
       const bounds = list.getBoundingClientRect();
       const position3 = row.getBoundingClientRect();
       const inset = choices[cursor].parent < 0 ? 0 : parseFloat(getComputedStyle(list).scrollPaddingTop);
@@ -12091,7 +12095,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
     row.onmousedown = (e) => e.preventDefault();
     return index;
   }
-  function draw2(keep) {
+  function draw2(keep, preserveScroll = false) {
     const folded = query.length ? temporary : collapsed.read(worktrees2);
     const scroll = keep ? list.scrollTop : 0;
     cursor = -1;
@@ -12198,7 +12202,11 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
     }
     list.replaceChildren(fragment);
     const prior = keep ? choices.findIndex((choice) => choice.key === keep) : -1;
-    highlight2(prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat), true, scroll);
+    highlight2(
+      prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat),
+      !preserveScroll || prior < 0,
+      scroll
+    );
   }
   close2.onclick = () => dismiss();
   input.oninput = () => {
@@ -12221,7 +12229,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
       tree = sessionTree(sessions3, current, pinned, worktrees2);
       searchIndex.clear();
       if (!sameMode || !sameTreeRows(prior, tree, query.length > 0))
-        return draw2(choices[cursor]?.key);
+        return draw2(choices[cursor]?.key, true);
     }
     updateAges(ages, worktrees2);
     for (const s of sessions3) rows.get(s.id)?.update(s);
@@ -12321,7 +12329,7 @@ var pickerCss = `
 `;
 
 // editor/rail.ts
-function createRail(pick, close2, refresh) {
+function createRail(pick, close2, refresh, sessionFor) {
   const node = element("aside", "session-rail");
   node.setAttribute("aria-label", "그리드 세션");
   const header2 = element("div", "rail-head");
@@ -12372,6 +12380,11 @@ function createRail(pick, close2, refresh) {
   let rows = /* @__PURE__ */ new Map();
   let groups = /* @__PURE__ */ new Map();
   const visible2 = [];
+  const positions = /* @__PURE__ */ new Map();
+  function show(item) {
+    positions.set(item.row, visible2.length);
+    visible2.push(item);
+  }
   const empty = element("div", "picker-empty");
   empty.setAttribute("role", "status");
   let sending2 = /* @__PURE__ */ new Set();
@@ -12388,7 +12401,7 @@ function createRail(pick, close2, refresh) {
   function recoverable() {
     for (const id of removed) {
       if (!slots.includes(id)) {
-        const s = sessions3.find((row) => row.id === id);
+        const s = sessionFor(id);
         if (s) return s;
       }
     }
@@ -12478,17 +12491,18 @@ function createRail(pick, close2, refresh) {
     more.setAttribute("aria-haspopup", "dialog");
     wrap.append(row, more);
     row.onclick = () => {
-      const s = sessions3.find((item) => item.id === id);
+      const s = sessionFor(id);
       if (s && writable && !row.disabled) pick(s);
     };
     function menu() {
-      const s = sessions3.find((item) => item.id === id);
+      const s = sessionFor(id);
       if (!s || !writable || sending2.has(id)) return;
       const key2 = workspaceGroup(s);
       const index = active3, prior = slots[active3];
-      const canRun = () => writable && !sending2.has(id) && sessions3.some(
-        (next) => next.id === id && workspaceGroup(next) === key2 && next.agent === s.agent && next.title === s.title
-      );
+      const canRun = () => {
+        const next = sessionFor(id);
+        return writable && !sending2.has(id) && !!next && workspaceGroup(next) === key2 && next.agent === s.agent && next.title === s.title;
+      };
       sessionMenu(more, s, {
         canRun,
         pin: () => {
@@ -12608,7 +12622,7 @@ function createRail(pick, close2, refresh) {
       const elements = [group2.firstElementChild];
       for (const s of children) {
         const item = rows.get(s.id);
-        visible2.push(item);
+        show(item);
         elements.push(item.wrap);
       }
       reconcile(group2, elements);
@@ -12652,7 +12666,7 @@ function createRail(pick, close2, refresh) {
         if (!card.expanded) continue;
         for (const chat of chats) {
           const item2 = rows.get(chat.id);
-          visible2.push(item2);
+          show(item2);
           card.group.append(item2.wrap);
         }
       }
@@ -12666,6 +12680,7 @@ function createRail(pick, close2, refresh) {
     if (dirty2) indexSessions(projected);
     const query = terms(search.value);
     visible2.length = 0;
+    positions.clear();
     ages.clear();
     const sections = worktrees2.length ? projectSections(query) : flatSections(query);
     if (!sections.length) {
@@ -12700,18 +12715,24 @@ function createRail(pick, close2, refresh) {
     }
     if (!writable || !visible2.length || e.target === collapse) return;
     if (e.key !== "Enter" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = visible2.map(({ row }) => row).filter((row) => !row.disabled);
-    if (!items.length || !(e.target === search || items.includes(e.target)))
-      return;
-    if (e.key === "Enter" && e.target === search) {
-      e.preventDefault();
-      if (!e.repeat) items[0].click();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const i = items.indexOf(e.target);
-      const next = e.key === "ArrowDown" ? i + 1 : i < 0 ? items.length - 1 : i - 1;
-      (items[next] ?? search).focus();
+    const step = e.key === "ArrowUp" ? -1 : 1;
+    let index = step < 0 ? visible2.length : -1;
+    if (e.target !== search) {
+      if (e.key === "Enter" || !(e.target instanceof HTMLButtonElement) || e.target.disabled)
+        return;
+      const current = positions.get(e.target);
+      if (current === void 0) return;
+      index = current;
     }
+    do
+      index += step;
+    while (visible2[index]?.row.disabled);
+    const next = visible2[index]?.row;
+    if (!next && e.target === search) return;
+    e.preventDefault();
+    if (e.key === "Enter") {
+      if (!e.repeat) next?.click();
+    } else (next ?? search).focus();
   };
   function update(next, selected, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set(), catalogue = worktrees2) {
     if (incomplete !== partial2) {
@@ -13533,7 +13554,8 @@ var rail = createRail(
         return;
       }
     }
-  }
+  },
+  (id) => lookup.get(id)
 );
 rail.node.id = "grid-sessions";
 rail.node.hidden = true;
@@ -13608,6 +13630,8 @@ var lookup = /* @__PURE__ */ new Map();
 var lastList = 0;
 var online = false;
 var listFlight;
+var readingChoices = false;
+var choicesAfter = -Infinity;
 var cells2 = [];
 var quiet = visibleWorkspaces(
   stage2,
@@ -13644,9 +13668,14 @@ function closeRail() {
   showRail(false);
   giveFocus(active2);
 }
+function refreshChoices() {
+  if (muted || suspended() || !valid2 || !online) return;
+  if (!listFlight && performance.now() >= choicesAfter) void poll(true, "inventory");
+  void refreshWorktrees();
+}
 function showRail(open, interactive = true) {
   rail.node.hidden = !open;
-  if (open) void refreshWorktrees();
+  if (open && interactive) refreshChoices();
   railButton.hidden = open;
   railButton.setAttribute("aria-expanded", String(open));
   updateRail();
@@ -13771,7 +13800,7 @@ function choose(index, anchor) {
   sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
-  void refreshWorktrees();
+  refreshChoices();
   const gen = revision;
   sessionPicker = picker(
     sessions2,
@@ -15551,8 +15580,11 @@ async function load4(text) {
 var welcome = offerStreamWelcome(
   () => !muted && online && writeable() && !menuOpen() && !document.hidden && board.slots.every((slot) => !slot)
 );
-function poll(force = false, changedAgent) {
+function poll(force = false, target) {
+  if (listFlight && readingChoices && force && target !== "inventory")
+    return listFlight.then(() => poll(true, target));
   if (listFlight) return listFlight;
+  readingChoices = target === "inventory";
   reportVisible();
   listFlight = (async () => {
     let previous;
@@ -15564,12 +15596,12 @@ function poll(force = false, changedAgent) {
         });
       });
       partial = !!data.partial;
-      if (online && (!force || changedAgent)) previous = lookup;
+      if (online && (!force || target)) previous = lookup;
       sessions2 = data.sessions;
       lookup = new Map(sessions2.map((x) => [x.id, x]));
       sessionPicker?.update(sessions2, partial, worktrees);
       if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
-        void refreshWorktrees(force && !changedAgent);
+        void refreshWorktrees(force && !target);
       online = true;
       lastList = Date.now();
       connectionError = "";
@@ -15579,11 +15611,14 @@ function poll(force = false, changedAgent) {
       online = false;
       connectionError = describeError(e);
     } finally {
+      if (readingChoices) choicesAfter = performance.now() + 1e3;
+      readingChoices = false;
       listFlight = void 0;
       controls2(previous);
       quiet.update();
     }
-    if (changedAgent) void changedAgent.refresh();
+    if (target === "inventory") return;
+    if (target) void target.refresh();
     else for (const c of cells2) void c.refresh(force);
     void welcome();
   })();
