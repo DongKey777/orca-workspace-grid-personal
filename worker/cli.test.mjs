@@ -1,5 +1,5 @@
 import { assert, test } from "orca/testing";
-import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import { syncBuiltinESMExports } from "node:module";
 import childProcess from "node:child_process";
 import fs from "node:fs";
@@ -81,11 +81,7 @@ function fixture(t) {
   }));
   t.mock.method(net, "createConnection", (path) => {
     assert.equal(path, endpoint);
-    const socket = new EventEmitter();
-    socket.setEncoding = () => {};
-    socket.destroy = () => {
-      socket.destroyed = true;
-    };
+    const socket = new Readable({ read() {} });
     socket.write = (line) => {
       const row = JSON.parse(line);
       assert.equal(row.authToken, state.token);
@@ -97,7 +93,7 @@ function fixture(t) {
         _meta: { runtimeId: state.replyId ?? state.runtimeId },
         ...(state.refuse ? { ok: false, error: { code: state.refuse } } : { ok: true, result }),
       };
-      socket.emit("data", JSON.stringify(reply) + "\n");
+      socket.push(JSON.stringify(reply) + "\n");
     };
     queueMicrotask(() => {
       if (!socket.destroyed) socket.emit("connect");
@@ -206,11 +202,37 @@ test("unsupported and offline inventory reads fall back once through the origina
   ]);
 });
 
+test("fragmented replies preserve multibyte characters and ignore blank lines", async (t) => {
+  const state = fixture(t);
+  const result = { text: "한글 🌲\n두 번째 줄" };
+  state.respond = (socket, { id }) => {
+    const line = JSON.stringify({ id, _meta: { runtimeId: state.runtimeId }, ok: true, result });
+    const data = Buffer.from(" \r\n\n\t\n" + line + "\r\n");
+    socket.push(data.subarray(0, 7));
+    for (let i = 7; i < data.length; i++) socket.push(data.subarray(i, i + 1));
+  };
+  assert.deepEqual(await callNative(state.runtimeId, "agentSession.history", {}), result);
+  assert.equal(state.requests.length, 1);
+  assert.deepEqual(state.commands, []);
+});
+
+test("an incomplete UTF-8 sequence still counts toward the socket byte limit", async (t) => {
+  const state = fixture(t);
+  state.respond = (socket) => {
+    socket.push(Buffer.alloc(12 * 1024 * 1024, 0x20));
+    socket.push(Buffer.from([0xf0]));
+    setImmediate(() => {
+      if (!socket.destroyed) socket.emit("error", { code: "ECONNRESET" });
+    });
+  };
+  await assert.rejects(runCLI(["list"]), { code: "too_large" });
+  assert.deepEqual(state.commands, []);
+});
+
 test("a malformed read response cannot supply inventory or trigger a second route", async (t) => {
   const state = fixture(t);
   state.respond = (socket, { id }) =>
-    socket.emit(
-      "data",
+    socket.push(
       JSON.stringify({
         id,
         _meta: { runtimeId: state.runtimeId },
@@ -220,7 +242,7 @@ test("a malformed read response cannot supply inventory or trigger a second rout
     );
   await assert.rejects(runCLI(["list"]), { code: "action_failed" });
   await assert.rejects(runLocalOrca(show), { code: "action_failed" });
-  state.respond = (socket) => socket.emit("data", "not an envelope\n");
+  state.respond = (socket) => socket.push("not an envelope\n");
   await assert.rejects(runCLI(["list"]), { code: "action_failed" });
   assert.deepEqual(state.commands, []);
 });
@@ -229,8 +251,7 @@ test("cancellation wins over a pending response and a queued fallback", async (t
   const state = fixture(t);
   const first = new AbortController();
   state.respond = (socket, { id }) => {
-    socket.emit(
-      "data",
+    socket.push(
       JSON.stringify({
         id,
         _meta: { runtimeId: state.runtimeId },

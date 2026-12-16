@@ -225,8 +225,8 @@ function request(target, method, params, signal, defaultTimeoutMs = 7000) {
       1024 *
       1024;
     const socket = createConnection(target.endpoint);
-    let buffer = "",
-      bytes = 0;
+    const chunks = [];
+    let bytes = 0;
     const timeoutMs = ["agentSession.conversationCommand", "agentSession.threadGoal"].includes(
       method,
     )
@@ -252,16 +252,19 @@ function request(target, method, params, signal, defaultTimeoutMs = 7000) {
       stop(denied ? "not_permitted" : "unavailable");
     });
     socket.once("end", () => stop("unavailable"));
-    socket.setEncoding("utf8");
-    socket.on("data", (str) => {
-      bytes += Buffer.byteLength(str);
+    socket.on("data", (chunk) => {
+      bytes += chunk.length;
       if (bytes > sizeLimit) return stop("too_large");
-      buffer += str;
-      for (;;) {
-        const end = buffer.indexOf("\n");
-        if (end < 0) return;
-        const raw = buffer.slice(0, end);
-        buffer = buffer.slice(end + 1);
+      for (let start = 0; start < chunk.length;) {
+        const end = chunk.indexOf("\n", start);
+        if (end < 0) {
+          chunks.push(start ? chunk.subarray(start) : chunk);
+          return;
+        }
+        const tail = chunk.subarray(start, end);
+        const raw = (chunks.length ? Buffer.concat([...chunks, tail]) : tail).toString("utf8");
+        chunks.length = 0;
+        start = end + 1;
         if (!raw.trim()) continue;
         let row;
         try {
