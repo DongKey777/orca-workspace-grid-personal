@@ -57,15 +57,21 @@ function fixture(imageStore) {
         h.slice(20, 32),
       ].join("-"),
   };
+  const agents = [agent];
+  const reads = { list: 0, before: 0 };
   const grid = createGrid(
     async ([verb]) => {
-      if (verb === "list") return { agents: [agent], runtimeId };
+      if (verb === "list") {
+        reads.list++;
+        return { agents, runtimeId };
+      }
       if (verb === "read") return { kind: "chat", orcaSessionId: id, entries: [] };
       throw Error("Unexpected CLI mutation");
     },
     async (owner, method, params) => {
       assert.equal(owner, runtimeId);
       if (method === "agentSession.history") {
+        if (params.direction === "before") reads.before++;
         assert.equal(params.sessionId, page.sessionId);
         if (page.offline) throw Error("unavailable");
         return { ok: true, page };
@@ -133,6 +139,8 @@ function fixture(imageStore) {
   return {
     grid,
     agent,
+    agents,
+    reads,
     actions,
     page,
     user,
@@ -682,8 +690,8 @@ test("queued uploads are scoped to the panel and revoked when the queue clears",
   await assert.rejects(grid.preview({ key }, undefined, panel), { code: "not_permitted" });
 });
 
-test("an empty history page with only a nextCursor keeps the previous conversation reachable", async () => {
-  const { grid, page } = fixture();
+test("an empty history page advances without listing all sessions again", async () => {
+  const { grid, page, reads } = fixture();
   const panel = "older-panel";
   const item = (sequence) => ({
     itemId: "message-" + sequence,
@@ -709,4 +717,24 @@ test("an empty history page with only a nextCursor keeps the previous conversati
   const previous = await grid.older({ id, token: gap.older }, undefined, panel);
   assert.equal(previous.entries[0].text, "row 5");
   assert.equal(previous.older, undefined);
+  assert.deepEqual(reads, { list: 1, before: 2 });
+});
+
+test("a closed chat's older cursor stays invalid when the same tab reappears", async () => {
+  const { grid, agent, agents, page, reads } = fixture();
+  const panel = "older-panel";
+  page.items = [{ ...page.items[0], sequence: 8 }];
+  page.hasOlder = true;
+  const { older: token } = await grid.read({ id }, undefined, panel);
+  assert.ok(token);
+  agents.length = 0;
+  await grid.list({ fresh: true });
+  await assert.rejects(grid.older({ id, token }, undefined, panel), { code: "not_permitted" });
+  agents.push(agent);
+  await grid.list({ fresh: true });
+  page.direction = "before";
+  page.items = [];
+  page.hasOlder = false;
+  await assert.rejects(grid.older({ id, token }, undefined, panel), { code: "conflict" });
+  assert.equal(reads.before, 0);
 });
