@@ -1,4 +1,5 @@
 import { assert, test } from "orca/testing";
+import * as transport from "./stream-client.mjs";
 import { createLive } from "./stream.mjs";
 
 const left = "left-chat";
@@ -46,7 +47,7 @@ function manualClock() {
   };
 }
 
-async function fixture(t, ids = [left], synchronous = false) {
+async function fixture(t, ids = [left], synchronous = false, appendRules) {
   const timers = manualClock();
   const retry = manualClock();
   const receivers = new Map();
@@ -65,6 +66,7 @@ async function fixture(t, ids = [left], synchronous = false) {
       clearPostTimer: timers.clear,
       connect: async () => ({
         credential: "test-only",
+        appendRules,
         subscribe(id, receive) {
           receivers.set(id, receive);
           if (synchronous) snapshot(id);
@@ -79,13 +81,13 @@ async function fixture(t, ids = [left], synchronous = false) {
   live.show({ ids }, panel);
   const frame = (id) => live.watch(id, target(id), panel);
   const confirmed = (id) => live.confirmedFrame(id, target(id), panel);
-  const snapshot = (id, type = "snapshot", text = "첫") =>
+  const snapshot = (id, type = "snapshot", text = "첫", items = [row(text)]) =>
     receivers.get(id)({
       type,
       sessionId: id,
       fence: 1,
       working: true,
-      page: { sessionId: id, epoch: cursor.epoch, liveCursor: cursor, items: [row(text)] },
+      page: { sessionId: id, epoch: cursor.epoch, liveCursor: cursor, items },
     });
   const update = (id, fields, items = []) =>
     receivers.get(id)({
@@ -115,6 +117,65 @@ async function fixture(t, ids = [left], synchronous = false) {
   const end = (id) => receivers.get(id)({ type: "end" });
   return { live, timers, retry, posts, frame, confirmed, append, update, snapshot, ready, end };
 }
+
+test("command output deltas require both host capabilities", () => {
+  const text = "agent-session.text-append.v1";
+  const tools = "agent-session.tool-output-append.v1";
+  assert.deepEqual(transport.appendCapabilities([]), {});
+  assert.deepEqual(transport.appendCapabilities([tools]), {});
+  assert.deepEqual(transport.appendCapabilities([text]), { textAppend: 1 });
+  assert.deepEqual(transport.appendCapabilities([text, tools]), {
+    textAppend: 1,
+    toolOutputAppend: 1,
+  });
+});
+
+const command = (head, state = "running") => ({
+  itemId: "command",
+  sequence: 2,
+  revision: 1,
+  body: { kind: "tool-call", name: "shell", state, output: { head } },
+});
+
+test("interleaved command and reply appends preserve both outputs through completion", async (t) => {
+  const f = await fixture(t, [left], false, { textAppend: 1, toolOutputAppend: 1 });
+  f.snapshot(left, "snapshot", "", [row("첫"), command("one")]);
+  f.ready();
+  f.update(left, {}, [
+    { ...row(""), textAppend: { from: 1, text: " 번째" } },
+    { ...command(""), textAppend: { from: 3, text: " two" } },
+  ]);
+  assert.deepEqual(f.frame(left)?.items, [row("첫 번째"), command("one two")]);
+  f.update(left, {}, [{ ...command("", "completed"), textAppend: { from: 7, text: "!" } }]);
+  assert.deepEqual(f.frame(left)?.items, [row("첫 번째"), command("one two!", "completed")]);
+  f.timers.advance(200);
+  assert.deepEqual(
+    f.posts.map((p) => p.data),
+    [{ ids: [left] }],
+  );
+  assert.deepEqual(f.retry.pending(), []);
+});
+
+test("a reset drops tool bases and retry rebuilds them from the next snapshot", async (t) => {
+  const f = await fixture(t, [left], false, { textAppend: 1, toolOutputAppend: 1 });
+  f.update(left, {}, [command("old")]);
+  f.snapshot(left, "reset");
+  const append = { ...command(""), textAppend: { from: 3, text: "!" } };
+  f.update(left, {}, [append]);
+  assert.equal(f.frame(left), null);
+  f.retry.advance(750);
+  f.snapshot(left, "snapshot", "", [command("new")]);
+  f.update(left, {}, [append]);
+  assert.deepEqual(f.frame(left)?.items, [command("new!")]);
+});
+
+test("reply-only hosts keep sending complete tool outputs", async (t) => {
+  const f = await fixture(t, [left], false, { textAppend: 1 });
+  f.update(left, {}, [command("one")]);
+  f.append(left, " 번째");
+  f.update(left, {}, [command("one two", "completed")]);
+  assert.deepEqual(f.frame(left).items, [row("첫 번째"), command("one two", "completed")]);
+});
 
 test("all eight visible chats receive live text and a ninth is rejected", async (t) => {
   const ids = Array.from({ length: 8 }, (_, i) => "grid-chat-" + i);
@@ -387,4 +448,132 @@ test("dispose cancels a pending post, including a late callback from the cancell
   stale.callback();
   timers.advance(1000);
   assert.deepEqual(posts, []);
+});
+
+test("live tail edits keep the prior frame intact and respect moves and stale revisions", async (t) => {
+  const { ready, update, frame, timers, posts } = await fixture(t);
+  ready();
+  const lead = { ...row("prefix"), itemId: "prefix", sequence: 0 };
+  update(left, {}, [lead]);
+  const first = frame(left);
+  update(left, {}, [{ ...row("replacement"), revision: 2 }]);
+  const second = frame(left);
+  assert.equal(first.items[1].body.blocks[0].text, "첫");
+  assert.equal(second.items[1].body.blocks[0].text, "replacement");
+  update(left, { activity: { text: "checking" } }, [row("stale")]);
+  assert.deepEqual(frame(left).items, second.items);
+  assert.equal(frame(left).activity.text, "checking");
+  update(left, { queuedMessages: [{ messageId: "now" }] });
+  assert.deepEqual(frame(left).items, second.items);
+  assert.equal(frame(left).queuedMessages[0].messageId, "now");
+  update(left, {}, [{ ...row("moved"), revision: 3, sequence: 0, sequenceIndex: -1 }]);
+  assert.equal(frame(left).items[0].itemId, "reply");
+  update(left, {}, [{ ...row("last"), revision: 4 }]);
+  assert.equal(frame(left).items[1].itemId, "reply");
+  timers.advance(200);
+  assert.deepEqual(
+    posts.map((p) => p.data),
+    [{ ids: [left] }],
+  );
+});
+
+test("a slow initial read can catch up with a contiguous reply without re-reading the page", async (t) => {
+  const f = await fixture(t, [left, right]);
+  f.timers.advance(12);
+  const first = f.frame(left);
+  f.live.confirm(right, panel, f.frame(right));
+  f.posts.length = 0;
+  f.append(left, " 두");
+  f.append(right, " ready");
+  f.timers.advance(70);
+  assert.deepEqual(f.posts.shift().data.ids, [right]);
+  f.append(left, " 번째");
+  f.live.show({ ids: [left, right] }, panel);
+  f.live.confirm(left, panel, first);
+  assert.equal(f.confirmed(left), undefined);
+  f.timers.advance(120);
+  assert.deepEqual(
+    f.posts.map(({ route, data }) => [route, data]),
+    [
+      [
+        { panel },
+        {
+          ids: [left],
+          appends: [
+            {
+              id: left,
+              itemId: "reply",
+              role: "assistant",
+              from: first.liveRevision,
+              to: f.frame(left).liveRevision,
+              offset: 1,
+              text: " 두 번째",
+            },
+          ],
+        },
+      ],
+    ],
+  );
+  assert.equal(f.confirmed(left), f.frame(left));
+});
+
+for (const [reason, invalidate] of [
+  ["a copied snapshot", (f, first) => ({ ...first })],
+  ["a reset", (f) => f.snapshot(left, "reset")],
+  ["a structural change", (f) => f.update(left, { fence: 9 })],
+  [
+    "a second viewer",
+    (f) => {
+      f.live.show({ ids: [left] }, "other");
+    },
+  ],
+  ["an interrupted subscription", (f) => f.end(left)],
+]) {
+  test("an in-flight read cannot authorize a late append with " + reason, async (t) => {
+    const f = await fixture(t);
+    f.timers.advance(12);
+    const first = f.frame(left);
+    f.posts.length = 0;
+    f.append(left, " pending");
+    const base = invalidate(f, first) ?? first;
+    f.live.confirm(left, panel, base);
+    f.timers.advance(200);
+    assert.deepEqual(
+      f.posts.map((p) => p.data),
+      [{ ids: [left] }],
+    );
+    assert.equal(f.confirmed(left), undefined);
+  });
+}
+
+test("reset replaces a sorted journal and the next edit normalizes the replacement", async (t) => {
+  const f = await fixture(t);
+  f.ready();
+  f.append(left, " answer");
+  const first = { ...row("initial"), itemId: "first", sequence: 0 };
+  f.snapshot(left, "reset", undefined, [row("old"), first, row("latest")]);
+  f.update(left, {}, [row("revised")]);
+  const prior = f.frame(left);
+  assert.deepEqual(prior.items, [first, row("revised")]);
+  const earlier = { ...first, body: row("edited").body };
+  f.update(left, {}, [earlier]);
+  assert.deepEqual(prior.items, [first, row("revised")]);
+  assert.deepEqual(f.frame(left).items, [earlier, row("revised")]);
+});
+
+test("a pending read cannot be rebound to a replacement panel watching the same chat", async (t) => {
+  const f = await fixture(t);
+  f.timers.advance(12);
+  f.posts.length = 0;
+  const first = f.frame(left);
+  f.append(left, " late text");
+  f.live.show({ ids: [left] }, "other");
+  f.live.show({ ids: [] }, panel);
+  f.live.confirm(left, "other", first);
+  f.timers.advance(200);
+  assert.deepEqual(
+    f.posts.map((p) => p.data),
+    [{ ids: [left] }],
+  );
+  assert.equal(f.live.confirmedFrame(left, target(left), "other"), undefined);
 });

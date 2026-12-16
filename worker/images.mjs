@@ -1,18 +1,13 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { basename, isAbsolute } from "node:path";
 import { readRasterImageDimensions } from "./raster.mjs";
+import { matchesRasterType, rasterMimeType } from "./raster-type.mjs";
 
 const PART = 512 * 1024;
 const MAX_REFS = 2048;
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_DATA = Math.ceil(MAX_BYTES / 3) * 4;
-const types = new Map([
-  ["image/png", 0x89],
-  ["image/jpeg", 0xff],
-  ["image/gif", 0x47],
-  ["image/webp", 0x52],
-  ["image/bmp", 0x42],
-]);
+const types = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]);
 const mime = (value) =>
   typeof value === "string" ? value.toLowerCase().replace(/^image\/jpg$/, "image/jpeg") : undefined;
 function fail(code = "unavailable", message = code) {
@@ -59,9 +54,9 @@ export function toolImages(body) {
   return Array.from(sources, (path) => ({ path }));
 }
 
-function raster(content, type) {
+function raster(content, declared, { fromHost = false } = {}) {
   if (
-    !types.has(type) ||
+    !types.has(declared) ||
     typeof content !== "string" ||
     !content ||
     content.length > MAX_DATA ||
@@ -69,7 +64,13 @@ function raster(content, type) {
   )
     fail();
   const data = Buffer.from(content, "base64");
-  if (data[0] !== types.get(type) || data.length > MAX_BYTES || data.toString("base64") !== content)
+  // Orca can label a JPEG as image/png when the file has a .png extension.
+  const type = rasterMimeType(data);
+  if (
+    !matchesRasterType(type, declared, fromHost) ||
+    data.length > MAX_BYTES ||
+    data.toString("base64") !== content
+  )
     fail();
   const dimensions = readRasterImageDimensions(data);
   if (
@@ -129,7 +130,7 @@ async function readPreview(call, source, fresh) {
     hostError(error);
   }
   if (preview?.isImage !== true || preview.isBinary !== true) fail("not_permitted");
-  return raster(preview.content, mime(preview.mimeType));
+  return raster(preview.content, mime(preview.mimeType), { fromHost: true });
 }
 
 // Keep this budget independent of the number of open panes and active transfers.
@@ -158,7 +159,7 @@ function recentImages() {
 
 // Match the editor's prepend and overlap logic. When the tail advances, an
 // expanded transcript still displays the prefix that just left the tail.
-function grantWindow(previous, page, earlier, refs) {
+function grantWindow(previous, page, earlier, refs, retained) {
   let rows = page.entries.map((row) => ({
     id: row.itemId,
     keys: row.images?.map((image) => image.key),
@@ -167,6 +168,11 @@ function grantWindow(previous, page, earlier, refs) {
   if (earlier) {
     const ids = new Set(previous?.rows.map((row) => row.id));
     rows = [...rows.filter((row) => row.id && !ids.has(row.id)), ...(previous?.rows ?? [])];
+  } else if (retained) {
+    if (previous && retained.size) {
+      rows = [...previous.rows.filter((row) => retained.has(row.id)), ...rows];
+      expanded = true;
+    }
   } else if (previous?.expanded && rows[0]?.id) {
     const overlap = previous.rows.findIndex((row) => row.id === rows[0].id);
     if (overlap >= 0) {
@@ -262,13 +268,13 @@ export function imageService(call, targetFor, store) {
   }
 
   // Each editor may load only references returned by its own latest history pages.
-  function grant(caller, page, earlier = false) {
+  function grant(caller, page, earlier = false, retained) {
     if (!caller) return;
     const slot = JSON.stringify([caller, page.id]);
     const previous = grants.get(slot);
     if (earlier && previous && previous.scope !== page.scope) return;
     const same = previous?.scope === page.scope ? previous : undefined;
-    const next = grantWindow(same, page, earlier, refs);
+    const next = grantWindow(same, page, earlier, refs, retained);
     grants.delete(slot);
     if (next.keys.size || next.expanded || page.older || next.rows.length) grants.set(slot, next);
     while (grants.size > 64) grants.delete(grants.keys().next().value);

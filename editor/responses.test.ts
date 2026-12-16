@@ -1,6 +1,6 @@
 import { assert, test } from "orca/testing";
 import type { Entry } from "./transcript";
-import { responseLayout, messageTime } from "./responses";
+import { responseLayout, messageTime, recentHistoryStart } from "./responses";
 
 const prompt: Entry = { kind: "message", role: "user", text: "요청" };
 const answer = (turn?: string): Entry => ({
@@ -11,6 +11,38 @@ const answer = (turn?: string): Entry => ({
 });
 const tool: Entry = { kind: "tool", turn: "a", name: "shell" };
 const image: Entry = { kind: "message", role: "assistant", turn: "a", images: [{ key: "img" }] };
+
+test("first paint keeps complete recent turns and never cuts a late tool from its prompt", () => {
+  const rows = Array.from({ length: 40 }, (_, index) => [
+    { ...prompt, turn: String(index), itemId: "q" + index },
+    { ...answer(String(index)), itemId: "a" + index },
+  ]).flat();
+  const start = recentHistoryStart(rows);
+  assert.ok(start > 0 && start <= rows.length - 16);
+  assert.equal(rows[start].role, "user");
+  assert.equal(recentHistoryStart(rows.slice(-16)), 0);
+  assert.equal(recentHistoryStart([prompt, ...Array(90).fill(tool)]), 0);
+  assert.equal(recentHistoryStart([...rows, { ...tool, turn: "0" }]), 0);
+  assert.equal(recentHistoryStart(rows, "0"), 0);
+  assert.equal(recentHistoryStart(rows, undefined, 40), 40);
+  assert.equal(recentHistoryStart(rows, undefined, 9), 0);
+  assert.equal(recentHistoryStart([...rows, { ...tool, turn: "15" }], undefined, 40), 30);
+  assert.equal(recentHistoryStart([{ ...tool, pending: true }, ...rows]), 0);
+  assert.equal(recentHistoryStart(rows.map((row) => ({ ...row, itemId: undefined }))), 0);
+});
+
+test("first paint preserves the latest prompt, response and their shared turn across interleaving", () => {
+  const rows = Array.from({ length: 20 }, (_, index) => [
+    { ...prompt, itemId: "user" + index, turn: String(index) },
+    ...Array.from({ length: 4 }, () => answer(String(index))),
+  ]).flat();
+  const split = recentHistoryStart(rows);
+  assert.ok(split > 0);
+  const from = split - 5;
+  const late = { ...tool, turn: rows[from].turn };
+  const withLate = recentHistoryStart([...rows, late]);
+  assert.ok(withLate > 0 && withLate <= from);
+});
 test("the working turn never gets actions on prose, a tool run or its streaming answer", () => {
   const entries = [prompt, answer("a"), tool, tool, answer("a")];
   assert.deepEqual(responseLayout(entries, "working", "a").controls, [

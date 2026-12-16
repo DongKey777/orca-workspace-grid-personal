@@ -176,7 +176,7 @@ function stillLinked(item, role, key) {
 export function createChatLinks(native, confirmedFrame) {
   const slots = new Map();
 
-  function grant(panel, page, earlier = false) {
+  function grant(panel, page, earlier = false, retained) {
     if (!validId(panel) || !validId(page?.id)) return;
     const slot = JSON.stringify([panel, page.id]);
     const old = slots.get(slot);
@@ -184,7 +184,9 @@ export function createChatLinks(native, confirmedFrame) {
     slots.delete(slot);
     if (!validId(page.scope) || !Array.isArray(page.entries)) return;
     const previous = old?.scope === page.scope ? old.items : new Map();
-    const items = new Map([...previous].filter(([, item]) => earlier || item.older));
+    const items = new Map();
+    for (const [id, item] of previous)
+      if (earlier || (retained?.has(id) ?? item.older)) items.set(id, item);
     for (const entry of page.entries) {
       if (!validId(entry?.itemId)) continue;
       const before = previous.get(entry.itemId);

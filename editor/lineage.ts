@@ -4,7 +4,7 @@ import { element as el } from "./markdown";
 import type { Session, WorkspaceInfo } from "./protocol";
 import { workspaceGroup } from "./session-actions";
 import type { Project, Worktree } from "./session-tree";
-import { icon } from "./view";
+import { icon, sameSessionLabels } from "./view";
 
 export const pickerWidth = 398;
 const indent = 25;
@@ -39,6 +39,68 @@ export function ago(ts: number) {
   if (mins < 60) return mins + "분";
   if (mins < 1440) return Math.floor(mins / 60) + "시간";
   return Math.floor(mins / 1440) + "일";
+}
+
+export function sameTreeRows(before: Project[], after: Project[], searchByState = false) {
+  if (before.length !== after.length) return false;
+  const old: Worktree[] = [];
+  const next: Worktree[] = [];
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i],
+      b = after[i];
+    if (
+      a.key !== b.key ||
+      a.name !== b.name ||
+      a.current !== b.current ||
+      a.children.length !== b.children.length
+    )
+      return false;
+    old.push(...a.children);
+    next.push(...b.children);
+  }
+  for (let i = 0; i < old.length; i++) {
+    const a = old[i],
+      b = next[i];
+    if (
+      a.key !== b.key ||
+      a.name !== b.name ||
+      a.current !== b.current ||
+      a.branches.length !== b.branches.length ||
+      a.children.length !== b.children.length ||
+      !a.children.every(
+        (s, k) =>
+          sameSessionLabels(s, b.children[k]) &&
+          (!searchByState || s.state === b.children[k].state),
+      )
+    )
+      return false;
+    const x = a.info,
+      y = b.info;
+    if (
+      x !== y &&
+      (x?.workspaceId !== y?.workspaceId ||
+        x?.project !== y?.project ||
+        x?.projectId !== y?.projectId ||
+        x?.main !== y?.main ||
+        x?.unread !== y?.unread ||
+        x?.sleeping !== y?.sleeping ||
+        x?.collapsed !== y?.collapsed ||
+        !!x?.lastActivityAt !== !!y?.lastActivityAt)
+    )
+      return false;
+    old.push(...a.branches);
+    next.push(...b.branches);
+  }
+  return true;
+}
+
+export function updateAges(ages: Map<string, HTMLElement>, worktrees: readonly WorkspaceInfo[]) {
+  for (const info of worktrees) {
+    const node = ages.get(info.workspaceId);
+    if (!node || !info.lastActivityAt) continue;
+    const time = ago(info.lastActivityAt);
+    if (node.textContent !== time) node.textContent = time;
+  }
 }
 
 export function terms(value: string) {
@@ -95,6 +157,10 @@ export function projectLines(
       branchKey: "branches:" + item.key,
     };
     lines.push(line);
+    if (!remaining.length && folded.has(line.branchKey)) {
+      line.count = item.branches.length;
+      continue;
+    }
     for (let i = item.branches.length - 1; i >= 0; i--)
       pending.push({ item: item.branches[i], parent: line });
   }
@@ -153,6 +219,7 @@ export function workspaceCard(
   folded: Set<string>,
   toggle: (key: string) => void,
   surface: "picker" | "rail",
+  ages: Map<string, HTMLElement>,
 ) {
   const { item, name, branchKey, count, chats } = line;
   const { info } = item;
@@ -189,7 +256,11 @@ export function workspaceCard(
       ),
     );
   }
-  if (info?.lastActivityAt) details.append(el("span", "lineage-age", ago(info.lastActivityAt)));
+  if (info?.lastActivityAt) {
+    const age = el("span", "lineage-age", ago(info.lastActivityAt));
+    ages.set(info.workspaceId, age);
+    details.append(age);
+  }
   if (interactive) {
     const key = chats.length ? item.key : branchKey;
     heading.ariaExpanded = String(expanded);

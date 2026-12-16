@@ -162,7 +162,12 @@ function center(range: Range | undefined, root: HTMLElement, viewport: HTMLEleme
   }
 }
 
-export function createFind(stream: HTMLElement, read: () => Transcript, leaveBottom: () => void) {
+export function createFind(
+  stream: HTMLElement,
+  read: () => Transcript,
+  leaveBottom: () => void,
+  showLoadedHistory: () => void,
+) {
   const trigger = button("대화 찾기 (⌘F)", "icon find-trigger", "search");
   const bar = el("div", "find-dock");
   const line = el("div", "find-bar");
@@ -384,6 +389,7 @@ export function createFind(stream: HTMLElement, read: () => Transcript, leaveBot
   function open() {
     if (!read().id) return;
     if (bar.hidden) {
+      showLoadedHistory();
       if (scope !== read().scope) input.value = "";
       prior = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
       bar.hidden = false;

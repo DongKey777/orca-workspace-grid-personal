@@ -225,6 +225,36 @@ async function run() {
     console.log(
       "PASS opt-out erased history previews, stale panel keys renewed on manual retry, no sends",
     );
+
+    transcript.items = [
+      {
+        itemId: "read",
+        revision: 2,
+        body: { kind: "tool-call", name: "Read", state: "completed", input: { file_path: path } },
+      },
+    ];
+    const jpeg = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 32;
+      canvas.height = 24;
+      return canvas.toDataURL("image/jpeg").split(",")[1];
+    });
+    await unlink(path);
+    start("runtime-five");
+    await open();
+    await retry.waitFor();
+    await writeFile(path, Buffer.from(jpeg, "base64"));
+    await retry.click();
+    await shown();
+    assert.equal(await tile.evaluate((img) => img.src), "data:image/jpeg;base64," + jpeg);
+    await tile.click();
+    await page.locator(".image-viewer[open]").waitFor();
+    await page.keyboard.press("Escape");
+    start("runtime-six");
+    await open();
+    await shown();
+    assert.deepEqual(errors, []);
+    console.log("PASS a JPEG named .png opens from a Read tool on retry and on first load");
   } finally {
     await browser.close();
     await rm(profile, { recursive: true, force: true });

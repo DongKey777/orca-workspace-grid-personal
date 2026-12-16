@@ -179,19 +179,41 @@ function imageIssue(error: unknown) {
 type Tile = {
   button: HTMLButtonElement;
   ref: ImageRef;
-  request?: AbortController;
+  release?: () => void;
   failure?: { text: string; until: number };
 };
+type ReadGroup = { controller: AbortController; readers: number };
+
+function join(group: ReadGroup) {
+  group.readers++;
+  return () => {
+    if (--group.readers === 0) group.controller.abort();
+  };
+}
+
+async function decodeTile(loader: ImageLoader, ref: ImageRef, signal: AbortSignal, fresh: boolean) {
+  const src = await loader(ref, signal, fresh);
+  signal.throwIfAborted();
+  if (!raster(src)) throw Error("image format");
+  const img = el("img");
+  img.draggable = false;
+  img.decoding = "async";
+  img.src = src;
+  await img.decode();
+  return img;
+}
 const tag = "workspace-grid-images";
 const strips = new WeakMap<HTMLElement, Tile[]>();
 
 function attach(strip: HTMLElement) {
   const tiles = strips.get(strip)!;
+  const pending = new Map<string, { group: ReadGroup; image: Promise<HTMLImageElement> }>();
   let dialog: HTMLDialogElement | undefined;
   let disposed = false;
   function unload(tile: Tile) {
-    tile.request?.abort();
-    tile.request = undefined;
+    if (!tile.release && tile.button.disabled) return;
+    tile.release?.();
+    tile.release = undefined;
     const b = tile.button;
     b.disabled = true;
     b.onclick = null;
@@ -221,13 +243,22 @@ function attach(strip: HTMLElement) {
     };
   }
   async function read(tile: Tile, fresh = false) {
-    if (!load || disposed || !strip.isConnected || document.hidden || tile.request) return;
+    if (!load || disposed || !strip.isConnected || document.hidden || tile.release) return;
     // Re-entering the viewport repeatedly should not hammer a missing file.
     if (tile.failure && performance.now() < tile.failure.until)
       return showIssue(tile, tile.failure.text);
     tile.failure = undefined;
     const { button: b, ref } = tile;
-    const request = (tile.request = new AbortController());
+    let transfer = pending.get(ref.key);
+    if (fresh || !transfer || transfer.group.controller.signal.aborted) {
+      const controller = new AbortController();
+      transfer = {
+        group: { controller, readers: 0 },
+        image: decodeTile(load, ref, controller.signal, fresh),
+      };
+      pending.set(ref.key, transfer);
+    }
+    const release = (tile.release = join(transfer.group));
     const label = ref.alt || "이미지";
     b.disabled = true;
     b.setAttribute("aria-busy", "true");
@@ -236,16 +267,10 @@ function attach(strip: HTMLElement) {
       el("span", "clip", label),
     );
     try {
-      const src = await load(ref, request.signal, fresh);
-      if (request.signal.aborted) return;
-      if (!raster(src)) throw Error("image format");
-      const img = el("img");
+      const original = await transfer.image;
+      if (tile.release !== release || !b.isConnected) return;
+      const img = original.parentNode ? (original.cloneNode() as HTMLImageElement) : original;
       img.alt = label;
-      img.draggable = false;
-      img.decoding = "async";
-      img.src = src;
-      await img.decode();
-      if (request.signal.aborted || !b.isConnected) return;
       b.replaceChildren(img);
       b.title = label;
       b.setAttribute("aria-label", "이미지 보기 · " + label);
@@ -267,7 +292,7 @@ function attach(strip: HTMLElement) {
       };
       b.dispatchEvent(new Event("grid-image-size", { bubbles: true }));
     } catch (error) {
-      if (request.signal.aborted || !b.isConnected) return;
+      if (tile.release !== release || !b.isConnected) return;
       const expired =
         typeof error === "object" &&
         error !== null &&
@@ -278,6 +303,8 @@ function attach(strip: HTMLElement) {
       showIssue(tile, text);
       if (fresh && expired) b.dispatchEvent(new Event("grid-image-expired", { bubbles: true }));
       return;
+    } finally {
+      if (pending.get(ref.key) === transfer) pending.delete(ref.key);
     }
     b.removeAttribute("aria-busy");
     b.disabled = false;

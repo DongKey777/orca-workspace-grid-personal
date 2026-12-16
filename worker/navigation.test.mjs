@@ -36,6 +36,9 @@ function fixture() {
     projects: [],
     truncated: false,
     time: 0,
+    waits: [],
+    inventories: 0,
+    tones: [],
   };
   const orca = {
     commands: {
@@ -58,20 +61,24 @@ function fixture() {
     log: () => {},
     host: {
       async call(method, p) {
+        if (method === "workspace.list" || method === "project.list") state.inventories++;
         if (method === "workspace.readContext")
           return state.active ? { workspaceId: state.active } : null;
         if (method === "workspace.list")
           return { workspaces: state.workspaces, truncated: state.truncated };
         if (method === "project.list")
           return { projects: state.projects, truncated: state.truncated };
-        if (method === "statusBar.update") return { ok: true };
+        if (method === "statusBar.update") {
+          state.tones.push(p.tone);
+          return { ok: true };
+        }
         calls.push([method, p]);
         if (method === "project.setHidden") {
           project.hidden = p.hidden;
           return { hidden: p.hidden };
         }
         if (method === "commands.run") {
-          if (!state.blockBack) state.active = previous.id;
+          if (!state.blockBack && !state.delayed) state.active = previous.id;
           return { ran: true };
         }
         if (method === "workspace.open") {
@@ -91,15 +98,26 @@ function fixture() {
       return { repo: project };
     }
     if (!state.wrongOwner) state.active = grid.id;
-    return { pluginKey: "local.workspace-grid", editorId: "workspace-grid", filePath: file };
+    state.time += state.openTime ?? 0;
+    return {
+      kind: "editor",
+      pluginKey: "local.workspace-grid",
+      editorId: "workspace-grid",
+      filePath: file,
+    };
   };
-  const create = () =>
+  const create = (openEditor = (_params, _signal, fallback) => fallback()) =>
     createNavigation(orca, {
       cli,
+      openEditor,
       profile: "/test/profile",
       root: "/test/build",
       prepare: async () => ({ folder, file }),
-      wait: async () => {},
+      wait: async (ms) => {
+        state.waits.push(ms);
+        state.time += ms;
+        if (state.delayed) state.active = previous.id;
+      },
       now: () => state.time,
     });
   return { create, state, grid, project, calls, saved };
@@ -124,12 +142,85 @@ test("first shortcut creates one private non-Git folder, hides only that project
   assert.equal(await create().run(), "opened");
   assert.equal(calls.filter((x) => x[0] === "repo").length, 1);
 });
+test("a confirmed switch accepts a quick return without waiting for a poll", async () => {
+  const { create, state, calls } = fixture();
+  const nav = create();
+  assert.equal(await nav.run(), "opened");
+  const before = state.inventories;
+  state.time += 150;
+  assert.equal(await nav.run(), "returned");
+  assert.equal(state.inventories, before);
+  assert.equal(state.active, "original");
+  assert.deepEqual(state.waits, []);
+  assert.deepEqual(state.tones, []);
+  assert.equal(calls.filter(([method]) => method === "commands.run").length, 1);
+  state.openTime = 480;
+  state.time += 150;
+  assert.equal(await nav.run(), "opened");
+  assert.equal(state.inventories, before + 2);
+  assert.equal(await nav.run(), "returned");
+  assert.deepEqual(state.waits, []);
+  nav.dispose();
+});
+test("leaving Grid manually makes the next shortcut verify the destination again", async () => {
+  const { create, state, grid, calls } = fixture();
+  const nav = create();
+  assert.equal(await nav.run(), "opened");
+  state.time += 200;
+  state.active = "another workspace";
+  state.workspaces.push({ ...grid, id: "duplicate" });
+  assert.match(await nav.run(), /확인하지 못/);
+  assert.equal(state.active, "another workspace");
+  assert.equal(calls.filter(([method]) => method === "commands.run").length, 0);
+  nav.dispose();
+});
+test("duplicate shortcuts and a delayed renderer perform a single return", async () => {
+  const { create, state, calls } = fixture();
+  const nav = create();
+  assert.equal(await nav.run(), "opened");
+  state.time += 20;
+  assert.equal(await nav.run(), "busy");
+  state.time += 150;
+  state.delayed = true;
+  assert.equal(await nav.run(), "returned");
+  assert.equal(state.active, "original");
+  assert.ok(state.waits.length);
+  assert.equal(calls.filter(([method]) => method === "commands.run").length, 1);
+  nav.dispose();
+});
+test("a local editor reply must match the verified Grid and never repeats via CLI", async () => {
+  for (const invalid of [
+    { pluginKey: "other.workspace-grid" },
+    { kind: "panel" },
+    { editorId: "other" },
+    { filePath: "/tmp/other.workspace-grid" },
+  ]) {
+    const { create, state, calls, project, grid, saved } = fixture();
+    state.projects.push(project);
+    state.workspaces.push(grid);
+    project.hidden = true;
+    const requests = [];
+    const nav = create(async (params) => {
+      requests.push(params);
+      state.active = grid.id;
+      return { ...params, kind: "editor", editorId: "workspace-grid", ...invalid };
+    });
+    assert.match(await nav.run(), /확인하지 못/);
+    assert.deepEqual(requests, [{ pluginKey: "local.workspace-grid", filePath: file }]);
+    assert.deepEqual(calls, []);
+    assert.equal(saved.size, 0);
+    nav.dispose();
+  }
+});
 test("a CLI response alone does not save an origin if the render window stayed elsewhere", async () => {
   const { state, create, saved } = fixture();
   state.wrongOwner = true;
   const nav = create();
   assert.match(await nav.run(), /확인하지 못/);
   assert.equal(saved.size, 0);
+  state.wrongOwner = false;
+  assert.equal(await nav.run(), "opened");
+  assert.deepEqual(state.tones, ["warning", "neutral"]);
   nav.dispose();
 });
 test("a registered command and editor shortcut share one navigation owner and restore via history", async () => {

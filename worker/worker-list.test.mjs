@@ -147,19 +147,20 @@ test("host children supersede tasks, primary commands and stale dock rows are no
   assert.equal(workers[0].state, "failed");
 });
 test("live roster survives eviction, explicit removal and reset retire old data", () => {
-  const prior = { ...page, items: [notice, ...Array.from({ length: 199 }, (_, i) => tool(i + 3))] };
+  const prior = { ...page, items: [notice, ...Array.from({ length: 224 }, (_, i) => tool(i + 3))] };
   const batch = {
     type: "batch",
     sessionId,
     batch: {
-      cursor: { epoch: "epoch", sequence: 202 },
-      items: [tool(202)],
+      cursor: { epoch: "epoch", sequence: 227 },
+      items: [tool(227)],
       submissions: [],
       removedItemIds: [],
     },
   };
   const merged = mergeEvent(prior, batch);
   assert.equal(merged.items.length, 200);
+  assert.ok(!merged.items.some((row) => row.itemId === notice.itemId));
   assert.equal(rosterFor(merged).get(member.id).label, "review");
   assert.deepEqual(merged.backgroundTasks, backgroundTasks);
   const removed = mergeEvent(merged, {

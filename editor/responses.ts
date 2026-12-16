@@ -3,6 +3,28 @@ import type { Entry } from "./transcript";
 type Turn = number | string;
 export type Controls = "none" | "hover" | "latest";
 
+export function recentHistoryStart(
+  entries: Entry[],
+  activeTurn?: string,
+  keepFrom = entries.length,
+) {
+  if (entries.length < 32 || keepFrom < 12) return 0;
+  const first = new Map<string, number>();
+  let limit = Math.min(entries.length - 16, keepFrom);
+  for (const [index, entry] of entries.entries()) {
+    if (entry.turn && !first.has(entry.turn)) first.set(entry.turn, index);
+    if (entry.pending || (activeTurn && entry.turn === activeTurn)) limit = Math.min(limit, index);
+  }
+  let prompts = 0;
+  for (let i = entries.length - 1; i >= 12; i--) {
+    const entry = entries[i];
+    if (entry.turn) limit = Math.min(limit, first.get(entry.turn)!);
+    if (entry.kind !== "message" || entry.role !== "user") continue;
+    if (++prompts >= 3 && i <= limit && entry.itemId) return i;
+  }
+  return 0;
+}
+
 export function responseLayout(entries: Entry[], state: string, activeTurn?: string) {
   // Journal turns can interleave. Only legacy rows lack explicit scope and use prompt order.
   let prompt = -1,

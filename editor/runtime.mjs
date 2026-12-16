@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 812b43778b5260764b5ee112b588c37c1b017930ca65f9c54c5609d9df6d89df
-// Payload SHA-256 0d47ca524d740b6d4d3fd68200caafe583f074162794c2a820fe7a25307fc256
+// Sources SHA-256 b87d533178bb5a8e04bd1f4d33ec5b5a9c2472c75dea54b597814d80c9dec77a
+// Payload SHA-256 e7e2b96ffc03b8fa267e4e8f0726e94ed0c0494a448b66f69fac06765ab24b9e
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -607,26 +607,14 @@ function fenceEnd(lines3, index, marker) {
 function cells(line) {
   return line.trim().replace(/^\||\|$/g, "").split("|").map((s) => s.trim());
 }
-function table(lines3, index) {
-  const wrap = element("div", "md-table");
-  const node = element("table");
-  function add(parent2, tag3, line) {
-    const row = element("tr");
-    for (const value of cells(line)) {
-      const cell = element(tag3);
-      inline(cell, value);
-      row.append(cell);
-    }
-    parent2.append(row);
+function tableRow(parent2, tag3, line) {
+  const row = element("tr");
+  for (const value of cells(line)) {
+    const cell = element(tag3);
+    inline(cell, value);
+    row.append(cell);
   }
-  add(node.createTHead(), "th", lines3[index]);
-  index += 2;
-  const body = node.createTBody();
-  while (index < lines3.length && lines3[index].length <= maxLineLength && lines3[index].includes("|") && !/^\s*(?:```|~~~)/.test(lines3[index])) {
-    add(body, "td", lines3[index++]);
-  }
-  wrap.append(node);
-  return { wrap, index };
+  parent2.append(row);
 }
 var maxMarkdownLength = 1e5;
 var maxLineLength = 1e4;
@@ -708,7 +696,20 @@ function renderBlocks(el, text, start2, surface = "chat") {
     return;
   }
   let i = start2?.line ?? 0;
-  if (start2) while (el.childNodes.length > start2.children) el.lastChild.remove();
+  if (start2) {
+    while (el.childNodes.length > start2.children) el.lastChild.remove();
+    if (start2.tail) {
+      const tail = start2.tail;
+      if (tail.row !== void 0 && tail.row === lines3[i] && i + 1 < lines3.length) {
+        i++;
+        start2.line = i;
+        tail.children = tail.node.childNodes.length;
+        tail.row = void 0;
+      } else {
+        while (tail.node.childNodes.length > tail.children) tail.node.lastChild.remove();
+      }
+    }
+  }
   if (start2?.fence) {
     const end = fenceEnd(lines3, i, start2.fence.marker);
     start2.fence.update(lines3.slice(i, end).join("\n"));
@@ -717,6 +718,27 @@ function renderBlocks(el, text, start2, surface = "chat") {
     resumeAt.set(el, { line: i, children: el.childNodes.length });
   }
   let openMath = false;
+  const last = lines3.length - 1;
+  const mutableLine = lines3[last - 1]?.includes("|") ? last - 1 : last;
+  function rememberTail(node, line, canFinish) {
+    if (openMath || surface !== "chat") return;
+    resumeAt.set(el, {
+      line,
+      children: el.childNodes.length,
+      tail: { node, children: node.childNodes.length, row: canFinish ? lines3[line] : void 0 }
+    });
+  }
+  function tableRows(body) {
+    while (i < lines3.length) {
+      const line = lines3[i];
+      const row = line.length <= maxLineLength && line.includes("|") && !/^\s*(?:```|~~~)/.test(line);
+      if (i === last) rememberTail(body, i, row);
+      if (!row) break;
+      tableRow(body, "td", line);
+      i++;
+    }
+  }
+  if (start2?.tail?.node.localName === "tbody") tableRows(start2.tail.node);
   while (i < lines3.length) {
     const line = lines3[i++];
     const visual = visuals?.get(i - 1);
@@ -789,9 +811,13 @@ function renderBlocks(el, text, start2, surface = "chat") {
       continue;
     }
     if (line.includes("|") && lines3[i]?.includes("|") && lines3[i].length <= maxLineLength && cells(lines3[i]).every((v) => /^:?-{2,}:?$/.test(v))) {
-      const result = table(lines3, i - 1);
-      el.append(result.wrap);
-      i = result.index;
+      const wrap = element("div", "md-table");
+      const table = element("table");
+      tableRow(table.createTHead(), "th", line);
+      wrap.append(table);
+      el.append(wrap);
+      i++;
+      tableRows(table.createTBody());
       continue;
     }
     const list = line.match(/^\s*([-+*]|\d+[.)])\s+(.+)/);
@@ -802,7 +828,7 @@ function renderBlocks(el, text, start2, surface = "chat") {
       if (group2 !== prev2) {
         if (tag4 === "ol") group2.setAttribute("start", String(parseInt(list[1], 10)));
         el.append(group2);
-      }
+      } else if (i - 1 === mutableLine) rememberTail(group2, i - 1, !line.includes("|"));
       const item = element("li");
       inline(item, list[2].replace(/^\[ \] /, "☐ ").replace(/^\[[xX]\] /, "☑ "));
       group2.append(item);
@@ -814,6 +840,7 @@ function renderBlocks(el, text, start2, surface = "chat") {
     const prev = el.lastElementChild;
     if (prev instanceof HTMLElement && prev.localName === tag3 && lines3[i - 2]?.trim()) {
       const content = quote ? prev.querySelector("p") : prev;
+      if (i - 1 === mutableLine) rememberTail(content, i - 1, !line.includes("|"));
       content.append(element("br"));
       inline(content, body);
     } else {
@@ -951,7 +978,7 @@ function createWorkerDock(stream) {
     if (drawn === signature) return;
     drawn = signature;
     const selected = list.contains(document.activeElement) ? document.activeElement.dataset.workerDockRow : void 0;
-    const scroll = list.scrollTop;
+    const scroll = card.hidden ? 0 : list.scrollTop;
     const mixed = workers.some((w) => w.kind === "agent") && workers.some((w) => w.kind === "task");
     const rows = [];
     let group2;
@@ -992,7 +1019,7 @@ function createWorkerDock(stream) {
       rows.push(row);
     }
     list.replaceChildren(...rows);
-    list.scrollTop = scroll;
+    if (scroll) list.scrollTop = scroll;
     if (selected) {
       const active3 = rows.find(
         (r) => r.dataset.workerDockRow === selected && r.matches("button:enabled")
@@ -1004,10 +1031,10 @@ function createWorkerDock(stream) {
     if (event.target instanceof Node && !node.contains(event.target)) close2();
   }
   function close2() {
+    if (card.hidden) return;
     card.hidden = true;
     drawn = "";
     list.replaceChildren();
-    list.scrollTop = 0;
     pill.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", outside, true);
     document.removeEventListener("focusin", outside, true);
@@ -1036,11 +1063,13 @@ function createWorkerDock(stream) {
     event.stopPropagation();
   };
   function update(next, nextScope) {
-    if (scope !== nextScope || !next.length) close2();
+    const empty = next.length === 0;
+    if (empty && node.hidden) return;
+    if (scope !== nextScope || empty) close2();
     scope = nextScope;
     workers = [...next].sort(compareWorkers);
-    node.hidden = !workers.length;
-    if (!workers.length) {
+    if (node.hidden !== empty) node.hidden = empty;
+    if (empty) {
       title2.textContent = "";
       pill.removeAttribute("aria-label");
       pill.removeAttribute("title");
@@ -1423,6 +1452,40 @@ var pdfViewerCss = `
 @container(max-width:340px){.grid-pdf .pdf-caption{display:none}.grid-pdf .pdf-tools{padding:5px}}
 `;
 
+// editor/attachment-image.ts
+import {
+  assertRasterImagePreviewWithinLimits,
+  detectImageFileSignature,
+  RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES,
+  sanitizeAgentSessionAttachmentName
+} from "./native-file-links.mjs";
+var inlineTypes = /* @__PURE__ */ new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"]
+]);
+var inlineImageAccept = Array.from(new Set(inlineTypes.values())).join(",");
+function imageType(file) {
+  return inlineTypes.get(file.name.match(/\.([a-z]+)$/i)?.[1].toLowerCase() ?? "");
+}
+var checkedImages = /* @__PURE__ */ new WeakMap();
+function checkImage(file, type) {
+  const checked = checkedImages.get(file);
+  if (checked) return checked;
+  const result = file.slice(0, RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES).arrayBuffer().then((buffer) => {
+    const bytes = new Uint8Array(buffer);
+    const valid3 = assertRasterImagePreviewWithinLimits(bytes, type);
+    const signature = valid3 && imageType(file) && detectImageFileSignature(bytes);
+    if (!signature || signature.mimeType === type) return { mimeType: type, name: file.name };
+    const name2 = file.name.slice(0, file.name.lastIndexOf(".") + 1) + signature.extension;
+    return { mimeType: signature.mimeType, name: sanitizeAgentSessionAttachmentName(name2) };
+  }).catch(() => void 0);
+  checkedImages.set(file, result);
+  return result;
+}
+
 // editor/upload.ts
 var chunkSize = 36 * 1024;
 function base64(chunk) {
@@ -1437,12 +1500,14 @@ function release(id, token) {
   });
 }
 async function stage(id, file, check4) {
+  const type = imageType(file);
+  const image = type ? await checkImage(file, type) : void 0;
   await check4();
   const { token } = await orca.plugin.request("grid.upload", {
     id,
     action: "start",
     size: file.size,
-    name: file.name
+    name: image?.name ?? file.name
   });
   if (!token) throw Error("upload unavailable");
   try {
@@ -1808,6 +1873,7 @@ var fileMenuCss = `
 
 // editor/side-file.ts
 import {
+  detectImageFileSignature as detectImageFileSignature2,
   filePreviewForPath,
   nativeChatAttachmentPreviewKind as nativeChatAttachmentPreviewKind2,
   playableBrowserMediaMimeType
@@ -1961,14 +2027,14 @@ function tablePreview(text, separator) {
   const wrap = element("div", "side-table");
   if (parsed.clipped)
     wrap.append(element("div", "side-info", "표의 일부만 표시합니다. 소스에서 전체 내용을 확인하세요."));
-  const table2 = element("table");
-  const head = table2.createTHead(), body = table2.createTBody();
+  const table = element("table");
+  const head = table.createTHead(), body = table.createTBody();
   parsed.rows.forEach((row, i) => {
     const tr = (i === 0 ? head : body).insertRow();
     tr.append(element("th", "", String(i + 1)));
     for (const field of row) tr.append(element(i === 0 ? "th" : "td", "", field));
   });
-  wrap.append(table2);
+  wrap.append(table);
   return wrap;
 }
 function svgPreview(file) {
@@ -2079,6 +2145,8 @@ async function loadFileMedia(source, mime, signal) {
       if (raw.length !== Math.min(512 * 1024, size - offset)) throw Error("file_changed");
       const bytes = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      if (!offset && mime.startsWith("image/"))
+        mime = detectImageFileSignature2(bytes)?.mimeType ?? mime;
       parts.push(new Blob([bytes]));
       offset += bytes.length;
     } while (offset < size);
@@ -2243,7 +2311,8 @@ function markdownPreview(text, context) {
     if (documentLink(source, relative, link.title))
       link.replaceWith(fileButton(link.textContent ?? link.title, link.title));
   }
-  const pictures = [];
+  const pictures = /* @__PURE__ */ new Map();
+  let remaining = 4;
   for (const button2 of prose2.querySelectorAll("button[data-file-href]")) {
     const href = button2.dataset.fileHref;
     const child = documentLink(source, relative, href);
@@ -2251,25 +2320,32 @@ function markdownPreview(text, context) {
       button2.replaceWith(button2.textContent ?? "");
       continue;
     }
-    if (button2.hasAttribute("data-markdown-image") && !/^(?:~|\/|file:)/i.test(href) && /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(href)) {
-      if (pictures.length < 4) pictures.push({ button: button2, ref: child });
+    if (remaining > 0 && button2.hasAttribute("data-markdown-image") && !/^(?:~|\/|file:)/i.test(href) && /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(href)) {
+      remaining--;
+      const existing = pictures.get(href);
+      if (existing) existing.buttons.push(button2);
+      else pictures.set(href, { buttons: [button2], ref: child });
     }
     button2.onclick = null;
     bindDocumentLink(button2, child, follow);
   }
-  if (pictures.length)
+  if (pictures.size)
     queueMicrotask(async () => {
-      for (const { button: button2, ref } of pictures) {
-        if (!button2.isConnected) return;
+      for (const { buttons, ref } of pictures.values()) {
+        if (!prose2.isConnected) return;
         try {
           const pic = await loadSideFile(ref);
-          if (!button2.isConnected || pic.kind !== "image") continue;
+          if (!prose2.isConnected || pic.kind !== "image") continue;
           const img = element("img");
-          img.alt = button2.textContent ?? "";
           img.src = "data:" + pic.mime + ";base64," + pic.content;
           await img.decode();
-          button2.classList.add("side-picture");
-          button2.replaceChildren(img);
+          for (const button2 of buttons) {
+            if (!button2.isConnected) continue;
+            const tile = img.parentNode ? img.cloneNode() : img;
+            tile.alt = button2.textContent ?? "";
+            button2.classList.add("side-picture");
+            button2.replaceChildren(tile);
+          }
         } catch {
         }
       }
@@ -2610,13 +2686,21 @@ function sameShape(a, b) {
   if (typeof a === "number" || typeof b === "number") return typeof a === typeof b;
   return a.axis === b.axis && a.parts.length === b.parts.length && a.parts.every(([, child], i) => sameShape(child, b.parts[i][1]));
 }
-function layoutGrid(root2, cells3, tile, commit) {
+function layoutGrid(root2, cells3, tile, commit, settled) {
   const doc2 = root2.ownerDocument;
   const win = doc2.defaultView ?? window;
-  const project = (tree) => geometry(tree, root2.clientWidth, root2.clientHeight);
-  let view = project(tile);
+  const project = () => {
+    const width = root2.clientWidth, height = root2.clientHeight;
+    return { width, height, ...geometry(tile, width, height) };
+  };
+  let view = project();
+  let painted;
   let drag;
   let frame2 = 0;
+  function pointer(index, client) {
+    const rect = root2.getBoundingClientRect();
+    return view.dividers[index].axis === "y" ? (client - rect.top) * view.height / rect.height : (client - rect.left) * view.width / rect.width;
+  }
   const handles = view.dividers.map(({ axis }, i) => {
     const horizontal = axis === "y";
     const h = doc2.createElement("div");
@@ -2625,8 +2709,16 @@ function layoutGrid(root2, cells3, tile, commit) {
     h.setAttribute("role", "separator");
     h.setAttribute("aria-label", (horizontal ? "행 높이 조절 " : "열 너비 조절 ") + (i + 1));
     h.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
-    h.title = "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
-    h.style.cssText = `position:absolute;z-index:5;touch-action:none;user-select:none;display:grid;place-items:center;outline:none;cursor:${horizontal ? "row" : "col"}-resize;` + (horizontal ? "height:8px;transform:translateY(-50%)" : "width:8px;transform:translateX(-50%)");
+    const instructions = "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
+    const limit = horizontal ? "두 칸 모두 최소 높이입니다." : "두 칸 모두 최소 너비입니다.";
+    function availability(fixed) {
+      h.title = fixed ? limit + " 공간을 넓히거나 더블클릭으로 비율을 초기화하세요." : instructions;
+      if (fixed) h.setAttribute("aria-valuetext", limit);
+      else h.removeAttribute("aria-valuetext");
+      h.style.cursor = fixed ? "not-allowed" : horizontal ? "row-resize" : "col-resize";
+      h.style.touchAction = fixed ? "auto" : "none";
+    }
+    h.style.cssText = "position:absolute;z-index:5;user-select:none;display:grid;place-items:center;outline:none;" + (horizontal ? "height:8px;transform:translateY(-50%)" : "width:8px;transform:translateX(-50%)");
     const line = doc2.createElement("span");
     line.style.cssText = "pointer-events:none;" + (horizontal ? "height:1px;width:100%" : "width:1px;height:100%");
     h.append(line);
@@ -2636,18 +2728,18 @@ function layoutGrid(root2, cells3, tile, commit) {
       line.style.background = lit ? "var(--accent)" : "var(--line)";
     }
     h.onpointerenter = h.onpointerleave = h.onfocus = h.onblur = highlight2;
-    function pointer(e) {
-      const rect = root2.getBoundingClientRect();
-      return horizontal ? (e.clientY - rect.top) * root2.clientHeight / rect.height : (e.clientX - rect.left) * root2.clientWidth / rect.width;
-    }
+    const coordinate = (e) => horizontal ? e.clientY : e.clientX;
     h.onpointerdown = (e) => {
       if (drag || e.button !== 0 || root2.classList.contains("dragging")) return;
+      const { max, min } = view.dividers[i];
+      if (max - min < epsilon2) return;
       e.preventDefault();
-      const offset = pointer(e) - view.dividers[i].at;
+      const client = coordinate(e);
+      const offset = pointer(i, client) - view.dividers[i].at;
       if (!Number.isFinite(offset)) return;
       h.setPointerCapture(e.pointerId);
       const listeners2 = new AbortController();
-      drag = { index: i, id: e.pointerId, offset, listeners: listeners2 };
+      drag = { index: i, id: e.pointerId, client, offset, listeners: listeners2 };
       root2.classList.add("resizing");
       const { signal } = listeners2;
       win.addEventListener("blur", cancel, { signal });
@@ -2666,8 +2758,7 @@ function layoutGrid(root2, cells3, tile, commit) {
     };
     h.onpointermove = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
-      drag.at = pointer(e) - drag.offset;
-      if (!Number.isFinite(drag.at)) return cancel();
+      drag.client = coordinate(e);
       if (!frame2)
         frame2 = win.requestAnimationFrame(() => {
           frame2 = 0;
@@ -2676,9 +2767,11 @@ function layoutGrid(root2, cells3, tile, commit) {
     };
     h.onpointerup = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
-      const { at } = drag;
+      const at = pointer(i, coordinate(e)) - drag.offset;
+      if (!Number.isFinite(at)) return cancel();
       release2();
-      if (at !== void 0) save(i, at);
+      save(i, at);
+      settled();
     };
     h.onlostpointercapture = h.onpointercancel = (e) => {
       if (drag?.id === e.pointerId && drag.index === i) cancel();
@@ -2702,7 +2795,7 @@ function layoutGrid(root2, cells3, tile, commit) {
     };
     root2.append(h);
     highlight2();
-    return { h, highlight: highlight2 };
+    return { h, highlight: highlight2, availability };
   });
   function release2() {
     if (!drag) return;
@@ -2712,6 +2805,7 @@ function layoutGrid(root2, cells3, tile, commit) {
     if (frame2) win.cancelAnimationFrame(frame2);
     frame2 = 0;
     root2.classList.remove("resizing");
+    for (const cell of cells3) cell.removeAttribute("data-resize-width");
     const { h, highlight: highlight2 } = handles[index];
     if (h.hasPointerCapture(id)) h.releasePointerCapture(id);
     highlight2();
@@ -2719,38 +2813,59 @@ function layoutGrid(root2, cells3, tile, commit) {
   function cancel() {
     release2();
     paint();
+    settled();
   }
   function save(index, at) {
     const next = view.dividers[index].resize(at);
     if (next === tile) return paint();
     tile = next;
-    refresh();
+    view = { ...view, ...geometry(tile, view.width, view.height) };
+    paint();
     commit(next);
   }
   function paint() {
-    const { boxes, dividers } = drag?.at === void 0 ? view : project(view.dividers[drag.index].resize(drag.at));
-    boxes.forEach(({ x, y, width, height }, i) => {
-      Object.assign(cells3[i].style, {
-        position: "absolute",
-        left: x + "px",
-        top: y + "px",
-        width: width + "px",
-        height: height + "px"
-      });
+    let next = view;
+    if (drag) {
+      const { index, client, offset } = drag;
+      const at = pointer(index, client) - offset;
+      if (!Number.isFinite(at)) return cancel();
+      const preview2 = view.dividers[index].resize(at);
+      if (preview2 !== tile) next = geometry(preview2, view.width, view.height);
+    }
+    if (next === painted) return;
+    next.boxes.forEach(({ x, y, width, height }, i) => {
+      const before = painted?.boxes[i];
+      const style2 = cells3[i].style;
+      if (!before) style2.position = "absolute";
+      if (before?.x !== x) style2.left = x + "px";
+      if (before?.y !== y) style2.top = y + "px";
+      if (before?.width !== width) {
+        if (drag) cells3[i].toggleAttribute("data-resize-width", true);
+        style2.width = width + "px";
+      }
+      if (before?.height !== height) style2.height = height + "px";
     });
-    dividers.forEach(({ axis, start: start2, end, at, cross, span, min, max }, i) => {
+    next.dividers.forEach(({ axis, start: start2, end, at, cross, span, min, max }, i) => {
+      const before = painted?.dividers[i];
       const { h } = handles[i];
-      h.style.left = (axis === "x" ? at : cross) + "px";
-      h.style.top = (axis === "y" ? at : cross) + "px";
-      h.style[axis === "x" ? "height" : "width"] = span + "px";
-      const percent = (value) => String(Math.round((value - start2) * 100 / (end - start2)));
-      h.setAttribute("aria-valuemin", percent(min));
-      h.setAttribute("aria-valuemax", percent(max));
-      h.setAttribute("aria-valuenow", percent(at));
+      const fixed = max - min < epsilon2;
+      if (!before || before.max - before.min < epsilon2 !== fixed) handles[i].availability(fixed);
+      if (before?.at !== at) h.style[axis === "x" ? "left" : "top"] = at + "px";
+      if (before?.cross !== cross) h.style[axis === "x" ? "top" : "left"] = cross + "px";
+      if (before?.span !== span) h.style[axis === "x" ? "height" : "width"] = span + "px";
+      const rangeChanged = before?.start !== start2 || before.end !== end;
+      const percent = (name2, value) => {
+        const text = String(Math.round((value - start2) * 100 / (end - start2)));
+        if (h.getAttribute(name2) !== text) h.setAttribute(name2, text);
+      };
+      if (rangeChanged || before.min !== min) percent("aria-valuemin", min);
+      if (rangeChanged || before.max !== max) percent("aria-valuemax", max);
+      if (rangeChanged || before.at !== at) percent("aria-valuenow", at);
     });
+    painted = next;
   }
   function refresh() {
-    view = project(tile);
+    view = project();
     paint();
   }
   paint();
@@ -2759,6 +2874,7 @@ function layoutGrid(root2, cells3, tile, commit) {
   return {
     reuse(next, tree) {
       if (drag || next.length !== cells3.length || !sameShape(tile, tree)) return false;
+      if (next.some((node, i) => node !== cells3[i])) painted = void 0;
       cells3 = next;
       tile = tree;
       refresh();
@@ -4005,15 +4121,34 @@ function imageIssue(error) {
   if (issue?.code === "timeout") return "응답 지연";
   return "열기 실패";
 }
+function join(group2) {
+  group2.readers++;
+  return () => {
+    if (--group2.readers === 0) group2.controller.abort();
+  };
+}
+async function decodeTile(loader, ref, signal, fresh) {
+  const src = await loader(ref, signal, fresh);
+  signal.throwIfAborted();
+  if (!raster(src)) throw Error("image format");
+  const img = element("img");
+  img.draggable = false;
+  img.decoding = "async";
+  img.src = src;
+  await img.decode();
+  return img;
+}
 var tag = "workspace-grid-images";
 var strips = /* @__PURE__ */ new WeakMap();
 function attach(strip) {
   const tiles = strips.get(strip);
+  const pending = /* @__PURE__ */ new Map();
   let dialog;
   let disposed = false;
   function unload(tile) {
-    tile.request?.abort();
-    tile.request = void 0;
+    if (!tile.release && tile.button.disabled) return;
+    tile.release?.();
+    tile.release = void 0;
     const b = tile.button;
     b.disabled = true;
     b.onclick = null;
@@ -4043,12 +4178,21 @@ function attach(strip) {
     };
   }
   async function read(tile, fresh = false) {
-    if (!load || disposed || !strip.isConnected || document.hidden || tile.request) return;
+    if (!load || disposed || !strip.isConnected || document.hidden || tile.release) return;
     if (tile.failure && performance.now() < tile.failure.until)
       return showIssue(tile, tile.failure.text);
     tile.failure = void 0;
     const { button: b, ref } = tile;
-    const request2 = tile.request = new AbortController();
+    let transfer = pending.get(ref.key);
+    if (fresh || !transfer || transfer.group.controller.signal.aborted) {
+      const controller = new AbortController();
+      transfer = {
+        group: { controller, readers: 0 },
+        image: decodeTile(load, ref, controller.signal, fresh)
+      };
+      pending.set(ref.key, transfer);
+    }
+    const release2 = tile.release = join(transfer.group);
     const label2 = ref.alt || "이미지";
     b.disabled = true;
     b.setAttribute("aria-busy", "true");
@@ -4057,16 +4201,10 @@ function attach(strip) {
       element("span", "clip", label2)
     );
     try {
-      const src = await load(ref, request2.signal, fresh);
-      if (request2.signal.aborted) return;
-      if (!raster(src)) throw Error("image format");
-      const img = element("img");
+      const original = await transfer.image;
+      if (tile.release !== release2 || !b.isConnected) return;
+      const img = original.parentNode ? original.cloneNode() : original;
       img.alt = label2;
-      img.draggable = false;
-      img.decoding = "async";
-      img.src = src;
-      await img.decode();
-      if (request2.signal.aborted || !b.isConnected) return;
       b.replaceChildren(img);
       b.title = label2;
       b.setAttribute("aria-label", "이미지 보기 · " + label2);
@@ -4088,13 +4226,15 @@ function attach(strip) {
       };
       b.dispatchEvent(new Event("grid-image-size", { bubbles: true }));
     } catch (error) {
-      if (request2.signal.aborted || !b.isConnected) return;
+      if (tile.release !== release2 || !b.isConnected) return;
       const expired = typeof error === "object" && error !== null && "message" in error && error.message === "image_reference_expired";
       const text = expired ? "대화 갱신 필요" : imageIssue(error);
       tile.failure = { text, until: performance.now() + 15e3 };
       showIssue(tile, text);
       if (fresh && expired) b.dispatchEvent(new Event("grid-image-expired", { bubbles: true }));
       return;
+    } finally {
+      if (pending.get(ref.key) === transfer) pending.delete(ref.key);
     }
     b.removeAttribute("aria-busy");
     b.disabled = false;
@@ -4303,6 +4443,23 @@ var replyCss = `
 `;
 
 // editor/responses.ts
+function recentHistoryStart(entries, activeTurn, keepFrom = entries.length) {
+  if (entries.length < 32 || keepFrom < 12) return 0;
+  const first = /* @__PURE__ */ new Map();
+  let limit = Math.min(entries.length - 16, keepFrom);
+  for (const [index, entry] of entries.entries()) {
+    if (entry.turn && !first.has(entry.turn)) first.set(entry.turn, index);
+    if (entry.pending || activeTurn && entry.turn === activeTurn) limit = Math.min(limit, index);
+  }
+  let prompts = 0;
+  for (let i = entries.length - 1; i >= 12; i--) {
+    const entry = entries[i];
+    if (entry.turn) limit = Math.min(limit, first.get(entry.turn));
+    if (entry.kind !== "message" || entry.role !== "user") continue;
+    if (++prompts >= 3 && i <= limit && entry.itemId) return i;
+  }
+  return 0;
+}
 function responseLayout(entries, state, activeTurn) {
   let prompt = -1, frontier = -1;
   const turns = entries.map((row, index) => {
@@ -4655,12 +4812,12 @@ function compare(before, after) {
   const width = endB - start2 + 1;
   const cells3 = (endA - start2 + 1) * width;
   if (cells3 > 2e5) return;
-  const table2 = new Uint32Array(cells3);
+  const table = new Uint32Array(cells3);
   const index = (i2, j2) => (i2 - start2) * width + j2 - start2;
   for (let i2 = endA - 1; i2 >= start2; i2--)
     for (let j2 = endB - 1; j2 >= start2; j2--) {
       const k = index(i2, j2);
-      table2[k] = a[i2] === b[j2] ? table2[k + width + 1] + 1 : Math.max(table2[k + width], table2[k + 1]);
+      table[k] = a[i2] === b[j2] ? table[k + width + 1] + 1 : Math.max(table[k + width], table[k + 1]);
     }
   const rows = a.slice(Math.max(0, start2 - 3), start2).map((row) => " " + row);
   let i = start2, j = start2;
@@ -4669,7 +4826,7 @@ function compare(before, after) {
     if (i < endA && j < endB && a[i] === b[j]) {
       rows.push(" " + a[i++]);
       j++;
-    } else if (j === endB || i < endA && table2[k + width] >= table2[k + 1])
+    } else if (j === endB || i < endA && table[k + width] >= table[k + 1])
       rows.push("-" + a[i++]);
     else rows.push("+" + b[j++]);
   }
@@ -6032,10 +6189,11 @@ function style(extras) {
  .body,.foot{font-family:var(--chat-font);letter-spacing:0}
  .body{position:relative;min-height:0;flex:1}
  .transcript{height:100%;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;margin:auto}
+ .body>.transcript{overflow-anchor:none}
  .history-status{position:absolute;top:4px;left:50%;transform:translateX(-50%);z-index:1;pointer-events:none;width:max-content;max-width:calc(100% - 24px);padding:3px 9px;border-radius:8px;background:var(--chat-canvas);color:var(--muted);font-size:12px;text-align:center;box-shadow:0 1px 4px #0001}
  .body:has(>.find-dock:not([hidden]))>.history-status{top:44px}
  .latest{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border:1px solid var(--line);border-radius:50%;background:var(--bg);box-shadow:0 1px 5px #0001;width:29px;height:29px}
- .foot{flex:none;width:calc(100% - 24px);margin:0 auto;max-height:calc(100cqh - 46px);overflow-y:auto;scrollbar-width:thin}
+ .foot{flex:none;width:calc(100% - clamp(14px,25% - 56px,24px) - clamp(0px,10% - 47px,8px));margin:0 auto;max-height:calc(100cqh - 46px);overflow-y:auto;scrollbar-width:thin}
  textarea{display:block;resize:none;min-height:22px;width:100%;padding:0;line-height:20px;max-height:min(18vh,140px);overflow-y:auto}
  ::placeholder{color:var(--muted)}
  .meta{font-size:11px;color:var(--muted);margin-top:4px;min-width:0}
@@ -6075,6 +6233,12 @@ function style(extras) {
  .dot[data-state=working]{animation:pulse 1.65s ease-in-out infinite}
  @keyframes pulse{50%{opacity:.45}}
  @media(prefers-reduced-motion:reduce){.dot[data-state=working]{animation:none}}
+ @keyframes grid-appear{from{opacity:.72}to{opacity:1}}
+ @keyframes grid-reveal{from{opacity:.68;translate:0 -3px}to{opacity:1;translate:0 0}}
+ @media(prefers-reduced-motion:no-preference){
+  .picker,.layout-menu,.file-menu,.session-options,.find-dock{animation:grid-reveal 115ms cubic-bezier(.2,.8,.2,1)}
+  .pane,.session-rail,.file-pane,.grid-drag-tab,[data-grid-drop]{animation:grid-appear 105ms ease-out}
+ }
  .status{display:flex;align-items:center;gap:8px;justify-content:center}
  .foot{max-width:var(--reader-width);padding:8px 0 10px}
  .compose{--composer-faint:light-dark(var(--muted),color-mix(in srgb,var(--muted) 83%,var(--chat-canvas)));background:light-dark(var(--chat-canvas),color-mix(in srgb,var(--fg) 4%,transparent));border:1px solid light-dark(color-mix(in srgb,var(--fg) 11%,transparent),color-mix(in srgb,var(--fg) 9%,transparent));border-radius:14px;box-shadow:0 1px 2px #0000000d;padding:6px;contain:paint}
@@ -6085,16 +6249,17 @@ function style(extras) {
  .where{font-size:min(var(--chat-size),calc(var(--chat-ui-size)*12/14));text-align:right}
  .note{padding:0 2px 5px;font-size:12px}
  .meta .state{font-size:11px;flex:none}
- .transcript{--gutter:calc(var(--step)*3);max-width:calc(var(--reader-width) + var(--gutter)*2);padding:calc(var(--step)*10) calc(var(--gutter) + 5px) calc(var(--step)*8)}
- @media(min-width:640px){.transcript{--gutter:calc(var(--step)*4)}}
- @container(min-width:512px){.transcript{--gutter:calc(var(--step)*9)}.foot{width:calc(100% - 32px)}}
+ .transcript{--min-gutter:calc(var(--step)*3);--max-gutter:calc(var(--step)*9);--gutter:clamp(var(--min-gutter),(100% - 512px)/8 + var(--step)*6.5,var(--max-gutter));max-width:calc(var(--reader-width) + var(--max-gutter)*2);padding:calc(var(--step)*10) calc(var(--gutter) + 5px) calc(var(--step)*8)}
+ @media(min-width:640px){.transcript{--min-gutter:calc(var(--step)*4)}}
+ .transcript>:is(.reply,.prompt):nth-last-child(n+10){contain-intrinsic-block-size:auto none}
+ .pane[data-resize-width] .transcript>:is(.reply,.prompt):nth-last-child(n+10){content-visibility:auto;overflow-clip-margin:calc(var(--step)*8)}
  @container(max-height:540px){.compose textarea{min-height:28px}.foot{padding-block:4px 6px}}
  @container(max-height:330px){.foot:has(.queue[data-editing]) .compose{display:none}}
  .transcript .md-block code,.transcript .reply code,.transcript pre{font-family:var(--code-font)}
  .latest.has-unread{width:auto;gap:5px;padding-inline:10px;white-space:nowrap;border-radius:14px;font-size:12px}
  .ack{font-size:11px;text-decoration:underline}
  @container(max-width:340px){.compose :is(.stop,.send){width:26px;height:26px}.compose .meta{min-height:26px}}
- @container(max-width:300px){.pane-head{padding-inline:5px}.foot{width:calc(100% - 14px)}.compose{padding:6px 6px 4px}}
+ @container(max-width:300px){.pane-head{padding-inline:5px}.compose{padding-bottom:4px}}
  @container(max-width:239px){.pane-head:has(.add-pane){gap:1px}.pane-head:has(.add-pane) .icon{width:19px}.pane-head:has(.add-pane) .choose{padding-inline:3px;gap:2px}}
  @container(max-height:265px){.foot{padding-block:2px 5px}.compose{padding:4px 7px}.compose .meta{margin:0}}
  ` + transcriptCss + extras + "}";
@@ -6211,7 +6376,7 @@ function center(range, root2, viewport) {
     if (parent2 === viewport) break;
   }
 }
-function createFind(stream, read, leaveBottom) {
+function createFind(stream, read, leaveBottom, showLoadedHistory) {
   const trigger = button("대화 찾기 (⌘F)", "icon find-trigger", "search");
   const bar = element("div", "find-dock");
   const line = element("div", "find-bar");
@@ -6407,6 +6572,7 @@ function createFind(stream, read, leaveBottom) {
   function open() {
     if (!read().id) return;
     if (bar.hidden) {
+      showLoadedHistory();
       if (scope !== read().scope) input.value = "";
       prior = document.activeElement instanceof HTMLElement ? document.activeElement : void 0;
       bar.hidden = false;
@@ -6911,37 +7077,14 @@ function visualEdge(input, edge) {
 
 // editor/attachments.ts
 import {
-  assertRasterImagePreviewWithinLimits,
   filePreviewForPath as filePreviewForPath2,
   nativeChatAttachmentPreviewKind as nativeChatAttachmentPreviewKind3,
   playableBrowserMediaMimeType as playableBrowserMediaMimeType2,
-  RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES,
   textOnlyLabelsCopiedFiles
 } from "./native-file-links.mjs";
 var composers = /* @__PURE__ */ new WeakMap();
 var MiB = 1024 * 1024;
 var draftFiles = /* @__PURE__ */ new WeakMap();
-var inlineTypes = /* @__PURE__ */ new Map([
-  ["png", "image/png"],
-  ["jpg", "image/jpeg"],
-  ["jpeg", "image/jpeg"],
-  ["gif", "image/gif"],
-  ["webp", "image/webp"]
-]);
-function imageType(file) {
-  return inlineTypes.get(file.name.match(/\.([a-z]+)$/i)?.[1].toLowerCase() ?? "");
-}
-var checkedImages = /* @__PURE__ */ new WeakMap();
-function canPreviewImage(file, type) {
-  const checked = checkedImages.get(file);
-  if (checked) return checked;
-  const result = file.slice(0, RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES).arrayBuffer().then((bytes) => {
-    assertRasterImagePreviewWithinLimits(new Uint8Array(bytes), type);
-    return true;
-  }).catch(() => false);
-  checkedImages.set(file, result);
-  return result;
-}
 function fileChip(name2) {
   const chip = button("파일 열기 · " + name2, "attachment-file");
   chip.setAttribute("aria-haspopup", "dialog");
@@ -7007,20 +7150,24 @@ function draftPreview(file, openCopy) {
     viewer.focus({ preventScroll: true });
   } else if (media) {
     const mime = playableBrowserMediaMimeType2(media.mimeType);
-    const url = URL.createObjectURL(file.slice(0, file.size, mime));
     const player = media.kind === "image" ? element("img") : element(media.kind);
+    let url;
+    const load5 = (type) => {
+      url = URL.createObjectURL(file.slice(0, file.size, type));
+      player.src = url;
+    };
     if (player instanceof HTMLImageElement) {
       player.alt = file.name;
       player.draggable = false;
-      void canPreviewImage(file, mime).then((allowed) => {
+      void checkImage(file, mime).then((info) => {
         if (!view.open) return;
-        if (allowed) player.src = url;
+        if (info) load5(info.mimeType);
         else unavailable();
       });
     } else {
       player.controls = true;
       player.preload = "metadata";
-      player.src = url;
+      load5(mime);
     }
     player.onerror = unavailable;
     body.append(player);
@@ -7033,7 +7180,7 @@ function draftPreview(file, openCopy) {
           player.removeAttribute("src");
           player.load();
         }
-        URL.revokeObjectURL(url);
+        if (url) URL.revokeObjectURL(url);
       },
       { once: true }
     );
@@ -7105,10 +7252,11 @@ function createAttachments(input, dropZone, onChange, options = {}) {
   function report(text = "") {
     if (input.value.length > limit)
       text += (text ? " " : "") + "메시지가 16,000자를 넘어요. 줄이거나 파일로 첨부하세요.";
-    warning.textContent = text;
-    warning.hidden = !text;
-    tiles.hidden = !selection.length;
-    node.hidden = !text && !selection.length;
+    if (warning.textContent !== text) warning.textContent = text;
+    if (warning.hidden !== !text) warning.hidden = !text;
+    if (tiles.hidden !== !selection.length) tiles.hidden = !selection.length;
+    const hidden = !text && !selection.length;
+    if (node.hidden !== hidden) node.hidden = hidden;
   }
   function clear() {
     dialog?.close();
@@ -7156,10 +7304,10 @@ function createAttachments(input, dropZone, onChange, options = {}) {
       thumb.disabled = false;
     };
     image.onerror = () => thumb.replaceWith(chip);
-    void canPreviewImage(file, type).then((allowed) => {
+    void checkImage(file, type).then((info) => {
       if (!tiles.contains(thumb)) return;
-      if (!allowed) return thumb.replaceWith(chip);
-      const url = URL.createObjectURL(file.slice(0, file.size, type));
+      if (!info) return thumb.replaceWith(chip);
+      const url = URL.createObjectURL(file.slice(0, file.size, info.mimeType));
       urls.add(url);
       image.src = url;
     });
@@ -7219,7 +7367,7 @@ function createAttachments(input, dropZone, onChange, options = {}) {
     field.type = "file";
     field.hidden = true;
     field.multiple = true;
-    if (options.imagesOnly) field.accept = Array.from(new Set(inlineTypes.values())).join(",");
+    if (options.imagesOnly) field.accept = inlineImageAccept;
     field.onchange = () => {
       if (picker2 !== field) return;
       const files = Array.from(field.files ?? []);
@@ -7808,12 +7956,13 @@ function createQuestions(current, send, refresh, session = () => null) {
     if (e.isTrusted) proceed();
   };
   function keydown(e) {
-    if (e.defaultPrevented || !e.isTrusted || !interactive() || !prompt || e.isComposing || composing || e.keyCode === 229 || e.metaKey || e.altKey || e.ctrlKey)
+    if (e.defaultPrevented || !e.isTrusted || !prompt || e.isComposing || composing || e.keyCode === 229 || e.metaKey || e.altKey || e.ctrlKey)
       return;
     const target = e.target;
     if (!(target instanceof HTMLElement)) return;
     if (!node.contains(target) && (!/^[1-9]$/.test(e.key) || target.closest("textarea,input,[contenteditable=true],button")))
       return;
+    if (!interactive()) return;
     const typed = target === field;
     if (e.key === "Escape" && node.contains(target)) {
       cancel();
@@ -8316,20 +8465,23 @@ function updateTypography(t) {
 }
 var dark = () => document.documentElement.classList.contains("dark");
 var themeInitialized = false;
-async function codeSurface(copy2, name2, mode) {
+async function codeSurface(copy2, name2, mode, signal) {
   let baseline = copy2.conflict?.text ?? copy2.base.text;
   let notice2;
   if (mode === "git") {
-    const source = await orca.plugin.request("grid.openFile", {
-      ...copy2.source,
-      destination: "head"
-    });
+    const source = await orca.plugin.request(
+      "grid.openFile",
+      { ...copy2.source, destination: "head" },
+      { signal }
+    );
+    signal.throwIfAborted();
     if (!("head" in source) || source.head === "unavailable") throw Error("git_unavailable");
     baseline = source.text;
     if (source.head === "untracked") notice2 = "HEAD에 없는 새 파일입니다.";
     else if (baseline === copy2.text) notice2 = "마지막 커밋과 내용이 같습니다.";
   }
   const { editor, languages: languages2 } = await import("./monaco-local.mjs");
+  signal.throwIfAborted();
   if (!themeInitialized) {
     const apply2 = () => {
       const styles = getComputedStyle(document.documentElement);
@@ -8439,8 +8591,9 @@ var richActions = [
   ["bulletList", "글머리 기호 목록", "• ≡"],
   ["orderedList", "번호 매기기 목록", "1. ≡"]
 ];
-async function richSurface(copy2, relative, follow) {
+async function richSurface(copy2, relative, follow, signal) {
   const { createRich } = await import("./rich-local.mjs");
+  signal.throwIfAborted();
   const node = element("div", "file-rich-editor");
   const bar = element("div", "rich-format");
   const viewport = element("div", "transcript rich-document");
@@ -8541,15 +8694,15 @@ async function richSurface(copy2, relative, follow) {
     }
   };
 }
-async function fileEditor(copy2, relative, mode, follow) {
+async function fileEditor(copy2, relative, mode, follow, signal) {
   if (mode === "rich") {
     if (copy2.text.length <= 128 * 1024)
-      return richSurface(copy2, relative, follow).catch(() => null);
-    const raw = await codeSurface(copy2, relative.split("/").at(-1), "source");
+      return richSurface(copy2, relative, follow, signal).catch(() => null);
+    const raw = await codeSurface(copy2, relative.split("/").at(-1), "source", signal);
     raw.notice = "긴 문서라 소스 편집기로 열었어요.";
     return raw;
   }
-  return codeSurface(copy2, relative.split("/").at(-1), mode);
+  return codeSurface(copy2, relative.split("/").at(-1), mode, signal);
 }
 
 // editor/file-pane.ts
@@ -8578,17 +8731,25 @@ function resizePane(panel, frame2) {
   let width = initialWidth;
   let touched = false;
   let drag;
-  function size(value, save = false) {
+  const rail2 = frame2.querySelector(".session-rail");
+  function measure() {
     const total2 = frame2.clientWidth || 1;
-    const rail3 = frame2.querySelector(".session-rail");
-    const space = total2 - (rail3 && getComputedStyle(rail3).position !== "absolute" ? rail3.offsetWidth : 0);
+    const space = total2 - (rail2 && getComputedStyle(rail2).position !== "absolute" ? rail2.offsetWidth : 0);
     const min = Math.min(250, space * 0.48) * 100 / total2;
     const max = Math.max(min, (space - Math.min(280, space * 0.4)) * 100 / total2);
-    const pct = Math.min(max, Math.max(min, value));
+    return { total: total2, min, max };
+  }
+  let bounds = measure();
+  function percent(attr, value) {
+    const text = String(Math.round(value));
+    if (divider.getAttribute(attr) !== text) divider.setAttribute(attr, text);
+  }
+  function size(value, save = false) {
+    const pct = Math.min(bounds.max, Math.max(bounds.min, value));
     panel.style.flexBasis = pct + "%";
-    divider.setAttribute("aria-valuemin", String(Math.round(min)));
-    divider.setAttribute("aria-valuemax", String(Math.round(max)));
-    divider.setAttribute("aria-valuenow", String(Math.round(pct)));
+    percent("aria-valuemin", bounds.min);
+    percent("aria-valuemax", bounds.max);
+    percent("aria-valuenow", pct);
     if (save) {
       width = pct;
       touched = true;
@@ -8604,19 +8765,34 @@ function resizePane(panel, frame2) {
   }).catch(() => {
   });
   const observer = new ResizeObserver(() => {
+    bounds = measure();
     if (!drag) size(width);
   });
   observer.observe(frame2);
-  const rail2 = frame2.querySelector(".session-rail");
   if (rail2) observer.observe(rail2);
   divider.onpointerdown = (e) => {
     if (e.button !== 0 || drag) return;
     e.preventDefault();
+    bounds = measure();
     divider.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth, x: e.clientX };
+    const events = new AbortController();
+    const { signal } = events;
+    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth, x: e.clientX, events };
     divider.classList.add("drag");
+    window.addEventListener("blur", cancel, { signal });
+    document.addEventListener("visibilitychange", cancel, { signal });
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key !== "Escape" || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      },
+      { capture: true, signal }
+    );
   };
-  const dragWidth = (current, x) => (current.px + current.start - x) * 100 / (frame2.clientWidth || 1);
+  const dragWidth = (current, x) => (current.px + current.start - x) * 100 / bounds.total;
   divider.onpointermove = (e) => {
     if (drag?.id !== e.pointerId) return;
     drag.x = e.clientX;
@@ -8626,25 +8802,39 @@ function resizePane(panel, frame2) {
       size(dragWidth(drag, drag.x));
     });
   };
-  const finish = (event, commit) => {
-    if (drag?.id !== event.pointerId) return;
+  function finish(x) {
+    if (!drag) return;
     if (drag.frame !== void 0) cancelAnimationFrame(drag.frame);
-    const value = commit ? dragWidth(drag, event.clientX) : width;
+    const value = x === void 0 ? width : dragWidth(drag, x);
+    const { id, events } = drag;
     drag = void 0;
+    events.abort();
+    if (divider.hasPointerCapture(id)) divider.releasePointerCapture(id);
     divider.classList.remove("drag");
-    size(value, commit);
+    size(value, x !== void 0);
+  }
+  function cancel() {
+    finish();
+  }
+  divider.onpointerup = (e) => {
+    if (drag?.id === e.pointerId) finish(e.clientX);
   };
-  divider.onpointerup = (e) => finish(e, true);
-  divider.onpointercancel = divider.onlostpointercapture = (e) => finish(e, false);
+  divider.onpointercancel = divider.onlostpointercapture = (e) => {
+    if (drag?.id === e.pointerId) cancel();
+  };
   divider.ondblclick = () => size(initialWidth, true);
   divider.onkeydown = (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    if (drag || e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     e.stopPropagation();
-    size(panel.offsetWidth * 100 / frame2.clientWidth + (e.key === "ArrowLeft" ? 2 : -2), true);
+    size(panel.offsetWidth * 100 / bounds.total + (e.key === "ArrowLeft" ? 2 : -2), true);
   };
   panel.prepend(divider);
   size(width);
+  return () => {
+    observer.disconnect();
+    cancel();
+  };
 }
 function createFilePane(frame2, reveal, writable) {
   const panel = element("aside", "file-pane");
@@ -8663,6 +8853,7 @@ function createFilePane(frame2, reveal, writable) {
   const documents = [];
   let selected;
   let ticket = 0;
+  let mountController;
   let owner;
   let closing = false;
   const title2 = (tab) => tab.file.relative.split("/").at(-1);
@@ -8845,6 +9036,7 @@ function createFilePane(frame2, reveal, writable) {
         paintTabs();
         return;
       }
+      mountController?.abort();
       selected = void 0;
       if (documents.length) {
         activate(documents.at(-1));
@@ -8872,7 +9064,12 @@ function createFilePane(frame2, reveal, writable) {
       select2.append(glyph(fileIcon), element("span", "clip", name2));
       select2.setAttribute("aria-pressed", String(tab === selected));
       select2.onclick = () => {
-        activate(tab);
+        if (tab !== selected || panel.hasAttribute("aria-busy")) activate(tab);
+        else {
+          const surface = tab.comparison ?? tab.surface;
+          if (surface?.node.isConnected) surface.focus();
+          else body.focus({ preventScroll: true });
+        }
         observe();
       };
       strip.append(
@@ -9021,7 +9218,7 @@ function createFilePane(frame2, reveal, writable) {
     status2(tab);
   }
   const follow = (child, hint) => void open(child, void 0, hint);
-  async function mount(tab, jump, takeFocus, seq) {
+  async function mount(tab, jump, takeFocus, signal) {
     const { copy: copy2, mode, file, source } = tab;
     const editing = copy2 && mode !== "preview";
     body.classList.toggle("transcript", !editing);
@@ -9033,8 +9230,8 @@ function createFilePane(frame2, reveal, writable) {
       if (!activeSurface) {
         body.replaceChildren(element("div", "side-info", "편집기 여는 중…"));
         try {
-          const surface = await fileEditor(copy2, file.relative, mode, follow);
-          if (seq !== ticket || selected !== tab) {
+          const surface = await fileEditor(copy2, file.relative, mode, follow, signal);
+          if (signal.aborted || selected !== tab) {
             surface?.dispose();
             return;
           }
@@ -9042,7 +9239,7 @@ function createFilePane(frame2, reveal, writable) {
             tab.noRich = true;
             tab.mode = "preview";
             toolbar(tab);
-            return mount(tab, false, canFocus(), seq);
+            return mount(tab, false, canFocus(), signal);
           }
           if (mode !== surface.mode) {
             tab.noRich = true;
@@ -9058,7 +9255,7 @@ function createFilePane(frame2, reveal, writable) {
           }
           activeSurface = surface;
         } catch {
-          if (seq !== ticket) return;
+          if (signal.aborted || selected !== tab) return;
           if (mode === "git") {
             switchMode(tab, "changes");
             tab.transient = "Git 기준을 읽지 못해 저장 전 변경을 표시합니다.";
@@ -9096,7 +9293,9 @@ function createFilePane(frame2, reveal, writable) {
     }
   }
   function activate(tab, jump = false, takeFocus = true) {
-    const seq = ++ticket;
+    ++ticket;
+    mountController?.abort();
+    mountController = new AbortController();
     remember();
     if (selected?.comparison) {
       selected.comparison.dispose();
@@ -9112,7 +9311,7 @@ function createFilePane(frame2, reveal, writable) {
     path.textContent = file.relative.split("/").join("  ›  ") + (file.line ? "  ·  " + file.line + ":" + (file.column ?? 1) : "");
     path.title = file.path;
     toolbar(tab);
-    void mount(tab, jump, takeFocus, seq);
+    void mount(tab, jump, takeFocus, mountController.signal);
   }
   async function open(source, anchor, { refresh, previewMarkdown } = {}) {
     if (closing) return;
@@ -9222,7 +9421,7 @@ function createFilePane(frame2, reveal, writable) {
   pathBar.append(path, actions);
   panel.append(header2, pathBar, note, body);
   frame2.append(panel);
-  resizePane(panel, frame2);
+  const stopResizing = resizePane(panel, frame2);
   void orca.storage.get(autosaveKey).then((value) => {
     autosave = value === true;
   }).catch(() => {
@@ -9274,13 +9473,16 @@ function createFilePane(frame2, reveal, writable) {
     flush,
     dispose() {
       disposed = true;
+      mountController?.abort();
       life.abort();
+      stopResizing();
       clearInterval(watcher);
       ++ticket;
       documents.forEach((tab) => {
         tab.stop();
         dispose(tab);
       });
+      panel.remove();
     }
   };
 }
@@ -9365,6 +9567,36 @@ var filePaneCss = paneActionsCss + sidePreviewCss + `
 .file-confirm [data-action=discard]{color:var(--danger)}
 @container(max-width:340px){.file-tools .file-copy{display:none}.file-path{gap:1px;padding:0 3px}.file-tools .icon{width:21px}}
 `;
+
+// editor/motion.ts
+var reduced = matchMedia("(prefers-reduced-motion: reduce)");
+function center2(node) {
+  const { left, top, width, height } = node.style;
+  return [parseFloat(left) + parseFloat(width) / 2, parseFloat(top) + parseFloat(height) / 2];
+}
+function prepareMove(panes) {
+  if (reduced.matches || document.hidden) return;
+  const before = new Map(panes.filter((p) => !p.node.hidden).map((p) => [p.node, center2(p.node)]));
+  return (next) => {
+    for (const { node, stream } of next) {
+      const from = before.get(node);
+      if (!from || node.hidden) continue;
+      const [x, y] = center2(node);
+      const dx = from[0] - x;
+      const dy = from[1] - y;
+      const distance = Math.hypot(dx, dy);
+      if (!(distance > 1)) continue;
+      const scale = Math.min(1, 12 / distance);
+      stream.animate(
+        [
+          { translate: `${dx * scale}px ${dy * scale}px`, opacity: 0.86 },
+          { translate: "0px 0px", opacity: 1 }
+        ],
+        { duration: 140, easing: "cubic-bezier(.2,.8,.2,1)" }
+      );
+    }
+  };
+}
 
 // editor/image-loader.ts
 function backoff(ms, signal) {
@@ -9577,6 +9809,7 @@ function createQueue(act, focus2, target) {
   const heading = element("div", "queue-heading");
   const body = element("div", "queue-compose");
   const input = element("textarea");
+  const nativeSizing = CSS.supports("field-sizing", "content");
   input.rows = 1;
   input.setAttribute("aria-label", "메시지 편집 중");
   const actions = element("div", "queue-actions");
@@ -9608,13 +9841,24 @@ function createQueue(act, focus2, target) {
   let writable = false;
   let disposed = false;
   const expanded = /* @__PURE__ */ new Set();
-  const widths = new ResizeObserver((entries) => {
+  const sizes = new ResizeObserver((entries) => {
+    const changes = [];
+    let editorResized = false;
     for (const { target: target2 } of entries) {
+      if (target2 === editor) {
+        editorResized = true;
+        continue;
+      }
       const row = target2.closest(".queue-row");
-      const toggle = row?.querySelector(".queue-expand");
-      if (toggle && row && target2.clientWidth && !expanded.has(row.dataset.queuedMessageId))
-        toggle.hidden = !row.querySelector(".reply-chip") && !target2.textContent?.includes("\n") && target2.scrollWidth <= target2.clientWidth;
+      if (!row || expanded.has(row.dataset.queuedMessageId)) continue;
+      const width = target2.clientWidth;
+      if (!width) continue;
+      const toggle = row.querySelector(".queue-expand");
+      const hidden = !row.querySelector(".reply-chip") && !target2.textContent?.includes("\n") && target2.scrollWidth <= width;
+      if (toggle && toggle.hidden !== hidden) changes.push([toggle, hidden]);
     }
+    if (editorResized && edit && !list.hidden) sizeEditor();
+    for (const [toggle, hidden] of changes) toggle.hidden = hidden;
   });
   function report(text = "") {
     notice2.hidden = !text;
@@ -9627,6 +9871,17 @@ function createQueue(act, focus2, target) {
     };
     notice2.append(element("span", "", text), dismiss);
   }
+  const isBusy = () => !writable || !!removing || !!delivery;
+  function validateDraft(current) {
+    const limit = 60 * 1024;
+    const text = current.draft.serialize(input.value);
+    const oversized = text.length > limit || text.length * 6 + 2 > limit && new TextEncoder().encode(JSON.stringify(text)).byteLength > limit;
+    const hideLimit = !oversized || !!warning.textContent;
+    if (tooLong.hidden !== hideLimit) tooLong.hidden = hideLimit;
+    if (warning.hidden !== !warning.textContent) warning.hidden = !warning.textContent;
+    const disabled = isBusy() || !!current.pending || input.readOnly || oversized || !input.value.trim() && !(current.attachments?.items().length ?? imageCount(current.card));
+    if (save.disabled !== disabled) save.disabled = disabled;
+  }
   function sync2() {
     const count = cards.length;
     node.hidden = !count && !edit && notice2.hidden;
@@ -9636,7 +9891,7 @@ function createQueue(act, focus2, target) {
       return;
     }
     const title2 = pause2 ? "일시 중지됨" : "대기 중";
-    const busy = !writable || !!removing || !!delivery;
+    const busy = isBusy();
     if (busy || edit || list.hidden) cancelDrag();
     for (const grip of list.querySelectorAll(".queue-grip")) {
       grip.disabled = !writable || !!edit;
@@ -9691,12 +9946,7 @@ function createQueue(act, focus2, target) {
       }
       copy2.hidden = !recovery;
       save.hidden = recovery;
-      const encoded = JSON.stringify(edit.draft.serialize(input.value));
-      const oversized = new TextEncoder().encode(encoded).byteLength > 60 * 1024;
-      tooLong.hidden = !oversized || !!warning.textContent;
-      const imageTotal = edit.attachments?.items().length ?? imageCount(edit.card);
-      save.disabled = busy || !!edit.pending || input.readOnly || oversized || !input.value.trim() && !imageTotal;
-      warning.hidden = !warning.textContent;
+      validateDraft(edit);
     }
   }
   function setFolded(value) {
@@ -9737,8 +9987,10 @@ function createQueue(act, focus2, target) {
     if (refocus && !disposed) focus2();
   }
   function sizeEditor() {
-    input.style.height = "auto";
-    input.style.height = input.scrollHeight + "px";
+    if (!nativeSizing) {
+      input.style.height = "auto";
+      input.style.height = input.scrollHeight + "px";
+    }
     const top = editor.offsetTop;
     const end = top + editor.offsetHeight;
     if (top < list.scrollTop) list.scrollTop = top;
@@ -9809,7 +10061,6 @@ function createQueue(act, focus2, target) {
     warning.textContent = "";
     render();
     input.focus({ preventScroll: true });
-    sizeEditor();
     void hold(edit, "acquire");
   }
   async function commit() {
@@ -9852,9 +10103,10 @@ function createQueue(act, focus2, target) {
     }
   }
   input.oninput = () => {
-    if (edit?.phase === "held") warning.textContent = "";
-    sync2();
-    sizeEditor();
+    if (!edit) return;
+    if (edit.phase === "held" && warning.textContent) warning.textContent = "";
+    validateDraft(edit);
+    if (!nativeSizing) sizeEditor();
   };
   input.onkeydown = (e) => {
     if (commands.keydown(e)) return;
@@ -10107,14 +10359,14 @@ function createQueue(act, focus2, target) {
       row.append(submit);
     }
     expand2(expanded.has(card.id));
-    widths.observe(text);
+    sizes.observe(text);
     return row;
   }
   function render() {
     cancelDrag();
     const scroll = list.scrollTop;
     const focused = list.contains(document.activeElement) && document.activeElement?.matches(".queue-grip") ? document.activeElement.parentElement?.dataset.queuedMessageId : void 0;
-    widths.disconnect();
+    sizes.disconnect();
     for (const child of Array.from(list.children)) if (child !== editor) child.remove();
     const before = edit && cards.findIndex((c) => c.id === edit?.card.id);
     if (edit && !editor.isConnected) list.append(editor);
@@ -10126,8 +10378,10 @@ function createQueue(act, focus2, target) {
     });
     for (const id of expanded) if (!cards.some((c) => c.id === id)) expanded.delete(id);
     sync2();
-    if (edit) sizeEditor();
-    else {
+    if (edit) {
+      if (nativeSizing) sizes.observe(editor);
+      else sizeEditor();
+    } else {
       list.scrollTop = scroll;
       if (focused)
         list.querySelectorAll(".queue-grip").forEach((b) => {
@@ -10172,7 +10426,7 @@ function createQueue(act, focus2, target) {
     disposed = true;
     commands.dispose();
     cancelDrag();
-    widths.disconnect();
+    sizes.disconnect();
     if (edit) {
       release2(edit);
       disposeAttachments(edit);
@@ -10230,7 +10484,7 @@ var queueCss = `
 .queue-images{gap:2px}
 .queue-heading{min-height:28px;flex-wrap:wrap}
 .queue-compose{border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--orca-card,var(--bg));box-shadow:0 1px 2px #0000000d}
-.queue-compose textarea{font:var(--chat-size)/var(--chat-line) var(--chat-font);padding:4px 8px;min-height:28px;max-height:min(calc(8lh + 8px),23cqh);overflow-y:auto}
+.queue-compose textarea{field-sizing:content;font:var(--chat-size)/var(--chat-line) var(--chat-font);padding:4px 8px;min-height:28px;max-height:min(calc(8lh + 8px),23cqh);overflow-y:auto}
 .queue-actions{justify-content:flex-end;margin-top:4px;gap:6px}
 .queue-actions .attachment-trigger{margin-right:auto}
 .queue-actions button:not(.attachment-trigger){height:32px;padding:0 10px;font-weight:500}
@@ -11062,8 +11316,8 @@ function suggestionField(input) {
     if (e.isTrusted && (e.detail === 0 || pressed === shown?.id)) accept();
     pressed = void 0;
   };
-  function keydown(e) {
-    if (!e.isTrusted || !acceptsSuggestionKey(e) || !accept()) return false;
+  function keydown(e, menuOpen2) {
+    if (!shown || !e.isTrusted || !acceptsSuggestionKey(e) || menuOpen2() || !accept()) return false;
     e.preventDefault();
     e.stopPropagation();
     return true;
@@ -11516,6 +11770,39 @@ function ago(ts) {
   if (mins < 1440) return Math.floor(mins / 60) + "시간";
   return Math.floor(mins / 1440) + "일";
 }
+function sameTreeRows(before, after, searchByState = false) {
+  if (before.length !== after.length) return false;
+  const old = [];
+  const next = [];
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i], b = after[i];
+    if (a.key !== b.key || a.name !== b.name || a.current !== b.current || a.children.length !== b.children.length)
+      return false;
+    old.push(...a.children);
+    next.push(...b.children);
+  }
+  for (let i = 0; i < old.length; i++) {
+    const a = old[i], b = next[i];
+    if (a.key !== b.key || a.name !== b.name || a.current !== b.current || a.branches.length !== b.branches.length || a.children.length !== b.children.length || !a.children.every(
+      (s, k) => sameSessionLabels(s, b.children[k]) && (!searchByState || s.state === b.children[k].state)
+    ))
+      return false;
+    const x = a.info, y = b.info;
+    if (x !== y && (x?.workspaceId !== y?.workspaceId || x?.project !== y?.project || x?.projectId !== y?.projectId || x?.main !== y?.main || x?.unread !== y?.unread || x?.sleeping !== y?.sleeping || x?.collapsed !== y?.collapsed || !!x?.lastActivityAt !== !!y?.lastActivityAt))
+      return false;
+    old.push(...a.branches);
+    next.push(...b.branches);
+  }
+  return true;
+}
+function updateAges(ages, worktrees2) {
+  for (const info of worktrees2) {
+    const node = ages.get(info.workspaceId);
+    if (!node || !info.lastActivityAt) continue;
+    const time2 = ago(info.lastActivityAt);
+    if (node.textContent !== time2) node.textContent = time2;
+  }
+}
 function terms(value) {
   return value.normalize().toLowerCase().match(/\S+/g) ?? [];
 }
@@ -11549,6 +11836,10 @@ function projectLines(project, query, text, folded) {
       branchKey: "branches:" + item.key
     };
     lines3.push(line);
+    if (!remaining.length && folded.has(line.branchKey)) {
+      line.count = item.branches.length;
+      continue;
+    }
     for (let i = item.branches.length - 1; i >= 0; i--)
       pending.push({ item: item.branches[i], parent: line });
   }
@@ -11594,7 +11885,7 @@ function guides(row, line) {
   for (let p = line.rail; p; p = p.rail)
     stroke("rail", "lineage-ancestor").style.setProperty("--ancestor", p.depth * indent + "px");
 }
-function workspaceCard(line, folded, toggle, surface) {
+function workspaceCard(line, folded, toggle, surface, ages) {
   const { item, name: name2, branchKey, count, chats } = line;
   const { info } = item;
   const picker2 = surface === "picker";
@@ -11630,7 +11921,11 @@ function workspaceCard(line, folded, toggle, surface) {
       )
     );
   }
-  if (info?.lastActivityAt) details.append(element("span", "lineage-age", ago(info.lastActivityAt)));
+  if (info?.lastActivityAt) {
+    const age = element("span", "lineage-age", ago(info.lastActivityAt));
+    ages.set(info.workspaceId, age);
+    details.append(age);
+  }
   if (interactive) {
     const key2 = chats.length ? item.key : branchKey;
     heading.ariaExpanded = String(expanded);
@@ -11840,16 +12135,12 @@ function label(s) {
 function sessionState(state) {
   return agentStatusLabel(state) ?? statusLabel(state);
 }
-function chatRow(s, selected, current) {
+function chatRow(s, selected, current, pick) {
   const row = element("div", "result compact-agent-row worktree-agent-row-hover");
   const agent = formatAgentTypeLabel(s.agent);
   const name2 = title(s);
-  const age = ago(s.updatedAt);
   const where = selected.indexOf(s.id);
   const location2 = s.id === current ? "현재" : where >= 0 ? where + 1 + "번 칸" : "";
-  const caption = [pinned.has(s.id) && "고정", agent, sessionState(s.state), age, location2].filter(Boolean).join(" · ");
-  row.title = name2 + "\n" + label(s) + " · " + caption;
-  row.setAttribute("aria-label", name2 + " · " + caption);
   if (s.id === current) {
     row.dataset.current = "true";
     row.setAttribute("aria-current", "true");
@@ -11857,11 +12148,36 @@ function chatRow(s, selected, current) {
   const line = element("span", "clip picker-content");
   line.append(element("span", "picker-name", name2));
   if (agent && agent !== name2) line.append(element("span", "picker-agent", " - " + agent));
-  row.append(agentStatusGlyph(s.state), agentGlyph(s.agent), line);
+  let session = s;
+  row.onclick = () => pick(session);
+  let status2 = agentStatusGlyph(s.state);
+  row.append(status2, agentGlyph(s.agent), line);
   if (pinned.has(s.id)) row.append(element("span", "picker-open", "고정"));
   if (location2) row.append(element("span", "picker-open", location2));
-  if (age) row.append(element("span", "picker-age", age));
-  return row;
+  let age;
+  const time2 = element("span", "picker-age");
+  function update(next) {
+    const text = ago(next.updatedAt);
+    const changed = session.state !== next.state;
+    session = next;
+    if (!changed && text === age) return;
+    if (changed) {
+      const fresh = agentStatusGlyph(next.state);
+      row.replaceChild(fresh, status2);
+      status2 = fresh;
+    }
+    if (age !== text) {
+      age = text;
+      time2.textContent = text;
+      if (!text) time2.remove();
+      else if (!time2.parentNode) row.append(time2);
+    }
+    const caption = [pinned.has(s.id) && "고정", agent, sessionState(next.state), text, location2].filter(Boolean).join(" · ");
+    row.title = name2 + "\n" + label(s) + " · " + caption;
+    row.setAttribute("aria-label", name2 + " · " + caption);
+  }
+  update(s);
+  return { row, update };
 }
 function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 = []) {
   const pane = origin.closest("[data-slot]");
@@ -11890,22 +12206,23 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   const notice2 = element("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요.");
   notice2.hidden = !partial2;
   box.append(notice2);
-  let tree;
+  let tree = sessionTree(sessions3, current, pinned, worktrees2);
+  const rows = /* @__PURE__ */ new Map();
+  const ages = /* @__PURE__ */ new Map();
   const searchIndex = /* @__PURE__ */ new Map();
-  function indexSessions() {
-    tree = sessionTree(sessions3, current, pinned, worktrees2);
-    searchIndex.clear();
-    for (const s of sessions3) {
-      const text = [
-        label(s),
-        title(s),
-        s.agent,
-        formatAgentTypeLabel(s.agent),
-        sessionState(s.state),
-        s.id
-      ];
-      searchIndex.set(s, text.join(" ").normalize().toLowerCase());
-    }
+  function searchText(s) {
+    const cached = searchIndex.get(s);
+    if (cached !== void 0) return cached;
+    const text = [
+      label(s),
+      title(s),
+      s.agent,
+      formatAgentTypeLabel(s.agent),
+      sessionState(s.state),
+      s.id
+    ].join(" ").normalize().toLowerCase();
+    searchIndex.set(s, text);
+    return text;
   }
   let query = [];
   const temporary = /* @__PURE__ */ new Set();
@@ -11929,30 +12246,27 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   function position2() {
     if (!anchor.isConnected) return dismiss(false);
     const rect = anchor.getBoundingClientRect();
+    const { innerWidth: innerWidth2, innerHeight: innerHeight2 } = window;
     const margin = 6;
-    const below = window.innerHeight - rect.bottom - 4 - margin;
+    const below = innerHeight2 - rect.bottom - 4 - margin;
     const above = rect.top - 4 - margin;
     const flip = below < 340 && above > below;
-    const height = Math.min(
-      430,
-      Math.max(150, flip ? above : below),
-      window.innerHeight - 2 * margin
-    );
-    const width = Math.min(pickerWidth, window.innerWidth - 2 * margin);
+    const height = Math.min(430, Math.max(150, flip ? above : below), innerHeight2 - 2 * margin);
+    const width = Math.min(pickerWidth, innerWidth2 - 2 * margin);
     box.style.width = width + "px";
     box.style.maxHeight = height + "px";
-    box.style.left = Math.max(margin, Math.min(Math.round(rect.left), window.innerWidth - margin - width)) + "px";
+    box.style.left = Math.max(margin, Math.min(Math.round(rect.left), innerWidth2 - margin - width)) + "px";
     const offset = Math.max(
       margin,
       Math.min(
-        Math.round(flip ? window.innerHeight - rect.top + 4 : rect.bottom + 4),
-        window.innerHeight - height - margin
+        Math.round(flip ? innerHeight2 - rect.top + 4 : rect.bottom + 4),
+        innerHeight2 - height - margin
       )
     );
     box.style.top = flip ? "auto" : offset + "px";
     box.style.bottom = flip ? offset + "px" : "auto";
   }
-  function highlight2(index, scroll = false) {
+  function highlight2(index, scroll = false, restoreTop) {
     if (!choices.length) return;
     function selected2(row2, on) {
       if (row2 instanceof HTMLButtonElement) row2.toggleAttribute("data-selected", on);
@@ -11963,6 +12277,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
     const row = choices[cursor].row;
     selected2(row, true);
     input.setAttribute("aria-activedescendant", row.id);
+    if (restoreTop !== void 0) list.scrollTop = restoreTop;
     if (scroll) {
       const bounds = list.getBoundingClientRect();
       const position3 = row.getBoundingClientRect();
@@ -11986,11 +12301,13 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
     row.onmousedown = (e) => e.preventDefault();
     return index;
   }
-  function draw2(keep) {
+  function draw2(keep, preserveScroll = false) {
     const folded = query.length ? temporary : collapsed.read(worktrees2);
     const scroll = keep ? list.scrollTop : 0;
     cursor = -1;
     choices.length = 0;
+    rows.clear();
+    ages.clear();
     input.removeAttribute("aria-activedescendant");
     const fragment = document.createDocumentFragment();
     list.classList.toggle("has-worktrees", !!worktrees2.length);
@@ -12012,7 +12329,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
       heading.setAttribute("aria-owns", group2.id);
     }
     for (const project of tree) {
-      const lines3 = projectLines(project, query, (s) => searchIndex.get(s), folded);
+      const lines3 = projectLines(project, query, searchText, folded);
       if (!lines3.length) continue;
       const frame2 = element("div", "picker-project");
       const heading = element("div", "picker-heading");
@@ -12043,7 +12360,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
       const badges = /* @__PURE__ */ new Map();
       for (const line of lines3) {
         const { depth, item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "picker");
+        const card = workspaceCard(line, folded, toggle, "picker", ages);
         const row = card.heading;
         group2.append(card.row);
         row.setAttribute("aria-level", String(depth + 2));
@@ -12069,12 +12386,13 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
         if (!card.expanded || !chats.length) continue;
         groupFor(row, card.group);
         for (const s of chats) {
-          const chat = chatRow(s, selected, current);
+          const view = chatRow(s, selected, current, choose2);
+          rows.set(s.id, view);
+          const chat = view.row;
           chat.setAttribute("aria-level", String(depth + 3));
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
           if (!query.length && s.id === current) target = chatIndex;
-          chat.onclick = () => choose2(s);
           card.group.append(chat);
         }
       }
@@ -12089,9 +12407,12 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
       fragment.append(empty);
     }
     list.replaceChildren(fragment);
-    list.scrollTop = scroll;
     const prior = keep ? choices.findIndex((choice) => choice.key === keep) : -1;
-    highlight2(prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat), true);
+    highlight2(
+      prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat),
+      !preserveScroll || prior < 0,
+      scroll
+    );
   }
   close2.onclick = () => dismiss();
   input.oninput = () => {
@@ -12101,17 +12422,23 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   };
   function update(latest, incomplete, catalogue = worktrees2) {
     if (signal.aborted) return;
-    notice2.hidden = !incomplete;
-    if (catalogue === worktrees2 && latest.length === sessions3.length && latest.every((s, i) => {
+    if (notice2.hidden !== !incomplete) notice2.hidden = !incomplete;
+    const unchanged = catalogue === worktrees2 && latest.length === sessions3.length && latest.every((s, i) => {
       const before = sessions3[i];
       return before.state === s.state && before.updatedAt === s.updatedAt && sameSessionLabels(before, s);
-    }))
-      return;
-    const selectedKey = choices[cursor]?.key;
-    sessions3 = latest;
-    worktrees2 = catalogue;
-    indexSessions();
-    draw2(selectedKey);
+    });
+    if (!unchanged) {
+      const prior = tree;
+      const sameMode = !!worktrees2.length === !!catalogue.length;
+      sessions3 = latest;
+      worktrees2 = catalogue;
+      tree = sessionTree(sessions3, current, pinned, worktrees2);
+      searchIndex.clear();
+      if (!sameMode || !sameTreeRows(prior, tree, query.length > 0))
+        return draw2(choices[cursor]?.key, true);
+    }
+    updateAges(ages, worktrees2);
+    for (const s of sessions3) rows.get(s.id)?.update(s);
   }
   box.onkeydown = (e) => {
     e.stopPropagation();
@@ -12158,7 +12485,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   document.addEventListener(
     "scroll",
     (e) => {
-      if (e.target !== list) position2();
+      if (e.target instanceof Node && e.target.contains(anchor)) position2();
     },
     { capture: true, signal }
   );
@@ -12166,7 +12493,6 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   origin.setAttribute("aria-expanded", "true");
   document.body.append(box);
   position2();
-  indexSessions();
   draw2();
   input.focus({ preventScroll: true });
   return { dismiss, update };
@@ -12209,7 +12535,7 @@ var pickerCss = `
 `;
 
 // editor/rail.ts
-function createRail(pick, close2, refresh) {
+function createRail(pick, close2, refresh, sessionFor) {
   const node = element("aside", "session-rail");
   node.setAttribute("aria-label", "그리드 세션");
   const header2 = element("div", "rail-head");
@@ -12251,6 +12577,7 @@ function createRail(pick, close2, refresh) {
   let sessions3 = [];
   let worktrees2 = [];
   let tree = [];
+  const ages = /* @__PURE__ */ new Map();
   const collapsed2 = branchFolds();
   const temporary = /* @__PURE__ */ new Set();
   let slots = [];
@@ -12259,6 +12586,11 @@ function createRail(pick, close2, refresh) {
   let rows = /* @__PURE__ */ new Map();
   let groups = /* @__PURE__ */ new Map();
   const visible2 = [];
+  const positions = /* @__PURE__ */ new Map();
+  function show(item) {
+    positions.set(item.row, visible2.length);
+    visible2.push(item);
+  }
   const empty = element("div", "picker-empty");
   empty.setAttribute("role", "status");
   let sending2 = /* @__PURE__ */ new Set();
@@ -12275,7 +12607,7 @@ function createRail(pick, close2, refresh) {
   function recoverable() {
     for (const id of removed) {
       if (!slots.includes(id)) {
-        const s = sessions3.find((row) => row.id === id);
+        const s = sessionFor(id);
         if (s) return s;
       }
     }
@@ -12365,17 +12697,18 @@ function createRail(pick, close2, refresh) {
     more.setAttribute("aria-haspopup", "dialog");
     wrap.append(row, more);
     row.onclick = () => {
-      const s = sessions3.find((item) => item.id === id);
+      const s = sessionFor(id);
       if (s && writable && !row.disabled) pick(s);
     };
     function menu() {
-      const s = sessions3.find((item) => item.id === id);
+      const s = sessionFor(id);
       if (!s || !writable || sending2.has(id)) return;
       const key2 = workspaceGroup(s);
       const index = active3, prior = slots[active3];
-      const canRun = () => writable && !sending2.has(id) && sessions3.some(
-        (next) => next.id === id && workspaceGroup(next) === key2 && next.agent === s.agent && next.title === s.title
-      );
+      const canRun = () => {
+        const next = sessionFor(id);
+        return writable && !sending2.has(id) && !!next && workspaceGroup(next) === key2 && next.agent === s.agent && next.title === s.title;
+      };
       sessionMenu(more, s, {
         canRun,
         pin: () => {
@@ -12420,7 +12753,7 @@ function createRail(pick, close2, refresh) {
     ].filter(Boolean).join(" · ");
     if (row.title !== tooltip) row.title = tooltip;
   }
-  function indexSessions() {
+  function indexSessions(projected) {
     const nextRows = /* @__PURE__ */ new Map();
     const nextGroups = /* @__PURE__ */ new Map();
     for (const s of sessions3) {
@@ -12454,7 +12787,7 @@ function createRail(pick, close2, refresh) {
     }
     rows = nextRows;
     groups = nextGroups;
-    tree = worktrees2.length ? sessionTree(sessions3, null, pinned, worktrees2) : [];
+    tree = projected ?? (worktrees2.length ? sessionTree(sessions3, null, pinned, worktrees2) : []);
     dirty2 = false;
   }
   function reconcile(parent2, children) {
@@ -12495,7 +12828,7 @@ function createRail(pick, close2, refresh) {
       const elements = [group2.firstElementChild];
       for (const s of children) {
         const item = rows.get(s.id);
-        visible2.push(item);
+        show(item);
         elements.push(item.wrap);
       }
       reconcile(group2, elements);
@@ -12530,7 +12863,7 @@ function createRail(pick, close2, refresh) {
       if (folded.has(project.key)) continue;
       for (const line of lines3) {
         const { item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "rail");
+        const card = workspaceCard(line, folded, toggle, "rail", ages);
         card.row.classList.add("rail-group");
         card.row.ariaLabel = line.name;
         card.heading.dataset.key = item.key;
@@ -12539,20 +12872,22 @@ function createRail(pick, close2, refresh) {
         if (!card.expanded) continue;
         for (const chat of chats) {
           const item2 = rows.get(chat.id);
-          visible2.push(item2);
+          show(item2);
           card.group.append(item2.wrap);
         }
       }
     }
     return sections;
   }
-  function draw2(reset = false) {
+  function draw2(reset = false, projected) {
     const focus2 = document.activeElement;
     const focused = focus2 instanceof HTMLButtonElement && list.contains(focus2) ? focus2 : null;
     const top = reset ? 0 : list.scrollTop;
-    if (dirty2) indexSessions();
+    if (dirty2) indexSessions(projected);
     const query = terms(search.value);
     visible2.length = 0;
+    positions.clear();
+    ages.clear();
     const sections = worktrees2.length ? projectSections(query) : flatSections(query);
     if (!sections.length) {
       const message = sessions3.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
@@ -12586,18 +12921,24 @@ function createRail(pick, close2, refresh) {
     }
     if (!writable || !visible2.length || e.target === collapse) return;
     if (e.key !== "Enter" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = visible2.map(({ row }) => row).filter((row) => !row.disabled);
-    if (!items.length || !(e.target === search || items.includes(e.target)))
-      return;
-    if (e.key === "Enter" && e.target === search) {
-      e.preventDefault();
-      if (!e.repeat) items[0].click();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const i = items.indexOf(e.target);
-      const next = e.key === "ArrowDown" ? i + 1 : i < 0 ? items.length - 1 : i - 1;
-      (items[next] ?? search).focus();
+    const step = e.key === "ArrowUp" ? -1 : 1;
+    let index = step < 0 ? visible2.length : -1;
+    if (e.target !== search) {
+      if (e.key === "Enter" || !(e.target instanceof HTMLButtonElement) || e.target.disabled)
+        return;
+      const current = positions.get(e.target);
+      if (current === void 0) return;
+      index = current;
     }
+    do
+      index += step;
+    while (visible2[index]?.row.disabled);
+    const next = visible2[index]?.row;
+    if (!next && e.target === search) return;
+    e.preventDefault();
+    if (e.key === "Enter") {
+      if (!e.repeat) next?.click();
+    } else (next ?? search).focus();
   };
   function update(next, selected, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set(), catalogue = worktrees2) {
     if (incomplete !== partial2) {
@@ -12605,27 +12946,37 @@ function createRail(pick, close2, refresh) {
       notify();
     }
     sending2 = inFlight;
-    if (worktrees2 !== catalogue) {
-      worktrees2 = catalogue;
-      dirty2 = true;
-    }
-    if (!dirty2 && next !== sessions3) {
-      dirty2 = next.length !== sessions3.length;
-      for (let i = 0; !dirty2 && i < next.length; i++) {
-        const s = next[i], prev = sessions3[i];
-        dirty2 = !sameSessionLabels(s, prev);
-        if (!dirty2 && s.state !== prev.state) {
-          if (node.hidden) dirty2 = true;
-          else updateStatus(rows.get(s.id), s);
+    let projected;
+    if (!dirty2 && (next !== sessions3 || worktrees2 !== catalogue)) {
+      dirty2 = worktrees2 !== catalogue || next.length !== sessions3.length || next.some(
+        (s, i) => !sameSessionLabels(s, sessions3[i]) || worktrees2.length && s.updatedAt !== sessions3[i].updatedAt
+      );
+      if (dirty2 && worktrees2.length && catalogue.length && !node.hidden) {
+        projected = sessionTree(next, null, pinned, catalogue);
+        dirty2 = !sameTreeRows(tree, projected);
+        if (!dirty2) tree = projected;
+      }
+      if (!dirty2) {
+        if (!node.hidden) updateAges(ages, catalogue);
+        for (let i = 0; i < next.length; i++) {
+          const s = next[i];
+          if (!projected && sessions3[i].state === s.state) continue;
+          const item = rows.get(s.id);
+          if (node.hidden) {
+            dirty2 = true;
+            break;
+          }
+          if (item.indicator.dataset.state !== s.state) updateStatus(item, s);
         }
       }
     }
+    worktrees2 = catalogue;
     sessions3 = next;
     slots = selected;
     active3 = index;
     writable = enabled;
     if (node.hidden) return;
-    if (dirty2) draw2();
+    if (dirty2) draw2(false, projected);
     else markSlots();
   }
   return { node, search, update, remember, reopen };
@@ -13122,9 +13473,13 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
   root2.classList.add("dragging");
   document.body.append(ghost);
   let point = down;
+  let drawn;
   let alt = down.altKey;
   let current;
   let frame2 = 0;
+  function sameTarget2(next) {
+    return next?.target === current?.target && next?.zone === current?.zone && next?.outer === current?.outer;
+  }
   function target(event, outer) {
     const x = event.clientX - view.left;
     const y = event.clientY - view.top;
@@ -13133,9 +13488,13 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
   }
   function paint() {
     frame2 = 0;
+    const x = point.clientX - view.left, y = point.clientY - view.top;
+    if (x >= 0 && x <= width && y >= 0 && y <= height) {
+      const dx = scrollStep(x, width), dy = scrollStep(y, height);
+      if (dx || dy) stage3.scrollBy(dx, dy);
+    }
     const next = target(point, alt);
-    ghost.style.transform = `translate3d(${point.clientX - offsetX}px,${point.clientY - offsetY}px,0)`;
-    if (next?.target !== current?.target || next?.zone !== current?.zone || next?.outer !== current?.outer) {
+    if (!sameTarget2(next)) {
       current = next;
       const box = next && actions.preview(next);
       anchor?.removeAttribute("data-drop-target");
@@ -13155,10 +13514,10 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
         if (!overlay.isConnected) root2.append(overlay);
       } else overlay.remove();
     }
-    const x = point.clientX - view.left, y = point.clientY - view.top;
-    if (x < 0 || x > width || y < 0 || y > height) return;
-    const dx = scrollStep(x, width), dy = scrollStep(y, height);
-    if (dx || dy) stage3.scrollBy(dx, dy);
+    if (drawn !== point) {
+      ghost.style.transform = `translate3d(${point.clientX - offsetX}px,${point.clientY - offsetY}px,0)`;
+      drawn = point;
+    }
   }
   function schedule() {
     if (!frame2) frame2 = requestAnimationFrame(paint);
@@ -13180,6 +13539,7 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
     },
     drop(event) {
       const next = target(event, event.altKey);
+      if (sameTarget2(next) && overlay.isConnected) return next;
       return next && actions.preview(next) ? next : void 0;
     }
   };
@@ -13400,7 +13760,8 @@ var rail = createRail(
         return;
       }
     }
-  }
+  },
+  (id) => lookup.get(id)
 );
 rail.node.id = "grid-sessions";
 rail.node.hidden = true;
@@ -13428,10 +13789,17 @@ var filesPane = createFilePane(
   },
   () => valid2 && !doc.readOnly && !muted
 );
-var doc = await start();
+var [doc, railOpen] = await Promise.all([
+  start(),
+  compact.matches ? false : orca.storage.get(railKey).catch(() => false)
+]);
 var board = { version: 1, slots: [null], splits: {} };
 var valid2 = false;
 var muted = false;
+function suspended() {
+  return document.hidden || pageHidden() && !document.hasFocus();
+}
+var parked = suspended();
 var storageKey = "";
 var write = createWriter(orca.storage);
 var sharedLayout;
@@ -13468,6 +13836,8 @@ var lookup = /* @__PURE__ */ new Map();
 var lastList = 0;
 var online = false;
 var listFlight;
+var readingChoices = false;
+var choicesAfter = -Infinity;
 var cells2 = [];
 var quiet = visibleWorkspaces(
   stage2,
@@ -13504,9 +13874,14 @@ function closeRail() {
   showRail(false);
   giveFocus(active2);
 }
+function refreshChoices() {
+  if (muted || suspended() || !valid2 || !online) return;
+  if (!listFlight && performance.now() >= choicesAfter) void poll(true, "inventory");
+  void refreshWorktrees();
+}
 function showRail(open, interactive = true) {
   rail.node.hidden = !open;
-  if (open) void refreshWorktrees();
+  if (open && interactive) refreshChoices();
   railButton.hidden = open;
   railButton.setAttribute("aria-expanded", String(open));
   updateRail();
@@ -13631,7 +14006,7 @@ function choose(index, anchor) {
   sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
-  void refreshWorktrees();
+  refreshChoices();
   const gen = revision;
   sessionPicker = picker(
     sessions2,
@@ -13675,10 +14050,12 @@ function setBoard({ board: next, active: index }) {
     position();
     return;
   }
+  const moved = prepareMove(cells2);
   board = next;
   active2 = Math.max(0, Math.min(index, slots.length - 1));
   operationError = "";
   draw();
+  moved?.(cells2);
   persist();
   rememberFocus();
   return true;
@@ -13715,8 +14092,10 @@ function toggleZoom(index) {
   sessionPicker?.dismiss();
   menuClose?.();
   focus(index);
+  const moved = prepareMove(cells2);
   zoomed = !zoomed;
   position();
+  moved?.(cells2);
   const cell = cells2[index];
   cell.node.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (!cell.input.disabled) giveFocus(index);
@@ -13752,8 +14131,11 @@ function layoutMenu(cell) {
   });
 }
 document.addEventListener("keydown", (e) => {
-  if (e.isComposing || e.keyCode === 229 || menuOpen() || !cells2[active2] || root.matches(".dragging,.resizing"))
-    return;
+  if (e.isComposing || e.keyCode === 229 || !cells2[active2]) return;
+  const reopen = e.isTrusted && e.metaKey && e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyT" && !e.repeat;
+  const navigate = e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey;
+  if (e.key !== "Escape" && !reopen && !navigate) return;
+  if (menuOpen() || root.matches(".dragging,.resizing")) return;
   if (e.key === "Escape" && cells2[active2].reply.active() && !cells2[active2].input.disabled) {
     e.preventDefault();
     cells2[active2].reply.clear();
@@ -13765,12 +14147,12 @@ document.addEventListener("keydown", (e) => {
     toggleZoom(active2);
     return;
   }
-  if (e.isTrusted && e.metaKey && e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyT" && !e.repeat && writeable() && !filesPaneFocused()) {
+  if (reopen && writeable() && !filesPaneFocused()) {
     e.preventDefault();
     void rail.reopen();
     return;
   }
-  if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) return;
+  if (!navigate) return;
   if (e.code.startsWith("Arrow")) {
     const { boxes } = geometry(boardTree(board), stage2.clientWidth, stage2.clientHeight);
     giveFocus(neighbor(boxes, active2, e.code));
@@ -13874,7 +14256,7 @@ var Cell = class {
     this.stream.addEventListener(
       "wheel",
       (event) => {
-        if (event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || event.deltaY >= 0 || Math.abs(event.deltaX) > Math.abs(event.deltaY) || this.stream.scrollTop > (this.historyStatus.hidden ? 1 : 600) || !this.older)
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || event.deltaY >= 0 || Math.abs(event.deltaX) > Math.abs(event.deltaY) || this.stream.scrollTop > (this.historyStatus.hidden ? 1 : 600) || !this.older && !this.historyStart)
           return;
         for (let node = event.target; node && node !== this.stream; node = node.parentElement) {
           if (node.scrollHeight <= node.clientHeight) continue;
@@ -13887,6 +14269,8 @@ var Cell = class {
       { passive: true }
     );
     this.stream.addEventListener("keydown", (event) => {
+      if (event.key === "Home" || (event.ctrlKey || event.metaKey) && event.code === "KeyA")
+        this.showLoadedHistory();
       if (event.target === this.stream && this.stream.scrollTop <= 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && ["PageUp", "ArrowUp", "Home"].includes(event.key))
         void this.fetchOlder();
     });
@@ -13894,24 +14278,28 @@ var Cell = class {
       if (this.node.hidden || !this.stream.clientHeight) return;
       const top = this.stream.scrollTop;
       const gap = this.stream.scrollHeight - this.stream.clientHeight - top;
-      if (gap <= 4) this.following = true;
-      else if (top < this.previousTop) this.following = false;
-      this.bottom.hidden = gap < 48 && this.unreadFrom === void 0;
-      if (this.historyStatus.hidden && top < this.previousTop && top < 600 && (!this.following || top <= 1))
+      if (gap <= 4) {
+        if (top > this.previousTop) this.resumeFollowing();
+        else this.following = !this.olderRequest;
+      } else if (top < this.previousTop) this.following = false;
+      const atBottom = gap < 48 && this.unreadFrom === void 0;
+      if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
+      if (this.historyStatus.hidden && !this.following && top < this.previousTop && top < 600)
         void this.fetchOlder();
-      if (!this.olderRequest && (top > 600 || this.following)) this.historyStatus.hidden = true;
+      if (!this.historyStatus.hidden && !this.olderRequest && (top > 600 || this.following))
+        this.historyStatus.hidden = true;
       this.previousTop = top;
       if (this.following && this.unreadFrom !== void 0 && !this.node.hidden && active2 === this.index && !document.hidden) {
         this.clearUnread();
       }
     };
     this.bottom.hidden = true;
-    this.bottom.onclick = () => {
-      this.following = true;
-      this.clearUnread();
-      this.end();
-    };
-    this.observer = new ResizeObserver(() => this.end());
+    this.bottom.onclick = () => this.followLatest();
+    this.observer = new ResizeObserver(() => {
+      if (this.historyStart && this.stream.clientHeight && this.stream.scrollHeight < this.stream.clientHeight + 600)
+        this.showLoadedHistory();
+      else this.end();
+    });
     this.observer.observe(this.stream);
     this.node.addEventListener("keydown", this.questions.keydown);
     const compose = this.compose;
@@ -13995,15 +14383,16 @@ var Cell = class {
     this.input.onselect = remember;
     this.input.oninput = syncInput;
     this.input.onkeydown = (e) => {
-      if (this.commands.keydown(e)) return;
-      if (e.isTrusted && !this.editing && !e.isComposing && e.keyCode !== 229 && !e.altKey && !menuOpen()) {
+      if (this.commands.keydown(e) || this.editing || e.isComposing || e.keyCode === 229) return;
+      const steer = (e.metaKey || e.ctrlKey) && e.key === "Enter";
+      if (e.isTrusted && !e.altKey && (e.key === "Escape" || steer) && !menuOpen()) {
         if (e.key === "Escape" && this.turnKey && !this.reply.active() && !zoomed && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
           e.preventDefault();
           e.stopPropagation();
           if (!e.repeat) void this.interrupt(true);
           return;
         }
-        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        if (steer) {
           e.preventDefault();
           e.stopPropagation();
           if (!e.repeat) {
@@ -14014,8 +14403,8 @@ var Cell = class {
           return;
         }
       }
-      if (!this.editing && !menuOpen() && this.suggestion.keydown(e)) return;
-      if (!this.editing && !e.isComposing && e.keyCode !== 229 && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !this.attachments.items().length && (e.key === "ArrowUp" || e.key === "ArrowDown") && (this.recalled || !this.input.value && e.key === "ArrowUp") && visualEdge(this.input, e.key === "ArrowUp" ? "start" : "end")) {
+      if (this.suggestion.keydown(e, menuOpen)) return;
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !this.attachments.items().length && (this.recalled || !this.input.value && e.key === "ArrowUp") && visualEdge(this.input, e.key === "ArrowUp" ? "start" : "end")) {
         const items = this.recalled?.items ?? recallItems(this.entries);
         if (items.length) {
           e.preventDefault();
@@ -14032,8 +14421,7 @@ var Cell = class {
           return;
         }
       }
-      if (this.editing || e.isComposing || e.keyCode === 229 || e.key !== "Enter" || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey)
-        return;
+      if (e.key !== "Enter" || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
       e.preventDefault();
       if (e.isTrusted && !e.repeat) void this.submit();
     };
@@ -14043,7 +14431,6 @@ var Cell = class {
     this.stop.onclick = (e) => {
       if (e.isTrusted && e.detail < 2) void this.interrupt();
     };
-    this.send.title = "Enter로 전송 · Shift+Enter로 줄바꿈";
     this.update();
   }
   id;
@@ -14126,11 +14513,13 @@ var Cell = class {
   version;
   liveRevision;
   entries = [];
+  historyStart = 0;
   scope;
   older;
+  historyKey;
   olderRequest;
   historyStatus = element("div", "history-status");
-  expandedHistory = false;
+  expandedHistory;
   renderState = { state: "", truncated: false };
   settings;
   optionsRead = 0;
@@ -14339,7 +14728,8 @@ var Cell = class {
     }),
     () => {
       this.following = false;
-    }
+    },
+    () => this.showLoadedHistory()
   );
   restoring = false;
   backupWarning = "";
@@ -14408,6 +14798,16 @@ var Cell = class {
     const allowed = this.id && this.live && online && !this.stale && !this.disposed && !this.editing && !this.changingOption && this.questions.node.hidden && !this.queue.editing() && !this.queueView?.cards.length && !this.queueView?.pause && !this.attachments.items().length && !this.draft.uncertain && !sending.has(this.id) && this.observedState === "done" && this.promptSuggestion?.id !== this.submittedSuggestion;
     this.suggestion.update(allowed ? this.promptSuggestion : void 0);
   }
+  resumeFollowing() {
+    if (this.expandedHistory || this.olderRequest) this.expandedHistory = "returned";
+    this.cancelOlder();
+    this.following = true;
+  }
+  followLatest() {
+    this.resumeFollowing();
+    this.clearUnread();
+    this.end();
+  }
   end() {
     if (this.following && !this.disposed) {
       this.stream.scrollTop = this.stream.scrollHeight;
@@ -14424,13 +14824,18 @@ var Cell = class {
     if (divider) {
       this.observer.unobserve(divider);
       divider.remove();
+      if (this.following) this.previousTop = this.stream.scrollTop;
     }
   }
   rememberDraft() {
     if (!this.loaded) return;
     this.draft.position = [this.input.selectionStart, this.input.selectionEnd];
     if (!this.node.hidden)
-      this.draft.scroll = { following: this.following, top: this.stream.scrollTop };
+      this.draft.scroll = {
+        following: this.following,
+        top: this.stream.scrollTop,
+        firstItem: this.historyStart ? this.entries[this.historyStart].itemId : void 0
+      };
   }
   restoreDraft(next) {
     this.rememberDraft();
@@ -14472,7 +14877,8 @@ var Cell = class {
   update() {
     const id = this.id;
     const s = id && lookup.get(id);
-    const info = s ? title(s) : this.id ? "세션 다시 선택" : "세션 선택";
+    const restoring = !!id && !s && !lastList;
+    const info = s ? title(s) : restoring ? "불러오는 중…" : id ? "세션 다시 선택" : "세션 선택";
     const label2 = info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
     const signature = label2 + (s ? s.state : "");
     if (signature !== this.lastLabel) {
@@ -14490,26 +14896,29 @@ var Cell = class {
       this.workspaceButton.title = this.workspaceLabel.textContent + " · 원본 채팅 열기";
     }
     const working = s && (this.observedState ?? s.state) === "working";
-    this.state.textContent = s && !this.loaded && !this.stale ? "불러오는 중…" : s && (this.observedState ?? s.state) !== "done" && (this.observedState ?? s.state) !== "idle" ? statusLabel(this.observedState ?? s.state) : "";
-    this.state.title = this.live ? "실시간 응답 연결됨" : "저장된 대화 자동 갱신";
-    this.context.hidden = !this.settings;
+    const state = s && !this.loaded && !this.stale ? "불러오는 중…" : s && (this.observedState ?? s.state) !== "done" && (this.observedState ?? s.state) !== "idle" ? statusLabel(this.observedState ?? s.state) : "";
+    if (this.state.textContent !== state) this.state.textContent = state;
+    const liveTitle = this.live ? "실시간 응답 연결됨" : "저장된 대화 자동 갱신";
+    if (this.state.title !== liveTitle) {
+      this.state.title = liveTitle;
+      this.streamButton.setAttribute("aria-pressed", String(this.live));
+      this.streamButton.title = liveTitle + " · 연결 설정";
+      this.streamButton.setAttribute("aria-label", this.streamButton.title);
+    }
     this.workspaceButton.disabled = !this.queueView?.key || !online;
-    this.streamButton.setAttribute("aria-pressed", String(this.live));
-    this.streamButton.title = this.state.title + " · 연결 설정";
-    this.streamButton.setAttribute("aria-label", this.streamButton.title);
     this.recentButton.hidden = this.index !== board.slots.indexOf(null) || !online || !sessions2.length;
     this.recentButton.disabled = !writeable();
-    this.send.title = working ? "대기열에 추가 (Enter)" : "전송 (Enter) · 줄바꿈 (Shift+Enter)";
     const mode = working ? "queued" : "send";
     if (this.send.dataset.mode !== mode) {
       this.send.dataset.mode = mode;
+      this.send.title = working ? "대기열에 추가 (Enter)" : "전송 (Enter) · 줄바꿈 (Shift+Enter)";
       this.send.setAttribute("aria-label", working ? "대기열에 추가" : "메시지 전송");
       this.send.replaceChildren(icon("send"));
     }
     this.finder.button.hidden = !s;
     this.change.disabled = this.remove.disabled = this.pick.disabled = !writeable() || !!(id && sending.has(id));
     this.remove.hidden = board.slots.length === 1 && !this.id;
-    this.empty.hidden = !!s;
+    this.empty.hidden = !!s || restoring;
     this.body.hidden = this.foot.hidden = !s;
     const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
     this.questions.update(
@@ -14520,8 +14929,6 @@ var Cell = class {
     this.input.disabled = blocked || this.questions.blocking();
     if (this.input.disabled || !online || this.stale) this.commands.close();
     this.reply.setDisabled(this.input.disabled);
-    this.where.hidden = !!this.settings;
-    this.state.hidden = !!this.settings && !this.stale;
     if (s && this.draft.pick && s.agent !== this.draft.pick.pickedFromAgent) {
       this.draft.pick = void 0;
       this.commands.reset();
@@ -14532,6 +14939,10 @@ var Cell = class {
       ++this.optionRevision;
       this.optionsRead = 0;
     }
+    if (this.context.hidden !== !this.settings) this.context.hidden = !this.settings;
+    if (this.where.hidden !== !!this.settings) this.where.hidden = !!this.settings;
+    const hideState = !!this.settings && !this.stale;
+    if (this.state.hidden !== hideState) this.state.hidden = hideState;
     const queuedAgent = this.queueView?.cards.find(
       (card) => card.targetAgent && s && card.targetAgent !== s.agent
     )?.targetAgent;
@@ -14559,7 +14970,7 @@ var Cell = class {
     }
     this.note.replaceChildren();
     const warning = this.stale || this.draft.uncertain && this.draft.note || this.backupWarning || this.fileNotice || this.draft.note || (this.queueOffline && this.draft.scope ? "대화 연결을 확인 중이에요. 초안은 그대로 유지돼요." : this.queueOffline ? "기본 대화 모드 · 대기열 연결 중" : "") || (this.queueView?.cards.length ? "" : this.waitNotice) || "";
-    this.note.hidden = !warning;
+    if (this.note.hidden !== !warning) this.note.hidden = !warning;
     this.note.classList.toggle("error", !!this.stale || !!this.draft.uncertain);
     if (warning) this.note.textContent = warning;
     if (id && this.draft.uncertain) {
@@ -14683,10 +15094,7 @@ var Cell = class {
     else this.renderHistory();
     return true;
   }
-  async refresh(force = false) {
-    const id = this.id;
-    const s = id && lookup.get(id);
-    if (!id || !s || this.disposed || !online || this.node.hidden) return;
+  refreshOptions(id) {
     if (!this.changingOption && !this.options.picking() && !this.slash.busy() && Date.now() - this.optionsRead > 8e3) {
       this.optionsRead = Date.now();
       const generation = ++this.optionRevision;
@@ -14709,6 +15117,12 @@ var Cell = class {
         }
       );
     }
+  }
+  async refresh(force = false) {
+    const id = this.id;
+    const s = id && lookup.get(id);
+    if (!id || !s || this.disposed || !online || this.node.hidden) return;
+    if (this.loaded) this.refreshOptions(id);
     if (this.readPending) {
       this.again = this.again || force;
       return;
@@ -14730,9 +15144,15 @@ var Cell = class {
         if (this.disposed || this.id !== id || !lookup.has(id)) throw { code: "cancelled" };
         this.again = false;
         this.readPending = [];
+        const trim = this.expandedHistory === "returned" && this.canTrimHistory();
         return orca.plugin.request(
           "grid.read",
-          { id, limit: 100, ...this.version ? { ifVersion: this.version } : {} },
+          {
+            id,
+            limit: 100,
+            ...this.version && !trim ? { ifVersion: this.version } : {},
+            ...!this.loaded || trim ? { retainHistory: false } : this.olderRequest || this.expandedHistory ? { retainHistory: true } : {}
+          },
           { timeoutMs: 3e4 }
         );
       });
@@ -14771,10 +15191,13 @@ var Cell = class {
           this.optionsRead = 0;
         }
         this.fileNotice = "";
-        this.expandedHistory = false;
-        this.cancelOlder();
         this.unreadFrom = void 0;
         this.recalled = void 0;
+      }
+      if (this.scope !== data.scope || this.historyKey !== data.historyKey) {
+        this.expandedHistory = void 0;
+        this.cancelOlder();
+        this.historyKey = data.historyKey;
       }
       if (first) {
         this.receipt = void 0;
@@ -14784,15 +15207,19 @@ var Cell = class {
       }
       this.scope = data.scope;
       if (data.scope) void filesPane.resume(id, data.scope);
-      if (this.expandedHistory && data.entries.length) {
-        const firstId = data.entries[0].itemId;
+      if (this.expandedHistory === "returned" && this.canTrimHistory())
+        this.expandedHistory = void 0;
+      if (this.expandedHistory || this.olderRequest) {
+        const firstId = data.entries[0]?.itemId;
         const overlap = firstId ? this.entries.findIndex((row) => row.itemId === firstId) : -1;
-        if (overlap >= 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
-        else this.expandedHistory = false;
+        if (overlap < 0) {
+          this.expandedHistory = void 0;
+          this.cancelOlder();
+        } else if (overlap > 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
       }
-      if (!this.expandedHistory) this.older = data.older;
-      const scroll = this.stream.scrollTop;
-      const edge = this.stream.getBoundingClientRect().top;
+      if (!this.expandedHistory && !this.olderRequest) this.older = data.older;
+      const scroll = this.following ? 0 : this.stream.scrollTop;
+      const edge = this.following ? 0 : this.stream.getBoundingClientRect().top;
       const anchor = !this.following && !first ? Array.from(this.stream.children).find(
         (n) => n.getBoundingClientRect().bottom > edge + 1
       ) : void 0;
@@ -14807,6 +15234,13 @@ var Cell = class {
           this.bottom.classList.add("has-unread");
           this.bottom.replaceChildren(icon("down"), document.createTextNode("새 메시지"));
         }
+      }
+      if (first && this.following && this.finder.bar.hidden) {
+        this.historyStart = recentHistoryStart(data.entries, data.activeTurn);
+      } else if (first || this.historyStart) {
+        const firstShown = first ? this.draft.scroll?.firstItem : this.entries[this.historyStart].itemId;
+        const next = firstShown ? data.entries.findIndex((row) => row.itemId === firstShown) : 0;
+        this.historyStart = this.finder.bar.hidden ? recentHistoryStart(data.entries, data.activeTurn, Math.min(next, this.unreadFrom ?? next)) : 0;
       }
       this.entries = data.entries;
       this.live = !!data.live;
@@ -14839,7 +15273,8 @@ var Cell = class {
           this.stream.scrollTop += anchor.getBoundingClientRect().top - offset;
         } else this.stream.scrollTop = first ? this.draft.scroll?.top ?? 0 : scroll;
         this.bottom.hidden = this.unreadFrom === void 0 && this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
-      } else this.end();
+      }
+      if (first) this.refreshOptions(id);
       received2 = data.liveRevision;
     } catch (e) {
       if (this.disposed) return;
@@ -14871,7 +15306,8 @@ var Cell = class {
     }
   }
   renderHistory() {
-    renderTranscript(this.stream, this.entries, {
+    const entries = this.historyStart ? this.entries.slice(this.historyStart) : this.entries;
+    renderTranscript(this.stream, entries, {
       ...this.renderState,
       observer: this.observer,
       context: this.id && this.scope ? { id: this.id, scope: this.scope } : void 0,
@@ -14881,15 +15317,27 @@ var Cell = class {
         this.reply.set(author, text, row);
         this.input.focus({ preventScroll: true });
       },
-      unreadFrom: this.unreadFrom,
-      older: !!this.older
+      unreadFrom: this.unreadFrom === void 0 ? void 0 : this.unreadFrom - this.historyStart,
+      older: !!this.older || this.historyStart > 0
     });
     this.finder.update();
+  }
+  canTrimHistory() {
+    if (!this.following || this.olderRequest || !this.finder.bar.hidden) return false;
+    const focus2 = document.activeElement;
+    if (focus2 !== this.stream && this.stream.contains(focus2)) return false;
+    const selection = document.getSelection();
+    return !selection || selection.isCollapsed || !selection.containsNode(this.stream, true);
   }
   cancelOlder() {
     this.olderRequest?.abort();
     this.olderRequest = void 0;
     this.historyStatus.hidden = true;
+  }
+  showLoadedHistory() {
+    if (!this.historyStart) return;
+    this.historyStart = 0;
+    this.prependHistory();
   }
   prependHistory(entries) {
     const stream = this.stream;
@@ -14899,10 +15347,12 @@ var Cell = class {
     );
     const offset = anchor?.getBoundingClientRect().top;
     const height = stream.scrollHeight, top = stream.scrollTop;
-    this.entries = [...entries, ...this.entries];
-    this.expandedHistory = true;
-    this.renderState.truncated = false;
-    if (this.unreadFrom !== void 0) this.unreadFrom += entries.length;
+    if (entries) {
+      this.entries = [...entries, ...this.entries];
+      this.expandedHistory = "reading";
+      this.renderState.truncated = false;
+      if (this.unreadFrom !== void 0) this.unreadFrom += entries.length;
+    }
     this.renderHistory();
     if (this.following) this.end();
     else {
@@ -14914,6 +15364,11 @@ var Cell = class {
     }
   }
   async fetchOlder() {
+    if (this.historyStart) {
+      this.following = false;
+      this.showLoadedHistory();
+      return;
+    }
     const id = this.id, scope = this.scope;
     if (!id || !scope || !this.older || this.olderRequest || this.disposed || this.node.hidden || !online || document.hidden || muted)
       return;
@@ -14936,12 +15391,11 @@ var Cell = class {
         const result = await readWithRetry(
           async () => {
             await requestSlot();
-            if (!active3() || this.older !== token) return;
+            if (!active3()) return;
             return orca.plugin.request("grid.older", { id, token }, { signal: controller.signal });
           }
         );
         if (!active3()) return;
-        if (this.older !== token) continue;
         if (!result || result.id !== id || result.scope !== scope) return;
         const ids2 = new Set(this.entries.map((entry) => entry.itemId));
         const rows = result.entries.filter(({ itemId }) => {
@@ -14954,7 +15408,7 @@ var Cell = class {
           this.prependHistory(rows);
           break;
         }
-        this.expandedHistory = true;
+        this.expandedHistory = "reading";
         if (this.following) break;
       }
     } catch {
@@ -15161,8 +15615,7 @@ var Cell = class {
       const receipt = response.delivery === "admitted_queued" ? steer && !pick ? "전달 요청됨" : "대기열에 추가했어요." : "전송됨";
       owner.note = receipt;
       if (response.requestId) void this.followTurn(id, response.requestId);
-      this.clearUnread();
-      this.following = true;
+      this.followLatest();
       setTimeout(() => {
         if (owner.note === receipt) {
           owner.note = void 0;
@@ -15202,7 +15655,7 @@ var Cell = class {
 var visibleKey;
 var visibleAt = 0;
 function reportVisible() {
-  const ids2 = muted || document.hidden ? [] : cells2.flatMap((c) => c.id && !c.node.hidden ? [c.id] : []);
+  const ids2 = muted || suspended() ? [] : cells2.flatMap((c) => c.id && !c.node.hidden ? [c.id] : []);
   const key2 = JSON.stringify(ids2);
   const now = performance.now();
   if (key2 === visibleKey && now - visibleAt < 1e4) return;
@@ -15213,7 +15666,7 @@ function reportVisible() {
   });
 }
 orca.plugin.on("grid.changed", ({ ids: ids2, appends }) => {
-  if (muted || document.hidden || !Array.isArray(ids2)) return;
+  if (muted || suspended() || !Array.isArray(ids2)) return;
   const patches = [];
   for (const cell of cells2) {
     if (!cell.id || cell.node.hidden || !ids2.includes(cell.id)) continue;
@@ -15233,6 +15686,9 @@ orca.plugin.on("grid.changed", ({ ids: ids2, appends }) => {
     else cell.stream.scrollTop = top;
   }
 });
+function followLayoutChange() {
+  for (const cell of cells2) if (!cell.node.hidden && cell.loaded) cell.end();
+}
 function position() {
   cells2.forEach((cell, i) => {
     const hidden = cell.node.hidden;
@@ -15263,13 +15719,21 @@ function position() {
   root.style.minWidth = min.width + "px";
   root.style.minHeight = min.height + "px";
   const nodes = shown.map((c) => c.node);
-  if (layout?.reuse(nodes, tree)) return;
-  disposeLayout();
-  layout = layoutGrid(root, nodes, tree, (next) => {
-    if (!writeable() || zoomed) return;
-    board = saveTree(board, next);
-    persist();
-  });
+  if (!layout?.reuse(nodes, tree)) {
+    disposeLayout();
+    layout = layoutGrid(
+      root,
+      nodes,
+      tree,
+      (next) => {
+        if (!writeable() || zoomed) return;
+        board = saveTree(board, next);
+        persist();
+      },
+      followLayoutChange
+    );
+  }
+  followLayoutChange();
 }
 function draw() {
   menuClose?.();
@@ -15334,12 +15798,14 @@ async function load4(text) {
     return;
   }
   try {
-    const restored = await restore(orca.storage, seed);
+    const key2 = layoutKey(seed);
+    const [restored, index] = await Promise.all([
+      restore(orca.storage, seed),
+      orca.storage.get(key2 + ".focus").catch(() => null)
+    ]);
     if (gen !== revision) return;
-    storageKey = layoutKey(seed);
+    storageKey = key2;
     board = restored;
-    const index = await orca.storage.get(focusKey()).catch(() => null);
-    if (gen !== revision) return;
     active2 = typeof index === "number" && Number.isInteger(index) && index >= 0 && index < board.slots.length ? index : 0;
   } catch {
     if (gen !== revision) return;
@@ -15364,8 +15830,11 @@ async function load4(text) {
 var welcome = offerStreamWelcome(
   () => !muted && online && writeable() && !menuOpen() && !document.hidden && board.slots.every((slot) => !slot)
 );
-function poll(force = false, changedAgent) {
+function poll(force = false, target) {
+  if (listFlight && readingChoices && force && target !== "inventory")
+    return listFlight.then(() => poll(true, target));
   if (listFlight) return listFlight;
+  readingChoices = target === "inventory";
   reportVisible();
   listFlight = (async () => {
     let previous;
@@ -15377,12 +15846,12 @@ function poll(force = false, changedAgent) {
         });
       });
       partial = !!data.partial;
-      if (online && (!force || changedAgent)) previous = lookup;
+      if (online && (!force || target)) previous = lookup;
       sessions2 = data.sessions;
       lookup = new Map(sessions2.map((x) => [x.id, x]));
       sessionPicker?.update(sessions2, partial, worktrees);
       if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
-        void refreshWorktrees(force && !changedAgent);
+        void refreshWorktrees(force && !target);
       online = true;
       lastList = Date.now();
       connectionError = "";
@@ -15392,11 +15861,14 @@ function poll(force = false, changedAgent) {
       online = false;
       connectionError = describeError(e);
     } finally {
+      if (readingChoices) choicesAfter = performance.now() + 1e3;
+      readingChoices = false;
       listFlight = void 0;
       controls2(previous);
       quiet.update();
     }
-    if (changedAgent) void changedAgent.refresh();
+    if (target === "inventory") return;
+    if (target) void target.refresh();
     else for (const c of cells2) void c.refresh(force);
     void welcome();
   })();
@@ -15420,22 +15892,37 @@ registerGridShortcut((message) => {
   }, 6e3);
 });
 doc.onReplace((value) => void load4(value));
-async function tick() {
+function syncVisibility() {
+  const hidden = suspended();
+  if (muted || hidden === parked) return;
+  parked = hidden;
+  reportVisible();
+  if (parked) {
+    void flushDrafts();
+  } else if (valid2) {
+    sharedLayout?.refresh();
+    void poll(true);
+  }
+}
+function tick() {
   if (muted) return;
-  if (!document.hidden && valid2) {
+  syncVisibility();
+  if (!parked && valid2) {
     sharedLayout?.resume();
     for (const c of cells2) {
       if (c.node.hidden) continue;
       refreshElapsed(c.stream);
       refreshWorkerClocks(c.body);
     }
-    if (Date.now() - lastList >= (online ? 3500 : 12e3)) void poll();
-    else for (const c of cells2) void c.refresh();
+    if (!listFlight) {
+      if (Date.now() - lastList >= (online ? 3500 : 12e3)) void poll();
+      else for (const c of cells2) void c.refresh();
+    }
   }
   if (!muted)
     setTimeout(
       tick,
-      document.hidden ? 4500 : cells2.some(
+      parked ? 4500 : cells2.some(
         (c) => c.id && !c.node.hidden && ((c.observedState ?? lookup.get(c.id)?.state) === "working" || !!(c.queueView?.pause && c.queueView.cards.length))
       ) ? 450 : 1850
     );
@@ -15445,15 +15932,11 @@ async function flushDrafts() {
 }
 var draftFlush = orca.on?.("editor.flush", flushDrafts);
 window.addEventListener("blur", () => void flushDrafts());
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) void flushDrafts();
-  reportVisible();
-  if (!document.hidden) {
-    sharedLayout?.refresh();
-    void poll(true);
-  }
+document.addEventListener("visibilitychange", syncVisibility);
+window.addEventListener("focus", () => {
+  if (parked) syncVisibility();
+  else sharedLayout?.refresh();
 });
-window.addEventListener("focus", () => sharedLayout?.refresh());
 window.addEventListener(
   "pagehide",
   () => {
@@ -15469,7 +15952,7 @@ window.addEventListener(
   },
   { once: true }
 );
-if (!compact.matches && await orca.storage.get(railKey).catch(() => null) === true)
+if (!compact.matches && railOpen === true)
   showRail(true, false);
 await load4(doc.value);
 await poll();

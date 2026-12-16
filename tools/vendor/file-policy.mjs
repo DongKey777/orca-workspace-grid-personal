@@ -21,6 +21,8 @@ const read = (name, folder = root) => {
 
 const outputs = {
   [worker]: [
+    ["detectImageFileSignature", "shared/file-content/image-file-signature"],
+    ["trimRetainedItems", "shared/agent-session/view/structured-agent-session-item-retention"],
     ["parseNativeChatVisualDirectiveLine", visuals + "directive"],
     ["isPendingNativeChatVisualDirectiveTail", visuals + "directive"],
     ["isNativeChatVisualFileName", visuals + "directive"],
@@ -38,6 +40,8 @@ const outputs = {
     ],
   ],
   [editor]: [
+    ["detectImageFileSignature", "shared/file-content/image-file-signature"],
+    ["sanitizeAgentSessionAttachmentName", "shared/agent-session/agent-session-attachments"],
     ["assertRasterImagePreviewWithinLimits", "shared/file-preview/raster-image-preview-limits"],
     ["RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES", "shared/file-preview/raster-image-preview-limits"],
     ["textOnlyLabelsCopiedFiles", "shared/native-chat/input/composer/native-chat-clipboard-event"],

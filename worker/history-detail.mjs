@@ -253,7 +253,7 @@ export function createHistoryDetails(call, targetFor) {
   const grants = new Map();
   const slot = (caller, id) => JSON.stringify([caller, id]);
   const transfers = new Map();
-  function grant(caller, page, earlier = false) {
+  function grant(caller, page, earlier = false, retained) {
     if (!caller) return;
     const key = slot(caller, page.id);
     const old = grants.get(key);
@@ -261,17 +261,23 @@ export function createHistoryDetails(call, targetFor) {
     grants.delete(key);
     if (!page.scope) return;
     const prior = old?.scope === page.scope ? old : null;
-    const items = earlier ? new Map(prior?.items) : new Map(prior?.older);
-    const older = prior?.older ?? new Map();
+    const older = retained ? new Map() : (prior?.older ?? new Map());
+    function keep(id, meta) {
+      older.set(id, meta);
+      if (older.size > 1024) older.delete(older.keys().next().value);
+    }
+    if (prior && retained?.size) {
+      for (const [id, meta] of prior.items) if (retained.has(id)) keep(id, meta);
+    }
+    const items = new Map(earlier ? prior?.items : older);
     for (const entry of page.entries) {
       if (!validId(entry.itemId) || !Number.isSafeInteger(entry.revision) || entry.revision < 1)
         continue;
       if (!entry.shortened || !["tool", "message", "subagent"].includes(entry.kind)) continue;
       const meta = { revision: entry.revision, agentKey: entry.agentKey };
       items.set(entry.itemId, meta);
-      if (earlier) older.set(entry.itemId, meta);
+      if (earlier) keep(entry.itemId, meta);
     }
-    while (older.size > 1024) older.delete(older.keys().next().value);
     grants.set(key, { scope: page.scope, items, older });
     if (grants.size > 64) grants.delete(grants.keys().next().value);
   }

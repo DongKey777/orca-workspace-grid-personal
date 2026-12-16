@@ -294,6 +294,17 @@ async function run() {
     await mount(8);
     await line(8);
     near((await area(7)).width, 190);
+    const firstDivider = page.locator('[data-grid-divider="1"]');
+    assert.equal(
+      await firstDivider.evaluate((node) => getComputedStyle(node).cursor),
+      "not-allowed",
+    );
+    assert.match(await firstDivider.getAttribute("aria-valuetext"), /최소 너비/);
+    await page.mouse.move(190, 405);
+    await page.mouse.down();
+    assert.equal(await page.locator(".grid.resizing").count(), 0);
+    await page.mouse.up();
+    await line(8);
     await input(0).focus();
     await page.keyboard.press("Control+Alt+ArrowLeft");
     assert.equal(await input(7).evaluate((el) => el === document.activeElement), true);
@@ -308,6 +319,50 @@ async function run() {
     await page.waitForFunction(() => document.querySelector(".pane").offsetWidth === 240);
     await line(8);
     await snap("eight-columns");
+    assert.equal(
+      await firstDivider.evaluate((node) => getComputedStyle(node).cursor),
+      "col-resize",
+    );
+    assert.equal(await firstDivider.getAttribute("aria-valuetext"), null);
+    const divider = page.locator('[data-grid-divider="4"]');
+    const initial = await saved();
+    for (const reason of ["escape", "blur"]) {
+      await page.mouse.move(960, 400);
+      await page.mouse.down();
+      await page.mouse.move(1100, 400);
+      await page.waitForFunction(
+        () => document.querySelector('.pane[data-slot="4"]').offsetWidth === 190,
+      );
+      if (reason === "escape") await page.keyboard.press("Escape");
+      else await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+      await page.mouse.up();
+      await line(8);
+      assert.equal(await saved(), initial);
+      assert.equal(await divider.getAttribute("aria-valuenow"), "50");
+    }
+    const pointer = await context.newCDPSession(page);
+    const point = (type, x) =>
+      pointer.send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y: 400,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    await point("mousePressed", 962);
+    await point("mouseMoved", 986);
+    await page.waitForFunction(
+      () => document.querySelector('.pane[data-slot="3"]').offsetWidth === 264,
+    );
+    await point("mouseReleased", 997);
+    await pointer.detach();
+    near((await area(3)).width, 275);
+    near((await area(4)).width, 205);
+    assert.equal(await divider.getAttribute("aria-valuenow"), "57");
+    await divider.dblclick();
+    await line(8);
+    console.log("PASS divider clamping, cancellation, pointer offset and final release position");
     await move(7, 1, 0.5, 0.92, "down");
     await move(6, 7, 0.97, 0.5, "right");
     const eight = await saved();
@@ -326,6 +381,41 @@ async function run() {
     console.log("PASS eight columns, horizontal scroll, keyboard wrap, nested splits and reload");
 
     await page.setViewportSize({ width: 1440, height: 900 });
+    await mount(2);
+    await page.waitForFunction(() => document.querySelector(".pane").offsetWidth === 720);
+    const measure = () =>
+      pane(0).evaluate((node) => {
+        const text = node.querySelector(".transcript");
+        const style = getComputedStyle(text);
+        return [
+          node.offsetWidth,
+          text.clientWidth -
+            parseFloat(style.paddingInlineStart) -
+            parseFloat(style.paddingInlineEnd),
+          node.querySelector(".compose textarea").clientWidth,
+        ];
+      });
+    await page.mouse.move(720, 420);
+    await page.mouse.down();
+    let before;
+    for (const x of [275, 299, 300, 301, 319, 425, 510, 511, 512, 513, 596]) {
+      await page.mouse.move(x, 420);
+      await page.waitForFunction(
+        (value) => document.querySelector(".pane").offsetWidth === value,
+        x,
+      );
+      const next = await measure();
+      if (before) {
+        assert(next[1] >= before[1], "An expanding pane shrank its text column at " + x);
+        assert(next[2] >= before[2], "An expanding pane shrank its composer at " + x);
+      }
+      before = next;
+    }
+    await page.mouse.up();
+    console.log(
+      "PASS chat text and composer widths stay monotonic across compact and wide layouts",
+    );
+
     await mount(2, {}, true);
     await hover(1, 0, 0.5, 0.9);
     await page.mouse.up();

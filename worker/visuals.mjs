@@ -76,7 +76,7 @@ export function createVisuals(native, targetFor) {
     held += page.html.length;
   }
 
-  function grant(caller, page, target, earlier) {
+  function grant(caller, page, target, earlier, retained) {
     if (typeof caller !== "string" || !caller) return;
     const slot = JSON.stringify([caller, page.id]);
     const old = grants.get(slot);
@@ -88,7 +88,8 @@ export function createVisuals(native, targetFor) {
     if (!target || !page.scope) return;
     const items = new Map();
     if (prior) {
-      for (const [id, row] of prior.items) if (earlier || row.older) items.set(id, row);
+      for (const [id, row] of prior.items)
+        if (earlier || (retained?.has(id) ?? row.older)) items.set(id, row);
     }
     for (const entry of page.entries) {
       const id = entry.itemId;

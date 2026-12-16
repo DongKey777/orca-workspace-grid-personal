@@ -10,6 +10,7 @@ const rounds = Number(rawN || (variant ? 5 : 1));
 const counts = (process.env.GRID_COUNTS || "2,6,8").split(",").map(Number);
 const samples = Number(process.env.GRID_SAMPLES || 18);
 const mixed = process.env.GRID_MIXED !== "0";
+const interactions = process.env.GRID_INTERACTIONS === "1";
 const trace = process.env.GRID_TRACE === "1";
 const width = 1660,
   height = 998,
@@ -493,6 +494,13 @@ async function run(browser, dir, count, index) {
     const c3 = await stats();
     await session.send("HeapProfiler.collectGarbage");
     const memory = await metrics(session);
+    let resize;
+    if (interactions && count > 1) {
+      const { resizeWhileTyping } = require("./mixed-input.cjs");
+      const before = await metrics(session);
+      const series = await resizeWhileTyping(page, session, count, samples);
+      resize = { ...series, work: span(before, await metrics(session)) };
+    }
     const actual = await page.evaluate(() => ({
       records: bench.records,
       errors: bench.errors,
@@ -531,6 +539,7 @@ async function run(browser, dir, count, index) {
       result,
       type,
       switchTimes,
+      resize,
       ...actual,
     };
   } finally {
@@ -584,6 +593,21 @@ async function main() {
         for (const [side, root] of pair) {
           const row = await run(browser, resolve(root), count, side + "-" + i);
           data.runs.push(row);
+          if (row.resize) {
+            const { moves, applied, frames, long } = row.resize;
+            console.log(
+              row.index,
+              count,
+              "panes • moves",
+              moves,
+              "• resize notifications",
+              applied.length,
+              "• frame gaps over 34 ms",
+              frames.filter((ms) => ms > 34).length,
+              "• long tasks",
+              long.length,
+            );
+          }
           data.loadEnd = loadavg();
           writeFileSync(join(output, "runs.json"), JSON.stringify(data, null, 2) + "\n");
           console.log(

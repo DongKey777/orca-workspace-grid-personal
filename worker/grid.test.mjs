@@ -100,9 +100,171 @@ test("a missing or rebound chat takes its host position even at the same activit
       ],
     };
     const { sessions } = await g.list({ fresh: true });
-    assert.deepEqual(sessions.map((s) => s.sidebarOrder), [0, 1], change);
+    assert.deepEqual(
+      sessions.map((s) => s.sidebarOrder),
+      [0, 1],
+      change,
+    );
   }
 });
+
+function sidebarFixture() {
+  const values = new Map();
+  const writes = [];
+  const storage = {
+    async get(key) {
+      return values.get(key);
+    },
+    async set(key, value) {
+      await new Promise(setImmediate);
+      values.set(key, value);
+      writes.push([key, value]);
+    },
+  };
+  const first = { ...row(a, 10), hostId: "private-host", paneKey: "first-pane" };
+  const second = { ...row(b, 20), hostId: "private-host", paneKey: "second-pane" };
+  const data = { runtimeId: "private-runtime", agents: [first, second] };
+  const start = () => createGrid(() => data, undefined, undefined, undefined, undefined, storage);
+  return { first, second, data, start, values, writes, storage };
+}
+
+test("a replacement worker keeps each sidebar order after replies reverse the host listing", async () => {
+  const { first, second, data, start, writes } = sidebarFixture();
+  const third = { ...first, orcaSessionId: "session_C", worktreeId: "search", paneKey: "third" };
+  const fourth = { ...second, orcaSessionId: "session_D", worktreeId: "search", paneKey: "fourth" };
+  data.agents.push(third, fourth);
+  const grid = start();
+  await Promise.all([grid.list(), grid.list({ fresh: true })]);
+  data.agents = [{ ...fourth, updatedAt: 60 }, third, { ...second, updatedAt: 50 }, first];
+  for (const worker of [grid, start()]) {
+    const { sessions } = await worker.list({ fresh: true });
+    assert.deepEqual(
+      sessions.map((s) => [s.id, s.sidebarOrder]),
+      [
+        ["session_D", 1],
+        [b, 1],
+        ["session_C", 0],
+        [a, 0],
+      ],
+    );
+  }
+  assert.equal(writes.length, 1);
+  assert.doesNotMatch(JSON.stringify(writes), /session_|private|secret|pane|Same title|search/);
+});
+
+test("only the first turn of a restored local chat takes its new place in Orca", async () => {
+  const { first, second, data, start } = sidebarFixture();
+  first.hostId = second.hostId = "local";
+  data.runtimeStartedAt = 100;
+  const order = async (worker, agents) => {
+    data.agents = agents;
+    const { sessions } = await worker.list({ fresh: true });
+    return sessions.sort((l, r) => l.sidebarOrder - r.sidebarOrder).map((s) => s.id);
+  };
+  const grid = start();
+  assert.deepEqual(await order(grid, [first, second]), [a, b]);
+  first.updatedAt = 101;
+  assert.deepEqual(await order(grid, [second, first]), [b, a]);
+  second.updatedAt = 110;
+  assert.deepEqual(await order(start(), [first, second]), [a, b]);
+  first.updatedAt = 120;
+  assert.deepEqual(await order(start(), [second, first]), [a, b]);
+});
+
+test("a replacement worker only restores complete, continuously present chat identities", async () => {
+  const changes = ["runtime", "host", "worktree", "pane", "replacement", "missing", "disjoint"];
+  for (const change of changes) {
+    const { first, second, data, start } = sidebarFixture();
+    await start().list();
+    if (change === "missing" || change === "disjoint") {
+      data.agents =
+        change === "missing" ? [second] : data.agents.map((s) => ({ ...s, worktreeId: "other" }));
+      await start().list();
+    }
+    if (change === "runtime") data.runtimeId = "new-runtime";
+    if (change === "pane") first.paneKey = "new-pane";
+    if (change === "replacement") first.orcaSessionId = "replacement";
+    data.agents = [second, first];
+    for (const chat of data.agents) {
+      if (change === "worktree") chat.worktreeId = "other";
+      if (change === "host") chat.hostId = "other";
+    }
+    const { sessions } = await start().list();
+    assert.deepEqual(
+      sessions.map((s) => s.sidebarOrder),
+      [0, 1],
+      change,
+    );
+  }
+});
+
+test("incomplete hosts retain order only in memory, and single chats need no handoff", async () => {
+  for (const field of ["runtimeId", "hostId", "worktreeId", "paneKey", "agent"]) {
+    const { first, second, data, start, writes } = sidebarFixture();
+    if (field === "runtimeId") delete data.runtimeId;
+    else delete first[field];
+    if (field === "hostId" || field === "worktreeId") delete second[field];
+    const grid = start();
+    await grid.list();
+    data.agents.reverse();
+    const fresh = await grid.list({ fresh: true });
+    assert.deepEqual(
+      fresh.sessions.map((s) => s.sidebarOrder),
+      [1, 0],
+      field,
+    );
+    assert.deepEqual(
+      (await start().list()).sessions.map((s) => s.sidebarOrder),
+      [0, 1],
+      field,
+    );
+    assert.equal(writes.length, 0, field);
+  }
+  const { data, start, writes } = sidebarFixture();
+  data.agents.pop();
+  await start().list();
+  assert.equal(writes.length, 0);
+});
+
+test("corrupt or oversized sidebar snapshots fall back to the first host listing", async () => {
+  const { data, start, values } = sidebarFixture();
+  await start().list();
+  const [[key, ids]] = values;
+  data.agents.reverse();
+  const extra = Array.from({ length: 512 }, (_, i) => i.toString(16).padStart(24, "0"));
+  for (const bad of [{ ids }, [...ids, null], [...ids, ids[1]], [...ids, ...extra]]) {
+    values.set(key, bad);
+    const { sessions } = await start().list();
+    assert.deepEqual(
+      sessions.map((s) => s.sidebarOrder),
+      [0, 1],
+    );
+  }
+});
+
+test("a failed or stalled store cannot block the sidebar or lose in-memory order", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const method of ["get", "set"]) {
+    const { data, start, storage } = sidebarFixture();
+    storage[method] = async () => {
+      if (method === "get") throw Error("offline");
+      return new Promise(() => {});
+    };
+    const grid = start();
+    const pending = grid.list();
+    await new Promise(setImmediate);
+    t.mock.timers.tick(500);
+    const result = await Promise.race([pending, new Promise((resolve) => setImmediate(resolve))]);
+    assert.equal(result?.sessions.length, 2, method);
+    data.agents.reverse();
+    const { sessions } = await grid.list({ fresh: true });
+    assert.deepEqual(
+      sessions.map((s) => s.sidebarOrder),
+      [1, 0],
+    );
+  }
+});
+
 test("coalesces list and same-session reads, retaining chronological entries and pending flags", async () => {
   const calls = [];
   const g = createGrid((args) => {

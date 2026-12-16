@@ -1,6 +1,7 @@
 import { assert, test } from "orca/testing";
 import { recent } from "./protocol";
 import { sessionTree } from "./session-tree";
+import { projectLines } from "./lineage";
 
 const base = {
   id: "chat-a",
@@ -202,6 +203,35 @@ test("pins prioritize a family and order its direct chats without copying them t
     root.branches[0].children.map((s) => s.id),
     ["pin", "recent"],
   );
+});
+
+test("folded branches count direct children but searches still find nested and pinned chats", () => {
+  const [project] = sessionTree(
+    [chat("pinned", "leaf"), chat("active", "sibling")],
+    "active",
+    new Set(["pinned"]),
+    [
+      workspace("root"),
+      workspace("empty", "root"),
+      workspace("leaf", "empty"),
+      workspace("sibling", "root"),
+      workspace("quiet", "root"),
+    ],
+  );
+  const [root] = project.children;
+  const folded = new Set(["branches:" + root.key]);
+  const visible = (words: string[]) =>
+    projectLines(project, words, (s) => s.id, folded).map((line) => [line.name, line.count]);
+  assert.deepEqual(visible([]), [["root", 3]]);
+  assert.deepEqual(visible(["root"]), [["root", 3]]);
+  assert.deepEqual(visible(["pinned"]), [["root", 1]]);
+  assert.deepEqual(visible(["missing"]), []);
+  folded.clear();
+  assert.deepEqual(visible(["root", "pinned"]), [
+    ["root", 1],
+    ["empty", 1],
+    ["leaf", 0],
+  ]);
 });
 
 test("a valid cross-project parent owns the display path while the child keeps its identity", () => {

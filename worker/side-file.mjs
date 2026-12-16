@@ -5,6 +5,7 @@ import { access, lstat, open, realpath } from "node:fs/promises";
 import { basename } from "node:path";
 import { nativeChatAttachmentPreviewKind } from "./file-policy.mjs";
 import { readRasterImageDimensions } from "./raster.mjs";
+import { rasterMimeType } from "./raster-type.mjs";
 
 export const maxBytes = 512 * 1024;
 const revisionKey = randomBytes(32);
@@ -113,14 +114,7 @@ export function contents(data) {
     const { width, height } = dimensions;
     if (width > 32768 || height > 32768 || width * height > 32 * 1024 * 1024)
       return { kind: "unsupported", reason: "large" };
-    const mime = {
-      0x89: "image/png",
-      0xff: "image/jpeg",
-      0x47: "image/gif",
-      0x52: "image/webp",
-      0x42: "image/bmp",
-      0x00: "image/x-icon",
-    }[data[0]];
+    const mime = rasterMimeType(data);
     if (mime) return { kind: "image", mime, content: data.toString("base64") };
   }
   return { kind: "unsupported", reason: "binary" };

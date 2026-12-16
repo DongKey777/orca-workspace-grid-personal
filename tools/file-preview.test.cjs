@@ -12,13 +12,14 @@ async function run() {
       contents: `
         import {pdfViewer,renderSideFile,sidePreviewCss} from "./side-file";
         import {markdown} from "./markdown";
+        import {imageStrip,setImageLoader} from "./images";
         import {createAttachments,attachmentsCss} from "./attachments";
         const input=document.querySelector("textarea");
         const compose=input.parentElement;
         const control=createAttachments(input,compose,()=>{});
         compose.append(control.node,control.button);
         document.querySelector("style").append(attachmentsCss,sidePreviewCss);
-        window.test={pdfViewer,control,renderSideFile,markdown};
+        window.test={pdfViewer,control,renderSideFile,markdown,imageStrip,setImageLoader};
       `,
     },
     bundle: true,
@@ -165,6 +166,104 @@ async function run() {
     });
     console.log(
       "PASS long Markdown files keep headings and fenced code while chat limits stay in effect",
+    );
+    await page.evaluate(() => {
+      const content = document.createElement("canvas").toDataURL().split(",")[1];
+      window.embedded = [];
+      window.orca = {
+        plugin: {
+          request: async (method, input) => {
+            if (method !== "grid.openFile") throw Error(method);
+            embedded.push([input.scope, input.href]);
+            return { kind: "image", mime: "image/png", content };
+          },
+        },
+      };
+      window.showPictures = (scope) => {
+        const href = "docs/notes.md";
+        const text = ["one", "two", "three", "four", "five"]
+          .map((alt) => "![" + alt + "](chart.png)")
+          .join("\n\n");
+        const preview = test.renderSideFile(
+          { kind: "text", path: href, relative: href, text },
+          true,
+          { id: "example", scope, href },
+          false,
+          () => {},
+        );
+        document.querySelector(".file-pane").replaceChildren(preview);
+      };
+    });
+    for (const scope of ["first", "second"]) {
+      await page.evaluate((scope) => window.showPictures(scope), scope);
+      await page.waitForFunction(
+        () =>
+          [...document.querySelectorAll(".side-picture img")].filter((img) => img.naturalWidth > 0)
+            .length === 4,
+      );
+      assert.deepEqual(
+        await page.locator(".side-picture img").evaluateAll((imgs) => imgs.map((img) => img.alt)),
+        ["one", "two", "three", "four"],
+      );
+      assert.equal(await page.locator(".file-pane [data-file-href]").count(), 5);
+    }
+    assert.deepEqual(await page.evaluate(() => window.embedded), [
+      ["first", "docs/chart.png"],
+      ["second", "docs/chart.png"],
+    ]);
+    await page.evaluate(() => {
+      document.querySelector(".file-pane").replaceChildren();
+      delete window.orca;
+    });
+    console.log("PASS duplicate inline images share one read per document and keep each label");
+    await page.evaluate(() => {
+      window.reads = [];
+      const image = document.createElement("canvas").toDataURL();
+      test.setImageLoader(
+        ({ key }, signal) =>
+          new Promise((resolve) => {
+            reads.push({ key, signal, finish: () => resolve(image) });
+          }),
+      );
+      window.strip = test.imageStrip(["left", "right"].map((alt) => ({ key: "one", alt })));
+      document.querySelector(".file-pane").append(strip);
+    });
+    await page.waitForFunction(
+      () => document.querySelectorAll(".image-tile[aria-busy]").length === 2,
+    );
+    assert.equal(await page.evaluate(() => reads.length), 1);
+    await page.evaluate(() => {
+      strip.firstElementChild.style.display = "none";
+    });
+    await page.waitForFunction(() => !strip.firstElementChild.hasAttribute("aria-busy"));
+    assert.equal(await page.evaluate(() => reads[0].signal.aborted), false);
+    await page.evaluate(() => {
+      strip.firstElementChild.style.display = "";
+    });
+    await page.waitForFunction(() => strip.firstElementChild.hasAttribute("aria-busy"));
+    await page.evaluate(() => reads[0].finish());
+    await page.waitForFunction(
+      () => [...strip.querySelectorAll("img")].filter((n) => n.naturalWidth > 0).length === 2,
+    );
+    assert.deepEqual(
+      await page.evaluate(() => [...strip.querySelectorAll("img")].map((n) => n.alt)),
+      ["left", "right"],
+    );
+    await page.evaluate(() => {
+      strip.remove();
+      document.querySelector(".file-pane").append(strip);
+    });
+    await page.waitForFunction(() => reads.length === 2);
+    assert.equal(
+      await page.evaluate(() => {
+        strip.remove();
+        reads[1].finish();
+        return reads[1].signal.aborted;
+      }),
+      true,
+    );
+    console.log(
+      "PASS simultaneous image tiles share a read until the last leaves and request again on remount",
     );
     const open = async (name, mimeType, buffer, modifiers = []) => {
       const picker = page.waitForEvent("filechooser");

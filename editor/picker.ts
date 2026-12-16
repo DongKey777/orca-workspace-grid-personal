@@ -5,7 +5,9 @@ import {
   branchFolds,
   projectLines,
   projectMark,
+  sameTreeRows,
   terms,
+  updateAges,
   workspaceCard,
 } from "./lineage";
 import { element as el } from "./markdown";
@@ -33,18 +35,17 @@ function sessionState(state: string) {
   return agentStatusLabel(state) ?? statusLabel(state);
 }
 
-function chatRow(s: Session, selected: (string | null)[], current: string | null) {
+function chatRow(
+  s: Session,
+  selected: (string | null)[],
+  current: string | null,
+  pick: (s: Session) => void,
+) {
   const row = el("div", "result compact-agent-row worktree-agent-row-hover");
   const agent = formatAgentTypeLabel(s.agent);
   const name = title(s);
-  const age = ago(s.updatedAt);
   const where = selected.indexOf(s.id);
   const location = s.id === current ? "현재" : where >= 0 ? where + 1 + "번 칸" : "";
-  const caption = [pinned.has(s.id) && "고정", agent, sessionState(s.state), age, location]
-    .filter(Boolean)
-    .join(" · ");
-  row.title = name + "\n" + label(s) + " · " + caption;
-  row.setAttribute("aria-label", name + " · " + caption);
   if (s.id === current) {
     row.dataset.current = "true";
     row.setAttribute("aria-current", "true");
@@ -52,11 +53,38 @@ function chatRow(s: Session, selected: (string | null)[], current: string | null
   const line = el("span", "clip picker-content");
   line.append(el("span", "picker-name", name));
   if (agent && agent !== name) line.append(el("span", "picker-agent", " - " + agent));
-  row.append(agentStatusGlyph(s.state), agentGlyph(s.agent), line);
+  let session = s;
+  row.onclick = () => pick(session);
+  let status = agentStatusGlyph(s.state);
+  row.append(status, agentGlyph(s.agent), line);
   if (pinned.has(s.id)) row.append(el("span", "picker-open", "고정"));
   if (location) row.append(el("span", "picker-open", location));
-  if (age) row.append(el("span", "picker-age", age));
-  return row;
+  let age: string | undefined;
+  const time = el("span", "picker-age");
+  function update(next: Session) {
+    const text = ago(next.updatedAt);
+    const changed = session.state !== next.state;
+    session = next;
+    if (!changed && text === age) return;
+    if (changed) {
+      const fresh = agentStatusGlyph(next.state);
+      row.replaceChild(fresh, status);
+      status = fresh;
+    }
+    if (age !== text) {
+      age = text;
+      time.textContent = text;
+      if (!text) time.remove();
+      else if (!time.parentNode) row.append(time);
+    }
+    const caption = [pinned.has(s.id) && "고정", agent, sessionState(next.state), text, location]
+      .filter(Boolean)
+      .join(" · ");
+    row.title = name + "\n" + label(s) + " · " + caption;
+    row.setAttribute("aria-label", name + " · " + caption);
+  }
+  update(s);
+  return { row, update };
 }
 
 export function picker(
@@ -94,22 +122,26 @@ export function picker(
   const notice = el("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요.");
   notice.hidden = !partial;
   box.append(notice);
-  let tree: ReturnType<typeof sessionTree>;
+  let tree = sessionTree(sessions, current, pinned, worktrees);
+  const rows = new Map<string, ReturnType<typeof chatRow>>();
+  const ages = new Map<string, HTMLElement>();
   const searchIndex = new Map<Session, string>();
-  function indexSessions() {
-    tree = sessionTree(sessions, current, pinned, worktrees);
-    searchIndex.clear();
-    for (const s of sessions) {
-      const text = [
-        label(s),
-        title(s),
-        s.agent,
-        formatAgentTypeLabel(s.agent),
-        sessionState(s.state),
-        s.id,
-      ];
-      searchIndex.set(s, text.join(" ").normalize().toLowerCase());
-    }
+  function searchText(s: Session) {
+    const cached = searchIndex.get(s);
+    if (cached !== undefined) return cached;
+    const text = [
+      label(s),
+      title(s),
+      s.agent,
+      formatAgentTypeLabel(s.agent),
+      sessionState(s.state),
+      s.id,
+    ]
+      .join(" ")
+      .normalize()
+      .toLowerCase();
+    searchIndex.set(s, text);
+    return text;
   }
   let query: string[] = [];
   const temporary = new Set<string>();
@@ -133,31 +165,28 @@ export function picker(
   function position() {
     if (!anchor.isConnected) return dismiss(false);
     const rect = anchor.getBoundingClientRect();
+    const { innerWidth, innerHeight } = window;
     const margin = 6;
-    const below = window.innerHeight - rect.bottom - 4 - margin;
+    const below = innerHeight - rect.bottom - 4 - margin;
     const above = rect.top - 4 - margin;
     const flip = below < 340 && above > below;
-    const height = Math.min(
-      430,
-      Math.max(150, flip ? above : below),
-      window.innerHeight - 2 * margin,
-    );
-    const width = Math.min(pickerWidth, window.innerWidth - 2 * margin);
+    const height = Math.min(430, Math.max(150, flip ? above : below), innerHeight - 2 * margin);
+    const width = Math.min(pickerWidth, innerWidth - 2 * margin);
     box.style.width = width + "px";
     box.style.maxHeight = height + "px";
     box.style.left =
-      Math.max(margin, Math.min(Math.round(rect.left), window.innerWidth - margin - width)) + "px";
+      Math.max(margin, Math.min(Math.round(rect.left), innerWidth - margin - width)) + "px";
     const offset = Math.max(
       margin,
       Math.min(
-        Math.round(flip ? window.innerHeight - rect.top + 4 : rect.bottom + 4),
-        window.innerHeight - height - margin,
+        Math.round(flip ? innerHeight - rect.top + 4 : rect.bottom + 4),
+        innerHeight - height - margin,
       ),
     );
     box.style.top = flip ? "auto" : offset + "px";
     box.style.bottom = flip ? offset + "px" : "auto";
   }
-  function highlight(index: number, scroll = false) {
+  function highlight(index: number, scroll = false, restoreTop?: number) {
     if (!choices.length) return;
     function selected(row: HTMLElement, on: boolean) {
       if (row instanceof HTMLButtonElement) row.toggleAttribute("data-selected", on);
@@ -168,6 +197,7 @@ export function picker(
     const row = choices[cursor].row;
     selected(row, true);
     input.setAttribute("aria-activedescendant", row.id);
+    if (restoreTop !== undefined) list.scrollTop = restoreTop;
     if (scroll) {
       const bounds = list.getBoundingClientRect();
       const position = row.getBoundingClientRect();
@@ -192,11 +222,13 @@ export function picker(
     row.onmousedown = (e) => e.preventDefault();
     return index;
   }
-  function draw(keep?: string) {
+  function draw(keep?: string, preserveScroll = false) {
     const folded = query.length ? temporary : collapsed.read(worktrees);
     const scroll = keep ? list.scrollTop : 0;
     cursor = -1;
     choices.length = 0;
+    rows.clear();
+    ages.clear();
     input.removeAttribute("aria-activedescendant");
     const fragment = document.createDocumentFragment();
     list.classList.toggle("has-worktrees", !!worktrees.length);
@@ -218,7 +250,7 @@ export function picker(
       heading.setAttribute("aria-owns", group.id);
     }
     for (const project of tree) {
-      const lines = projectLines(project, query, (s) => searchIndex.get(s)!, folded);
+      const lines = projectLines(project, query, searchText, folded);
       if (!lines.length) continue;
       const frame = el("div", "picker-project");
       const heading = el("div", "picker-heading");
@@ -251,7 +283,7 @@ export function picker(
       const badges = new Map<number, number>();
       for (const line of lines) {
         const { depth, item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "picker");
+        const card = workspaceCard(line, folded, toggle, "picker", ages);
         const row = card.heading;
         group.append(card.row);
         row.setAttribute("aria-level", String(depth + 2));
@@ -277,12 +309,13 @@ export function picker(
         if (!card.expanded || !chats.length) continue;
         groupFor(row, card.group);
         for (const s of chats) {
-          const chat = chatRow(s, selected, current);
+          const view = chatRow(s, selected, current, choose);
+          rows.set(s.id, view);
+          const chat = view.row;
           chat.setAttribute("aria-level", String(depth + 3));
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
           if (!query.length && s.id === current) target = chatIndex;
-          chat.onclick = () => choose(s);
           card.group.append(chat);
         }
       }
@@ -297,9 +330,12 @@ export function picker(
       fragment.append(empty);
     }
     list.replaceChildren(fragment);
-    list.scrollTop = scroll;
     const prior = keep ? choices.findIndex((choice) => choice.key === keep) : -1;
-    highlight(prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat), true);
+    highlight(
+      prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat),
+      !preserveScroll || prior < 0,
+      scroll,
+    );
   }
   close.onclick = () => dismiss();
   input.oninput = () => {
@@ -309,8 +345,8 @@ export function picker(
   };
   function update(latest: Session[], incomplete: boolean, catalogue = worktrees) {
     if (signal.aborted) return;
-    notice.hidden = !incomplete;
-    if (
+    if (notice.hidden !== !incomplete) notice.hidden = !incomplete;
+    const unchanged =
       catalogue === worktrees &&
       latest.length === sessions.length &&
       latest.every((s, i) => {
@@ -320,14 +356,19 @@ export function picker(
           before.updatedAt === s.updatedAt &&
           sameSessionLabels(before, s)
         );
-      })
-    )
-      return;
-    const selectedKey = choices[cursor]?.key;
-    sessions = latest;
-    worktrees = catalogue;
-    indexSessions();
-    draw(selectedKey);
+      });
+    if (!unchanged) {
+      const prior = tree;
+      const sameMode = !!worktrees.length === !!catalogue.length;
+      sessions = latest;
+      worktrees = catalogue;
+      tree = sessionTree(sessions, current, pinned, worktrees);
+      searchIndex.clear();
+      if (!sameMode || !sameTreeRows(prior, tree, query.length > 0))
+        return draw(choices[cursor]?.key, true);
+    }
+    updateAges(ages, worktrees);
+    for (const s of sessions) rows.get(s.id)?.update(s);
   }
   box.onkeydown = (e) => {
     e.stopPropagation();
@@ -374,7 +415,7 @@ export function picker(
   document.addEventListener(
     "scroll",
     (e) => {
-      if (e.target !== list) position();
+      if (e.target instanceof Node && e.target.contains(anchor)) position();
     },
     { capture: true, signal },
   );
@@ -382,7 +423,6 @@ export function picker(
   origin.setAttribute("aria-expanded", "true");
   document.body.append(box);
   position();
-  indexSessions();
   draw();
   input.focus({ preventScroll: true });
   return { dismiss, update };

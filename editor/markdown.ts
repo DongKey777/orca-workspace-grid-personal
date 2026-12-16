@@ -147,31 +147,14 @@ function cells(line: string) {
     .map((s) => s.trim());
 }
 
-function table(lines: string[], index: number) {
-  const wrap = element("div", "md-table");
-  const node = element("table");
-  function add(parent: HTMLElement, tag: "th" | "td", line: string) {
-    const row = element("tr");
-    for (const value of cells(line)) {
-      const cell = element(tag);
-      inline(cell, value);
-      row.append(cell);
-    }
-    parent.append(row);
+function tableRow(parent: Element, tag: "th" | "td", line: string) {
+  const row = element("tr");
+  for (const value of cells(line)) {
+    const cell = element(tag);
+    inline(cell, value);
+    row.append(cell);
   }
-  add(node.createTHead(), "th", lines[index]);
-  index += 2;
-  const body = node.createTBody();
-  while (
-    index < lines.length &&
-    lines[index].length <= maxLineLength &&
-    lines[index].includes("|") &&
-    !/^\s*(?:```|~~~)/.test(lines[index])
-  ) {
-    add(body, "td", lines[index++]);
-  }
-  wrap.append(node);
-  return { wrap, index };
+  parent.append(row);
 }
 
 const maxMarkdownLength = 100000;
@@ -181,6 +164,7 @@ const previewMaxLines = 16384;
 type BlockStart = {
   line: number;
   children: number;
+  tail?: { node: Element; children: number; row?: string };
   fence?: { marker: string; update: (text: string) => void };
 };
 const resumeAt = new WeakMap<HTMLElement, BlockStart>();
@@ -284,7 +268,20 @@ function renderBlocks(
     return;
   }
   let i = start?.line ?? 0;
-  if (start) while (el.childNodes.length > start.children) el.lastChild!.remove();
+  if (start) {
+    while (el.childNodes.length > start.children) el.lastChild!.remove();
+    if (start.tail) {
+      const tail = start.tail;
+      if (tail.row !== undefined && tail.row === lines[i] && i + 1 < lines.length) {
+        i++;
+        start.line = i;
+        tail.children = tail.node.childNodes.length;
+        tail.row = undefined;
+      } else {
+        while (tail.node.childNodes.length > tail.children) tail.node.lastChild!.remove();
+      }
+    }
+  }
   if (start?.fence) {
     const end = fenceEnd(lines, i, start.fence.marker);
     start.fence.update(lines.slice(i, end).join("\n"));
@@ -293,6 +290,28 @@ function renderBlocks(
     resumeAt.set(el, { line: i, children: el.childNodes.length });
   }
   let openMath = false;
+  const last = lines.length - 1;
+  const mutableLine = lines[last - 1]?.includes("|") ? last - 1 : last;
+  function rememberTail(node: Element, line: number, canFinish: boolean) {
+    if (openMath || surface !== "chat") return;
+    resumeAt.set(el, {
+      line,
+      children: el.childNodes.length,
+      tail: { node, children: node.childNodes.length, row: canFinish ? lines[line] : undefined },
+    });
+  }
+  function tableRows(body: Element) {
+    while (i < lines.length) {
+      const line = lines[i];
+      const row =
+        line.length <= maxLineLength && line.includes("|") && !/^\s*(?:```|~~~)/.test(line);
+      if (i === last) rememberTail(body, i, row);
+      if (!row) break;
+      tableRow(body, "td", line);
+      i++;
+    }
+  }
+  if (start?.tail?.node.localName === "tbody") tableRows(start.tail.node);
   while (i < lines.length) {
     const line = lines[i++];
     const visual = visuals?.get(i - 1);
@@ -373,9 +392,13 @@ function renderBlocks(
       lines[i].length <= maxLineLength &&
       cells(lines[i]).every((v) => /^:?-{2,}:?$/.test(v))
     ) {
-      const result = table(lines, i - 1);
-      el.append(result.wrap);
-      i = result.index;
+      const wrap = element("div", "md-table");
+      const table = element("table");
+      tableRow(table.createTHead(), "th", line);
+      wrap.append(table);
+      el.append(wrap);
+      i++;
+      tableRows(table.createTBody());
       continue;
     }
     const list = line.match(/^\s*([-+*]|\d+[.)])\s+(.+)/);
@@ -386,7 +409,7 @@ function renderBlocks(
       if (group !== prev) {
         if (tag === "ol") group.setAttribute("start", String(parseInt(list[1], 10)));
         el.append(group);
-      }
+      } else if (i - 1 === mutableLine) rememberTail(group, i - 1, !line.includes("|"));
       const item = element("li");
       inline(item, list[2].replace(/^\[ \] /, "☐ ").replace(/^\[[xX]\] /, "☑ "));
       group.append(item);
@@ -398,6 +421,7 @@ function renderBlocks(
     const prev = el.lastElementChild;
     if (prev instanceof HTMLElement && prev.localName === tag && lines[i - 2]?.trim()) {
       const content = quote ? prev.querySelector("p")! : prev;
+      if (i - 1 === mutableLine) rememberTail(content, i - 1, !line.includes("|"));
       content.append(element("br"));
       inline(content, body);
     } else {

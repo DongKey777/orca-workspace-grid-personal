@@ -7,6 +7,177 @@ const { build } = require("esbuild");
 const { chromium } = require("playwright");
 const { mockOrca } = require("./ui-smoke.cjs");
 
+async function openInventory(page, source) {
+  const now = Date.now();
+  await page.clock.install({ time: new Date(now) });
+  await page.clock.pauseAt(new Date(now + 5000));
+  const slots = Array.from({ length: 8 }, (_, i) => "choice-chat-" + i);
+  await page.goto("data:text/html,<!doctype html><body></body>");
+  await page.evaluate(mockOrca, {
+    saved: {
+      seen: true,
+      "grid.layout.v2.default": JSON.stringify({ version: 2, slots, splits: {} }),
+    },
+    backups: {},
+  });
+  await page.evaluate(() => {
+    const sessions = Array.from({ length: 40 }, (_, i) => ({
+      id: "choice-chat-" + i,
+      title: "Chat " + i,
+      agent: "codex",
+      project: "Example",
+      projectId: "demo",
+      workspaceId: "w" + (i >> 1),
+      workspace: "Branch " + (i >> 1),
+      state: "done",
+      updatedAt: i + 1,
+      sidebarOrder: i % 2,
+    }));
+    const worktrees = sessions
+      .filter((_, i) => !(i % 2))
+      .map(({ project, projectId, workspace, workspaceId }, sidebarRank) => ({
+        project,
+        projectId,
+        workspace,
+        workspaceId,
+        sidebarRank,
+      }));
+    const state = (window.choices = { sessions, lists: 0, trees: 0, hold: false });
+    const request = orca.plugin.request;
+    orca.plugin.request = async (method, input, options) => {
+      if (method === "grid.list") {
+        state.lists++;
+        if (state.reject) throw { code: "not_permitted" };
+        if (state.hold) await new Promise((resolve) => (state.release = resolve));
+        return { sessions: structuredClone(sessions) };
+      }
+      if (method === "grid.worktrees") {
+        state.trees++;
+        return { worktrees };
+      }
+      return request(method, input, options);
+    };
+  });
+  await page.evaluate(async (source) => {
+    const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    try {
+      await import(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, source);
+  await page.clock.runFor(1350);
+  const counts = () => page.evaluate(() => [choices.lists, choices.trees, testGrid.reads.length]);
+  const order = () =>
+    page
+      .locator(".picker-name")
+      .allTextContents()
+      .then((labels) => labels.slice(0, 4));
+  assert.deepEqual(await counts(), [1, 1, 8]);
+  await page.evaluate(() => {
+    choices.sessions.slice(0, 4).forEach((s) => {
+      s.sidebarOrder = 1 - s.sidebarOrder;
+    });
+    choices.hold = true;
+    document.querySelector(".pane .choose").click();
+  });
+  await page.clock.runFor(10);
+  assert.deepEqual(await counts(), [2, 1, 8]);
+  assert.deepEqual(await order(), ["Chat 0", "Chat 1", "Chat 2", "Chat 3"]);
+  const before = await page.evaluate(() => {
+    const input = document.querySelector(".picker input");
+    input.value = "chat";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    [...document.querySelectorAll(".picker .lineage-title")]
+      .find((el) => el.title === "Branch 4")
+      .click();
+    input.setSelectionRange(1, 3);
+    const list = document.querySelector(".picker-list");
+    list.scrollTop = list.scrollHeight;
+    return list.scrollTop;
+  });
+  assert(before > 0);
+  await page.evaluate(() => {
+    choices.hold = false;
+    choices.release();
+  });
+  await page.clock.runFor(10);
+  assert.deepEqual(await order(), ["Chat 1", "Chat 0", "Chat 3", "Chat 2"]);
+  assert.deepEqual(await counts(), [2, 1, 8]);
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const input = document.querySelector(".picker input");
+      const branch = [...document.querySelectorAll(".picker .lineage-title")].find(
+        (el) => el.title === "Branch 4",
+      );
+      return [
+        document.activeElement === input,
+        input.value,
+        input.selectionStart,
+        input.selectionEnd,
+        branch.ariaExpanded,
+        document.querySelector(".picker-list").scrollTop,
+      ];
+    }),
+    [true, "chat", 1, 3, "false", before],
+  );
+  await page.evaluate(() => {
+    for (let i = 0; i < 10; i++) {
+      document.querySelector(".picker-search button").click();
+      document.querySelector(".pane .choose").click();
+    }
+    document.querySelector(".picker-search button").click();
+    document.querySelector(".grid-toggle").click();
+  });
+  await page.clock.runFor(10);
+  assert.deepEqual(await counts(), [2, 1, 8]);
+  await page.clock.runFor(1100);
+  await page.evaluate(() => {
+    document.querySelector('.rail-head button[title="세션 목록 접기"]').click();
+    choices.hold = true;
+    choices.sessions[0].title = "Renamed";
+    document.querySelector(".grid-toggle").click();
+    document.querySelector(".pane .choose").click();
+    [...document.querySelectorAll(".picker .result")]
+      .find((el) => el.querySelector(".picker-name").textContent === "Chat 17")
+      .click();
+  });
+  await page.clock.runFor(50);
+  assert.deepEqual(await counts(), [3, 1, 9]);
+  await page.evaluate(() => {
+    choices.hold = false;
+    choices.release();
+  });
+  await page.clock.runFor(20);
+  assert.equal(await page.locator(".picker").count(), 0);
+  assert.match(await page.locator('[data-slot="0"] .choose').textContent(), /Chat 17/);
+  assert.equal(await page.locator(".rail-session .clip").filter({ hasText: "Renamed" }).count(), 1);
+  await page.clock.runFor(1100);
+  const draft = page.locator('[data-slot="0"] .compose textarea').first();
+  const send = page.locator('[data-slot="0"] .compose .send');
+  await draft.fill("Keep my draft");
+  assert.equal(await send.isEnabled(), true);
+  await page.evaluate(() => {
+    choices.reject = true;
+    document.querySelector(".pane .choose").click();
+  });
+  await page.clock.runFor(10);
+  assert.equal(await send.isEnabled(), false);
+  assert.equal(await draft.inputValue(), "Keep my draft");
+  await page.evaluate(() => {
+    choices.reject = false;
+    document.querySelector(".picker-search button").click();
+    document.querySelector("body > .status button").click();
+  });
+  await page.clock.runFor(1700);
+  assert.equal(await send.isEnabled(), true);
+  assert.equal(await draft.inputValue(), "Keep my draft");
+  assert.equal(await page.evaluate(() => testGrid.sends.length), 0);
+  console.log(
+    "PASS fresh sessions on open, bounded requests, current selection, search, folds and scroll",
+  );
+}
+
 async function run() {
   const bundle = await build({
     entryPoints: [join(__dirname, "../editor", process.env.GRID_SOURCE ? "main.ts" : "entry.ts")],
@@ -359,10 +530,24 @@ async function run() {
       paneKey: "test-order-" + i,
       repo: "프로젝트 정렬",
       workspace: "Order cases",
-      updatedAt: 11000 + i,
+      updatedAt: Date.now() - 600000 + i,
       state: "done",
     }));
-    const grid = createGrid(() => ({ runtimeId: "example", agents: suite }));
+    const stored = new Map();
+    const storage = {
+      get: async (key) => stored.get(key) ?? null,
+      set: async (key, value) => stored.set(key, value),
+    };
+    const restartWorker = () =>
+      createGrid(
+        () => ({ runtimeId: "example", agents: suite }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        storage,
+      );
+    let grid = restartWorker();
     async function refreshOrder() {
       const { sessions } = await grid.list({ fresh: true });
       await page.evaluate((sessions) => {
@@ -388,12 +573,45 @@ async function run() {
         );
     }
     await assertVisibleOrder();
+    const retained = await page.evaluateHandle(() => ({
+      selected: document.querySelector(".picker .result[aria-selected=true]"),
+      another: document.querySelectorAll(".picker .result")[1],
+      card: document.querySelector(".rail-list .lineage-card"),
+    }));
     const touched = suite.shift();
-    suite.push({ ...touched, updatedAt: 12000, state: "working" });
+    suite.push({ ...touched, updatedAt: Date.now(), state: "working" });
     await refreshOrder();
     await page.waitForFunction(
       () => document.querySelector(".rail-session [data-state=working]") !== null,
     );
+    await assertVisibleOrder();
+    assert.match(await active(), /^Build plan.*작업 중.*지금/);
+    assert.ok(await focused(input));
+    assert.ok(
+      await retained.evaluate(
+        ({ selected, another, card }) =>
+          selected.isConnected &&
+          another.isConnected &&
+          card.isConnected &&
+          selected.querySelector(".picker-age").textContent === "지금" &&
+          selected.querySelector("[data-grid-picker]").title === "작업 중",
+      ),
+      "a reply must update the status and age without detaching the selected chat or its neighbors",
+    );
+    await retained.dispose();
+    await input.fill("작업 중");
+    assert.equal(await results.count(), 1);
+    grid = restartWorker();
+    suite.at(-1).state = "waiting";
+    await refreshOrder();
+    await page.waitForFunction(
+      () => document.querySelector(".rail-session [data-state=waiting]") !== null,
+    );
+    assert.equal(await results.count(), 0);
+    await input.fill("입력 대기");
+    assert.equal(await results.count(), 1);
+    assert.match(await active(), /^Build plan.*입력 대기 중/);
+    await input.fill("");
     await assertVisibleOrder();
     assert.match(await active(), /^Build plan/);
     await input.press("ArrowDown");
@@ -402,7 +620,8 @@ async function run() {
     assert.match(await active(), /^Test failure/);
     await input.press("Enter");
     await page.waitForFunction(() => testGrid.reads.includes("example-order-2"));
-    console.log("PASS native chat order in the picker, rail and keyboard after a new reply");
+    console.log("PASS native picker, rail and keyboard order after a reply and worker replacement");
+    await openInventory(page, bundle.outputFiles[0].text);
     assert.deepEqual(errors, []);
     console.log(
       "PASS empty and populated panes, nested workspaces, live reparenting, search, IME, keyboard, focus and narrow layout",

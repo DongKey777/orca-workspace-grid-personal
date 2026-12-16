@@ -71,6 +71,7 @@ async function run() {
         (s) => picks.push(s),
         () => closed++,
         async () => {},
+        (id) => sessions.find((s) => s.id === id),
       );
       document.body.append(rail.node);
       const sessions = Array.from({ length: 12 }, (_, i) => ({
@@ -343,6 +344,21 @@ async function run() {
     assert.equal(await page.getByRole("button", { name: "build · Grid", exact: true }).count(), 1);
     assert.equal(await railRows.count(), 2);
     assert.equal(await nested.getAttribute("aria-current"), "true");
+    await page.evaluate(() => {
+      const { sessions, render } = testRail;
+      const old = document.querySelector(".lineage-title");
+      old.focus();
+      sessions[1] = { ...sessions[1], state: "working", updatedAt: Date.now() };
+      sessions.reverse();
+      testRail.worktrees = testRail.worktrees.map((w) =>
+        w.workspace === "main" ? { ...w, lastActivityAt: Date.now() - 420000 } : w,
+      );
+      render();
+      if (document.activeElement !== old || old.querySelector(".lineage-age").textContent !== "7분")
+        throw Error("an activity update displaced the focused worktree or left its age stale");
+      if (!document.querySelector('.rail-session[aria-current=true] [data-state="working"]'))
+        throw Error("resorted activity left a stale nested chat state");
+    });
     const guides = await page.locator("[data-worktree-lineage-guide]").evaluateAll((guides) =>
       guides.map((el) => {
         const { width, height } = el.getBoundingClientRect();

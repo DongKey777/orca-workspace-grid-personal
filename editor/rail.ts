@@ -13,7 +13,9 @@ import {
   branchFolds,
   projectLines,
   projectMark,
+  sameTreeRows,
   terms,
+  updateAges,
   workspaceCard,
 } from "./lineage";
 import { element as el } from "./markdown";
@@ -26,6 +28,7 @@ export function createRail(
   pick: (s: Session) => void,
   close: () => void,
   refresh: (id?: string) => Promise<void>,
+  sessionFor: (id: string) => Session | undefined,
 ) {
   const node = el("aside", "session-rail");
   node.setAttribute("aria-label", "그리드 세션");
@@ -69,6 +72,7 @@ export function createRail(
   let sessions: Session[] = [];
   let worktrees: readonly WorkspaceInfo[] = [];
   let tree: Project[] = [];
+  const ages = new Map<string, HTMLElement>();
   const collapsed = branchFolds();
   const temporary = new Set<string>();
   let slots: (string | null)[] = [];
@@ -78,6 +82,11 @@ export function createRail(
   let rows = new Map<string, Row>();
   let groups = new Map<string, HTMLElement>();
   const visible: Row[] = [];
+  const positions = new Map<HTMLButtonElement, number>();
+  function show(item: Row) {
+    positions.set(item.row, visible.length);
+    visible.push(item);
+  }
   const empty = el("div", "picker-empty");
   empty.setAttribute("role", "status");
   let sending: ReadonlySet<string> = new Set();
@@ -94,7 +103,7 @@ export function createRail(
   function recoverable() {
     for (const id of removed) {
       if (!slots.includes(id)) {
-        const s = sessions.find((row) => row.id === id);
+        const s = sessionFor(id);
         if (s) return s;
       }
     }
@@ -190,25 +199,26 @@ export function createRail(
     more.setAttribute("aria-haspopup", "dialog");
     wrap.append(row, more);
     row.onclick = () => {
-      const s = sessions.find((item) => item.id === id);
+      const s = sessionFor(id);
       if (s && writable && !row.disabled) pick(s);
     };
     function menu() {
-      const s = sessions.find((item) => item.id === id);
+      const s = sessionFor(id);
       if (!s || !writable || sending.has(id)) return;
       const key = workspaceGroup(s);
       const index = active,
         prior = slots[active];
-      const canRun = () =>
-        writable &&
-        !sending.has(id) &&
-        sessions.some(
-          (next) =>
-            next.id === id &&
-            workspaceGroup(next) === key &&
-            next.agent === s.agent &&
-            next.title === s.title,
+      const canRun = () => {
+        const next = sessionFor(id);
+        return (
+          writable &&
+          !sending.has(id) &&
+          !!next &&
+          workspaceGroup(next) === key &&
+          next.agent === s.agent &&
+          next.title === s.title
         );
+      };
       sessionMenu(more, s, {
         canRun,
         pin: () => {
@@ -256,7 +266,7 @@ export function createRail(
     if (row.title !== tooltip) row.title = tooltip;
   }
 
-  function indexSessions() {
+  function indexSessions(projected?: Project[]) {
     const nextRows = new Map<string, Row>();
     const nextGroups = new Map<string, HTMLElement>();
     for (const s of sessions) {
@@ -290,7 +300,7 @@ export function createRail(
     }
     rows = nextRows;
     groups = nextGroups;
-    tree = worktrees.length ? sessionTree(sessions, null, pinned, worktrees) : [];
+    tree = projected ?? (worktrees.length ? sessionTree(sessions, null, pinned, worktrees) : []);
     dirty = false;
   }
 
@@ -333,7 +343,7 @@ export function createRail(
       const elements = [group.firstElementChild as HTMLElement];
       for (const s of children) {
         const item = rows.get(s.id)!;
-        visible.push(item);
+        show(item);
         elements.push(item.wrap);
       }
       reconcile(group, elements);
@@ -369,7 +379,7 @@ export function createRail(
       if (folded.has(project.key)) continue;
       for (const line of lines) {
         const { item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "rail");
+        const card = workspaceCard(line, folded, toggle, "rail", ages);
         card.row.classList.add("rail-group");
         card.row.ariaLabel = line.name;
         card.heading.dataset.key = item.key;
@@ -378,7 +388,7 @@ export function createRail(
         if (!card.expanded) continue;
         for (const chat of chats) {
           const item = rows.get(chat.id)!;
-          visible.push(item);
+          show(item);
           card.group.append(item.wrap);
         }
       }
@@ -386,13 +396,15 @@ export function createRail(
     return sections;
   }
 
-  function draw(reset = false) {
+  function draw(reset = false, projected?: Project[]) {
     const focus = document.activeElement;
     const focused = focus instanceof HTMLButtonElement && list.contains(focus) ? focus : null;
     const top = reset ? 0 : list.scrollTop;
-    if (dirty) indexSessions();
+    if (dirty) indexSessions(projected);
     const query = terms(search.value);
     visible.length = 0;
+    positions.clear();
+    ages.clear();
     const sections = worktrees.length ? projectSections(query) : flatSections(query);
     if (!sections.length) {
       const message = sessions.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
@@ -429,18 +441,23 @@ export function createRail(
     }
     if (!writable || !visible.length || e.target === collapse) return;
     if (e.key !== "Enter" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = visible.map(({ row }) => row).filter((row) => !row.disabled);
-    if (!items.length || !(e.target === search || items.includes(e.target as HTMLButtonElement)))
-      return;
-    if (e.key === "Enter" && e.target === search) {
-      e.preventDefault();
-      if (!e.repeat) items[0].click();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const i = items.indexOf(e.target as HTMLButtonElement);
-      const next = e.key === "ArrowDown" ? i + 1 : i < 0 ? items.length - 1 : i - 1;
-      (items[next] ?? search).focus();
+    const step = e.key === "ArrowUp" ? -1 : 1;
+    let index = step < 0 ? visible.length : -1;
+    if (e.target !== search) {
+      if (e.key === "Enter" || !(e.target instanceof HTMLButtonElement) || e.target.disabled)
+        return;
+      const current = positions.get(e.target);
+      if (current === undefined) return;
+      index = current;
     }
+    do index += step;
+    while (visible[index]?.row.disabled);
+    const next = visible[index]?.row;
+    if (!next && e.target === search) return;
+    e.preventDefault();
+    if (e.key === "Enter") {
+      if (!e.repeat) next?.click();
+    } else (next ?? search).focus();
   };
 
   function update(
@@ -457,28 +474,42 @@ export function createRail(
       notify();
     }
     sending = inFlight;
-    if (worktrees !== catalogue) {
-      worktrees = catalogue;
-      dirty = true;
-    }
-    if (!dirty && next !== sessions) {
-      dirty = next.length !== sessions.length;
-      for (let i = 0; !dirty && i < next.length; i++) {
-        const s = next[i],
-          prev = sessions[i];
-        dirty = !sameSessionLabels(s, prev);
-        if (!dirty && s.state !== prev.state) {
-          if (node.hidden) dirty = true;
-          else updateStatus(rows.get(s.id)!, s);
+    let projected: Project[] | undefined;
+    if (!dirty && (next !== sessions || worktrees !== catalogue)) {
+      dirty =
+        worktrees !== catalogue ||
+        next.length !== sessions.length ||
+        next.some(
+          (s, i) =>
+            !sameSessionLabels(s, sessions[i]) ||
+            (worktrees.length && s.updatedAt !== sessions[i].updatedAt),
+        );
+      if (dirty && worktrees.length && catalogue.length && !node.hidden) {
+        projected = sessionTree(next, null, pinned, catalogue);
+        dirty = !sameTreeRows(tree, projected);
+        if (!dirty) tree = projected;
+      }
+      if (!dirty) {
+        if (!node.hidden) updateAges(ages, catalogue);
+        for (let i = 0; i < next.length; i++) {
+          const s = next[i];
+          if (!projected && sessions[i].state === s.state) continue;
+          const item = rows.get(s.id)!;
+          if (node.hidden) {
+            dirty = true;
+            break;
+          }
+          if (item.indicator.dataset.state !== s.state) updateStatus(item, s);
         }
       }
     }
+    worktrees = catalogue;
     sessions = next;
     slots = selected;
     active = index;
     writable = enabled;
     if (node.hidden) return;
-    if (dirty) draw();
+    if (dirty) draw(false, projected);
     else markSlots();
   }
   return { node, search, update, remember, reopen };

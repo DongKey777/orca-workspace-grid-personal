@@ -91,8 +91,8 @@ function profileConnection() {
   const sock = lstatSync(endpoint);
   if (!sock.isSocket() || sock.uid !== uid || sock.mode & 0o077) throw failure("not_permitted");
   const webSocket = metadata.transports?.find((t) => t.kind === "websocket")?.endpoint;
-  const { runtimeId, authToken, pid } = metadata;
-  return { endpoint, authToken, runtimeId, webSocket, pid };
+  const { runtimeId, authToken, pid, startedAt } = metadata;
+  return { endpoint, authToken, runtimeId, webSocket, pid, startedAt };
 }
 
 function connection(runtimeId) {
@@ -116,15 +116,19 @@ export function localDesktop(runtimeId) {
   return { pid, port: localPort(webSocket), shared: webSocket.startsWith("ws://0.0.0.0:") };
 }
 
-export async function readLocalInventory({ worktree, limit } = {}, signal) {
+function availableProfile(signal) {
   if (signal?.aborted) throw failure("cancelled");
-  let target;
   try {
-    target = profileConnection();
+    return profileConnection();
   } catch (error) {
-    if (error.code === "ENOENT" || error.code === "unavailable") throw failure("unavailable");
+    if (error.code === "ENOENT" || error.code === "unavailable") return;
     throw failure("not_permitted");
   }
+}
+
+export async function readLocalInventory({ worktree, limit } = {}, signal) {
+  const target = availableProfile(signal);
+  if (!target) throw failure("unavailable");
   if (limit !== undefined) {
     const result = await request(target, "worktree.ps", { limit }, signal);
     if (!Array.isArray(result?.worktrees)) throw failure("action_failed");
@@ -133,7 +137,13 @@ export async function readLocalInventory({ worktree, limit } = {}, signal) {
   if (worktree === undefined) {
     const result = await request(target, "agent.list", {}, signal);
     if (!Array.isArray(result?.agents)) throw failure("action_failed");
-    return { ...result, runtimeId: target.runtimeId };
+    return {
+      ...result,
+      runtimeId: target.runtimeId,
+      ...(Number.isSafeInteger(target.startedAt) && target.startedAt > 0
+        ? { runtimeStartedAt: target.startedAt }
+        : {}),
+    };
   }
   const result = await request(
     target,
@@ -143,6 +153,13 @@ export async function readLocalInventory({ worktree, limit } = {}, signal) {
   );
   if (!result?.worktree?.id) throw failure("action_failed");
   return result;
+}
+
+export async function openGridEditor({ pluginKey, filePath }, signal, fallback) {
+  const target = availableProfile(signal);
+  if (!target) return fallback();
+  // Orca can spend 10 s opening a cold editor. A lost reply must not reopen it.
+  return request(target, "plugins.open", { pluginKey, filePath }, signal, 12000);
 }
 
 // Keep personal settings, checkout paths and credentials inside the worker.
@@ -198,7 +215,7 @@ function inventoryError(code) {
 }
 
 // One request per local connection. A broken response never replays a mutation.
-function request(target, method, params, signal) {
+function request(target, method, params, signal, defaultTimeoutMs = 7000) {
   const inventory =
     method === "agent.list" || method === "worktree.show" || method === "worktree.ps";
   return new Promise((resolve, reject) => {
@@ -208,15 +225,15 @@ function request(target, method, params, signal) {
       1024 *
       1024;
     const socket = createConnection(target.endpoint);
-    let buffer = "",
-      bytes = 0;
+    const chunks = [];
+    let bytes = 0;
     const timeoutMs = ["agentSession.conversationCommand", "agentSession.threadGoal"].includes(
       method,
     )
       ? 90000
       : ["agentSession.commands", "skills.discover"].includes(method)
         ? 18000
-        : 7000;
+        : defaultTimeoutMs;
     const timeout = setTimeout(() => stop("timeout"), timeoutMs);
     const cancel = () => stop("cancelled");
     const stop = (code, result) => {
@@ -235,16 +252,19 @@ function request(target, method, params, signal) {
       stop(denied ? "not_permitted" : "unavailable");
     });
     socket.once("end", () => stop("unavailable"));
-    socket.setEncoding("utf8");
-    socket.on("data", (str) => {
-      bytes += Buffer.byteLength(str);
+    socket.on("data", (chunk) => {
+      bytes += chunk.length;
       if (bytes > sizeLimit) return stop("too_large");
-      buffer += str;
-      for (;;) {
-        const end = buffer.indexOf("\n");
-        if (end < 0) return;
-        const raw = buffer.slice(0, end);
-        buffer = buffer.slice(end + 1);
+      for (let start = 0; start < chunk.length;) {
+        const end = chunk.indexOf("\n", start);
+        if (end < 0) {
+          chunks.push(start ? chunk.subarray(start) : chunk);
+          return;
+        }
+        const tail = chunk.subarray(start, end);
+        const raw = (chunks.length ? Buffer.concat([...chunks, tail]) : tail).toString("utf8");
+        chunks.length = 0;
+        start = end + 1;
         if (!raw.trim()) continue;
         let row;
         try {

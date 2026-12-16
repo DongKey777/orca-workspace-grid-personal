@@ -57,20 +57,30 @@ function fixture(imageStore) {
         h.slice(20, 32),
       ].join("-"),
   };
+  const agents = [agent];
+  const reads = { list: 0, before: 0 };
   const grid = createGrid(
     async ([verb]) => {
-      if (verb === "list") return { agents: [agent], runtimeId };
+      if (verb === "list") {
+        reads.list++;
+        return { agents, runtimeId };
+      }
       if (verb === "read") return { kind: "chat", orcaSessionId: id, entries: [] };
       throw Error("Unexpected CLI mutation");
     },
     async (owner, method, params) => {
       assert.equal(owner, runtimeId);
       if (method === "agentSession.history") {
+        if (params.direction === "before") reads.before++;
         assert.equal(params.sessionId, page.sessionId);
         if (page.offline) throw Error("unavailable");
+        if (params.direction === "before" && page.before) return page.before();
         return { ok: true, page };
       }
       received.push({ method, params });
+      if (method === "agentSession.item" && page.fullItem) return { item: page.fullItem };
+      if (method === "agentSessionAttachment.readTextChunk" && page.fullItem)
+        return { size: 1, bytesRead: 1, contentBase64: "QQ==", eof: true };
       if (method === "status.get")
         return {
           runtimeId,
@@ -133,6 +143,8 @@ function fixture(imageStore) {
   return {
     grid,
     agent,
+    agents,
+    reads,
     actions,
     page,
     user,
@@ -682,8 +694,101 @@ test("queued uploads are scoped to the panel and revoked when the queue clears",
   await assert.rejects(grid.preview({ key }, undefined, panel), { code: "not_permitted" });
 });
 
-test("an empty history page with only a nextCursor keeps the previous conversation reachable", async () => {
+for (const mode of ["pending", "complete", "removed", "revised"]) {
+  test(`images, attachments and details follow visible rows during paging (${mode})`, async () => {
+    const { grid, page } = fixture();
+    const panel = "reader";
+    const row = (sequence) => ({
+      itemId: "row-" + sequence,
+      sequence,
+      revision: 1,
+      ...message("assistant", words("row " + sequence)),
+    });
+    const file = "@/example/agent-session-attachments/" + randomUUID() + "/notes.txt";
+    const entry = {
+      ...row(10),
+      shortened: true,
+      ...message("user", words("Short\n" + file), inline),
+    };
+    page.fullItem = { ...row(10), ...message("user", words("Full text")) };
+    const retained = mode === "pending" || mode === "complete";
+    page.items = retained ? [entry, row(11)] : [row(9), entry, row(11)];
+    page.hasOlder = true;
+    const first = await grid.read({ id }, undefined, panel);
+    const { itemId, revision, files, images } = first.entries.find((r) => r.sequence === 10);
+    const access = (caller) =>
+      Promise.all(
+        [
+          grid.image({ key: images[0].key, offset: 0 }, undefined, caller).then((r) => r.content),
+          grid.preview({ key: files[0].key }, undefined, caller).then((r) => r.text),
+          grid
+            .historyDetail(
+              { id, scope: first.scope, itemId, revision, offset: 0 },
+              undefined,
+              caller,
+            )
+            .then((r) => JSON.parse(r.content).text),
+        ].map((result) => result.catch((error) => error.code)),
+      );
+    const allowed = [pixel, "A", "Full text"];
+    const denied = Array(3).fill("not_permitted");
+    assert.deepEqual(await access(panel), allowed);
+    const started = Promise.withResolvers(),
+      release = Promise.withResolvers();
+    page.before = async () => {
+      started.resolve();
+      await release.promise;
+      return { ok: true, page: { ...page, direction: "before", items: [row(8)] } };
+    };
+    const previous = grid.older({ id, token: first.older }, undefined, panel);
+    await started.promise;
+    if (mode === "complete") {
+      release.resolve();
+      await previous;
+    }
+    page.items = [row(11), row(12)];
+    if (mode === "removed") page.items.unshift(row(9));
+    if (mode === "revised") page.items.unshift(row(9), { ...row(10), revision: 2 });
+    const latest = await grid.read({ id, ifVersion: first.version }, undefined, panel);
+    release.resolve();
+    assert.equal((await previous).entries[0].sequence, 8);
+    assert.equal(latest.entries.at(-1).sequence, 12);
+    assert.deepEqual(await access("other-panel"), denied);
+    assert.deepEqual(await access(panel), retained ? allowed : denied);
+    if (mode === "complete") {
+      await grid.read({ id, retainHistory: false, ifVersion: latest.version }, undefined, panel);
+      assert.deepEqual(await access(panel), denied);
+    }
+    page.epoch = "epoch-b";
+    await grid.read({ id }, undefined, panel);
+    assert.deepEqual(await access(panel), denied);
+  });
+}
+
+test("a disjoint live window retires a pending older page before it grants access", async () => {
   const { grid, page } = fixture();
+  const panel = "reader";
+  page.items = [{ ...page.items[0], sequence: 90, itemId: "previous" }];
+  page.hasOlder = true;
+  const first = await grid.read({ id }, undefined, panel);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  page.before = async () => {
+    started.resolve();
+    await release.promise;
+    const entry = { itemId: "late", sequence: 89, ...message("assistant", inline) };
+    return { ok: true, page: { ...page, direction: "before", items: [entry] } };
+  };
+  const pending = grid.older({ id, token: first.older }, undefined, panel);
+  await started.promise;
+  page.items = [{ ...page.items[0], sequence: 300, itemId: "current" }];
+  await grid.read({ id, retainHistory: true }, undefined, panel);
+  release.resolve();
+  await assert.rejects(pending, { code: "conflict" });
+});
+
+test("an empty history page advances without listing all sessions again", async () => {
+  const { grid, page, reads } = fixture();
   const panel = "older-panel";
   const item = (sequence) => ({
     itemId: "message-" + sequence,
@@ -709,4 +814,96 @@ test("an empty history page with only a nextCursor keeps the previous conversati
   const previous = await grid.older({ id, token: gap.older }, undefined, panel);
   assert.equal(previous.entries[0].text, "row 5");
   assert.equal(previous.older, undefined);
+  assert.deepEqual(reads, { list: 1, before: 2 });
+});
+
+test("a closed chat's older cursor stays invalid when the same tab reappears", async () => {
+  const { grid, agent, agents, page, reads } = fixture();
+  const panel = "older-panel";
+  page.items = [{ ...page.items[0], sequence: 8 }];
+  page.hasOlder = true;
+  const { older: token } = await grid.read({ id }, undefined, panel);
+  assert.ok(token);
+  agents.length = 0;
+  await grid.list({ fresh: true });
+  await assert.rejects(grid.older({ id, token }, undefined, panel), { code: "not_permitted" });
+  agents.push(agent);
+  await grid.list({ fresh: true });
+  page.direction = "before";
+  page.items = [];
+  page.hasOlder = false;
+  await assert.rejects(grid.older({ id, token }, undefined, panel), { code: "conflict" });
+  assert.equal(reads.before, 0);
+});
+
+test("an unchanged conversation gets a usable older cursor after a worker restart", async () => {
+  const panel = "older-panel";
+  function session() {
+    const { grid, page } = fixture();
+    page.items = [{ ...page.items[0], sequence: 8 }];
+    page.hasOlder = true;
+    return { grid, page };
+  }
+  const first = await session().grid.read({ id }, undefined, panel);
+  const { grid, page } = session();
+  const fresh = await grid.read({ id, ifVersion: first.version }, undefined, panel);
+  assert.ok(fresh.older && fresh.older !== first.older);
+  assert.ok(fresh.historyKey && fresh.historyKey !== first.historyKey);
+  assert.equal(first.scope, fresh.scope);
+  assert.equal(first.draftKey, fresh.draftKey);
+  assert.equal(
+    (await grid.read({ id, ifVersion: fresh.version }, undefined, panel)).unchanged,
+    true,
+  );
+  page.direction = "before";
+  page.hasOlder = false;
+  page.items = [{ ...page.items[0], sequence: 7, itemId: "before" }];
+  const rows = await grid.older({ id, token: fresh.older }, undefined, panel);
+  assert.equal(rows.entries[0].itemId, "before");
+});
+
+test("a panel page never strands a sibling on the wrong side of a shared sequence", async () => {
+  const panel = "older-panel";
+  for (const bySize of [false, true]) {
+    const { grid, page } = fixture();
+    const paired = ["a", "b"].map((itemId, sequenceIndex) => ({
+      ...page.items[0],
+      itemId,
+      sequence: 7,
+      sequenceIndex,
+    }));
+    const last = { ...page.items[0], itemId: "c", sequence: 8 };
+    if (bySize) {
+      const large = {
+        kind: "message",
+        role: "assistant",
+        blocks: [{ type: "text", text: "x".repeat(99000) }],
+      };
+      page.items = [
+        ...paired.map((item) => ({ ...item, body: large })),
+        ...Array.from({ length: 7 }, (_, i) => ({
+          ...last,
+          itemId: "c" + i,
+          sequence: 8 + i,
+          body: large,
+        })),
+      ];
+    } else page.items = [...paired, last];
+    const latest = await grid.read({ id, limit: bySize ? 100 : 2 }, undefined, panel);
+    assert.equal(latest.entries[0].sequence, 8);
+    assert.ok(Buffer.byteLength(JSON.stringify(latest)) <= 850000);
+    page.direction = "before";
+    page.items = paired;
+    page.hasOlder = false;
+    const previous = await grid.older({ id, token: latest.older }, undefined, panel);
+    assert.deepEqual(
+      previous.entries.map((entry) => entry.itemId),
+      ["a", "b"],
+    );
+    const oneGroup = await grid.read({ id, limit: 1 }, undefined, panel);
+    assert.deepEqual(
+      oneGroup.entries.map((entry) => entry.itemId),
+      ["a", "b"],
+    );
+  }
 });

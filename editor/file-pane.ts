@@ -56,19 +56,29 @@ function resizePane(panel: HTMLElement, frame: HTMLElement) {
   divider.title = "드래그 또는 방향키로 조절 · 더블클릭으로 초기화";
   let width = initialWidth;
   let touched = false;
-  let drag: { id: number; start: number; px: number; x: number; frame?: number } | undefined;
-  function size(value: number, save = false) {
+  let drag:
+    | { id: number; start: number; px: number; x: number; frame?: number; events: AbortController }
+    | undefined;
+  const rail = frame.querySelector<HTMLElement>(".session-rail");
+  function measure() {
     const total = frame.clientWidth || 1;
-    const rail = frame.querySelector<HTMLElement>(".session-rail");
     const space =
       total - (rail && getComputedStyle(rail).position !== "absolute" ? rail.offsetWidth : 0);
     const min = (Math.min(250, space * 0.48) * 100) / total;
     const max = Math.max(min, ((space - Math.min(280, space * 0.4)) * 100) / total);
-    const pct = Math.min(max, Math.max(min, value));
+    return { total, min, max };
+  }
+  let bounds = measure();
+  function percent(attr: string, value: number) {
+    const text = String(Math.round(value));
+    if (divider.getAttribute(attr) !== text) divider.setAttribute(attr, text);
+  }
+  function size(value: number, save = false) {
+    const pct = Math.min(bounds.max, Math.max(bounds.min, value));
     panel.style.flexBasis = pct + "%";
-    divider.setAttribute("aria-valuemin", String(Math.round(min)));
-    divider.setAttribute("aria-valuemax", String(Math.round(max)));
-    divider.setAttribute("aria-valuenow", String(Math.round(pct)));
+    percent("aria-valuemin", bounds.min);
+    percent("aria-valuemax", bounds.max);
+    percent("aria-valuenow", pct);
     if (save) {
       width = pct;
       touched = true;
@@ -85,20 +95,35 @@ function resizePane(panel: HTMLElement, frame: HTMLElement) {
     })
     .catch(() => {});
   const observer = new ResizeObserver(() => {
+    bounds = measure();
     if (!drag) size(width);
   });
   observer.observe(frame);
-  const rail = frame.querySelector(".session-rail");
   if (rail) observer.observe(rail);
   divider.onpointerdown = (e) => {
     if (e.button !== 0 || drag) return;
     e.preventDefault();
+    bounds = measure();
     divider.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth, x: e.clientX };
+    const events = new AbortController();
+    const { signal } = events;
+    drag = { id: e.pointerId, start: e.clientX, px: panel.offsetWidth, x: e.clientX, events };
     divider.classList.add("drag");
+    window.addEventListener("blur", cancel, { signal });
+    document.addEventListener("visibilitychange", cancel, { signal });
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key !== "Escape" || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      },
+      { capture: true, signal },
+    );
   };
   const dragWidth = (current: NonNullable<typeof drag>, x: number) =>
-    ((current.px + current.start - x) * 100) / (frame.clientWidth || 1);
+    ((current.px + current.start - x) * 100) / bounds.total;
   divider.onpointermove = (e) => {
     if (drag?.id !== e.pointerId) return;
     drag.x = e.clientX;
@@ -108,25 +133,39 @@ function resizePane(panel: HTMLElement, frame: HTMLElement) {
       size(dragWidth(drag, drag.x));
     });
   };
-  const finish = (event: PointerEvent, commit: boolean) => {
-    if (drag?.id !== event.pointerId) return;
+  function finish(x?: number) {
+    if (!drag) return;
     if (drag.frame !== undefined) cancelAnimationFrame(drag.frame);
-    const value = commit ? dragWidth(drag, event.clientX) : width;
+    const value = x === undefined ? width : dragWidth(drag, x);
+    const { id, events } = drag;
     drag = undefined;
+    events.abort();
+    if (divider.hasPointerCapture(id)) divider.releasePointerCapture(id);
     divider.classList.remove("drag");
-    size(value, commit);
+    size(value, x !== undefined);
+  }
+  function cancel() {
+    finish();
+  }
+  divider.onpointerup = (e) => {
+    if (drag?.id === e.pointerId) finish(e.clientX);
   };
-  divider.onpointerup = (e) => finish(e, true);
-  divider.onpointercancel = divider.onlostpointercapture = (e) => finish(e, false);
+  divider.onpointercancel = divider.onlostpointercapture = (e) => {
+    if (drag?.id === e.pointerId) cancel();
+  };
   divider.ondblclick = () => size(initialWidth, true);
   divider.onkeydown = (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    if (drag || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
     e.preventDefault();
     e.stopPropagation();
-    size((panel.offsetWidth * 100) / frame.clientWidth + (e.key === "ArrowLeft" ? 2 : -2), true);
+    size((panel.offsetWidth * 100) / bounds.total + (e.key === "ArrowLeft" ? 2 : -2), true);
   };
   panel.prepend(divider);
   size(width);
+  return () => {
+    observer.disconnect();
+    cancel();
+  };
 }
 
 export function createFilePane(frame: HTMLElement, reveal: () => void, writable: () => boolean) {
@@ -146,6 +185,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
   const documents: Tab[] = [];
   let selected: Tab | undefined;
   let ticket = 0;
+  let mountController: AbortController | undefined;
   let owner: HTMLElement | undefined;
   let closing = false;
   const title = (tab: Tab) => tab.file.relative.split("/").at(-1)!;
@@ -342,6 +382,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
         paintTabs();
         return;
       }
+      mountController?.abort();
       selected = undefined;
       if (documents.length) {
         activate(documents.at(-1)!);
@@ -369,7 +410,12 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       select.append(glyph(fileIcon), el("span", "clip", name));
       select.setAttribute("aria-pressed", String(tab === selected));
       select.onclick = () => {
-        activate(tab);
+        if (tab !== selected || panel.hasAttribute("aria-busy")) activate(tab);
+        else {
+          const surface = tab.comparison ?? tab.surface;
+          if (surface?.node.isConnected) surface.focus();
+          else body.focus({ preventScroll: true });
+        }
         observe();
       };
       strip.append(
@@ -536,7 +582,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     status(tab);
   }
   const follow: FollowFile = (child, hint) => void open(child, undefined, hint);
-  async function mount(tab: Tab, jump: boolean, takeFocus: boolean, seq: number): Promise<void> {
+  async function mount(tab: Tab, jump: boolean, takeFocus: boolean, signal: AbortSignal): Promise<void> {
     const { copy, mode, file, source } = tab;
     const editing = copy && mode !== "preview";
     body.classList.toggle("transcript", !editing);
@@ -551,8 +597,8 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       if (!activeSurface) {
         body.replaceChildren(el("div", "side-info", "편집기 여는 중…"));
         try {
-          const surface = await fileEditor(copy, file.relative, mode, follow);
-          if (seq !== ticket || selected !== tab) {
+          const surface = await fileEditor(copy, file.relative, mode, follow, signal);
+          if (signal.aborted || selected !== tab) {
             surface?.dispose();
             return;
           }
@@ -560,7 +606,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
             tab.noRich = true;
             tab.mode = "preview";
             toolbar(tab);
-            return mount(tab, false, canFocus(), seq);
+            return mount(tab, false, canFocus(), signal);
           }
           if (mode !== surface.mode) {
             tab.noRich = true;
@@ -576,7 +622,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
           }
           activeSurface = surface;
         } catch {
-          if (seq !== ticket) return;
+          if (signal.aborted || selected !== tab) return;
           if (mode === "git") {
             switchMode(tab, "changes");
             tab.transient = "Git 기준을 읽지 못해 저장 전 변경을 표시합니다.";
@@ -614,7 +660,9 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     }
   }
   function activate(tab: Tab, jump = false, takeFocus = true) {
-    const seq = ++ticket;
+    ++ticket;
+    mountController?.abort();
+    mountController = new AbortController();
     remember();
     if (selected?.comparison) {
       selected.comparison.dispose();
@@ -632,7 +680,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       (file.line ? "  ·  " + file.line + ":" + (file.column ?? 1) : "");
     path.title = file.path;
     toolbar(tab);
-    void mount(tab, jump, takeFocus, seq);
+    void mount(tab, jump, takeFocus, mountController.signal);
   }
   async function open(
     source: FileSource,
@@ -753,7 +801,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
   pathBar.append(path, actions);
   panel.append(header, pathBar, note, body);
   frame.append(panel);
-  resizePane(panel, frame);
+  const stopResizing = resizePane(panel, frame);
   void orca.storage
     .get(autosaveKey)
     .then((value) => {
@@ -807,13 +855,16 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     flush,
     dispose() {
       disposed = true;
+      mountController?.abort();
       life.abort();
+      stopResizing();
       clearInterval(watcher);
       ++ticket;
       documents.forEach((tab) => {
         tab.stop();
         dispose(tab);
       });
+      panel.remove();
     },
   };
 }

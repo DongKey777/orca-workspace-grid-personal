@@ -1,4 +1,5 @@
 import { retainedRoster } from "./history-detail.mjs";
+import { trimRetainedItems } from "./file-policy.mjs";
 import { randomUUID } from "node:crypto";
 import { replyAppend, joinAppend, unchangedBatch } from "./live-append.mjs";
 import { connectLocal } from "./stream-client.mjs";
@@ -13,11 +14,54 @@ const rememberKey = "grid.live.remember";
 const gatherMs = 12;
 const postIntervalMs = 56;
 const refreshIntervalMs = 134;
+const retainedOwnItems = 200;
+const retainedItems = 400;
+const liveTrimSlack = 25;
 const failure = (code) => Object.assign(new Error(code), { code });
+
+function updateJournal(page, batch, normalized) {
+  if (normalized && batch.removedItemIds.length === 0 && batch.submissions.length === 0) {
+    if (batch.items.length === 0) return { ...page, liveCursor: batch.cursor };
+    if (batch.items.length === 1) {
+      const item = batch.items[0];
+      const index = page.items.findLastIndex((row) => row.itemId === item.itemId);
+      const prior = page.items[index];
+      if (prior && prior.sequence === item.sequence && prior.sequenceIndex === item.sequenceIndex) {
+        const items =
+          (prior.revision ?? -1) <= item.revision ? page.items.with(index, item) : page.items;
+        return { ...page, items, liveCursor: batch.cursor };
+      }
+    }
+  }
+  const byId = new Map(page.items.map((row) => [row.itemId, row]));
+  for (const id of batch.removedItemIds) byId.delete(id);
+  for (const item of batch.items)
+    if ((byId.get(item.itemId)?.revision ?? -1) <= item.revision) byId.set(item.itemId, item);
+  const rows = [...byId.values()].sort(
+    (a, b) => a.sequence - b.sequence || (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0),
+  );
+  const items =
+    rows.length <= retainedOwnItems + liveTrimSlack
+      ? rows
+      : trimRetainedItems(rows, retainedOwnItems, retainedItems, liveTrimSlack);
+  const evicted = rows.length - items.length;
+  const subs = new Map((page.submissions ?? []).map((s) => [s.clientMessageId, s]));
+  for (const s of batch.submissions) subs.set(s.clientMessageId, s);
+  return {
+    ...page,
+    items,
+    ...(evicted || batch.removedItemIds.length
+      ? { subagentRoster: retainedRoster(page, rows.slice(0, evicted), batch.removedItemIds) }
+      : {}),
+    hasOlder: page.hasOlder || evicted > 0,
+    submissions: [...subs.values()].slice(-200),
+    liveCursor: batch.cursor,
+  };
+}
 
 // A live edit can use the current journal revision and sequence. Transport order
 // decides between those frames; a different epoch needs a whole new snapshot.
-export function mergeEvent(page, event) {
+export function mergeEvent(page, event, normalized = false) {
   const prior = page;
   if (event.type === "snapshot" || event.type === "reset") {
     if (!event.page || event.page.sessionId !== event.sessionId || !Array.isArray(event.page.items))
@@ -32,25 +76,7 @@ export function mergeEvent(page, event) {
       (page.liveCursor && batch.cursor.sequence < page.liveCursor.sequence)
     )
       return null;
-    const byId = new Map(page.items.map((row) => [row.itemId, row]));
-    for (const id of batch.removedItemIds) byId.delete(id);
-    for (const item of batch.items)
-      if ((byId.get(item.itemId)?.revision ?? -1) <= item.revision) byId.set(item.itemId, item);
-    const rows = [...byId.values()].sort(
-      (a, b) => a.sequence - b.sequence || (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0),
-    );
-    const subs = new Map((page.submissions ?? []).map((s) => [s.clientMessageId, s]));
-    for (const s of batch.submissions) subs.set(s.clientMessageId, s);
-    page = {
-      ...page,
-      items: rows.slice(-200),
-      ...(rows.length > 200 || batch.removedItemIds.length
-        ? { subagentRoster: retainedRoster(page, rows.slice(0, -200), batch.removedItemIds) }
-        : {}),
-      hasOlder: page.hasOlder || rows.length > 200,
-      submissions: [...subs.values()].slice(-200),
-      liveCursor: batch.cursor,
-    };
+    page = updateJournal(page, batch, normalized);
   } else return null;
   for (const key of [
     "activity",
@@ -188,20 +214,28 @@ export function createLive(
   function confirm(id, panel, frame) {
     const lease = visible.get(panel);
     const sub = subscriptions.get(id);
+    const pending = dirty.get(id);
+    const catchUp =
+      visible.size === 1 &&
+      pending?.base?.page === frame &&
+      pending?.base?.owner === lease?.confirmed &&
+      pending?.revision === sub?.page?.liveRevision;
     if (
       disposed ||
       offline ||
       !lease?.ids.has(id) ||
       lease.until <= clock() ||
       !frame?.liveRevision ||
-      sub?.page !== frame ||
+      !sub?.page ||
+      (sub.page !== frame && !catchUp) ||
       lease.confirmed.get(id) === frame.liveRevision ||
       (inventory &&
         (inventory.runtimeId !== runtime || !sameTarget(inventory.targets.get(id), sub)))
     )
       return;
     lease.confirmed.set(id, frame.liveRevision);
-    if (visible.size === 1 && dirty.get(id)?.revision === frame.liveRevision) {
+    if (catchUp) schedule(postClock() + gatherMs);
+    else if (visible.size === 1 && pending?.revision === frame.liveRevision) {
       dirty.delete(id);
       if (!dirty.size) cancelPost();
     }
@@ -232,12 +266,17 @@ export function createLive(
     );
     pending.handle?.unref?.();
   }
-  function wake(id, append, revision) {
+  function wake(id, append, revision, before) {
     if (disposed) return;
     const previous = dirty.get(id);
     const patch = previous ? joinAppend(previous.patch, append) : append;
-    dirty.set(id, { patch, revision });
-    const after = patch ? -Infinity : (subscriptions.get(id)?.readAfter ?? -Infinity);
+    const lease = visible.size === 1 ? visible.values().next().value : undefined;
+    const confirmed = patch && lease?.confirmed.get(id) === patch.from;
+    let base;
+    if (patch && !confirmed && lease?.ids.has(id))
+      base = previous ? previous.base : { page: before, owner: lease.confirmed };
+    dirty.set(id, { patch, revision, base });
+    const after = confirmed ? -Infinity : (subscriptions.get(id)?.readAfter ?? -Infinity);
     schedule(Math.max(postClock() + gatherMs, after));
   }
   function publish(now) {
@@ -270,7 +309,10 @@ export function createLive(
         }
       }
       if (sub?.readAfter > now) {
-        update.patch = undefined;
+        if (!allowText || !lease.ids.has(id) || update.base?.owner !== lease.confirmed) {
+          update.patch = undefined;
+          update.base = undefined;
+        }
         next = Math.min(next, sub.readAfter);
         continue;
       }
@@ -479,7 +521,8 @@ export function createLive(
     function subscribe() {
       if (!current() || !isShown(id) || offline || !sub.retry.begin()) return;
       const stream = ++sub.stream;
-      const decode = createAgentSessionTextAppendReader({});
+      const decode = createAgentSessionTextAppendReader(owner.appendRules ?? {});
+      let normalized = false;
       function lost(reason) {
         if (!current() || sub.stream !== stream) return;
         sub.stream++;
@@ -496,7 +539,7 @@ export function createLive(
             const event = decode(wire);
             if (!event || event.sessionId !== target.sessionId) return lost();
             const unchanged = unchangedBatch(sub.page, event);
-            const next = unchanged ? sub.page : mergeEvent(sub.page, event);
+            const next = unchanged ? sub.page : mergeEvent(sub.page, event, normalized);
             if (!next) return lost();
             hostRetry.delivered();
             sub.retry.delivered();
@@ -504,10 +547,12 @@ export function createLive(
               if (event.hostNow !== undefined) next.hostNow = event.hostNow;
               return;
             }
+            normalized = event.type === "batch";
             next.liveRevision = randomUUID();
-            const append = replyAppend(sub.page, next, event);
+            const prior = sub.page;
+            const append = replyAppend(prior, next, event);
             sub.page = next;
-            wake(id, append, next.liveRevision);
+            wake(id, append, next.liveRevision, prior);
           } catch {
             lost();
           }

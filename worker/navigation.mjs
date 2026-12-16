@@ -6,6 +6,7 @@ import { join, dirname, relative, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { runLocalOrca } from "./cli.mjs";
+import { openGridEditor } from "./local.mjs";
 
 const command = "grid.toggle";
 const label = "⊞ Grid";
@@ -104,17 +105,18 @@ export function createNavigation(
   orca,
   {
     cli = runLocalOrca,
+    openEditor = openGridEditor,
     home = homedir(),
     profile = process.env.ORCA_USER_DATA_PATH,
     root = dirname(dirname(fileURLToPath(import.meta.url))),
     prepare = launcher,
     wait = delay,
-    now = Date.now,
+    now = () => performance.now(),
   } = {},
 ) {
   let pending,
-    finished = -Infinity,
-    last,
+    lastStart = -Infinity,
+    openedGrid,
     timer;
   const key = () => ownKey(root, profile);
   async function active() {
@@ -143,25 +145,28 @@ export function createNavigation(
     if ((await active()) !== id) fail("moved");
     if (signal?.aborted) fail("cancelled");
   }
-  async function leave(origin, spaces, signal) {
-    const prior = last || (await orca.storage.get(lastKey));
-    const target = spaces.find((x) => x.id !== origin && hash(x.id) === prior);
+  async function leave(origin, signal, spaces) {
+    let target;
+    if (spaces) {
+      const prior = await orca.storage.get(lastKey);
+      if (prior) target = spaces.find((x) => x.id !== origin && hash(x.id) === prior);
+    }
     await unchanged(origin, signal);
-    if (!last && target) {
+    if (target) {
       await orca.host.call("workspace.open", { workspaceId: target.id });
     } else {
       await orca.host.call("commands.run", { action: "worktree.history.back" });
     }
-    for (const ms of [100, 200, 400, 650]) {
-      await wait(ms);
+    for (const ms of [0, 100, 200, 400, 650]) {
+      if (ms) await wait(ms);
       const next = await active();
       if (next && next !== origin) {
-        last = undefined;
+        openedGrid = undefined;
         await orca.storage.delete(lastKey);
         return "returned";
       }
     }
-    last = undefined;
+    openedGrid = undefined;
     fail("no_return");
   }
   async function toggle(signal) {
@@ -171,9 +176,10 @@ export function createNavigation(
       active(),
       prepare(home, profile, pluginKey),
     ]);
+    if (origin && origin === openedGrid) return leave(origin, signal);
     let state = await inventory(folder);
     if (state.workspace && origin === state.workspace.id)
-      return leave(origin, state.spaces, signal);
+      return leave(origin, signal, state.spaces);
     if (!state.project) {
       await unchanged(origin, signal);
       const { repo } = await cli(["repo", "add", "--path", folder, "--kind", "folder"], signal);
@@ -195,8 +201,11 @@ export function createNavigation(
       });
     }
     await unchanged(origin, signal);
-    const result = await cli(["plugin", "open", pluginKey, "--editor", file], signal);
+    const result = await openEditor({ pluginKey, filePath: file }, signal, () =>
+      cli(["plugin", "open", pluginKey, "--editor", file], signal),
+    );
     if (
+      result.kind !== "editor" ||
       result.pluginKey !== pluginKey ||
       result.editorId !== "workspace-grid" ||
       !same(result.filePath, file)
@@ -213,8 +222,8 @@ export function createNavigation(
       if (next && next !== origin) fail("moved");
     }
     if (!confirmed) fail("identity");
-    last = origin ? hash(origin) : undefined;
-    if (last) await orca.storage.set(lastKey, last);
+    openedGrid = origin ? state.workspace.id : undefined;
+    if (origin) await orca.storage.set(lastKey, hash(origin));
     else await orca.storage.delete(lastKey);
     return "opened";
   }
@@ -225,11 +234,16 @@ export function createNavigation(
   }
   function run(signal) {
     if (pending) return pending;
-    if (now() - finished < 350) return Promise.resolve("busy");
+    const start = now();
+    if (start - lastStart < 100) return Promise.resolve("busy");
     clearTimeout(timer);
     pending = toggle(signal)
       .then(async (result) => {
-        await status("neutral", title);
+        lastStart = start;
+        if (timer) {
+          timer = undefined;
+          await status("neutral", title);
+        }
         return result;
       })
       .catch(async (error) => {
@@ -238,13 +252,15 @@ export function createNavigation(
           "Grid를 열지 못했어요. Orca의 플러그인 권한과 작업 공간을 확인하세요.";
         await status("warning", message);
         orca.log("Grid: " + message);
-        timer = setTimeout(() => void status("neutral", title), 10000);
+        timer = setTimeout(() => {
+          timer = undefined;
+          void status("neutral", title);
+        }, 10000);
         timer.unref?.();
         return message;
       })
       .finally(() => {
         pending = undefined;
-        finished = now();
       });
     return pending;
   }

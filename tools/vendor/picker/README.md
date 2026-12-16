@@ -41,4 +41,4 @@ The worker requests session commands and worktree skills when you open the menu.
 - For a change within the current agent, one callback applies the model before its dependent options. Each write uses the version returned by the preceding one.
 - A different agent stays on the draft until the next send. The worker validates the destination and supported settings for the chat's workspace before forwarding the selection to Orca. [Permissions and data handling](../../../SECURITY.md) cover what can cross providers.
 
-[PICKER-NOTICES.txt](../../../PICKER-NOTICES.txt) credits Orca and the bundled libraries. Grid uses the same revision for project initials, file handling and visual documents. The commands build also exports Orca’s workspace row comparator and recent activity rule in `worker/native-sidebar.mjs`.
+[PICKER-NOTICES.txt](../../../PICKER-NOTICES.txt) credits Orca and the bundled libraries. Grid uses the same revision for project initials, file handling, chat history retention and visual documents. The commands build also exports Orca’s workspace row comparator and recent activity rule in `worker/native-sidebar.mjs`.

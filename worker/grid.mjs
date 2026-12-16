@@ -26,7 +26,7 @@ import { createFileSaves } from "./file-save.mjs";
 import { openChatFile, resolveChatFile } from "./file-open.mjs";
 import { createFileMedia } from "./file-media.mjs";
 import { createVisuals } from "./visuals.mjs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const SESSION = /^[A-Za-z0-9_-]{8,128}$/;
 const NONCE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -34,6 +34,9 @@ const MAX_RESPONSE = 850_000;
 const MAX_SENDS = 512;
 const LIST_TTL_MS = 1000;
 const READ_CHECK_TTL_MS = 6000;
+const SIDEBAR_KEY = "grid.sidebar.order.v1";
+const MAX_SIDEBAR_IDS = 512;
+const SIDEBAR_STORAGE_MS = 250;
 
 export function failure(code) {
   return Object.assign(new Error(code), { code });
@@ -101,27 +104,70 @@ function projectLabel(row) {
   return locationLabel(project);
 }
 
+function createSidebarHandoff(storage) {
+  let saved = [];
+  async function access(request) {
+    if (!storage) return;
+    let timer;
+    try {
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(reject, SIDEBAR_STORAGE_MS);
+      });
+      return await Promise.race([request(), timeout]);
+    } catch {
+      // Keep using memory. A late write must not race another write from this worker.
+      storage = undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async function read() {
+    const snapshot = await access(() => storage.get(SIDEBAR_KEY));
+    if (!Array.isArray(snapshot) || snapshot.length > MAX_SIDEBAR_IDS) return;
+    const positions = new Map();
+    for (const key of snapshot) {
+      if (typeof key !== "string" || !/^[a-f0-9]{24}$/.test(key) || positions.has(key)) return;
+      positions.set(key, positions.size);
+    }
+    saved = snapshot;
+    return positions;
+  }
+  async function write(snapshot) {
+    if (saved.length === snapshot.length && saved.every((id, i) => snapshot[i] === id)) return;
+    saved = snapshot;
+    await access(() => storage.set(SIDEBAR_KEY, snapshot));
+  }
+  return { read, write };
+}
+
 function sidebarOrder(allowed, bindings, previous) {
   const worktrees = new Map();
-  for (const [id, { group, key }] of bindings) {
+  for (const [id, { group, key, digest }] of bindings) {
     const session = allowed.get(id);
     if (!session) continue;
     if (!worktrees.has(group)) worktrees.set(group, []);
-    worktrees.get(group).push({ session, key, prior: previous?.get(key) });
+    worktrees.get(group).push({ session, key, digest, prior: previous?.get(key) });
   }
-  const next = new Map();
-  for (const chats of worktrees.values()) {
+  const positions = new Map();
+  const snapshot = [];
+  // Worktrees can trade places on every reply. Only their internal order matters.
+  for (const group of [...worktrees.keys()].sort()) {
+    const chats = worktrees.get(group);
+    const order = [];
     // agent.list omits start times. Keep continuous chats in their first observed
     // order across status updates, leaving new chats in the slots Orca gave them.
     const known = chats.filter((c) => c.prior !== undefined).sort((a, b) => a.prior - b.prior);
     let index = 0;
     for (const [position, chat] of chats.entries()) {
-      const { session, key } = chat.prior === undefined ? chat : known[index++];
+      const { session, key, digest } = chat.prior === undefined ? chat : known[index++];
       session.sidebarOrder = position;
-      next.set(key, position);
+      positions.set(key, position);
+      if (digest) order.push(digest);
     }
+    if (order.length > 1 && snapshot.length + order.length <= MAX_SIDEBAR_IDS)
+      snapshot.push(...order);
   }
-  return next;
+  return { sidebar: positions, snapshot };
 }
 
 function inventory(data, bindings, previous) {
@@ -147,11 +193,20 @@ function inventory(data, bindings, previous) {
     const host = a.hostId ?? "local";
     const workspace = locationLabel(a.workspace);
     const group = workspaceId ?? JSON.stringify([host, projectId || project, workspace]);
+    // The first live turn replaces a status restored from a previous desktop run.
+    // Later replies keep that live row in place.
+    const restored = a.hostId === "local" && updatedAt > 0 && updatedAt < data.runtimeStartedAt;
+    const key = JSON.stringify([group, id, a.paneKey, a.agent, restored]);
+    const complete = [data.runtimeId, a.hostId, a.worktreeId, a.paneKey, a.agent].every(
+      (value) => typeof value === "string" && value.trim(),
+    );
+    const digest = complete ? identity(data.runtimeId, key) : undefined;
     bindings.delete(id);
     bindings.set(id, {
       route: [host, a.worktreeId, a.agent],
       group,
-      key: JSON.stringify([group, id, identity(host, a.paneKey)]),
+      key: digest ?? key,
+      digest,
     });
     allowed.set(id, {
       id,
@@ -166,7 +221,7 @@ function inventory(data, bindings, previous) {
     });
   }
   for (const id of terminals) allowed.delete(id);
-  const sidebar = sidebarOrder(allowed, bindings, previous);
+  const { sidebar, snapshot } = sidebarOrder(allowed, bindings, previous);
   const sessions = Array.from(allowed.values()).sort((a, b) => b.updatedAt - a.updatedAt);
   const groups = new Map();
   const labelKey = (s) => JSON.stringify([s.project, s.workspace]);
@@ -180,7 +235,7 @@ function inventory(data, bindings, previous) {
       s.disambiguator = (s.workspaceId || s.projectId || s.id).slice(0, 6);
   if (Buffer.byteLength(JSON.stringify(sessions)) > MAX_RESPONSE) throw failure("too_large");
   const partial = !!(data.truncated || data.hostScope?.omittedHostIds?.length);
-  return { rows: { sessions, ...(partial ? { partial } : {}) }, sidebar };
+  return { rows: { sessions, ...(partial ? { partial } : {}) }, sidebar, snapshot };
 }
 
 function project(entry) {
@@ -248,9 +303,15 @@ function history(id, result, limit) {
   // parent commands out of the summary. The byte cap still applies to both.
   let truncated = Boolean(result.limited);
   let foreground = 0;
+  let cut;
   for (let index = result.entries.length - 1; index >= 0; index--) {
     const raw = result.entries[index];
-    if (!(raw?.kind === "subagent" && raw.agentKey) && ++foreground > limit) {
+    if (
+      !(raw?.kind === "subagent" && raw.agentKey) &&
+      ++foreground > limit &&
+      !(Number.isSafeInteger(raw?.sequence) && entries[0]?.sequence === raw.sequence)
+    ) {
+      cut = raw?.sequence;
       truncated = true;
       break;
     }
@@ -261,11 +322,17 @@ function history(id, result, limit) {
     }
     available -= Buffer.byteLength(JSON.stringify(entry)) + 1;
     if (available < 0) {
+      cut = entry.sequence;
       truncated = true;
       break;
     }
     if (entry.shortened) truncated = true;
     entries.push(entry);
+  }
+  // Orca's before cursor excludes all siblings at the requested sequence.
+  if (Number.isSafeInteger(cut) && entries.at(-1)?.sequence === cut) {
+    const lastWhole = entries.findLastIndex((entry) => entry.sequence !== cut);
+    if (lastWhole >= 0) entries.length = lastWhole + 1;
   }
   const page = {
     id,
@@ -313,6 +380,7 @@ export function createGrid(
   const pending = new Set();
   const receipts = new Map();
   const waiting = new Set();
+  const handoff = createSidebarHandoff(storage);
   let cached, listing;
   let generation = 0;
   function list(input = {}, signal) {
@@ -324,25 +392,32 @@ export function createGrid(
       return Promise.resolve(cached.rows);
     }
     if (!listing) {
+      const prior = cached?.sidebar ?? handoff.read();
       listing = call(["list"])
         .then((data) => sessionAction.overlay(data))
-        .then((data) => {
+        .then(async (data) => {
           const bindings = new Map();
-          const previousOrder = cached?.runtimeId === data?.runtimeId ? cached?.sidebar : undefined;
-          const { rows, sidebar } = inventory(data, bindings, previousOrder);
+          const previous =
+            !cached || cached.runtimeId === data?.runtimeId ? await prior : undefined;
+          const { rows, sidebar, snapshot } = inventory(data, bindings, previous);
           const targets = localTargets(data);
           // /clear can replace a conversation without replacing its visible tab.
           // Keep a generation only while the same chat stays continuously present.
           const owners = new Map();
           for (const { id } of rows.sessions) {
             const target = targets.get(id);
-            const key = JSON.stringify([data.runtimeId, target?.sessionId, ...bindings.get(id).route]);
+            const key = JSON.stringify([
+              data.runtimeId,
+              target?.sessionId,
+              ...bindings.get(id).route,
+            ]);
             const previous = cached?.owners.get(id);
             owners.set(id, previous?.key === key ? previous : { key, generation: ++generation });
             if (target) target.generation = owners.get(id).generation;
           }
           cached = { rows, targets, runtimeId: data.runtimeId, at: Date.now(), owners, sidebar };
           live?.reconcile(data.runtimeId, cached.targets);
+          await handoff.write(snapshot);
           return rows;
         })
         .catch((error) => {
@@ -566,24 +641,32 @@ export function createGrid(
       return;
     return target.worktreeId;
   }
-  function deliver(result, target, caller, ifVersion, earlier = false) {
+  function deliver(result, target, caller, request) {
     const { edge, ...data } = result;
+    const { ifVersion } = request;
+    const earlier = !!request.earlier;
+    const retained = pages.publish(caller, target, data, request);
     remember(data, target);
     const older =
       edge && target
         ? pages.register(data.id, target, { ...edge, sessionId: target.sessionId }, caller)
         : undefined;
-    images.grant(caller, data, earlier);
-    details.grant(caller, data, earlier);
-    visuals.grant(caller, data, target, earlier);
+    images.grant(caller, data, earlier, retained);
+    details.grant(caller, data, earlier, retained);
+    visuals.grant(caller, data, target, earlier, retained);
     if (target) {
       changes.grant(caller, data);
-      changes.messages.grant(caller, data, earlier);
+      changes.messages.grant(caller, data, earlier, retained);
     }
-    previews.grant(caller, data, earlier);
+    previews.grant(caller, data, earlier, retained);
     if (earlier)
       return { id: data.id, entries: data.entries, scope: data.scope, ...(older ? { older } : {}) };
     questions.grant(caller, data);
+    if (older) {
+      const owner = cached.owners.get(data.id);
+      data.historyKey = owner.historyKey ??= randomUUID();
+      data.version = createHash("sha256").update(data.version).update(older).digest("hex");
+    }
     return data.version === ifVersion
       ? { id: data.id, version: data.version, unchanged: true }
       : { ...data, ...(older ? { older } : {}) };
@@ -602,7 +685,8 @@ export function createGrid(
     return deliver(data, ...args);
   }
   async function older(input, signal, caller) {
-    const { page, target } = await pages.read(input, signal, caller);
+    const { page, target, window } = await pages.read(input, signal, caller);
+    if (!window) throw failure("conflict");
     const owner = cached?.owners.get(input.id);
     const raw = await nativeHistory(
       native,
@@ -615,13 +699,15 @@ export function createGrid(
     );
     delete raw.queue;
     const data = history(input.id, raw, 200);
-    const response = await deliverCurrent(owner, signal, data, target, caller, undefined, true);
+    const response = await deliverCurrent(owner, signal, data, target, caller, { earlier: window });
     if (response.older === input.token) delete response.older;
     return response;
   }
   async function read(input, signal, caller) {
-    validate(input, ["id", "limit", "ifVersion"]);
-    const { id, limit = 100, ifVersion } = input;
+    validate(input, ["id", "limit", "ifVersion", "retainHistory"]);
+    const { id, limit = 100, ifVersion, retainHistory } = input;
+    if (retainHistory !== undefined && typeof retainHistory !== "boolean")
+      throw failure("invalid_params");
     if (ifVersion !== undefined && (typeof ifVersion !== "string" || ifVersion.length > 128)) {
       throw failure("invalid_params");
     }
@@ -639,7 +725,10 @@ export function createGrid(
         await nativeHistory(native, target, id, limit, images, livePage, previews, questions),
         limit,
       );
-      const response = await deliverCurrent(owner, signal, data, target, caller, ifVersion);
+      const response = await deliverCurrent(owner, signal, data, target, caller, {
+        ifVersion,
+        retainHistory,
+      });
       if (frame.liveRevision) {
         live.confirm?.(id, caller, frame);
         response.liveRevision = frame.liveRevision;
@@ -664,7 +753,7 @@ export function createGrid(
       reads.set(key, result);
     }
     const data = await reads.get(key);
-    return deliverCurrent(owner, signal, data, target, caller, ifVersion);
+    return deliverCurrent(owner, signal, data, target, caller, { ifVersion, retainHistory });
   }
 
   async function send(input, signal) {

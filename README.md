@@ -4,10 +4,23 @@ I use this build of [Orca Workspace Grid](https://github.com/DongKey777/orca-wor
 
 Streaming is optional. You can skip pairing and read messages as Orca saves them. The [community edition](https://orca.dev/plugins/dongkey777/orca-workspace-grid) uses saved history and requires no pairing.
 
+## A 27-second tour
+
+Watch two replies stream in, add a third chat, then drag its tab to split a pane. The demo uses sample conversations.
+
+https://github.com/user-attachments/assets/e2b3bcbf-146f-4efb-8cb0-1fc94d990c31
+
+[Download the video (MP4, 1.6 MB)](https://github.com/DongKey777/orca-workspace-grid-personal/releases/download/v0.18.24/orca-workspace-grid-personal.mp4)
+
+<details>
+<summary>View a screenshot</summary>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/grid-dark.png">
   <img src="docs/grid.png" alt="Three Orca chats about search results, duplicate orders, and a quickstart guide. Each has a different draft reply.">
 </picture>
+
+</details>
 
 ## Before you connect
 
@@ -34,7 +47,7 @@ Click **+** in the top right to add a column. If the panes no longer fit, scroll
 
 Click a pane's title to switch chats. The picker and the left sidebar show nested worktrees, including parents with no chats of their own. Click the count under a worktree to fold its children. Search looks inside folded branches.
 
-Grid starts with the chat order Orca reports for each worktree. A new reply leaves that chat in place. Chats you pin in Grid stay at the top. **최근 채팅 열기** still picks chats by recent activity.
+Grid starts with the chat order Orca reports for each worktree. Grid remembers the order across plugin updates while Orca is running. After an Orca restart, a restored chat can move on its first new turn. Chats you pin in Grid stay at the top. **최근 채팅 열기** still picks chats by recent activity.
 
 Drag a title to the edge of another pane to split it, or to the center to swap places. To give a chat the full width below the others, drag its title straight down to the bottom of its own pane. The blue preview shows where it will land. Press Esc to cancel.
 

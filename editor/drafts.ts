@@ -11,7 +11,7 @@ export type Draft = {
   pick?: DraftPick;
   skills?: SkillMark[];
   position?: [number, number];
-  scroll?: { top: number; following: boolean };
+  scroll?: { top: number; following: boolean; firstItem?: string };
   note?: string;
   uncertain?: boolean;
 };

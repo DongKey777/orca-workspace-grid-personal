@@ -268,6 +268,93 @@ async function commandMenu(page, mount) {
   console.log("PASS slash commands and selected skill references follow the chat");
 }
 
+async function editQueue(page, mount) {
+  await mount({ seen: true });
+  await page.evaluate(() => {
+    const request = orca.plugin.request;
+    testGrid.edits = [];
+    const cards = Array.from({ length: 6 }, (_, i) => ({
+      id: "q" + i,
+      fingerprint: "fp" + i,
+      text: "Task " + i,
+      editable: true,
+      removable: true,
+      sendable: true,
+    }));
+    orca.plugin.request = async (method, input, options) => {
+      if (method === "grid.queue") {
+        testGrid.edits.push([input.action, input.messageId, input.text ?? ""]);
+        return { leaseMs: 120000 };
+      }
+      const result = await request(method, input, options);
+      if (method === "grid.read" && input.id === "example-chat-0") result.queue.cards = cards;
+      if (method === "grid.read" && input.id === "example-chat-1") {
+        result.live = true;
+        result.promptSuggestion = { id: "next", text: "추가로 확인해 줘" };
+      }
+      return result;
+    };
+  });
+  await page.locator(".recent:visible").first().click();
+  const pane = page.locator('[data-slot="0"].pane');
+  const row = pane.locator(".queue-row").first();
+  const compose = pane.locator(".compose textarea");
+  await compose.fill("입력 중인 초안");
+  const sibling = page
+    .locator(".pane")
+    .filter({ has: page.locator(".choose", { hasText: "Second" }) });
+  const suggestion = sibling.locator(".compose textarea");
+  await sibling.getByPlaceholder("추가로 확인해 줘").waitFor();
+  await suggestion.focus();
+  await suggestion.dispatchEvent("compositionstart");
+  await suggestion.press("ArrowRight");
+  assert.equal(await suggestion.inputValue(), "");
+  await suggestion.dispatchEvent("compositionend");
+  await suggestion.press("Tab");
+  assert.equal(await suggestion.inputValue(), "추가로 확인해 줘");
+  await row.hover();
+  await row.locator(".queue-edit").click();
+  const editor = pane.locator(".queue-editor");
+  const field = editor.locator("textarea:not([readonly])");
+  await field.waitFor();
+  const save = editor.locator(".queue-save");
+  await field.fill("문단 정리 ".repeat(12));
+  const wide = await field.evaluate((n) => n.clientHeight);
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 720, height: original.height });
+  await page.waitForFunction((wide) => {
+    const input = document.querySelector(".queue-editor textarea");
+    return input.clientHeight > wide && input.scrollHeight <= input.clientHeight + 1;
+  }, wide);
+  await page.setViewportSize(original);
+  await field.fill("가".repeat(10240));
+  await page.keyboard.insertText("가".repeat(10239));
+  assert.ok(await save.isEnabled());
+  await page.keyboard.insertText("가");
+  assert.equal((await field.inputValue()).length, 20480);
+  assert.ok(await save.isDisabled());
+  await editor.getByText("너무 길어서", { exact: false }).waitFor();
+  await field.fill("");
+  assert.ok(await save.isDisabled());
+  await field.dispatchEvent("compositionstart");
+  await field.press("Enter");
+  assert.deepEqual(await page.evaluate(() => testGrid.edits), [["acquire", "q0", ""]]);
+  await field.dispatchEvent("compositionend");
+  await field.fill("한글 수정");
+  assert.ok(await save.isEnabled());
+  await field.press("Enter");
+  await page.waitForFunction(() => testGrid.edits.at(-1)?.[0] === "release");
+  assert.deepEqual(await page.evaluate(() => testGrid.edits), [
+    ["acquire", "q0", ""],
+    ["update", "q0", "한글 수정"],
+    ["release", "q0", ""],
+  ]);
+  assert.equal(await compose.inputValue(), "입력 중인 초안");
+  assert.equal(await suggestion.inputValue(), "추가로 확인해 줘");
+  assert.equal(await page.evaluate(() => testGrid.sends.length), 0);
+  console.log("PASS queue editor reflow, byte limit, IME, save and independent draft");
+}
+
 async function modelPicker(page) {
   await page.evaluate(() => {
     const request = orca.plugin.request;
@@ -774,9 +861,24 @@ async function workerCounts(page) {
   await pill.waitFor({ state: "hidden" });
   assert.match(await header.innerText(), /하위 에이전트 10개 실행\s*· 1개 실패/);
   assert.equal(await tally.innerText(), "전체 10개 · 8개 완료 · 1개 실패 · 1개 중지됨");
+  await pill.evaluate((button) => {
+    testGrid.dockChanges = 0;
+    testGrid.dockObserver = new MutationObserver((changes) => {
+      testGrid.dockChanges += changes.length;
+    });
+    testGrid.dockObserver.observe(button.parentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+    });
+  });
   await update(Array(10).fill("completed"));
   await header.filter({ hasText: "완료됨" }).waitFor();
   assert.equal(await tally.innerText(), "전체 10개 · 10개 완료");
+  assert.equal(await page.evaluate(() => {
+    testGrid.dockObserver.disconnect();
+    return testGrid.dockChanges;
+  }), 0);
   console.log("PASS ten agents, live dock subset, mixed outcomes and final totals");
 }
 
@@ -1013,6 +1115,11 @@ async function editableFiles(page) {
     const request = orca.plugin.request;
     orca.plugin.request = async (method, a) => {
       const file = state.disk[a.href];
+      if (method === "grid.openFile" && a.destination === "head" && file) {
+        state.headReads = (state.headReads ?? 0) + 1;
+        await new Promise((resolve) => { state.finishHead = resolve; });
+        return { head: "ok", text: "const n = 0;\n" };
+      }
       if (method === "grid.openFile" && a.destination === "side" && file)
         return { kind: "text", path: "/project/" + file.relative, ...file };
       if (method !== "grid.saveFile") return request(method, a);
@@ -1086,6 +1193,17 @@ async function editableFiles(page) {
 
   await open(code);
   await source.waitFor();
+  await pane.locator('[data-mode="git"]').click();
+  await page.waitForFunction(() => !!testGrid.finishHead);
+  await pane.locator(".file-tab:not(.active) button.icon").click();
+  await pane.locator(".file-tab:not(.active)").waitFor({ state: "detached" });
+  await page.evaluate(() => testGrid.finishHead());
+  await pane.locator(".monaco-diff-editor").waitFor();
+  await pane.locator(".file-tab.active .file-select").click();
+  assert.equal(await page.evaluate(() => testGrid.headReads), 1);
+  await pane.locator('[data-mode="source"]').click();
+  await source.waitFor();
+  console.log("PASS closing a sibling tab during a Git read keeps the selected editor alive");
   await page.keyboard.insertText("/*하나*/");
   await dirty.waitFor();
   await page.keyboard.press(undo);
@@ -1616,6 +1734,7 @@ async function run() {
     console.log("PASS optional live setup, no automatic pairing or chat reads, skip remembered");
 
     await commandMenu(page, mount);
+    await editQueue(page, mount);
     await mount({ seen: true });
     await modelPicker(page);
     await agentPicker(page, mount);
@@ -1723,6 +1842,9 @@ async function run() {
     });
     const stale = second.locator(".note.error");
     await stale.waitFor();
+    const holdReveal = await page.addStyleTag({
+      content: ".file-pane { animation-play-state: paused !important }",
+    });
     await refs.first().click({ modifiers: ["Meta"] });
     await pane.locator(".side-markdown h1").waitFor();
     await page.evaluate(() => {
@@ -1745,6 +1867,17 @@ async function run() {
       const rect = await grip.boundingBox();
       const x = Math.round(rect.x + rect.width / 2);
       const y = Math.round(rect.y + rect.height / 2);
+      if (!cancel) {
+        await pane.evaluate((node) => node.getAnimations().forEach((a) => a.finish()));
+        await holdReveal.evaluate((style) => style.remove());
+        assert.equal((await grip.boundingBox()).x, rect.x, "The file divider moved during reveal");
+        assert(
+          await grip.evaluate(
+            (node, point) => document.elementFromPoint(point.x, point.y) === node,
+            { x, y },
+          ),
+        );
+      }
       await grip.evaluate((node) =>
         node.addEventListener(
           "pointerdown",
@@ -1756,6 +1889,7 @@ async function run() {
       );
       await page.mouse.move(x, y);
       await page.mouse.down();
+      assert(await grip.evaluate((node) => node.classList.contains("drag")));
       await grip.evaluate(
         async (node, { x, cancel }) => {
           const dispatch = (type, clientX) =>
