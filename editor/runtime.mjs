@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 48234b2e097e8f42268957f2ef34ac2c9c5366bb19961f5a4c8e134ea91acfd5
-// Payload SHA-256 0721c2b15f83034c731a06d6c579153f11a1263f97a1b9bb874f3b6613fa7f2f
+// Sources SHA-256 812b43778b5260764b5ee112b588c37c1b017930ca65f9c54c5609d9df6d89df
+// Payload SHA-256 0d47ca524d740b6d4d3fd68200caafe583f074162794c2a820fe7a25307fc256
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1547,8 +1547,26 @@ function action(label2, run, path) {
   };
   return button2;
 }
-function fileRequest(source, destination) {
-  return "key" in source ? orca.plugin.request("grid.attachmentAction", { key: source.key, destination }) : orca.plugin.request("grid.openFile", { ...source, destination });
+async function fileRequest(source, destination, current = () => true) {
+  if ("key" in source)
+    return orca.plugin.request("grid.attachmentAction", { key: source.key, destination });
+  const result = await orca.plugin.request("grid.openFile", { ...source, destination });
+  if (!("confirmation" in result)) return result;
+  if (destination !== "system" || !current() || document.querySelector("dialog[open]"))
+    throw Error("conflict");
+  const choice = await confirmFile(
+    "보호된 폴더의 문서를 열까요?",
+    "경로를 확인해 주세요. 이번 한 번만 기본 앱으로 열어요.",
+    "기본 앱으로 열기",
+    void 0,
+    result.path
+  );
+  if (choice !== "ok" || !current()) return result;
+  return orca.plugin.request("grid.openFile", {
+    ...source,
+    destination,
+    confirmation: result.confirmation
+  });
 }
 function activateFile(event, anchor, source, {
   editor,
@@ -1563,7 +1581,7 @@ function activateFile(event, anchor, source, {
   const name2 = "draft" in source ? source.draft.name : fileName(source);
   const html = /\.html?$/i.test(name2);
   const externalAction = (destination) => {
-    if (!("draft" in source)) return fileRequest(source, destination);
+    if (!("draft" in source)) return fileRequest(source, destination, () => !!currentLink());
     return openDraftCopy(source, destination, async () => {
       if (!currentLink()) throw Error("conflict");
     });
@@ -1762,7 +1780,7 @@ function fileMenu(event, anchor, options) {
     add(options.html ? "Orca 브라우저" : "파일 열기", primary, ["⌘", "Click"]);
     if (info.system)
       add(options.html ? "시스템 브라우저" : "기본 앱으로 열기", alternate, ["⇧", "⌘", "Click"]);
-    add("Finder에서 보기", "finder", []);
+    if (!info.protectedDocument) add("Finder에서 보기", "finder", []);
     if (options.draft)
       menu.append(element("small", "", "외부 앱과 Finder에서는 Orca에 저장한 첨부 사본을 열어요."));
     document.body.append(menu);
@@ -2083,7 +2101,7 @@ function fileFallback(source, message, browser = false) {
       button2.disabled = true;
       issue.textContent = "";
       try {
-        await fileRequest(source, destination);
+        await fileRequest(source, destination, () => wrap.isConnected);
       } catch (error) {
         issue.textContent = openFileError(error);
       } finally {
@@ -3121,7 +3139,7 @@ var WorkingCopy = class {
     }
   }
 };
-function confirmFile(title2, message, action2, discard) {
+function confirmFile(title2, message, action2, discard, path) {
   return new Promise((resolve) => {
     const prompt = document.createElement("dialog");
     prompt.className = "file-confirm";
@@ -3130,6 +3148,12 @@ function confirmFile(title2, message, action2, discard) {
     heading.textContent = title2;
     const description = document.createElement("p");
     description.textContent = message;
+    if (path) {
+      const file = document.createElement("code");
+      file.dir = "ltr";
+      file.textContent = path;
+      description.append(file);
+    }
     const buttons = document.createElement("div");
     const button2 = (label2, value) => {
       const node = document.createElement("button");
@@ -8885,9 +8909,11 @@ function createFilePane(frame2, reveal, writable) {
   }
   function toolbar(tab) {
     const { file, copy: copy2, source } = tab;
+    const protectedDocument = file.kind === "text" && file.protectedDocument;
     const md = isMarkdown(file.relative);
     const previewable = isPreviewable(file.relative);
     actions.replaceChildren();
+    if (protectedDocument) actions.append(element("small", "file-readonly", "읽기 전용"));
     const mode = (name2, label2, shape) => {
       const control = tool(label2, shape, () => switchMode(tab, name2));
       control.setAttribute("aria-pressed", String(tab.mode === name2));
@@ -8946,14 +8972,15 @@ function createFilePane(frame2, reveal, writable) {
       }
       if (selected !== tab) return;
       try {
-        if (destination !== "editor") await fileRequest(tab.source, destination);
+        if (destination !== "editor")
+          await fileRequest(tab.source, destination, () => selected === tab);
         else if ("href" in tab.source)
           await orca.plugin.request("grid.openFile", { ...tab.source, destination });
       } catch (e) {
         if (tab === selected) report(openFileError(e));
       }
     };
-    if ("href" in source && !tab.draft) {
+    if ("href" in source && !tab.draft && !protectedDocument) {
       const external2 = tool(
         "원본 편집기에서 열기 · 작업 공간으로 이동",
         "M14 3h7v7m0-7L10 14m0-9H4v16h15v-7",
@@ -8972,9 +8999,9 @@ function createFilePane(frame2, reveal, writable) {
         ...!tab.draft ? [{ name: "새로고침", run: () => void reload(tab) }] : [],
         ...!tab.draft && !(file.kind === "unsupported" && file.reason === "private") ? [
           { name: "기본 앱으로 열기", run: () => void handoff("system") },
-          { name: "Finder에서 보기", run: () => void handoff("finder") }
+          ...protectedDocument ? [] : [{ name: "Finder에서 보기", run: () => void handoff("finder") }]
         ] : [],
-        ..."href" in source && !tab.draft ? [{ name: "원본 편집기에서 열기", run: () => void handoff("editor") }] : [],
+        ..."href" in source && !tab.draft && !protectedDocument ? [{ name: "원본 편집기에서 열기", run: () => void handoff("editor") }] : [],
         ...copy2 ? [
           {
             name: "Grid 파일 자동 저장",
@@ -9328,6 +9355,8 @@ var filePaneCss = paneActionsCss + sidePreviewCss + `
 .rich-document .ProseMirror-selectednode{outline:2px solid var(--accent)}
 .file-confirm{width:min(388px,calc(100vw - 26px));border:1px solid var(--line);color:var(--fg);background:var(--bg);border-radius:12px;padding:20px;box-shadow:0 14px 42px #0002}
 .file-confirm::backdrop{background:#0005}
+.file-confirm code{display:block;margin-top:10px;padding:8px 10px;border-radius:8px;background:var(--orca-muted,var(--hover));color:var(--fg);font:12px/1.55 var(--code-font);user-select:text;overflow-wrap:anywhere}
+.file-readonly{color:var(--muted);white-space:nowrap;padding-inline:4px}
 .file-confirm strong{font-size:15px;font-weight:600}
 .file-confirm p{margin:10px 0 20px;color:var(--muted);overflow-wrap:anywhere}
 .file-confirm>div{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}

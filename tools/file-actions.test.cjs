@@ -56,7 +56,9 @@ async function run() {
     await writeFile(join(root, "sample.MD"), "# 예제 문서\n\nTest\n");
     const outside = join(base, "다른 프로젝트 (실습)");
     const outsideDoc = join(outside, "보고서 (초안 (최종)).docx");
-    await mkdir(outside);
+    const draft = join(outside, ".git", "local-drafts", "review.md");
+    await mkdir(join(outside, ".git", "local-drafts"), { recursive: true });
+    await writeFile(draft, "Review only");
     await writeFile(outsideDoc, "PK\x03\x04\0");
     const otherTree = { id: "other::" + outside, path: outside, hostId: "local" };
     const calls = [],
@@ -90,18 +92,19 @@ async function run() {
         };
       }
       if (method === "files.resolveTerminalPath") {
-        assert.equal(args.pathText, outsideDoc);
-        const relativePath = outsideDoc.slice(outside.length + 1);
+        const absolutePath = args.pathText;
+        assert.ok(absolutePath === outsideDoc || absolutePath === draft);
+        const relativePath = absolutePath.slice(outside.length + 1);
         return {
           worktree: otherTree.id,
           isDirectory: false,
           exists: true,
-          absolutePath: outsideDoc,
+          absolutePath,
           relativePath,
           openTarget: {
             provider: "local",
             kind: "worktree-file",
-            absolutePath: outsideDoc,
+            absolutePath,
             relativePath,
           },
         };
@@ -184,6 +187,7 @@ async function run() {
             "[원본](<./" + doc + ">)",
             "[파일 URI](file://" + encodeURI(join(root, doc)) + ")",
             "[문서 내부](readme.md)",
+            "[검토 문서](" + draft + ")",
             "[시작 문서](guide.md)",
             "[예제 보기](sample.MD)",
             "[예제 행](sample.MD#L3C1)",
@@ -519,6 +523,34 @@ async function run() {
     console.log(
       "PASS Markdown preview on rich fallback, nested and existing links, line jump and system open",
     );
+    const review = text("검토 문서");
+    const dialog = page.getByRole("dialog", { name: "보호된 폴더의 문서를 열까요?" });
+    const prior = launches.length;
+    await review.click({ modifiers: ["Meta"] });
+    await side.getByText("Review only", { exact: false }).first().waitFor();
+    await side.getByText("읽기 전용", { exact: true }).waitFor();
+    assert.equal(await side.locator(".pane-external, .file-save, [data-mode=rich]").count(), 0);
+    await review.click(pressed);
+    assert.equal((await dialog.locator("code").textContent()).normalize(), draft);
+    await page.keyboard.press("Escape");
+    await done();
+    await review.click(pressed);
+    await dialog.getByRole("button", { name: "취소" }).click();
+    await done();
+    assert.equal(launches.length, prior);
+    await review.click(pressed);
+    await dialog.getByRole("button", { name: "기본 앱으로 열기" }).click();
+    await done();
+    assert.deepEqual(
+      launches.slice(prior).map(([file]) => file.normalize()),
+      [draft],
+    );
+    await side.getByRole("button", { name: "파일 옵션" }).click();
+    assert.equal(await side.getByRole("menuitem", { name: "Finder에서 보기" }).count(), 0);
+    await side.getByRole("menuitem", { name: "기본 앱으로 열기" }).click();
+    await dialog.getByRole("button", { name: "취소" }).click();
+    assert.equal(launches.length, prior + 1);
+    console.log("PASS Git Markdown read-only preview, Escape, cancel and confirmed system open");
     const picker = page.waitForEvent("filechooser");
     await pane.locator(".compose .attachment-trigger").click();
     await (
