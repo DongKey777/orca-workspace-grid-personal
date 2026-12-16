@@ -94,6 +94,7 @@ function pagedHistory() {
   testGrid.pages = [];
   testGrid.advance = (mode) => {
     if (mode === "scope") timeline.scope = "new";
+    if (mode === "restart") timeline.historyKey = "replacement";
     timeline.entries = [...entries.slice(mode === "reset" ? entries.length : 1), row(40)];
     timeline.older = "second";
     testGrid.changed({ ids: [id] });
@@ -269,7 +270,7 @@ async function run() {
     console.log(
       "PASS switching away from a partially displayed history preserves the reader's scroll position",
     );
-    for (const mode of ["overlap", "bottom", "latest", "reset", "scope"]) {
+    for (const mode of ["overlap", "bottom", "latest", "reset", "scope", "restart"]) {
       await mount(1, pagedHistory);
       await checkBottom();
       await stream.hover();

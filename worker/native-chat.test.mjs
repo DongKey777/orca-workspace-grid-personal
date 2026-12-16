@@ -738,3 +738,72 @@ test("a closed chat's older cursor stays invalid when the same tab reappears", a
   await assert.rejects(grid.older({ id, token }, undefined, panel), { code: "conflict" });
   assert.equal(reads.before, 0);
 });
+
+test("an unchanged conversation gets a usable older cursor after a worker restart", async () => {
+  const panel = "older-panel";
+  function session() {
+    const { grid, page } = fixture();
+    page.items = [{ ...page.items[0], sequence: 8 }];
+    page.hasOlder = true;
+    return { grid, page };
+  }
+  const first = await session().grid.read({ id }, undefined, panel);
+  const { grid, page } = session();
+  const fresh = await grid.read({ id, ifVersion: first.version }, undefined, panel);
+  assert.ok(fresh.older && fresh.older !== first.older);
+  assert.ok(fresh.historyKey && fresh.historyKey !== first.historyKey);
+  assert.equal(first.scope, fresh.scope);
+  assert.equal(first.draftKey, fresh.draftKey);
+  assert.equal(
+    (await grid.read({ id, ifVersion: fresh.version }, undefined, panel)).unchanged,
+    true,
+  );
+  page.direction = "before";
+  page.hasOlder = false;
+  page.items = [{ ...page.items[0], sequence: 7, itemId: "before" }];
+  const rows = await grid.older({ id, token: fresh.older }, undefined, panel);
+  assert.equal(rows.entries[0].itemId, "before");
+});
+
+test("a panel page never strands a sibling on the wrong side of a shared sequence", async () => {
+  const panel = "older-panel";
+  for (const bySize of [false, true]) {
+    const { grid, page } = fixture();
+    const paired = ["a", "b"].map((itemId, sequenceIndex) => ({
+      ...page.items[0],
+      itemId,
+      sequence: 7,
+      sequenceIndex,
+    }));
+    const last = { ...page.items[0], itemId: "c", sequence: 8 };
+    if (bySize) {
+      const large = {
+        kind: "message",
+        role: "assistant",
+        blocks: [{ type: "text", text: "x".repeat(99000) }],
+      };
+      page.items = [
+        ...paired.map((item) => ({ ...item, body: large })),
+        ...Array.from({ length: 7 }, (_, i) => ({
+          ...last,
+          itemId: "c" + i,
+          sequence: 8 + i,
+          body: large,
+        })),
+      ];
+    } else page.items = [...paired, last];
+    const latest = await grid.read({ id, limit: bySize ? 100 : 2 }, undefined, panel);
+    assert.equal(latest.entries[0].sequence, 8);
+    assert.ok(Buffer.byteLength(JSON.stringify(latest)) <= 850000);
+    page.direction = "before";
+    page.items = paired;
+    page.hasOlder = false;
+    const previous = await grid.older({ id, token: latest.older }, undefined, panel);
+    assert.deepEqual(
+      previous.entries.map((entry) => entry.itemId),
+      ["a", "b"],
+    );
+    const oneGroup = await grid.read({ id, limit: 1 }, undefined, panel);
+    assert.deepEqual(oneGroup.entries.map((entry) => entry.itemId), ["a", "b"]);
+  }
+});
