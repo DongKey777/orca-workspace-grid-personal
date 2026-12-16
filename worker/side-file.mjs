@@ -57,10 +57,48 @@ export function sensitive(path) {
 export async function privatePaths(paths, attachment = false) {
   if (attachment) return paths.some((path) => sensitive(basename(path)));
   if (paths.some(sensitive)) return true;
+  return inProfile(paths);
+}
+
+async function inProfile(paths) {
   const profile = process.env.ORCA_USER_DATA_PATH;
   if (!profile) return false;
   const owner = await realpath(profile);
   return paths.some((path) => path === owner || path.startsWith(owner + "/"));
+}
+
+// Only documents in a user directory under .git, never Git's own stores.
+// Check every other sensitive component and the original profile boundary.
+const gitStores = new Set([
+  "branches",
+  "hooks",
+  "info",
+  "logs",
+  "lost-found",
+  "modules",
+  "objects",
+  "refs",
+  "rebase-apply",
+  "rebase-merge",
+  "reftable",
+  "remotes",
+  "rr-cache",
+  "sequencer",
+  "svn",
+  "worktrees",
+  "lfs",
+  "annex",
+  "filter-repo",
+  "fsmonitor--daemon",
+]);
+
+export async function isGitDocumentPath(path) {
+  if (!/\.md$/i.test(path) || !path.includes("/.git/")) return false;
+  const [, tail] = path.split("/.git/");
+  const parts = tail.normalize("NFKC").toLowerCase().split("/");
+  if (parts.length < 2 || parts.some((part) => part.startsWith(".")) || gitStores.has(parts[0]))
+    return false;
+  return !sensitive(path.replace("/.git/", "/")) && !(await inProfile([path]));
 }
 
 export const containsPrivateKey = (text) => /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/.test(text);

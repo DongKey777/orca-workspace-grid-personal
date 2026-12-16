@@ -24,7 +24,13 @@ export type SideFile = {
   line?: number;
   column?: number;
 } & (
-  | { kind: "text"; text: string; revision?: string; contentHash?: string }
+  | {
+      kind: "text";
+      text: string;
+      revision?: string;
+      contentHash?: string;
+      protectedDocument?: true;
+    }
   | { kind: "image"; mime: string; content: string }
   | { kind: "unsupported"; reason: "private" | "large" | "binary"; pdf?: boolean }
 );
@@ -376,7 +382,7 @@ function fileFallback(source: FileSource, message: string, browser = false) {
       button.disabled = true;
       issue.textContent = "";
       try {
-        await fileRequest(source, destination);
+        await fileRequest(source, destination, () => wrap.isConnected);
       } catch (error) {
         issue.textContent = openFileError(error);
       } finally {

@@ -455,9 +455,11 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
   }
   function toolbar(tab: Tab) {
     const { file, copy, source } = tab;
+    const protectedDocument = file.kind === "text" && file.protectedDocument;
     const md = isMarkdown(file.relative);
     const previewable = isPreviewable(file.relative);
     actions.replaceChildren();
+    if (protectedDocument) actions.append(el("small", "file-readonly", "읽기 전용"));
     const mode = (name: Tab["mode"], label: string, shape: string) => {
       const control = tool(label, shape, () => switchMode(tab, name));
       control.setAttribute("aria-pressed", String(tab.mode === name));
@@ -519,14 +521,15 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       }
       if (selected !== tab) return;
       try {
-        if (destination !== "editor") await fileRequest(tab.source, destination);
+        if (destination !== "editor")
+          await fileRequest(tab.source, destination, () => selected === tab);
         else if ("href" in tab.source)
           await orca.plugin.request("grid.openFile", { ...tab.source, destination });
       } catch (e) {
         if (tab === selected) report(openFileError(e));
       }
     };
-    if ("href" in source && !tab.draft) {
+    if ("href" in source && !tab.draft && !protectedDocument) {
       const external = tool(
         "원본 편집기에서 열기 · 작업 공간으로 이동",
         "M14 3h7v7m0-7L10 14m0-9H4v16h15v-7",
@@ -548,10 +551,12 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
         ...(!tab.draft && !(file.kind === "unsupported" && file.reason === "private")
           ? [
               { name: "기본 앱으로 열기", run: () => void handoff("system") },
-              { name: "Finder에서 보기", run: () => void handoff("finder") },
+              ...(protectedDocument
+                ? []
+                : [{ name: "Finder에서 보기", run: () => void handoff("finder") }]),
             ]
           : []),
-        ...("href" in source && !tab.draft
+        ...("href" in source && !tab.draft && !protectedDocument
           ? [{ name: "원본 편집기에서 열기", run: () => void handoff("editor") }]
           : []),
         ...(copy
@@ -938,6 +943,8 @@ export const filePaneCss =
 .rich-document .ProseMirror-selectednode{outline:2px solid var(--accent)}
 .file-confirm{width:min(388px,calc(100vw - 26px));border:1px solid var(--line);color:var(--fg);background:var(--bg);border-radius:12px;padding:20px;box-shadow:0 14px 42px #0002}
 .file-confirm::backdrop{background:#0005}
+.file-confirm code{display:block;margin-top:10px;padding:8px 10px;border-radius:8px;background:var(--orca-muted,var(--hover));color:var(--fg);font:12px/1.55 var(--code-font);user-select:text;overflow-wrap:anywhere}
+.file-readonly{color:var(--muted);white-space:nowrap;padding-inline:4px}
 .file-confirm strong{font-size:15px;font-weight:600}
 .file-confirm p{margin:10px 0 20px;color:var(--muted);overflow-wrap:anywhere}
 .file-confirm>div{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}

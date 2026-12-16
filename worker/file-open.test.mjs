@@ -1475,3 +1475,147 @@ test("only a cited path from the same panel, current chat and local host may cro
     item.body.blocks[0].text = "Removed";
     await assert.rejects(open(doc));
   }));
+
+async function gitDraft(run) {
+  await fixture(async ({ root, base, scope, worktree, page }) => {
+    const draft = ".git/notes/pr.md";
+    const path = join(root, draft);
+    await mkdir(join(root, ".git/notes"), { recursive: true });
+    await writeFile(path, "# Review");
+    const other = { path: join(base, "other"), hostId: "local" };
+    other.id = "other::" + other.path;
+    const outside = join(other.path, draft);
+    await mkdir(join(other.path, ".git/notes"), { recursive: true });
+    await writeFile(outside, "External draft");
+    const state = { verified: true, approved: true };
+    const native = async (_, method) => {
+      if (method === "agentSession.history") return { ok: true, page };
+      assert.equal(method, "files.resolveTerminalPath");
+      if (!state.approved) return { exists: false };
+      return {
+        exists: true,
+        isDirectory: false,
+        worktree: other.id,
+        relativePath: draft,
+        absolutePath: outside,
+        openTarget: {
+          provider: "local",
+          kind: "worktree-file",
+          absolutePath: outside,
+          relativePath: draft,
+        },
+      };
+    };
+    const cli = async (args) => {
+      assert.equal(args[0], "worktree");
+      return { worktree: args[3] === "id:" + other.id ? other : worktree };
+    };
+    const launches = [];
+    const options = {
+      caller: "grid",
+      changes: { messages: { verify: async () => state.verified } },
+      launch: async (args, _signal, _location, verify) => {
+        await verify();
+        launches.push(args);
+      },
+    };
+    const target = async () => ({ sessionId, runtimeId: "runtime", worktreeId: worktree.id });
+    const request = (destination, fields = {}) =>
+      openChatFile(
+        { id, scope, fromMessage: "item", href: draft, destination, ...fields },
+        undefined,
+        target,
+        native,
+        cli,
+        options,
+      );
+    await run({ path, outside, root, state, request, launches, options });
+  });
+}
+
+test("a cited Git Markdown document is read-only and opens once per confirmation", () =>
+  gitDraft(async ({ request, path, launches }) => {
+    const preview = await request("side");
+    assert.equal(preview.text, "# Review");
+    assert.equal(preview.protectedDocument, true);
+    assert.equal((await request("info")).protectedDocument, true);
+    assert.equal((await request("side", { fromMessage: undefined })).reason, "private");
+    assert.equal((await readSideFile({ path, relative: ".git/notes/pr.md" })).preview.reason, "private");
+    assert.equal(preview.revision, undefined);
+    assert.deepEqual(await request("head"), { head: "unavailable" });
+    const { confirmation, path: shown } = await request("system");
+    assert.equal(shown, path);
+    assert.ok(confirmation);
+    assert.deepEqual(launches, []);
+    await request("system", { confirmation });
+    await assert.rejects(request("system", { confirmation }), /conflict/);
+    assert.deepEqual(launches, [[path]]);
+  }));
+
+test("a changed file, caller, citation or target cannot use the previous confirmation", () =>
+  gitDraft(async ({ request, path, options, launches }) => {
+    for (const fields of [{ href: "a b.md" }, { fromMessage: "other" }, {}]) {
+      const { confirmation } = await request("system");
+      if (!Object.keys(fields).length) options.caller = "other";
+      await assert.rejects(request("system", { ...fields, confirmation }), /conflict/);
+    }
+    const { confirmation } = await request("system");
+    await writeFile(path, "new draft");
+    await assert.rejects(request("system", { confirmation }), /conflict/);
+    assert.deepEqual(launches, []);
+  }));
+
+test("uncited documents, Git internals, private files and indirect paths stay restricted", () =>
+  gitDraft(async ({ request, state, path, root, launches }) => {
+    state.verified = false;
+    await assert.rejects(request("system"), /file_unsupported/);
+    state.verified = true;
+    for (const destination of ["finder", "editor", "browser"])
+      await assert.rejects(request(destination), /file_unsupported/);
+    for (const name of ["refs", "objects", "hooks", "logs", "worktrees", ".ssh", ".codex"]) {
+      await mkdir(join(root, ".git", name));
+      const href = ".git/" + name + "/file.md";
+      await writeFile(join(root, href), "private");
+      await assert.rejects(request("system", { href }), /file_unsupported/);
+    }
+    for (const name of ["config", "HEAD", "notes/.env.md", "notes/credentials.md", "notes/a.txt"]) {
+      const href = ".git/" + name;
+      await writeFile(join(root, href), "private");
+      await assert.rejects(request("system", { href }), /file_unsupported/);
+    }
+    await symlink(join(root, "a b.md"), path + ".alias.md");
+    await assert.rejects(request("side", { href: path + ".alias.md" }), /file_unsupported/);
+    await symlink(path, path + ".md");
+    await assert.rejects(request("system", { href: path + ".md" }), /file_unsupported/);
+    await chmod(path, 0o755);
+    await assert.rejects(request("system"), /file_unsupported/);
+    await chmod(path, 0o600);
+    for (const body of [
+      "a\0b",
+      "x".repeat(5000) + "-----BEGIN " + "PRIVATE KEY-----",
+      "a".repeat(524289),
+    ]) {
+      await writeFile(path, body);
+      await assert.rejects(request("system"), /file_unsupported/);
+    }
+    await writeFile(path, "review");
+    await link(path, path + ".other");
+    await assert.rejects(request("system"), /file_unsupported/);
+    assert.deepEqual(launches, []);
+  }));
+
+test("Git drafts in another local workspace require a verified citation and Orca approval", () =>
+  gitDraft(async ({ request, state, outside: href, launches }) => {
+    state.verified = false;
+    await assert.rejects(request("side", { href }), /file_outside|file_unsupported/);
+    state.verified = true;
+    state.approved = false;
+    await assert.rejects(request("system", { href }), /file_missing|file_outside/);
+    state.approved = true;
+    const preview = await request("side", { href });
+    assert.equal(preview.text, "External draft");
+    assert.equal(preview.revision, undefined);
+    const { confirmation } = await request("system", { href });
+    await request("system", { href, confirmation });
+    assert.deepEqual(launches, [[href]]);
+  }));
