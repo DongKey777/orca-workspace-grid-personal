@@ -13,13 +13,14 @@ async function run() {
         import {attachmentsCss,createAttachments} from "./attachments";
         import {imagesCss} from "./images";
         import {sidePreviewCss} from "./side-file";
+        import {withUploads} from "./upload";
         import {visualEdge} from "./composer-input";
         const input=document.querySelector("textarea");
         const wrap=input.parentElement;
         const control=createAttachments(input,wrap.parentElement,()=>{});
         wrap.append(control.node,control.button);
         document.querySelector("style").append(attachmentsCss,imagesCss,sidePreviewCss);
-        window.fixture={control,input,visualEdge,createAttachments};
+        window.fixture={control,input,visualEdge,createAttachments,withUploads};
         input.focus();
       `,
       resolveDir: join(__dirname, "../editor"),
@@ -256,6 +257,63 @@ async function run() {
     console.log(
       "PASS draft image, binary file and pasted text stay local and close on session change",
     );
+
+    const [jpeg, webp] = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      return ["image/jpeg", "image/webp"].map((type) => canvas.toDataURL(type).split(",")[1]);
+    });
+    const stem = "한".repeat(65);
+    const photos = [
+      ["capture.png", "image/png", jpeg],
+      ["original.JPEG", "image/jpeg", jpeg],
+      ["reverse.jpg", "image/jpeg", png[2]],
+      [stem + "z.png", "image/png", webp],
+    ];
+    await paste("", photos);
+    await page
+      .locator(".attachment-tiles .image-tile img")
+      .nth(photos.length - 1)
+      .waitFor();
+    const copies = await page.evaluate(async (photos) => {
+      const { control, withUploads } = window.fixture;
+      const names = [];
+      const bytes = [];
+      window.orca = {
+        plugin: {
+          async request(method, input) {
+            if (method !== "grid.upload") throw Error(method);
+            if (input.action === "start") names.push(input.name);
+            if (input.action === "append") {
+              bytes.push(input.content === photos[bytes.length][2]);
+              return { received: atob(input.content).length };
+            }
+            return { token: String(names.length) };
+          },
+        },
+      };
+      await withUploads(
+        "example",
+        control.items(),
+        async () => {},
+        async () => {},
+      );
+      delete window.orca;
+      const mime = await Promise.all(
+        Array.from(control.node.querySelectorAll("img"), async (img) => {
+          await img.decode();
+          return (await (await fetch(img.src)).blob()).type;
+        }),
+      );
+      return { names, bytes, mime, originals: control.items().map((item) => item.file.name) };
+    }, photos);
+    assert.deepEqual(copies, {
+      names: ["capture.jpg", "original.JPEG", "reverse.png", stem + ".webp"],
+      bytes: photos.map(() => true),
+      mime: ["image/jpeg", "image/jpeg", "image/png", "image/webp"],
+      originals: photos.map(([name]) => name),
+    });
+    await page.evaluate(() => window.fixture.control.reset([]));
+    console.log("PASS mismatched images keep their bytes and get the right preview and copy names");
 
     const choose = async (...files) => {
       const pick = page.waitForEvent("filechooser");

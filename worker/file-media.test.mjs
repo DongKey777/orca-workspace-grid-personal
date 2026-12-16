@@ -301,6 +301,7 @@ test("long image metadata and MP3 album tags do not hide the verified header", (
     ]);
     for (const [name, data] of [
       ["large.jpg", jpeg],
+      ["screenshot.png", jpeg],
       ["cover.mp3", mp3],
     ]) {
       state.path = join(root, name);
@@ -352,6 +353,7 @@ test("native preview kinds require a matching media header and bounded raster di
     }
     for (const [name, data] of [
       ["mismatch.jpg", png(10, 10)],
+      ["mismatch.bmp", Buffer.concat([png(10, 10), Buffer.alloc(part)])],
       ["spoof.wav", movie],
       ["invalid.mp3", "ID3fake"],
       ["unsafe.svg", "<svg/>"],
@@ -364,6 +366,9 @@ test("native preview kinds require a matching media header and bounded raster di
     for (const bytes of [png(32769, 1), png(10000, 10000)]) {
       state.path = join(root, "too-big.png");
       await writeFile(state.path, bytes);
+      await assert.rejects(start(), { code: "too_large" });
+      state.path = join(root, "too-big.jpg");
+      await writeFile(state.path, Buffer.concat([bytes, Buffer.alloc(part)]));
       await assert.rejects(start(), { code: "too_large" });
     }
   }));

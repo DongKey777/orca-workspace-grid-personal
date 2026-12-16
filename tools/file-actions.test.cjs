@@ -188,6 +188,7 @@ async function run() {
             "[예제 보기](sample.MD)",
             "[예제 행](sample.MD#L3C1)",
             "[자료 미리보기](manual.pdf)",
+            "[캡처](capture.png)",
             "[다른 프로젝트](" + outsideDoc + ")",
             ...files.filter((f) => f !== doc).map((f) => "[" + f + "](./" + f + ")"),
           ].join(" · "),
@@ -279,6 +280,18 @@ async function run() {
       '<style>@page{size:A4;margin:24mm}body{font:18px sans-serif}</style><h1>Project notes</h1><p>한글 미리보기</p><p style="break-before:page">Review</p>',
     );
     await writeFile(join(root, "manual.pdf"), await page.pdf({ preferCSSPageSize: true }));
+    const jpeg = Buffer.from(
+      await page.evaluate(
+        () => document.createElement("canvas").toDataURL("image/jpeg").split(",")[1],
+      ),
+      "base64",
+    );
+    const jpegComment = Buffer.alloc(65537);
+    jpegComment.writeUInt32BE(0xfffeffff);
+    await writeFile(
+      join(root, "capture.png"),
+      Buffer.concat([jpeg.subarray(0, 2), ...Array(8).fill(jpegComment), jpeg.subarray(2)]),
+    );
     const wav = Buffer.alloc(16044);
     wav.write("RIFF");
     wav.writeUInt32LE(wav.length - 8, 4);
@@ -515,6 +528,17 @@ async function run() {
     console.log(
       "PASS offline plugin CSP, two-page PDF, PCM audio and recorded VP8 video via the worker",
     );
+    await text("캡처").click({ modifiers: ["Meta"] });
+    const sideImage = side.locator(".file-media img.side-image");
+    await sideImage.waitFor();
+    assert.deepEqual(
+      await sideImage.evaluate(async (img) => {
+        await img.decode();
+        return [(await (await fetch(img.src)).blob()).type, img.naturalWidth, img.naturalHeight];
+      }),
+      ["image/jpeg", 300, 150],
+    );
+    console.log("PASS the side pane opens a large JPEG named .png with its actual type");
     assert.equal(await input.inputValue(), "유지할 초안");
     console.log(
       "PASS ordinary and context menu, binary preview actions, stored HTML, nested Markdown and intact draft",
