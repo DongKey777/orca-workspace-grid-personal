@@ -1,4 +1,5 @@
 import { assert, test } from "orca/testing";
+import * as transport from "./stream-client.mjs";
 import { createLive } from "./stream.mjs";
 
 const left = "left-chat";
@@ -46,7 +47,7 @@ function manualClock() {
   };
 }
 
-async function fixture(t, ids = [left], synchronous = false) {
+async function fixture(t, ids = [left], synchronous = false, appendRules) {
   const timers = manualClock();
   const retry = manualClock();
   const receivers = new Map();
@@ -65,6 +66,7 @@ async function fixture(t, ids = [left], synchronous = false) {
       clearPostTimer: timers.clear,
       connect: async () => ({
         credential: "test-only",
+        appendRules,
         subscribe(id, receive) {
           receivers.set(id, receive);
           if (synchronous) snapshot(id);
@@ -115,6 +117,65 @@ async function fixture(t, ids = [left], synchronous = false) {
   const end = (id) => receivers.get(id)({ type: "end" });
   return { live, timers, retry, posts, frame, confirmed, append, update, snapshot, ready, end };
 }
+
+test("command output deltas require both host capabilities", () => {
+  const text = "agent-session.text-append.v1";
+  const tools = "agent-session.tool-output-append.v1";
+  assert.deepEqual(transport.appendCapabilities([]), {});
+  assert.deepEqual(transport.appendCapabilities([tools]), {});
+  assert.deepEqual(transport.appendCapabilities([text]), { textAppend: 1 });
+  assert.deepEqual(transport.appendCapabilities([text, tools]), {
+    textAppend: 1,
+    toolOutputAppend: 1,
+  });
+});
+
+const command = (head, state = "running") => ({
+  itemId: "command",
+  sequence: 2,
+  revision: 1,
+  body: { kind: "tool-call", name: "shell", state, output: { head } },
+});
+
+test("interleaved command and reply appends preserve both outputs through completion", async (t) => {
+  const f = await fixture(t, [left], false, { textAppend: 1, toolOutputAppend: 1 });
+  f.snapshot(left, "snapshot", "", [row("첫"), command("one")]);
+  f.ready();
+  f.update(left, {}, [
+    { ...row(""), textAppend: { from: 1, text: " 번째" } },
+    { ...command(""), textAppend: { from: 3, text: " two" } },
+  ]);
+  assert.deepEqual(f.frame(left)?.items, [row("첫 번째"), command("one two")]);
+  f.update(left, {}, [{ ...command("", "completed"), textAppend: { from: 7, text: "!" } }]);
+  assert.deepEqual(f.frame(left)?.items, [row("첫 번째"), command("one two!", "completed")]);
+  f.timers.advance(200);
+  assert.deepEqual(
+    f.posts.map((p) => p.data),
+    [{ ids: [left] }],
+  );
+  assert.deepEqual(f.retry.pending(), []);
+});
+
+test("a reset drops tool bases and retry rebuilds them from the next snapshot", async (t) => {
+  const f = await fixture(t, [left], false, { textAppend: 1, toolOutputAppend: 1 });
+  f.update(left, {}, [command("old")]);
+  f.snapshot(left, "reset");
+  const append = { ...command(""), textAppend: { from: 3, text: "!" } };
+  f.update(left, {}, [append]);
+  assert.equal(f.frame(left), null);
+  f.retry.advance(750);
+  f.snapshot(left, "snapshot", "", [command("new")]);
+  f.update(left, {}, [append]);
+  assert.deepEqual(f.frame(left)?.items, [command("new!")]);
+});
+
+test("reply-only hosts keep sending complete tool outputs", async (t) => {
+  const f = await fixture(t, [left], false, { textAppend: 1 });
+  f.update(left, {}, [command("one")]);
+  f.append(left, " 번째");
+  f.update(left, {}, [command("one two", "completed")]);
+  assert.deepEqual(f.frame(left).items, [row("첫 번째"), command("one two", "completed")]);
+});
 
 test("all eight visible chats receive live text and a ninth is rejected", async (t) => {
   const ids = Array.from({ length: 8 }, (_, i) => "grid-chat-" + i);
