@@ -687,6 +687,7 @@ class Cell {
   private historyStart = 0;
   scope?: string;
   older?: string;
+  private historyKey?: string;
   private olderRequest?: AbortController;
   private historyStatus = el("div", "history-status");
   expandedHistory = false;
@@ -1866,10 +1867,13 @@ class Cell {
           this.optionsRead = 0;
         }
         this.fileNotice = "";
-        this.expandedHistory = false;
-        this.cancelOlder();
         this.unreadFrom = undefined;
         this.recalled = undefined;
+      }
+      if (this.scope !== data.scope || this.historyKey !== data.historyKey) {
+        this.expandedHistory = false;
+        this.cancelOlder();
+        this.historyKey = data.historyKey;
       }
       if (first) {
         this.receipt = undefined;

@@ -73,6 +73,7 @@ export type History =
       scope?: string;
       draftKey?: string;
       older?: string;
+      historyKey?: string;
       truncated: boolean;
     }
   | { id: string; version: string; unchanged: true };

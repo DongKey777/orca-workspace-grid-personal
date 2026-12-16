@@ -26,7 +26,7 @@ import { createFileSaves } from "./file-save.mjs";
 import { openChatFile, resolveChatFile } from "./file-open.mjs";
 import { createFileMedia } from "./file-media.mjs";
 import { createVisuals } from "./visuals.mjs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const SESSION = /^[A-Za-z0-9_-]{8,128}$/;
 const NONCE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -303,9 +303,15 @@ function history(id, result, limit) {
   // parent commands out of the summary. The byte cap still applies to both.
   let truncated = Boolean(result.limited);
   let foreground = 0;
+  let cut;
   for (let index = result.entries.length - 1; index >= 0; index--) {
     const raw = result.entries[index];
-    if (!(raw?.kind === "subagent" && raw.agentKey) && ++foreground > limit) {
+    if (
+      !(raw?.kind === "subagent" && raw.agentKey) &&
+      ++foreground > limit &&
+      !(Number.isSafeInteger(raw?.sequence) && entries[0]?.sequence === raw.sequence)
+    ) {
+      cut = raw?.sequence;
       truncated = true;
       break;
     }
@@ -316,11 +322,17 @@ function history(id, result, limit) {
     }
     available -= Buffer.byteLength(JSON.stringify(entry)) + 1;
     if (available < 0) {
+      cut = entry.sequence;
       truncated = true;
       break;
     }
     if (entry.shortened) truncated = true;
     entries.push(entry);
+  }
+  // Orca's before cursor excludes all siblings at the requested sequence.
+  if (Number.isSafeInteger(cut) && entries.at(-1)?.sequence === cut) {
+    const lastWhole = entries.findLastIndex((entry) => entry.sequence !== cut);
+    if (lastWhole >= 0) entries.length = lastWhole + 1;
   }
   const page = {
     id,
@@ -634,6 +646,11 @@ export function createGrid(
     if (earlier)
       return { id: data.id, entries: data.entries, scope: data.scope, ...(older ? { older } : {}) };
     questions.grant(caller, data);
+    if (older) {
+      const owner = cached.owners.get(data.id);
+      data.historyKey = owner.historyKey ??= randomUUID();
+      data.version = createHash("sha256").update(data.version).update(older).digest("hex");
+    }
     return data.version === ifVersion
       ? { id: data.id, version: data.version, unchanged: true }
       : { ...data, ...(older ? { older } : {}) };

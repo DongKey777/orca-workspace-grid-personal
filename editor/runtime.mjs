@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 ccad744c3f4e609ade94559286b5c898b787be1dd1af025204894a48cbf105a0
-// Payload SHA-256 9504297c11588d9de3873385708dc2736ba7753d45ad2af149fbb20728da3565
+// Sources SHA-256 cd00960217b6c5a74def76878ca89f0a908118168e8efd2f7a8621788297a172
+// Payload SHA-256 d055cda6361ff1bf193f4ecc6fffc5debfac14732dff8de0f18e6c592e0f190f
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -14487,6 +14487,7 @@ var Cell = class {
   historyStart = 0;
   scope;
   older;
+  historyKey;
   olderRequest;
   historyStatus = element("div", "history-status");
   expandedHistory = false;
@@ -15150,10 +15151,13 @@ var Cell = class {
           this.optionsRead = 0;
         }
         this.fileNotice = "";
-        this.expandedHistory = false;
-        this.cancelOlder();
         this.unreadFrom = void 0;
         this.recalled = void 0;
+      }
+      if (this.scope !== data.scope || this.historyKey !== data.historyKey) {
+        this.expandedHistory = false;
+        this.cancelOlder();
+        this.historyKey = data.historyKey;
       }
       if (first) {
         this.receipt = void 0;
