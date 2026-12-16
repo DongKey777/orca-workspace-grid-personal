@@ -61,6 +61,18 @@ GRID_RESULTS=test-results/mixed GRID_COUNTS=1,2,6 node tools/browser/benchmark.c
 
 `GRID_MIXED=0`은 일반 문장만 추가합니다. CPU 프로파일과 DOM 변경 횟수는 `GRID_TRACE=1`로 별도 폴더에 기록하세요. 추적 중에는 측정값이 달라집니다. CI에서는 답변 누락과 순서, 스크롤, 초안 복원을 확인하며 시간에 따른 합격 기준은 두지 않습니다.
 
+### 답변을 받으면서 칸 너비 바꾸기
+
+```sh
+baseline="$(mktemp -d)"
+git archive v0.18.24 | tar -x -C "$baseline"
+GRID_RESULTS=test-results/resize GRID_COUNTS=3,8 GRID_SAMPLES=9 GRID_INTERACTIONS=1 node tools/browser/benchmark.cjs "$baseline" . 5
+```
+
+전체 기록을 펼친 뒤 구분선을 36번 움직입니다. 그동안 여섯 번에 걸쳐 모든 칸에 답변을 추가하고, 두 차례 키보드로 글자를 입력합니다. 마지막 너비, 입력 내용, 답변 순서와 하단 위치가 정확한지 확인합니다. 3분할은 1,762×940, 8분할은 2,240×940 CSS 픽셀에서 실행합니다.
+
+`runs.json`에서 `resize.frames`는 연속한 두 애니메이션 프레임 사이의 시간입니다. `resize.applied`는 직전 포인터 이동부터 브라우저가 크기 변화를 알리기까지의 시간입니다. 둘 다 밀리초로 기록합니다. 창을 실제로 그리는 하드웨어와 모델의 응답 시간은 측정하지 않습니다. 다른 앱의 사용량에 따라 값이 달라질 수 있으므로 각 실행의 중앙값과 범위를 함께 비교하세요.
+
 ### 실시간 응답에서 지연 구간 찾기
 
 위 벤치마크는 편집기에 `grid.changed`를 직접 보냅니다. 실제 답변은 그 전에 Orca의 구독과 Grid 워커를 거칩니다. 워커는 여러 칸에 함께 들어온 변경을 12ms 동안 모읍니다. [Orca의 게시 한도](https://github.com/stablyai/orca/blob/6c21a7f1b26fa222553c9dbaffd73342982b6369/src/shared/plugins/workers/plugin-panel-bridge-protocol.ts#L19-L22)를 지키기 위해 알림 사이에 최소 56ms를 둡니다. 같은 대화에서 기록을 다시 읽어야 하는 변경이 반복되면 134ms 안에 들어온 변경을 합칩니다.
