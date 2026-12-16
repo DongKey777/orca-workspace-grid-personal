@@ -48,6 +48,13 @@ export function matchesNewOffer(link, port, deviceId) {
   }
 }
 
+export function appendCapabilities(supported) {
+  if (!supported.includes("agent-session.text-append.v1")) return {};
+  return supported.includes("agent-session.tool-output-append.v1")
+    ? { textAppend: 1, toolOutputAppend: 1 }
+    : { textAppend: 1 };
+}
+
 function checkStatus(reply, runtimeId) {
   if (!reply?.ok)
     throw fail(reply?.error?.code === "unauthorized" ? "not_permitted" : "unavailable");
@@ -104,6 +111,7 @@ export async function connectLocal(input, { runtimeId, port, onDrop }) {
       });
   const current = code === original ? offer : parseLocal(code, port).offer;
   if (code !== original) await verify(current, runtimeId);
+  const appendRules = appendCapabilities(status.capabilities);
   const connection = pairedRuntimeConnectionFromOffer(current);
   const open = new Set();
   let closed = false;
@@ -156,7 +164,7 @@ export async function connectLocal(input, { runtimeId, port, onDrop }) {
     const params = {
       sessionId,
       capabilities: {
-        textAppend: 1,
+        ...appendRules,
         ...(status.capabilities.includes("agent-session.prompt-suggestions.v1")
           ? { promptSuggestions: 1 }
           : {}),
@@ -204,5 +212,5 @@ export async function connectLocal(input, { runtimeId, port, onDrop }) {
     }, error);
     return cancel;
   }
-  return { subscribe, close, credential: STORED + code };
+  return { subscribe, close, appendRules, credential: STORED + code };
 }

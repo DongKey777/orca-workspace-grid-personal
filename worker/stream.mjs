@@ -521,7 +521,7 @@ export function createLive(
     function subscribe() {
       if (!current() || !isShown(id) || offline || !sub.retry.begin()) return;
       const stream = ++sub.stream;
-      const decode = createAgentSessionTextAppendReader({});
+      const decode = createAgentSessionTextAppendReader(owner.appendRules ?? {});
       let normalized = false;
       function lost(reason) {
         if (!current() || sub.stream !== stream) return;
