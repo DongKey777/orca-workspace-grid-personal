@@ -2491,6 +2491,9 @@ orca.plugin.on("grid.changed", ({ ids, appends }) => {
     else cell.stream.scrollTop = top;
   }
 });
+function followLayoutChange() {
+  for (const cell of cells) if (!cell.node.hidden && cell.loaded) cell.end();
+}
 function position() {
   cells.forEach((cell, i) => {
     const hidden = cell.node.hidden;
@@ -2523,13 +2526,19 @@ function position() {
   const nodes = shown.map((c) => c.node);
   if (!layout?.reuse(nodes, tree)) {
     disposeLayout();
-    layout = layoutGrid(root, nodes, tree, (next) => {
-      if (!writeable() || zoomed) return;
-      board = saveTree(board, next);
-      persist();
-    });
+    layout = layoutGrid(
+      root,
+      nodes,
+      tree,
+      (next) => {
+        if (!writeable() || zoomed) return;
+        board = saveTree(board, next);
+        persist();
+      },
+      followLayoutChange,
+    );
   }
-  for (const cell of shown) if (cell.loaded) cell.end();
+  followLayoutChange();
 }
 function draw() {
   menuClose?.();

@@ -60,6 +60,7 @@ export function layoutGrid(
   cells: HTMLElement[],
   tile: Tile,
   commit: (next: Tile) => void,
+  settled: () => void,
 ) {
   const doc = root.ownerDocument;
   const win = doc.defaultView ?? window;
@@ -88,9 +89,18 @@ export function layoutGrid(
     h.setAttribute("role", "separator");
     h.setAttribute("aria-label", (horizontal ? "행 높이 조절 " : "열 너비 조절 ") + (i + 1));
     h.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
-    h.title = "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
+    const instructions =
+      "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
+    const limit = horizontal ? "두 칸 모두 최소 높이입니다." : "두 칸 모두 최소 너비입니다.";
+    function availability(fixed: boolean) {
+      h.title = fixed ? limit + " 공간을 넓히거나 더블클릭으로 비율을 초기화하세요." : instructions;
+      if (fixed) h.setAttribute("aria-valuetext", limit);
+      else h.removeAttribute("aria-valuetext");
+      h.style.cursor = fixed ? "not-allowed" : horizontal ? "row-resize" : "col-resize";
+      h.style.touchAction = fixed ? "auto" : "none";
+    }
     h.style.cssText =
-      `position:absolute;z-index:5;touch-action:none;user-select:none;display:grid;place-items:center;outline:none;cursor:${horizontal ? "row" : "col"}-resize;` +
+      "position:absolute;z-index:5;user-select:none;display:grid;place-items:center;outline:none;" +
       (horizontal
         ? "height:8px;transform:translateY(-50%)"
         : "width:8px;transform:translateX(-50%)");
@@ -107,6 +117,8 @@ export function layoutGrid(
     const coordinate = (e: PointerEvent) => (horizontal ? e.clientY : e.clientX);
     h.onpointerdown = (e) => {
       if (drag || e.button !== 0 || root.classList.contains("dragging")) return;
+      const { max, min } = view.dividers[i];
+      if (max - min < epsilon) return;
       e.preventDefault();
       const client = coordinate(e);
       const offset = pointer(i, client) - view.dividers[i].at;
@@ -145,6 +157,7 @@ export function layoutGrid(
       if (!Number.isFinite(at)) return cancel();
       release();
       save(i, at);
+      settled();
     };
     h.onlostpointercapture = h.onpointercancel = (e) => {
       if (drag?.id === e.pointerId && drag.index === i) cancel();
@@ -168,7 +181,7 @@ export function layoutGrid(
     };
     root.append(h);
     highlight();
-    return { h, highlight };
+    return { h, highlight, availability };
   });
 
   function release() {
@@ -179,6 +192,7 @@ export function layoutGrid(
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
     root.classList.remove("resizing");
+    for (const cell of cells) cell.removeAttribute("data-resize-width");
     const { h, highlight } = handles[index];
     if (h.hasPointerCapture(id)) h.releasePointerCapture(id);
     highlight();
@@ -187,13 +201,15 @@ export function layoutGrid(
   function cancel() {
     release();
     paint();
+    settled();
   }
 
   function save(index: number, at: number | "equal") {
     const next = view.dividers[index].resize(at);
     if (next === tile) return paint();
     tile = next;
-    refresh();
+    view = { ...view, ...geometry(tile, view.width, view.height) };
+    paint();
     commit(next);
   }
 
@@ -213,12 +229,17 @@ export function layoutGrid(
       if (!before) style.position = "absolute";
       if (before?.x !== x) style.left = x + "px";
       if (before?.y !== y) style.top = y + "px";
-      if (before?.width !== width) style.width = width + "px";
+      if (before?.width !== width) {
+        if (drag) cells[i].toggleAttribute("data-resize-width", true);
+        style.width = width + "px";
+      }
       if (before?.height !== height) style.height = height + "px";
     });
     next.dividers.forEach(({ axis, start, end, at, cross, span, min, max }, i) => {
       const before = painted?.dividers[i];
       const { h } = handles[i];
+      const fixed = max - min < epsilon;
+      if (!before || before.max - before.min < epsilon !== fixed) handles[i].availability(fixed);
       if (before?.at !== at) h.style[axis === "x" ? "left" : "top"] = at + "px";
       if (before?.cross !== cross) h.style[axis === "x" ? "top" : "left"] = cross + "px";
       if (before?.span !== span) h.style[axis === "x" ? "height" : "width"] = span + "px";

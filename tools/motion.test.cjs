@@ -173,6 +173,43 @@ async function run() {
       0,
     );
     const second = page.locator('[data-slot="1"].pane');
+    const reading = stream.locator('[data-message-id="p16"]');
+    await reading.evaluate((row) => row.scrollIntoView({ block: "center" }));
+    await paint();
+    const split = await page.locator('[data-grid-divider="1"]').boundingBox();
+    const x = split.x + split.width / 2;
+    await page.mouse.move(x, 400);
+    await page.mouse.down();
+    await page.mouse.move(x + 86, 400, { steps: 9 });
+    await page.evaluate(() => testGrid.emit(" while reading"));
+    await page.mouse.up();
+    await paint();
+    assert(
+      await reading.evaluate((row) => {
+        const box = row.getBoundingClientRect();
+        const viewport = row.closest(".transcript").getBoundingClientRect();
+        return box.top >= viewport.top && box.bottom <= viewport.bottom;
+      }),
+      "The reader lost their message across a resize",
+    );
+    const latestGap = await second
+      .locator(".transcript")
+      .evaluate((n) => n.scrollHeight - n.scrollTop - n.clientHeight);
+    assert(latestGap < 5);
+    await reading.hover();
+    await page.waitForFunction(() => {
+      const copy = document.querySelector(
+        '[data-slot="0"] [data-message-id="p16"] .hover-strip button',
+      );
+      if (!copy) return false;
+      const rect = copy.getBoundingClientRect();
+      return copy.contains(
+        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+      );
+    });
+    console.log(
+      "PASS resizing keeps the reading location, message actions and the neighboring live edge",
+    );
     await second.locator(".find-trigger").click();
     await second.locator(".find-dock input").fill("First loaded answer");
     await second.locator('[data-message-id="a0"]').waitFor({ state: "attached" });

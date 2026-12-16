@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 8e9e48519a1407e8fccdd858e6bc84e090083ac537b4ab1159155654174a9247
-// Payload SHA-256 6676980b9e217017bf70f547c02fad3bd790037e22c9adee093208b5279695d9
+// Sources SHA-256 c6db3a4c5b2e7ebf3b725633f584ad6a908a314bcd0e3987c0b8f6695ef99752
+// Payload SHA-256 94c898566e5ed31cf893eebe0e1ff9461c5cd59c87310e0a7ff88bff9a8f29fa
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -2592,7 +2592,7 @@ function sameShape(a, b) {
   if (typeof a === "number" || typeof b === "number") return typeof a === typeof b;
   return a.axis === b.axis && a.parts.length === b.parts.length && a.parts.every(([, child], i) => sameShape(child, b.parts[i][1]));
 }
-function layoutGrid(root2, cells3, tile, commit) {
+function layoutGrid(root2, cells3, tile, commit, settled) {
   const doc2 = root2.ownerDocument;
   const win = doc2.defaultView ?? window;
   const project = () => {
@@ -2615,8 +2615,16 @@ function layoutGrid(root2, cells3, tile, commit) {
     h.setAttribute("role", "separator");
     h.setAttribute("aria-label", (horizontal ? "행 높이 조절 " : "열 너비 조절 ") + (i + 1));
     h.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
-    h.title = "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
-    h.style.cssText = `position:absolute;z-index:5;touch-action:none;user-select:none;display:grid;place-items:center;outline:none;cursor:${horizontal ? "row" : "col"}-resize;` + (horizontal ? "height:8px;transform:translateY(-50%)" : "width:8px;transform:translateX(-50%)");
+    const instructions = "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
+    const limit = horizontal ? "두 칸 모두 최소 높이입니다." : "두 칸 모두 최소 너비입니다.";
+    function availability(fixed) {
+      h.title = fixed ? limit + " 공간을 넓히거나 더블클릭으로 비율을 초기화하세요." : instructions;
+      if (fixed) h.setAttribute("aria-valuetext", limit);
+      else h.removeAttribute("aria-valuetext");
+      h.style.cursor = fixed ? "not-allowed" : horizontal ? "row-resize" : "col-resize";
+      h.style.touchAction = fixed ? "auto" : "none";
+    }
+    h.style.cssText = "position:absolute;z-index:5;user-select:none;display:grid;place-items:center;outline:none;" + (horizontal ? "height:8px;transform:translateY(-50%)" : "width:8px;transform:translateX(-50%)");
     const line = doc2.createElement("span");
     line.style.cssText = "pointer-events:none;" + (horizontal ? "height:1px;width:100%" : "width:1px;height:100%");
     h.append(line);
@@ -2629,6 +2637,8 @@ function layoutGrid(root2, cells3, tile, commit) {
     const coordinate = (e) => horizontal ? e.clientY : e.clientX;
     h.onpointerdown = (e) => {
       if (drag || e.button !== 0 || root2.classList.contains("dragging")) return;
+      const { max, min } = view.dividers[i];
+      if (max - min < epsilon2) return;
       e.preventDefault();
       const client = coordinate(e);
       const offset = pointer(i, client) - view.dividers[i].at;
@@ -2667,6 +2677,7 @@ function layoutGrid(root2, cells3, tile, commit) {
       if (!Number.isFinite(at)) return cancel();
       release2();
       save(i, at);
+      settled();
     };
     h.onlostpointercapture = h.onpointercancel = (e) => {
       if (drag?.id === e.pointerId && drag.index === i) cancel();
@@ -2690,7 +2701,7 @@ function layoutGrid(root2, cells3, tile, commit) {
     };
     root2.append(h);
     highlight2();
-    return { h, highlight: highlight2 };
+    return { h, highlight: highlight2, availability };
   });
   function release2() {
     if (!drag) return;
@@ -2700,6 +2711,7 @@ function layoutGrid(root2, cells3, tile, commit) {
     if (frame2) win.cancelAnimationFrame(frame2);
     frame2 = 0;
     root2.classList.remove("resizing");
+    for (const cell of cells3) cell.removeAttribute("data-resize-width");
     const { h, highlight: highlight2 } = handles[index];
     if (h.hasPointerCapture(id)) h.releasePointerCapture(id);
     highlight2();
@@ -2707,12 +2719,14 @@ function layoutGrid(root2, cells3, tile, commit) {
   function cancel() {
     release2();
     paint();
+    settled();
   }
   function save(index, at) {
     const next = view.dividers[index].resize(at);
     if (next === tile) return paint();
     tile = next;
-    refresh();
+    view = { ...view, ...geometry(tile, view.width, view.height) };
+    paint();
     commit(next);
   }
   function paint() {
@@ -2731,12 +2745,17 @@ function layoutGrid(root2, cells3, tile, commit) {
       if (!before) style2.position = "absolute";
       if (before?.x !== x) style2.left = x + "px";
       if (before?.y !== y) style2.top = y + "px";
-      if (before?.width !== width) style2.width = width + "px";
+      if (before?.width !== width) {
+        if (drag) cells3[i].toggleAttribute("data-resize-width", true);
+        style2.width = width + "px";
+      }
       if (before?.height !== height) style2.height = height + "px";
     });
     next.dividers.forEach(({ axis, start: start2, end, at, cross, span, min, max }, i) => {
       const before = painted?.dividers[i];
       const { h } = handles[i];
+      const fixed = max - min < epsilon2;
+      if (!before || before.max - before.min < epsilon2 !== fixed) handles[i].availability(fixed);
       if (before?.at !== at) h.style[axis === "x" ? "left" : "top"] = at + "px";
       if (before?.cross !== cross) h.style[axis === "x" ? "top" : "left"] = cross + "px";
       if (before?.span !== span) h.style[axis === "x" ? "height" : "width"] = span + "px";
@@ -6049,7 +6068,7 @@ function style(extras) {
  .history-status{position:absolute;top:4px;left:50%;transform:translateX(-50%);z-index:1;pointer-events:none;width:max-content;max-width:calc(100% - 24px);padding:3px 9px;border-radius:8px;background:var(--chat-canvas);color:var(--muted);font-size:12px;text-align:center;box-shadow:0 1px 4px #0001}
  .body:has(>.find-dock:not([hidden]))>.history-status{top:44px}
  .latest{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border:1px solid var(--line);border-radius:50%;background:var(--bg);box-shadow:0 1px 5px #0001;width:29px;height:29px}
- .foot{flex:none;width:calc(100% - 24px);margin:0 auto;max-height:calc(100cqh - 46px);overflow-y:auto;scrollbar-width:thin}
+ .foot{flex:none;width:calc(100% - clamp(14px,25% - 56px,24px) - clamp(0px,10% - 47px,8px));margin:0 auto;max-height:calc(100cqh - 46px);overflow-y:auto;scrollbar-width:thin}
  textarea{display:block;resize:none;min-height:22px;width:100%;padding:0;line-height:20px;max-height:min(18vh,140px);overflow-y:auto}
  ::placeholder{color:var(--muted)}
  .meta{font-size:11px;color:var(--muted);margin-top:4px;min-width:0}
@@ -6107,16 +6126,17 @@ function style(extras) {
  .where{font-size:min(var(--chat-size),calc(var(--chat-ui-size)*12/14));text-align:right}
  .note{padding:0 2px 5px;font-size:12px}
  .meta .state{font-size:11px;flex:none}
- .transcript{--gutter:calc(var(--step)*3);max-width:calc(var(--reader-width) + var(--gutter)*2);padding:calc(var(--step)*10) calc(var(--gutter) + 5px) calc(var(--step)*8)}
- @media(min-width:640px){.transcript{--gutter:calc(var(--step)*4)}}
- @container(min-width:512px){.transcript{--gutter:calc(var(--step)*9)}.foot{width:calc(100% - 32px)}}
+ .transcript{--min-gutter:calc(var(--step)*3);--max-gutter:calc(var(--step)*9);--gutter:clamp(var(--min-gutter),(100% - 512px)/8 + var(--step)*6.5,var(--max-gutter));max-width:calc(var(--reader-width) + var(--max-gutter)*2);padding:calc(var(--step)*10) calc(var(--gutter) + 5px) calc(var(--step)*8)}
+ @media(min-width:640px){.transcript{--min-gutter:calc(var(--step)*4)}}
+ .transcript>:is(.reply,.prompt):nth-last-child(n+10){contain-intrinsic-block-size:auto none}
+ .pane[data-resize-width] .transcript>:is(.reply,.prompt):nth-last-child(n+10){content-visibility:auto;overflow-clip-margin:calc(var(--step)*8)}
  @container(max-height:540px){.compose textarea{min-height:28px}.foot{padding-block:4px 6px}}
  @container(max-height:330px){.foot:has(.queue[data-editing]) .compose{display:none}}
  .transcript .md-block code,.transcript .reply code,.transcript pre{font-family:var(--code-font)}
  .latest.has-unread{width:auto;gap:5px;padding-inline:10px;white-space:nowrap;border-radius:14px;font-size:12px}
  .ack{font-size:11px;text-decoration:underline}
  @container(max-width:340px){.compose :is(.stop,.send){width:26px;height:26px}.compose .meta{min-height:26px}}
- @container(max-width:300px){.pane-head{padding-inline:5px}.foot{width:calc(100% - 14px)}.compose{padding:6px 6px 4px}}
+ @container(max-width:300px){.pane-head{padding-inline:5px}.compose{padding-bottom:4px}}
  @container(max-width:239px){.pane-head:has(.add-pane){gap:1px}.pane-head:has(.add-pane) .icon{width:19px}.pane-head:has(.add-pane) .choose{padding-inline:3px;gap:2px}}
  @container(max-height:265px){.foot{padding-block:2px 5px}.compose{padding:4px 7px}.compose .meta{margin:0}}
  ` + transcriptCss + extras + "}";
@@ -15476,6 +15496,9 @@ orca.plugin.on("grid.changed", ({ ids: ids2, appends }) => {
     else cell.stream.scrollTop = top;
   }
 });
+function followLayoutChange() {
+  for (const cell of cells2) if (!cell.node.hidden && cell.loaded) cell.end();
+}
 function position() {
   cells2.forEach((cell, i) => {
     const hidden = cell.node.hidden;
@@ -15508,13 +15531,19 @@ function position() {
   const nodes = shown.map((c) => c.node);
   if (!layout?.reuse(nodes, tree)) {
     disposeLayout();
-    layout = layoutGrid(root, nodes, tree, (next) => {
-      if (!writeable() || zoomed) return;
-      board = saveTree(board, next);
-      persist();
-    });
+    layout = layoutGrid(
+      root,
+      nodes,
+      tree,
+      (next) => {
+        if (!writeable() || zoomed) return;
+        board = saveTree(board, next);
+        persist();
+      },
+      followLayoutChange
+    );
   }
-  for (const cell of shown) if (cell.loaded) cell.end();
+  followLayoutChange();
 }
 function draw() {
   menuClose?.();
