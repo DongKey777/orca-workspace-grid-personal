@@ -1,5 +1,6 @@
 import { assert, test } from "orca/testing";
 import { byPin, readPinned, workspaceGroup } from "./session-actions";
+import { sameSessionLabels } from "./view";
 
 const row = {
   title: "작업",
@@ -11,6 +12,12 @@ const row = {
 };
 const a = { ...row, id: "session_a", projectId: "one", workspaceId: "A" };
 const b = { ...row, id: "session_b", projectId: "two", workspaceId: "B" };
+
+test("a sidebar order change invalidates the list even with identical labels and activity", () => {
+  const first = { ...a, sidebarOrder: 0 };
+  assert.ok(sameSessionLabels(first, { ...first, updatedAt: 1 }));
+  assert.ok(!sameSessionLabels(first, { ...first, sidebarOrder: 1 }));
+});
 
 test("same-named workspaces stay separate and pins do not rewrite recent order", () => {
   assert.ok(workspaceGroup(a) !== workspaceGroup(b));

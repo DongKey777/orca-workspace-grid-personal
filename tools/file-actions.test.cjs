@@ -193,6 +193,17 @@ async function run() {
           ].join(" · "),
       },
       {
+        kind: "message",
+        role: "assistant",
+        itemId: "sandbox-answer",
+        revision: 1,
+        text: [
+          "[샌드박스 문서](sandbox:" + encodeURI(outsideDoc) + ")",
+          "[원격 문서](sandbox://remote/file.md)",
+          "[잘못된 경로](sandbox:/tmp/%2E%2E/file.md)",
+        ].join(" · "),
+      },
+      {
         kind: "tool",
         name: "Diff",
         state: "completed",
@@ -370,8 +381,15 @@ async function run() {
     await page.evaluate(() => document.fonts.ready);
     assert.equal(launches.length, 0);
     await original.evaluate((node) => node.click());
+    const sandbox = pane.getByRole("link", { name: "샌드박스 문서", exact: true });
+    assert.equal(await sandbox.count(), 1);
+    assert.equal(await pane.getByRole("link", { name: /원격 문서|잘못된 경로/ }).count(), 0);
+    await sandbox.evaluate((node) => node.click());
     await done();
     assert.equal(calls.filter((name) => name === "agentSession.history").length, 0);
+    assert.equal(calls.includes("files.resolveTerminalPath"), false);
+    await check(sandbox, [outsideDoc]);
+    console.log("PASS local sandbox link waits for a user click and checks its message");
     const path = join(root, doc);
     await check(text("다른 프로젝트"), [outsideDoc]);
     console.log(

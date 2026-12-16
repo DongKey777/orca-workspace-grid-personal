@@ -87,6 +87,17 @@ test("pending agent controls the prefix, plugin namespace and shared-name collis
   );
 });
 
+test("Qwen Code completes scanned skills with a slash until the session reports its own list", () => {
+  const qwen = { ...target, agent: "qwen-code" };
+  const text = "use /ch";
+  const items = commandFilter(qwen, session, scan)(text, text.length)?.items;
+  assert.deepEqual(items?.filter((item) => item.kind === "skill").map((item) => item.token), [
+    "/check",
+  ]);
+  const reported = commandFilter(qwen, { ...session, sessionSkills: [] }, scan);
+  assert.equal(reported(text, text.length)?.items.some((item) => item.kind === "skill"), false);
+});
+
 test("queued edits hide supported host actions and retain provider text commands", () => {
   const edit = { ...target, editing: true };
   const commands = ["model", "compact", "resume", "goal", "mcp", "plan", "review"].map((name) => ({

@@ -39,6 +39,70 @@ test("only addressable chats, newest first, deduplicated and no extra CLI fields
   );
   assert.doesNotMatch(JSON.stringify(sessions), /private|secret/);
 });
+test("sidebar positions follow each worktree's eligible chats without changing recent order", async () => {
+  const g = createGrid(() => ({
+    agents: [
+      row(term, 91),
+      { ...row(term, 90), kind: "terminal" },
+      { ...row(b, 1), worktreeId: "old" },
+      { ...row(a, 30), paneKey: "private-pane" },
+      { ...row("session_C", 50), hostId: "other" },
+      row(b, 40),
+      row(a, 1),
+    ],
+  }));
+  const { sessions } = await g.list();
+  assert.deepEqual(
+    sessions.map((s) => [s.id, s.updatedAt, s.sidebarOrder]),
+    [
+      ["session_C", 50, 0],
+      [b, 40, 1],
+      [a, 30, 0],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(sessions), /private|secret|paneKey|other/);
+});
+
+test("activity keeps known chats in place and new chats take their host positions", async () => {
+  let agents = [row(a, 20), row(b, 10)];
+  const g = createGrid(() => ({ agents }));
+  await g.list();
+  agents = [{ ...row(b, 50), state: "done" }, row("session_C", 60), row(a, 20)];
+  const { sessions } = await g.list({ fresh: true });
+  assert.deepEqual(
+    sessions.map((s) => [s.id, s.updatedAt, s.sidebarOrder]),
+    [
+      ["session_C", 60, 1],
+      [b, 50, 2],
+      [a, 20, 0],
+    ],
+  );
+});
+
+test("a missing or rebound chat takes its host position even at the same activity time", async () => {
+  const first = { ...row(a, 10), paneKey: "first" };
+  const second = row(b, 20);
+  for (const change of ["missing", "pane", "host", "worktree", "runtime"]) {
+    let data = { agents: [first, second], runtimeId: "r1" };
+    const g = createGrid(() => data);
+    await g.list();
+    if (change === "missing") {
+      data = { ...data, agents: [second], truncated: true };
+      assert.equal((await g.list({ fresh: true })).sessions.length, 1);
+    }
+    const move =
+      change === "host" ? { hostId: "other" } : change === "worktree" ? { worktreeId: "next" } : {};
+    data = {
+      runtimeId: change === "runtime" ? "r2" : "r1",
+      agents: [
+        { ...second, ...move },
+        { ...first, ...move, paneKey: change === "pane" ? "new" : first.paneKey },
+      ],
+    };
+    const { sessions } = await g.list({ fresh: true });
+    assert.deepEqual(sessions.map((s) => s.sidebarOrder), [0, 1], change);
+  }
+});
 test("coalesces list and same-session reads, retaining chronological entries and pending flags", async () => {
   const calls = [];
   const g = createGrid((args) => {

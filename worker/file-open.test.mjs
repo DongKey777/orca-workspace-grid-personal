@@ -126,6 +126,11 @@ test("file links retain Korean, spaces, fragments and one-based positions", () =
     line: 12,
     column: 4,
   });
+  assert.deepEqual(parseFileLink("sandbox:/src/한%20글.ts#L12C4"), {
+    path: "/src/한 글.ts",
+    line: 12,
+    column: 4,
+  });
   assert.deepEqual(parseFileLink("README.md#L12-L15"), { path: "README.md", line: 12 });
   assert.deepEqual(parseFileLink("src/a.ts:3"), { path: "src/a.ts", line: 3 });
 });
@@ -224,6 +229,14 @@ test("reject malformed inputs, ambiguous protocols and traversal before resolvin
       "x".repeat(8200),
       "https://example.org",
       "file://elsewhere/doc",
+      "sandbox://elsewhere/doc",
+      "sandbox:///tmp/doc",
+      "sandbox:relative.md",
+      "sandbox:/%2Felsewhere/doc",
+      "sandbox:/tmp/%5Cdoc",
+      "sandbox:/tmp/file.md?query",
+      "sandbox:/tmp/file.md#L0",
+      "sandbox:/D:/work/report.png",
       "file:page",
       "//other/doc",
       "data:text/html,test",
@@ -240,7 +253,7 @@ test("reject malformed inputs, ambiguous protocols and traversal before resolvin
       "a.md#unknown",
     ])
       await assert.rejects(open(href), /invalid_params/);
-    for (const href of ["../a", "src/%2e./a", "file:///tmp/%2E%2E/a"])
+    for (const href of ["../a", "src/%2e./a", "file:///tmp/%2E%2E/a", "sandbox:/tmp/%2E%2E/a"])
       await assert.rejects(open(href), /file_outside/);
     await assert.rejects(open("a b.md", { worktree: "active" }), /invalid_params/);
     await assert.rejects(open("a b.md", { scope: null }), /invalid_params/);
@@ -1366,6 +1379,21 @@ async function outsideLinks(run) {
     });
   });
 }
+
+test("a sandbox link outside the workspace still requires the exact current message", () =>
+  outsideLinks(async ({ open, neighbor, calls, item, grid, panel }) => {
+    const href = "sandbox:" + encodeURI(neighbor);
+    item.revision++;
+    item.body.blocks[0].text = "[메모](" + href + ")";
+    await grid.read({ id }, undefined, panel);
+    await assert.rejects(open(href, "side", { fromMessage: undefined }), /file_outside/);
+    await assert.rejects(open(href, "side", {}, "another-panel"), /file_outside/);
+    assert.equal(calls.includes("files.resolveTerminalPath"), false);
+    assert.equal((await open("file://" + encodeURI(neighbor))).text, "untouched");
+    item.revision++;
+    item.body.blocks[0].text = "Removed";
+    await assert.rejects(open(href), /file_outside/);
+  }));
 
 test("Markdown, large HTML and PDF in a chat resolve through Orca to their own workspace", () =>
   outsideLinks(async ({ open, doc, html, pdf, grid, panel, source, save, tabs, writes }) => {

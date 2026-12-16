@@ -1,4 +1,5 @@
 import { assert, test } from "orca/testing";
+import { recent } from "./protocol";
 import { sessionTree } from "./session-tree";
 
 const base = {
@@ -73,6 +74,50 @@ const chat = (id: string, workspaceId: string, updatedAt = 1, projectId = "app")
   updatedAt,
   agent: "codex",
   state: "idle",
+});
+
+test("only direct chats follow sidebar order, after Grid pins and independent of recent fill", () => {
+  const latest = { ...chat("latest", "B", 50), sidebarOrder: 1 };
+  const hot = { ...chat("hot", "A", 40), sidebarOrder: 1 };
+  const pin = { ...chat("pin", "A", 30), sidebarOrder: 2 };
+  const first = { ...chat("first", "A", 20), sidebarOrder: 0 };
+  const earlier = { ...chat("earlier", "B", 10), sidebarOrder: 0 };
+  const sessions = [latest, hot, pin, first, earlier];
+  for (const catalog of [[], [workspace("A"), workspace("B")]]) {
+    const [project] = sessionTree(sessions, null, new Set(), catalog);
+    assert.deepEqual(
+      project.children.map((tree) => tree.children.map((s) => s.id)),
+      [["earlier", "latest"], ["first", "hot", "pin"]],
+    );
+    const [pinned] = sessionTree(sessions, hot.id, new Set([pin.id]), catalog);
+    assert.deepEqual(pinned.children[0].children, [pin, first, hot]);
+  }
+  assert.deepEqual(recent(sessions, [null, null]), [latest, hot]);
+});
+
+test("Orca sidebar ranks order both roots and branches without moving the active chat", () => {
+  const rows = [
+    { ...workspace("main"), main: true, sidebarRank: 6 },
+    { ...workspace("search", "main"), sidebarRank: 0 },
+    { ...workspace("mobile", "search"), sidebarRank: 0 },
+    { ...workspace("android", "mobile"), sidebarRank: 0 },
+    { ...workspace("ios", "mobile"), sidebarRank: 1 },
+    { ...workspace("checkout", "main"), sidebarRank: 2 },
+    { ...workspace("docs", "main"), sidebarRank: 3 },
+    { ...workspace("other"), sidebarRank: 4 },
+    { ...workspace("last"), sidebarRank: 5 },
+  ];
+  const sessions = [chat("latest", "last", 8), chat("active", "docs", 7), chat("old", "ios")];
+  const [project] = sessionTree(sessions, "active", new Set(["old"]), rows);
+  const [main] = project.children;
+  assert.deepEqual(project.children.map((tree) => tree.name), ["main", "other", "last"]);
+  assert.deepEqual(main.branches.map((tree) => tree.name), ["search", "checkout", "docs"]);
+  assert.deepEqual(
+    main.branches[0].branches[0].branches.map((tree) => tree.name),
+    ["android", "ios"],
+  );
+  assert.ok(main.current && main.branches[2].current);
+  assert.deepEqual(main.branches[2].children, [sessions[1]]);
 });
 
 test("Orca manual order keeps roots and children in place when a newer chat becomes active", () => {

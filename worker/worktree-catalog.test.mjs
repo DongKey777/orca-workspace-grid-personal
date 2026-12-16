@@ -18,6 +18,109 @@ const parent = (id, child) => ({
 const catalog = (worktrees, fields) =>
   createWorktreeCatalog(async () => ({ worktrees, ...fields }))();
 
+async function sidebar(worktreeOrder, worktrees) {
+  const result = await createWorktreeCatalog(
+    async () => ({ worktrees }),
+    async () => ({ worktreeOrder }),
+  )();
+  assert.doesNotMatch(JSON.stringify(result), /private|instance-|worktreeId/);
+  return result.worktrees.sort((a, b) => a.sidebarRank - b.sidebarRank);
+}
+
+test("manual order uses the native text comparator to break ties without promoting ancestors", async () => {
+  const ordered = await sidebar("manual", [
+    row("stage10", { manualOrder: 55 }),
+    row("stage2", { manualOrder: 55 }),
+    row("older", { manualOrder: 1 }),
+    row("newer", { ...parent("older", "newer"), manualOrder: 99 }),
+  ]);
+  assert.deepEqual(
+    ordered.map((w) => w.workspace),
+    ["newer", "stage2", "stage10", "older"],
+  );
+});
+
+test("recent worktrees inherit descendant activity through empty ancestors", async () => {
+  const ordered = await sidebar("recent", [
+    row("main", { isMainWorktree: true, lastActivityAt: 2035 }),
+    row("docs", { ...parent("main", "docs"), lastActivityAt: 1600 }),
+    row("checkout", { ...parent("main", "checkout"), lastActivityAt: 1668 }),
+    row("search", { ...parent("main", "search"), lastActivityAt: 1222 }),
+    row("mobile", { ...parent("search", "mobile"), lastActivityAt: 922 }),
+    row("ios", { ...parent("mobile", "ios"), lastActivityAt: 2085 }),
+    row("android", { ...parent("mobile", "android"), lastActivityAt: 2309 }),
+  ]);
+  const branches = (name) => {
+    const owner = ordered.find((w) => w.workspace === name);
+    return ordered.filter((w) => w.parentWorkspaceId === owner.workspaceId).map((w) => w.workspace);
+  };
+  assert.deepEqual(branches("main"), ["search", "checkout", "docs"]);
+  assert.deepEqual(branches("mobile"), ["android", "ios"]);
+});
+
+test("recent uses the five-minute creation grace, then natural names for ties", async (t) => {
+  let now = 300_999;
+  t.mock.method(Date, "now", () => now);
+  const rows = [
+    row("w10", { lastActivityAt: 300_000 }),
+    row("w2", { lastActivityAt: 300_000 }),
+    row("new", { createdAt: 1_000, lastActivityAt: 1_000 }),
+  ];
+  const names = async () => (await sidebar("recent", rows)).map((w) => w.workspace);
+  assert.deepEqual(await names(), ["new", "w2", "w10"]);
+  now++;
+  assert.deepEqual(await names(), ["w2", "w10", "new"]);
+});
+
+test("name sort uses folded natural labels, canonical ties and private host keys", async () => {
+  const ordered = await sidebar("name", [
+    row("w10"),
+    row("w2"),
+    row("w02"),
+    row("éclair"),
+    row("eclair"),
+    row("z", { displayName: "Alpha", sortOrder: 1 }),
+    row("a", { displayName: "Alpha", sortOrder: 2 }),
+  ]);
+  assert.deepEqual(
+    ordered.map((w) => w.workspace),
+    ["Alpha", "Alpha", "eclair", "éclair", "w02", "w2", "w10"],
+  );
+  assert.deepEqual(
+    ordered.slice(0, 2).map((w) => w.sortOrder),
+    [2, 1],
+  );
+});
+
+test("a cleared workspace name sorts by the path basename without forwarding the path", async () => {
+  const ordered = await sidebar("name", [
+    row("bravo", { sortOrder: 1 }),
+    row("z", { displayName: "", path: "private/alpha/", sortOrder: 2 }),
+    row("a", { displayName: "  ", path: "C:\\private\\charlie", sortOrder: 3 }),
+  ]);
+  assert.deepEqual(
+    ordered.map((w) => w.sortOrder),
+    [2, 1, 3],
+  );
+});
+
+test("repo and saved smart order use their own keys and unknown settings leave rows alone", async () => {
+  const rows = [
+    row("c", { repo: "Zulu", sortOrder: 20, manualOrder: 99 }),
+    row("a", { repo: "Zulu", sortOrder: 30 }),
+    row("b", { repo: "Alpha", sortOrder: 10 }),
+  ];
+  assert.deepEqual(
+    (await sidebar("repo", rows)).map((w) => w.workspace),
+    ["b", "a", "c"],
+  );
+  assert.deepEqual(
+    (await sidebar("smart", rows)).map((w) => w.workspace),
+    ["a", "c", "b"],
+  );
+  assert.deepEqual(await sidebar("future", rows), (await catalog(rows)).worktrees);
+});
+
 test("the local sidebar order and folds survive projection without exposing workspace keys", async () => {
   const root = row("root", { hostId: "local", sortOrder: 9, manualOrder: 42, unread: true });
   const mobile = row("mobile", {

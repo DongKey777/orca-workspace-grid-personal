@@ -209,6 +209,36 @@ test("provider commands stay visible when the host cannot replace them", async (
   assert.equal(checking.commands.find((row) => row.name === "fork").orcaOwned, undefined);
 });
 
+test("Qwen Code discovers its own skills before the session reports commands", async () => {
+  const f = fixture("qwen-code");
+  const qwen = "/private/.qwen/skills";
+  const codex = "/private/.codex/skills";
+  const skill = (rootPath, name) => ({
+    rootPath,
+    name,
+    installed: true,
+    sourceKind: "home",
+    skillFilePath: rootPath + "/" + name + "/SKILL.md",
+  });
+  f.scan = {
+    sources: [
+      { path: qwen, owner: "qwen-code" },
+      { path: codex, owner: "codex" },
+    ],
+    skills: [skill(qwen, "docs"), skill(codex, "other")],
+  };
+  assert.deepEqual((await f.read("scan")).skills, [
+    {
+      name: "docs",
+      sourceKind: "home",
+      skillFilePath: skillFileId(target, epoch, "qwen-code", qwen + "/docs/SKILL.md"),
+    },
+  ]);
+  assert.deepEqual(f.params("skills.discover"), [
+    { worktreeId: target.worktreeId, agent: "qwen-code", compact: true },
+  ]);
+});
+
 test("full discovery honors all shared roots, plugin namespaces, and installed status", async () => {
   const f = fixture("claude");
   const base = {

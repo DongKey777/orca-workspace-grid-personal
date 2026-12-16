@@ -347,6 +347,62 @@ async function run() {
     await input.press("Enter");
     assert.match(await second.locator(".choose").innerText(), /두 번째 대화/);
     await page.waitForFunction(() => testGrid.reads.includes("chat-android"));
+    await page.setViewportSize({ width: 1300, height: 800 });
+    const { createGrid } = await import("../worker/grid.mjs");
+    const suite = ["Build plan", "Read logs", "Test failure"].map((title, i) => ({
+      kind: "chat",
+      agent: "codex",
+      title,
+      orcaSessionId: "example-order-" + i,
+      hostId: "local",
+      worktreeId: "p::/example",
+      paneKey: "test-order-" + i,
+      repo: "프로젝트 정렬",
+      workspace: "Order cases",
+      updatedAt: 11000 + i,
+      state: "done",
+    }));
+    const grid = createGrid(() => ({ runtimeId: "example", agents: suite }));
+    async function refreshOrder() {
+      const { sessions } = await grid.list({ fresh: true });
+      await page.evaluate((sessions) => {
+        const { workspaceId, projectId, workspace, project } = sessions[0];
+        testGrid.worktrees = [{ workspaceId, projectId, workspace, project }];
+        testGrid.inventory = { sessions };
+        document.querySelector("body>.status button").click();
+      }, sessions);
+    }
+    await refreshOrder();
+    await page.locator(".grid-toggle").click();
+    const sidebarRows = page.locator(".rail-session");
+    await sidebarRows.filter({ hasText: "Build plan" }).waitFor();
+    await change.click();
+    await results.filter({ hasText: "Read logs" }).waitFor();
+    assert.equal(await box.locator(".lineage-mark").first().getAttribute("data-mark"), "프");
+    const order = ["Build plan", "Read logs", "Test failure"];
+    async function assertVisibleOrder() {
+      for (const rows of [sidebarRows, results])
+        assert.deepEqual(
+          (await rows.allTextContents()).map((text) => order.find((name) => text.includes(name))),
+          order,
+        );
+    }
+    await assertVisibleOrder();
+    const touched = suite.shift();
+    suite.push({ ...touched, updatedAt: 12000, state: "working" });
+    await refreshOrder();
+    await page.waitForFunction(
+      () => document.querySelector(".rail-session [data-state=working]") !== null,
+    );
+    await assertVisibleOrder();
+    assert.match(await active(), /^Build plan/);
+    await input.press("ArrowDown");
+    assert.match(await active(), /^Read logs/);
+    await input.press("ArrowDown");
+    assert.match(await active(), /^Test failure/);
+    await input.press("Enter");
+    await page.waitForFunction(() => testGrid.reads.includes("example-order-2"));
+    console.log("PASS native chat order in the picker, rail and keyboard after a new reply");
     assert.deepEqual(errors, []);
     console.log(
       "PASS empty and populated panes, nested workspaces, live reparenting, search, IME, keyboard, focus and narrow layout",
