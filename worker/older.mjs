@@ -10,7 +10,13 @@ function refuse(code) {
 
 function owner(target) {
   if (!target?.runtimeId || !target.sessionId) return null;
-  return JSON.stringify([target.runtimeId, target.sessionId, target.worktreeId, target.agent]);
+  return JSON.stringify([
+    target.runtimeId,
+    target.sessionId,
+    target.worktreeId,
+    target.agent,
+    target.generation,
+  ]);
 }
 
 export function historyBoundary(page) {
@@ -59,7 +65,7 @@ export function createOlder(call, targetFor) {
     const entry = tokens.get(token);
     if (!caller || !entry || entry.id !== id || entry.caller !== caller) refuse("not_permitted");
     if (signal?.aborted) refuse("cancelled");
-    const target = await targetFor(id, signal, true);
+    const target = await targetFor(id, signal, false);
     if (signal?.aborted) refuse("cancelled");
     if (owner(target) !== entry.scope || !tokens.has(token)) refuse("conflict");
     const result = await call(

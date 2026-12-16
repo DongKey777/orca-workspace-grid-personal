@@ -1,4 +1,5 @@
 import { retainedRoster } from "./history-detail.mjs";
+import { trimRetainedItems } from "./file-policy.mjs";
 import { randomUUID } from "node:crypto";
 import { replyAppend, joinAppend, unchangedBatch } from "./live-append.mjs";
 import { connectLocal } from "./stream-client.mjs";
@@ -13,6 +14,9 @@ const rememberKey = "grid.live.remember";
 const gatherMs = 12;
 const postIntervalMs = 56;
 const refreshIntervalMs = 134;
+const retainedOwnItems = 200;
+const retainedItems = 400;
+const liveTrimSlack = 25;
 const failure = (code) => Object.assign(new Error(code), { code });
 
 function updateJournal(page, batch, normalized) {
@@ -36,15 +40,20 @@ function updateJournal(page, batch, normalized) {
   const rows = [...byId.values()].sort(
     (a, b) => a.sequence - b.sequence || (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0),
   );
+  const items =
+    rows.length <= retainedOwnItems + liveTrimSlack
+      ? rows
+      : trimRetainedItems(rows, retainedOwnItems, retainedItems, liveTrimSlack);
+  const evicted = rows.length - items.length;
   const subs = new Map((page.submissions ?? []).map((s) => [s.clientMessageId, s]));
   for (const s of batch.submissions) subs.set(s.clientMessageId, s);
   return {
     ...page,
-    items: rows.slice(-200),
-    ...(rows.length > 200 || batch.removedItemIds.length
-      ? { subagentRoster: retainedRoster(page, rows.slice(0, -200), batch.removedItemIds) }
+    items,
+    ...(evicted || batch.removedItemIds.length
+      ? { subagentRoster: retainedRoster(page, rows.slice(0, evicted), batch.removedItemIds) }
       : {}),
-    hasOlder: page.hasOlder || rows.length > 200,
+    hasOlder: page.hasOlder || evicted > 0,
     submissions: [...subs.values()].slice(-200),
     liveCursor: batch.cursor,
   };

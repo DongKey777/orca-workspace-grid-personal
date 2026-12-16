@@ -22,6 +22,7 @@ const read = (name, folder = root) => {
 const outputs = {
   [worker]: [
     ["detectImageFileSignature", "shared/file-content/image-file-signature"],
+    ["trimRetainedItems", "shared/agent-session/view/structured-agent-session-item-retention"],
     ["parseNativeChatVisualDirectiveLine", visuals + "directive"],
     ["isPendingNativeChatVisualDirectiveTail", visuals + "directive"],
     ["isNativeChatVisualFileName", visuals + "directive"],

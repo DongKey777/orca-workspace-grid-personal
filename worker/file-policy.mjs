@@ -28,6 +28,61 @@ function detectImageFileSignature(buffer) {
   return null;
 }
 
+// src/shared/agent-session/journal/agent-session-journal-producer.ts
+function isRootAgentJournalItem(item) {
+  return agentJournalItemSubagentId(item) === null;
+}
+function agentJournalItemSubagentId(item) {
+  const blocks = item?.blocks ?? (item?.body?.kind === "message" ? item.body.blocks : []);
+  if (item?.agentId !== void 0 && item.producerKind === "background" && item.parentAgentId !== void 0 && blocks.some((block) => block.type === "background-task" && block.taskId === item.agentId)) {
+    return item.parentAgentId;
+  }
+  return item?.agentId ?? null;
+}
+
+// src/shared/agent-session/view/structured-agent-session-item-retention.ts
+var MAX_RETAINED_OWN_ITEMS = 1024;
+var MAX_RETAINED_ITEMS = 4 * MAX_RETAINED_OWN_ITEMS;
+function trimRetainedItems(items, ownLimit, cap, slack = 0) {
+  if (slack > 0 && retainedStart(items, ownLimit + slack, cap + 4 * slack) === 0) {
+    return items;
+  }
+  const start = retainedStart(items, ownLimit, cap);
+  return start === 0 ? items : items.slice(start);
+}
+function retainedStart(items, ownLimit, cap) {
+  const start = Math.max(0, items.length - cap);
+  let own = 0;
+  for (let index = items.length - 1; index >= start; index -= 1) {
+    if (!isRootAgentJournalItem(items[index])) {
+      continue;
+    }
+    own += 1;
+    if (own > ownLimit) {
+      return wholeSequenceStart(items, index + 1);
+    }
+  }
+  return wholeSequenceStart(items, start);
+}
+function wholeSequenceStart(items, start) {
+  if (start === 0 || start >= items.length) {
+    return start;
+  }
+  const cut = items[start - 1].sequence;
+  let next = start;
+  while (next < items.length && items[next].sequence === cut) {
+    next += 1;
+  }
+  if (next < items.length) {
+    return next;
+  }
+  let back = start;
+  while (back > 0 && items[back - 1].sequence === cut) {
+    back -= 1;
+  }
+  return back;
+}
+
 // src/shared/native-chat/visuals/native-chat-visual-directive.ts
 var NATIVE_CHAT_VISUAL_DIRECTIVE_MARKER = "::orca-visual{";
 var NATIVE_CHAT_WEBHOOK_DIRECTIVE_MARKER = "::orca-webhook{";
@@ -2918,5 +2973,6 @@ export {
   nativeChatAttachmentPreviewKind,
   parseNativeChatVisualDirectiveLine,
   readNativeChatVisualImages,
-  routeNativeChatHref
+  routeNativeChatHref,
+  trimRetainedItems
 };

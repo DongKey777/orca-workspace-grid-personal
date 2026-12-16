@@ -3,6 +3,9 @@
   "sources": {
     "src/main/ipc/shell/launchable-file-type.ts": "b1be30dd9c0916346afb3d7ae9f79aad7ed07a48c676f23c1cce45e494b3a6ec",
     "src/shared/agent-session/agent-session-attachments.ts": "31763b608928a2fb8226cc2137084ebe27db6b38df2021a68dfd055d6467e906",
+    "src/shared/agent-session/journal/agent-session-journal-item-key.ts": "f37680ae2bef3d00aac04aaa47da638999b4f2386d2dbe252a2ea393cd1ef807",
+    "src/shared/agent-session/journal/agent-session-journal-producer.ts": "1512370f6789826b7446d4d97694542f284ea6088cd3802914dff5e15d6879fe",
+    "src/shared/agent-session/view/structured-agent-session-item-retention.ts": "1e45ff316be1e5d0ac907b78f32e1dae2b1d4ece87c2da8a5eb8da867d8c2ba6",
     "src/shared/concurrency/priority-semaphore.ts": "5fbfb296b56ac67cd3a934043716077444c4820b09dc40de276afca36a54e79b",
     "src/shared/connector-webhook-id-pattern.ts": "e82fc28be95a5abfeff24d433355def0e200b6e1a27b181544987af770faab7c",
     "src/shared/file-access/cross-platform-path.ts": "01eaa5cb09e49a3b274121c66a9e3a041a986c6e968c0d5f77401de5d8b055de",
@@ -51,8 +54,8 @@
     "src/shared/validation/positive-safe-integer.ts": "224b621cfe237390dcf2f81db66eab5c5c0886320dbde484c038edc9ccfdb871"
   },
   "output": {
-    "tools/vendor/file-policy.mjs": "07b32129b480b13a5a413169f1c158d2b1ff0fe750530c846d9652aeb3786eba",
-    "worker/file-policy.mjs": "371691154578ae1a6f9d85ca809956681121bbe8cecbf4efbf796ccdf09db093",
+    "tools/vendor/file-policy.mjs": "95bcf655224481d97f39cf2638e035367714c87136575de968bcf7d5767efac9",
+    "worker/file-policy.mjs": "9b3d46b31f761e7c8f4e5b86013afac1b3c60fbacefacdf4792e64601b5eba67",
     "editor/native-file-links.mjs": "2d3256556c50d0a68dc8851e0ff3c22cd1757ed1bee229049c724f20b536a412",
     "editor/native-visual.mjs": "69ac158f02ecad82cc77d0854e3e7cfe89b0455bafe3e9023dd11e565aee533a"
   }
