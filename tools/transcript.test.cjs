@@ -42,6 +42,7 @@ async function run() {
     const page = await context.newPage();
     page.on("pageerror", (error) => errors.push(error.message));
     await page.setContent('<div class="transcript"></div>');
+    await page.addStyleTag({ content: ".md-table { width:130px; overflow:auto }" });
     await page.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
     await page.waitForFunction(() => window.transcript);
     const updated = await page.evaluate(() => {
@@ -110,6 +111,24 @@ async function run() {
         ["처음\n\n~~~js\n", "a\n\n", "b\n~~~", "\n\n끝"],
         ["처음\r\n\r\n다음\r", "\n", "이어서", "\n\n> 인용"],
         ["첫 줄\n\nA | B\n", "-- | --", "\n1 | 2"],
+        ["one\ntwo\nthree", " more", "\nfour | header", "\n--", "|--", "\nleft", "|right"],
+        ["one\ntwo | header\n-", "- | --", "\n| 내용", " | 값 |", "\n\n끝"],
+        ["- first\n- second\n- third", " | header", "\n-- | --", "\n|cell", " | next |"],
+        ["1. first\n2. second\n", "3. [ ] Ship", "\n- next", "\n- [x] checked"],
+        ["> first\n> second\n> third", "\n", "> Fourth", "\n\n1. A", "\n2. B"],
+        ["A | B\n--|--", "bad", "\n끝"],
+        ["A | B\r\n--|--\r\n1 | 2\r", "\n", "next", "| row", "\n\npostscript"],
+        [
+          "A | B\n--|--\n| first | second",
+          " |",
+          "\n",
+          "분리",
+          " | 다시",
+          "\n~~~ts\n",
+          "x | y",
+          "\n~~~",
+        ],
+        ["$$\nfirst\nsecond\nthird", "\nmore", "\n$$", "\n\n끝"],
         ["첫 줄\n\n" + "a".repeat(9999), "a", "a", "\n다음"],
         ["a\n\n" + "b\n".repeat(1596), "c", "\nd", "\ne"],
         ["```", "t", "s", "\nconst fn", "(", ") {", "\nreturn 4", "2;", "\n}\n``", "`"],
@@ -168,6 +187,43 @@ async function run() {
           );
           source = next;
         }
+      }
+      for (const [text, suffix] of [
+        ["- first\n- second\n- [guide](docs/a.md)", "\n- fourth"],
+        ["> first\n> second\n> [guide](docs/a.md)", "\n> fourth"],
+        ["first\nsecond\n[guide](docs/a.md)", "\nfourth"],
+        ["A | B\n--|--\n1 | 2\n[guide](docs/a.md) | " + "long".repeat(40), "\nnext | cell"],
+        ["- [guide](docs/a.md)\n- second\n- third", " · [next](docs/b.md)\n- fourth"],
+        ["1. [guide](docs/a.md)\n2. second\n3. third", "\n4. fourth"],
+        ["> [guide](docs/a.md)\n> second\n> third", "\n> fourth"],
+        ["[guide](docs/a.md)\nsecond\nthird", " **more**\nfourth"],
+        [
+          "A | B\n--|--\n[guide](docs/a.md) | " + "long".repeat(40) + "\n2 | value",
+          " more\n3 | another value",
+        ],
+      ]) {
+        const frame = document.createElement("div");
+        document.body.append(frame);
+        const before = { ...initial, text };
+        const after = { ...initial, text: text + suffix };
+        const opts = { state: "working", truncated: false };
+        renderTranscript(frame, [before], opts);
+        const first = frame.querySelector(".md-file");
+        const table = frame.querySelector(".md-table");
+        if (table) table.scrollLeft = 80;
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.selectAllChildren(first);
+        check(appendTranscript(frame, before, after), "rejected a growing block");
+        check(
+          first.isConnected && selection.toString() === "guide",
+          "lost an earlier link " + text,
+        );
+        if (table) check(table.isConnected && table.scrollLeft === 80, "lost horizontal scroll");
+        const fresh = document.createElement("div");
+        renderTranscript(fresh, [after], opts);
+        check(frame.innerHTML === fresh.innerHTML, "retained stale Markdown");
+        frame.remove();
       }
       const cloned = { ...current };
       renderTranscript(stream, [previous, cloned], options);

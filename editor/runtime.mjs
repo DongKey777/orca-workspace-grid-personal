@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 c6db3a4c5b2e7ebf3b725633f584ad6a908a314bcd0e3987c0b8f6695ef99752
-// Payload SHA-256 94c898566e5ed31cf893eebe0e1ff9461c5cd59c87310e0a7ff88bff9a8f29fa
+// Sources SHA-256 78cec3819e9f4ee7d5538474b89c1a015c60e120c20b9b0da88e9fb576bb22e9
+// Payload SHA-256 876bec863ca940d108b866850c781d74679ab2aae938b554352c24955914ec45
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -607,26 +607,14 @@ function fenceEnd(lines3, index, marker) {
 function cells(line) {
   return line.trim().replace(/^\||\|$/g, "").split("|").map((s) => s.trim());
 }
-function table(lines3, index) {
-  const wrap = element("div", "md-table");
-  const node = element("table");
-  function add(parent2, tag3, line) {
-    const row = element("tr");
-    for (const value of cells(line)) {
-      const cell = element(tag3);
-      inline(cell, value);
-      row.append(cell);
-    }
-    parent2.append(row);
+function tableRow(parent2, tag3, line) {
+  const row = element("tr");
+  for (const value of cells(line)) {
+    const cell = element(tag3);
+    inline(cell, value);
+    row.append(cell);
   }
-  add(node.createTHead(), "th", lines3[index]);
-  index += 2;
-  const body = node.createTBody();
-  while (index < lines3.length && lines3[index].length <= maxLineLength && lines3[index].includes("|") && !/^\s*(?:```|~~~)/.test(lines3[index])) {
-    add(body, "td", lines3[index++]);
-  }
-  wrap.append(node);
-  return { wrap, index };
+  parent2.append(row);
 }
 var maxMarkdownLength = 1e5;
 var maxLineLength = 1e4;
@@ -708,7 +696,20 @@ function renderBlocks(el, text, start2, surface = "chat") {
     return;
   }
   let i = start2?.line ?? 0;
-  if (start2) while (el.childNodes.length > start2.children) el.lastChild.remove();
+  if (start2) {
+    while (el.childNodes.length > start2.children) el.lastChild.remove();
+    if (start2.tail) {
+      const tail = start2.tail;
+      if (tail.row !== void 0 && tail.row === lines3[i] && i + 1 < lines3.length) {
+        i++;
+        start2.line = i;
+        tail.children = tail.node.childNodes.length;
+        tail.row = void 0;
+      } else {
+        while (tail.node.childNodes.length > tail.children) tail.node.lastChild.remove();
+      }
+    }
+  }
   if (start2?.fence) {
     const end = fenceEnd(lines3, i, start2.fence.marker);
     start2.fence.update(lines3.slice(i, end).join("\n"));
@@ -717,6 +718,27 @@ function renderBlocks(el, text, start2, surface = "chat") {
     resumeAt.set(el, { line: i, children: el.childNodes.length });
   }
   let openMath = false;
+  const last = lines3.length - 1;
+  const mutableLine = lines3[last - 1]?.includes("|") ? last - 1 : last;
+  function rememberTail(node, line, canFinish) {
+    if (openMath || surface !== "chat") return;
+    resumeAt.set(el, {
+      line,
+      children: el.childNodes.length,
+      tail: { node, children: node.childNodes.length, row: canFinish ? lines3[line] : void 0 }
+    });
+  }
+  function tableRows(body) {
+    while (i < lines3.length) {
+      const line = lines3[i];
+      const row = line.length <= maxLineLength && line.includes("|") && !/^\s*(?:```|~~~)/.test(line);
+      if (i === last) rememberTail(body, i, row);
+      if (!row) break;
+      tableRow(body, "td", line);
+      i++;
+    }
+  }
+  if (start2?.tail?.node.localName === "tbody") tableRows(start2.tail.node);
   while (i < lines3.length) {
     const line = lines3[i++];
     const visual = visuals?.get(i - 1);
@@ -789,9 +811,13 @@ function renderBlocks(el, text, start2, surface = "chat") {
       continue;
     }
     if (line.includes("|") && lines3[i]?.includes("|") && lines3[i].length <= maxLineLength && cells(lines3[i]).every((v) => /^:?-{2,}:?$/.test(v))) {
-      const result = table(lines3, i - 1);
-      el.append(result.wrap);
-      i = result.index;
+      const wrap = element("div", "md-table");
+      const table = element("table");
+      tableRow(table.createTHead(), "th", line);
+      wrap.append(table);
+      el.append(wrap);
+      i++;
+      tableRows(table.createTBody());
       continue;
     }
     const list = line.match(/^\s*([-+*]|\d+[.)])\s+(.+)/);
@@ -802,7 +828,7 @@ function renderBlocks(el, text, start2, surface = "chat") {
       if (group2 !== prev2) {
         if (tag4 === "ol") group2.setAttribute("start", String(parseInt(list[1], 10)));
         el.append(group2);
-      }
+      } else if (i - 1 === mutableLine) rememberTail(group2, i - 1, !line.includes("|"));
       const item = element("li");
       inline(item, list[2].replace(/^\[ \] /, "☐ ").replace(/^\[[xX]\] /, "☑ "));
       group2.append(item);
@@ -814,6 +840,7 @@ function renderBlocks(el, text, start2, surface = "chat") {
     const prev = el.lastElementChild;
     if (prev instanceof HTMLElement && prev.localName === tag3 && lines3[i - 2]?.trim()) {
       const content = quote ? prev.querySelector("p") : prev;
+      if (i - 1 === mutableLine) rememberTail(content, i - 1, !line.includes("|"));
       content.append(element("br"));
       inline(content, body);
     } else {
@@ -1943,14 +1970,14 @@ function tablePreview(text, separator) {
   const wrap = element("div", "side-table");
   if (parsed.clipped)
     wrap.append(element("div", "side-info", "표의 일부만 표시합니다. 소스에서 전체 내용을 확인하세요."));
-  const table2 = element("table");
-  const head = table2.createTHead(), body = table2.createTBody();
+  const table = element("table");
+  const head = table.createTHead(), body = table.createTBody();
   parsed.rows.forEach((row, i) => {
     const tr = (i === 0 ? head : body).insertRow();
     tr.append(element("th", "", String(i + 1)));
     for (const field of row) tr.append(element(i === 0 ? "th" : "td", "", field));
   });
-  wrap.append(table2);
+  wrap.append(table);
   return wrap;
 }
 function svgPreview(file) {
@@ -4688,12 +4715,12 @@ function compare(before, after) {
   const width = endB - start2 + 1;
   const cells3 = (endA - start2 + 1) * width;
   if (cells3 > 2e5) return;
-  const table2 = new Uint32Array(cells3);
+  const table = new Uint32Array(cells3);
   const index = (i2, j2) => (i2 - start2) * width + j2 - start2;
   for (let i2 = endA - 1; i2 >= start2; i2--)
     for (let j2 = endB - 1; j2 >= start2; j2--) {
       const k = index(i2, j2);
-      table2[k] = a[i2] === b[j2] ? table2[k + width + 1] + 1 : Math.max(table2[k + width], table2[k + 1]);
+      table[k] = a[i2] === b[j2] ? table[k + width + 1] + 1 : Math.max(table[k + width], table[k + 1]);
     }
   const rows = a.slice(Math.max(0, start2 - 3), start2).map((row) => " " + row);
   let i = start2, j = start2;
@@ -4702,7 +4729,7 @@ function compare(before, after) {
     if (i < endA && j < endB && a[i] === b[j]) {
       rows.push(" " + a[i++]);
       j++;
-    } else if (j === endB || i < endA && table2[k + width] >= table2[k + 1])
+    } else if (j === endB || i < endA && table[k + width] >= table[k + 1])
       rows.push("-" + a[i++]);
     else rows.push("+" + b[j++]);
   }
