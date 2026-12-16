@@ -34,7 +34,7 @@ Click **+** in the top right to add a column. If the panes no longer fit, scroll
 
 Click a pane's title to switch chats. The picker and the left sidebar show nested worktrees, including parents with no chats of their own. Click the count under a worktree to fold its children. Search looks inside folded branches.
 
-Grid starts with the chat order Orca reports for each worktree. A new reply leaves that chat in place. Chats you pin in Grid stay at the top. **최근 채팅 열기** still picks chats by recent activity.
+Grid starts with the chat order Orca reports for each worktree. Grid remembers the order across plugin updates while Orca is running. After an Orca restart, a restored chat can move on its first new turn. Chats you pin in Grid stay at the top. **최근 채팅 열기** still picks chats by recent activity.
 
 Drag a title to the edge of another pane to split it, or to the center to swap places. To give a chat the full width below the others, drag its title straight down to the bottom of its own pane. The blue preview shows where it will land. Press Esc to cancel.
 
