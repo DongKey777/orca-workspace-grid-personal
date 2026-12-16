@@ -126,9 +126,17 @@ function showDrag(
   document.body.append(ghost);
 
   let point = down;
+  let drawn: PointerEvent | undefined;
   let alt = down.altKey;
   let current: Drop | undefined;
   let frame = 0;
+  function sameTarget(next: Drop | undefined) {
+    return (
+      next?.target === current?.target &&
+      next?.zone === current?.zone &&
+      next?.outer === current?.outer
+    );
+  }
   function target(event: PointerEvent, outer: boolean) {
     const x = event.clientX - view.left;
     const y = event.clientY - view.top;
@@ -137,13 +145,15 @@ function showDrag(
   }
   function paint() {
     frame = 0;
+    const x = point.clientX - view.left,
+      y = point.clientY - view.top;
+    if (x >= 0 && x <= width && y >= 0 && y <= height) {
+      const dx = scrollStep(x, width),
+        dy = scrollStep(y, height);
+      if (dx || dy) stage.scrollBy(dx, dy);
+    }
     const next = target(point, alt);
-    ghost.style.transform = `translate3d(${point.clientX - offsetX}px,${point.clientY - offsetY}px,0)`;
-    if (
-      next?.target !== current?.target ||
-      next?.zone !== current?.zone ||
-      next?.outer !== current?.outer
-    ) {
+    if (!sameTarget(next)) {
       current = next;
       const box = next && actions.preview(next);
       anchor?.removeAttribute("data-drop-target");
@@ -163,12 +173,10 @@ function showDrag(
         if (!overlay.isConnected) root.append(overlay);
       } else overlay.remove();
     }
-    const x = point.clientX - view.left,
-      y = point.clientY - view.top;
-    if (x < 0 || x > width || y < 0 || y > height) return;
-    const dx = scrollStep(x, width),
-      dy = scrollStep(y, height);
-    if (dx || dy) stage.scrollBy(dx, dy);
+    if (drawn !== point) {
+      ghost.style.transform = `translate3d(${point.clientX - offsetX}px,${point.clientY - offsetY}px,0)`;
+      drawn = point;
+    }
   }
   function schedule() {
     if (!frame) frame = requestAnimationFrame(paint);
@@ -190,6 +198,7 @@ function showDrag(
     },
     drop(event: PointerEvent) {
       const next = target(event, event.altKey);
+      if (sameTarget(next) && overlay.isConnected) return next;
       return next && actions.preview(next) ? next : undefined;
     },
   };

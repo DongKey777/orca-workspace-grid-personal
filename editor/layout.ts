@@ -51,7 +51,7 @@ type Drag = {
   index: number;
   id: number;
   offset: number;
-  at?: number;
+  client: number;
   listeners: AbortController;
 };
 
@@ -63,10 +63,23 @@ export function layoutGrid(
 ) {
   const doc = root.ownerDocument;
   const win = doc.defaultView ?? window;
-  const project = (tree: Tile) => geometry(tree, root.clientWidth, root.clientHeight);
-  let view = project(tile);
+  const project = () => {
+    const width = root.clientWidth,
+      height = root.clientHeight;
+    return { width, height, ...geometry(tile, width, height) };
+  };
+  let view = project();
+  let painted: ReturnType<typeof geometry> | undefined;
   let drag: Drag | undefined;
   let frame = 0;
+
+  function pointer(index: number, client: number) {
+    const rect = root.getBoundingClientRect();
+    return view.dividers[index].axis === "y"
+      ? ((client - rect.top) * view.height) / rect.height
+      : ((client - rect.left) * view.width) / rect.width;
+  }
+
   const handles = view.dividers.map(({ axis }, i) => {
     const horizontal = axis === "y";
     const h = doc.createElement("div");
@@ -91,20 +104,16 @@ export function layoutGrid(
       line.style.background = lit ? "var(--accent)" : "var(--line)";
     }
     h.onpointerenter = h.onpointerleave = h.onfocus = h.onblur = highlight;
-    function pointer(e: PointerEvent) {
-      const rect = root.getBoundingClientRect();
-      return horizontal
-        ? ((e.clientY - rect.top) * root.clientHeight) / rect.height
-        : ((e.clientX - rect.left) * root.clientWidth) / rect.width;
-    }
+    const coordinate = (e: PointerEvent) => (horizontal ? e.clientY : e.clientX);
     h.onpointerdown = (e) => {
       if (drag || e.button !== 0 || root.classList.contains("dragging")) return;
       e.preventDefault();
-      const offset = pointer(e) - view.dividers[i].at;
+      const client = coordinate(e);
+      const offset = pointer(i, client) - view.dividers[i].at;
       if (!Number.isFinite(offset)) return;
       h.setPointerCapture(e.pointerId);
       const listeners = new AbortController();
-      drag = { index: i, id: e.pointerId, offset, listeners };
+      drag = { index: i, id: e.pointerId, client, offset, listeners };
       root.classList.add("resizing");
       const { signal } = listeners;
       win.addEventListener("blur", cancel, { signal });
@@ -123,8 +132,7 @@ export function layoutGrid(
     };
     h.onpointermove = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
-      drag.at = pointer(e) - drag.offset;
-      if (!Number.isFinite(drag.at)) return cancel();
+      drag.client = coordinate(e);
       if (!frame)
         frame = win.requestAnimationFrame(() => {
           frame = 0;
@@ -133,9 +141,10 @@ export function layoutGrid(
     };
     h.onpointerup = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
-      const { at } = drag;
+      const at = pointer(i, coordinate(e)) - drag.offset;
+      if (!Number.isFinite(at)) return cancel();
       release();
-      if (at !== undefined) save(i, at);
+      save(i, at);
     };
     h.onlostpointercapture = h.onpointercancel = (e) => {
       if (drag?.id === e.pointerId && drag.index === i) cancel();
@@ -189,32 +198,44 @@ export function layoutGrid(
   }
 
   function paint() {
-    const { boxes, dividers } =
-      drag?.at === undefined ? view : project(view.dividers[drag.index].resize(drag.at));
-    boxes.forEach(({ x, y, width, height }, i) => {
-      Object.assign(cells[i].style, {
-        position: "absolute",
-        left: x + "px",
-        top: y + "px",
-        width: width + "px",
-        height: height + "px",
-      });
+    let next: ReturnType<typeof geometry> = view;
+    if (drag) {
+      const { index, client, offset } = drag;
+      const at = pointer(index, client) - offset;
+      if (!Number.isFinite(at)) return cancel();
+      const preview = view.dividers[index].resize(at);
+      if (preview !== tile) next = geometry(preview, view.width, view.height);
+    }
+    if (next === painted) return;
+    next.boxes.forEach(({ x, y, width, height }, i) => {
+      const before = painted?.boxes[i];
+      const style = cells[i].style;
+      if (!before) style.position = "absolute";
+      if (before?.x !== x) style.left = x + "px";
+      if (before?.y !== y) style.top = y + "px";
+      if (before?.width !== width) style.width = width + "px";
+      if (before?.height !== height) style.height = height + "px";
     });
-    dividers.forEach(({ axis, start, end, at, cross, span, min, max }, i) => {
+    next.dividers.forEach(({ axis, start, end, at, cross, span, min, max }, i) => {
+      const before = painted?.dividers[i];
       const { h } = handles[i];
-      h.style.left = (axis === "x" ? at : cross) + "px";
-      h.style.top = (axis === "y" ? at : cross) + "px";
-      h.style[axis === "x" ? "height" : "width"] = span + "px";
-      const percent = (value: number) =>
-        String(Math.round(((value - start) * 100) / (end - start)));
-      h.setAttribute("aria-valuemin", percent(min));
-      h.setAttribute("aria-valuemax", percent(max));
-      h.setAttribute("aria-valuenow", percent(at));
+      if (before?.at !== at) h.style[axis === "x" ? "left" : "top"] = at + "px";
+      if (before?.cross !== cross) h.style[axis === "x" ? "top" : "left"] = cross + "px";
+      if (before?.span !== span) h.style[axis === "x" ? "height" : "width"] = span + "px";
+      const rangeChanged = before?.start !== start || before.end !== end;
+      const percent = (name: string, value: number) => {
+        const text = String(Math.round(((value - start) * 100) / (end - start)));
+        if (h.getAttribute(name) !== text) h.setAttribute(name, text);
+      };
+      if (rangeChanged || before.min !== min) percent("aria-valuemin", min);
+      if (rangeChanged || before.max !== max) percent("aria-valuemax", max);
+      if (rangeChanged || before.at !== at) percent("aria-valuenow", at);
     });
+    painted = next;
   }
 
   function refresh() {
-    view = project(tile);
+    view = project();
     paint();
   }
 
@@ -224,6 +245,7 @@ export function layoutGrid(
   return {
     reuse(next: HTMLElement[], tree: Tile) {
       if (drag || next.length !== cells.length || !sameShape(tile, tree)) return false;
+      if (next.some((node, i) => node !== cells[i])) painted = undefined;
       cells = next;
       tile = tree;
       refresh();

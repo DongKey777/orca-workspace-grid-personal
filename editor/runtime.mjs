@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 718abee8566000569279854541483284d8b030514af0e03e9f07ec92bd91d76e
-// Payload SHA-256 141302c2de98a5cd0054a19d38335271c84fbbf7173b7a53118109cb3dcac9fb
+// Sources SHA-256 db828d23f95cf65d80cc99f0f8a1303d7a9188122465c577d877cd91fcc91652
+// Payload SHA-256 5f75651d704a9d72cf3c85729cadf9293aaffb4d86136b42393410482e171882
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -2595,10 +2595,18 @@ function sameShape(a, b) {
 function layoutGrid(root2, cells3, tile, commit) {
   const doc2 = root2.ownerDocument;
   const win = doc2.defaultView ?? window;
-  const project = (tree) => geometry(tree, root2.clientWidth, root2.clientHeight);
-  let view = project(tile);
+  const project = () => {
+    const width = root2.clientWidth, height = root2.clientHeight;
+    return { width, height, ...geometry(tile, width, height) };
+  };
+  let view = project();
+  let painted;
   let drag;
   let frame2 = 0;
+  function pointer(index, client) {
+    const rect = root2.getBoundingClientRect();
+    return view.dividers[index].axis === "y" ? (client - rect.top) * view.height / rect.height : (client - rect.left) * view.width / rect.width;
+  }
   const handles = view.dividers.map(({ axis }, i) => {
     const horizontal = axis === "y";
     const h = doc2.createElement("div");
@@ -2618,18 +2626,16 @@ function layoutGrid(root2, cells3, tile, commit) {
       line.style.background = lit ? "var(--accent)" : "var(--line)";
     }
     h.onpointerenter = h.onpointerleave = h.onfocus = h.onblur = highlight2;
-    function pointer(e) {
-      const rect = root2.getBoundingClientRect();
-      return horizontal ? (e.clientY - rect.top) * root2.clientHeight / rect.height : (e.clientX - rect.left) * root2.clientWidth / rect.width;
-    }
+    const coordinate = (e) => horizontal ? e.clientY : e.clientX;
     h.onpointerdown = (e) => {
       if (drag || e.button !== 0 || root2.classList.contains("dragging")) return;
       e.preventDefault();
-      const offset = pointer(e) - view.dividers[i].at;
+      const client = coordinate(e);
+      const offset = pointer(i, client) - view.dividers[i].at;
       if (!Number.isFinite(offset)) return;
       h.setPointerCapture(e.pointerId);
       const listeners2 = new AbortController();
-      drag = { index: i, id: e.pointerId, offset, listeners: listeners2 };
+      drag = { index: i, id: e.pointerId, client, offset, listeners: listeners2 };
       root2.classList.add("resizing");
       const { signal } = listeners2;
       win.addEventListener("blur", cancel, { signal });
@@ -2648,8 +2654,7 @@ function layoutGrid(root2, cells3, tile, commit) {
     };
     h.onpointermove = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
-      drag.at = pointer(e) - drag.offset;
-      if (!Number.isFinite(drag.at)) return cancel();
+      drag.client = coordinate(e);
       if (!frame2)
         frame2 = win.requestAnimationFrame(() => {
           frame2 = 0;
@@ -2658,9 +2663,10 @@ function layoutGrid(root2, cells3, tile, commit) {
     };
     h.onpointerup = (e) => {
       if (drag?.id !== e.pointerId || drag.index !== i) return;
-      const { at } = drag;
+      const at = pointer(i, coordinate(e)) - drag.offset;
+      if (!Number.isFinite(at)) return cancel();
       release2();
-      if (at !== void 0) save(i, at);
+      save(i, at);
     };
     h.onlostpointercapture = h.onpointercancel = (e) => {
       if (drag?.id === e.pointerId && drag.index === i) cancel();
@@ -2710,29 +2716,43 @@ function layoutGrid(root2, cells3, tile, commit) {
     commit(next);
   }
   function paint() {
-    const { boxes, dividers } = drag?.at === void 0 ? view : project(view.dividers[drag.index].resize(drag.at));
-    boxes.forEach(({ x, y, width, height }, i) => {
-      Object.assign(cells3[i].style, {
-        position: "absolute",
-        left: x + "px",
-        top: y + "px",
-        width: width + "px",
-        height: height + "px"
-      });
+    let next = view;
+    if (drag) {
+      const { index, client, offset } = drag;
+      const at = pointer(index, client) - offset;
+      if (!Number.isFinite(at)) return cancel();
+      const preview2 = view.dividers[index].resize(at);
+      if (preview2 !== tile) next = geometry(preview2, view.width, view.height);
+    }
+    if (next === painted) return;
+    next.boxes.forEach(({ x, y, width, height }, i) => {
+      const before = painted?.boxes[i];
+      const style2 = cells3[i].style;
+      if (!before) style2.position = "absolute";
+      if (before?.x !== x) style2.left = x + "px";
+      if (before?.y !== y) style2.top = y + "px";
+      if (before?.width !== width) style2.width = width + "px";
+      if (before?.height !== height) style2.height = height + "px";
     });
-    dividers.forEach(({ axis, start: start2, end, at, cross, span, min, max }, i) => {
+    next.dividers.forEach(({ axis, start: start2, end, at, cross, span, min, max }, i) => {
+      const before = painted?.dividers[i];
       const { h } = handles[i];
-      h.style.left = (axis === "x" ? at : cross) + "px";
-      h.style.top = (axis === "y" ? at : cross) + "px";
-      h.style[axis === "x" ? "height" : "width"] = span + "px";
-      const percent = (value) => String(Math.round((value - start2) * 100 / (end - start2)));
-      h.setAttribute("aria-valuemin", percent(min));
-      h.setAttribute("aria-valuemax", percent(max));
-      h.setAttribute("aria-valuenow", percent(at));
+      if (before?.at !== at) h.style[axis === "x" ? "left" : "top"] = at + "px";
+      if (before?.cross !== cross) h.style[axis === "x" ? "top" : "left"] = cross + "px";
+      if (before?.span !== span) h.style[axis === "x" ? "height" : "width"] = span + "px";
+      const rangeChanged = before?.start !== start2 || before.end !== end;
+      const percent = (name2, value) => {
+        const text = String(Math.round((value - start2) * 100 / (end - start2)));
+        if (h.getAttribute(name2) !== text) h.setAttribute(name2, text);
+      };
+      if (rangeChanged || before.min !== min) percent("aria-valuemin", min);
+      if (rangeChanged || before.max !== max) percent("aria-valuemax", max);
+      if (rangeChanged || before.at !== at) percent("aria-valuenow", at);
     });
+    painted = next;
   }
   function refresh() {
-    view = project(tile);
+    view = project();
     paint();
   }
   paint();
@@ -2741,6 +2761,7 @@ function layoutGrid(root2, cells3, tile, commit) {
   return {
     reuse(next, tree) {
       if (drag || next.length !== cells3.length || !sameShape(tile, tree)) return false;
+      if (next.some((node, i) => node !== cells3[i])) painted = void 0;
       cells3 = next;
       tile = tree;
       refresh();
@@ -13169,9 +13190,13 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
   root2.classList.add("dragging");
   document.body.append(ghost);
   let point = down;
+  let drawn;
   let alt = down.altKey;
   let current;
   let frame2 = 0;
+  function sameTarget2(next) {
+    return next?.target === current?.target && next?.zone === current?.zone && next?.outer === current?.outer;
+  }
   function target(event, outer) {
     const x = event.clientX - view.left;
     const y = event.clientY - view.top;
@@ -13180,9 +13205,13 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
   }
   function paint() {
     frame2 = 0;
+    const x = point.clientX - view.left, y = point.clientY - view.top;
+    if (x >= 0 && x <= width && y >= 0 && y <= height) {
+      const dx = scrollStep(x, width), dy = scrollStep(y, height);
+      if (dx || dy) stage3.scrollBy(dx, dy);
+    }
     const next = target(point, alt);
-    ghost.style.transform = `translate3d(${point.clientX - offsetX}px,${point.clientY - offsetY}px,0)`;
-    if (next?.target !== current?.target || next?.zone !== current?.zone || next?.outer !== current?.outer) {
+    if (!sameTarget2(next)) {
       current = next;
       const box = next && actions.preview(next);
       anchor?.removeAttribute("data-drop-target");
@@ -13202,10 +13231,10 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
         if (!overlay.isConnected) root2.append(overlay);
       } else overlay.remove();
     }
-    const x = point.clientX - view.left, y = point.clientY - view.top;
-    if (x < 0 || x > width || y < 0 || y > height) return;
-    const dx = scrollStep(x, width), dy = scrollStep(y, height);
-    if (dx || dy) stage3.scrollBy(dx, dy);
+    if (drawn !== point) {
+      ghost.style.transform = `translate3d(${point.clientX - offsetX}px,${point.clientY - offsetY}px,0)`;
+      drawn = point;
+    }
   }
   function schedule() {
     if (!frame2) frame2 = requestAnimationFrame(paint);
@@ -13227,6 +13256,7 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
     },
     drop(event) {
       const next = target(event, event.altKey);
+      if (sameTarget2(next) && overlay.isConnected) return next;
       return next && actions.preview(next) ? next : void 0;
     }
   };

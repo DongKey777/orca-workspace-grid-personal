@@ -308,6 +308,45 @@ async function run() {
     await page.waitForFunction(() => document.querySelector(".pane").offsetWidth === 240);
     await line(8);
     await snap("eight-columns");
+    const divider = page.locator('[data-grid-divider="4"]');
+    const initial = await saved();
+    for (const reason of ["escape", "blur"]) {
+      await page.mouse.move(960, 400);
+      await page.mouse.down();
+      await page.mouse.move(1100, 400);
+      await page.waitForFunction(
+        () => document.querySelector('.pane[data-slot="4"]').offsetWidth === 190,
+      );
+      if (reason === "escape") await page.keyboard.press("Escape");
+      else await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+      await page.mouse.up();
+      await line(8);
+      assert.equal(await saved(), initial);
+      assert.equal(await divider.getAttribute("aria-valuenow"), "50");
+    }
+    const pointer = await context.newCDPSession(page);
+    const point = (type, x) =>
+      pointer.send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y: 400,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    await point("mousePressed", 962);
+    await point("mouseMoved", 986);
+    await page.waitForFunction(
+      () => document.querySelector('.pane[data-slot="3"]').offsetWidth === 264,
+    );
+    await point("mouseReleased", 997);
+    await pointer.detach();
+    near((await area(3)).width, 275);
+    near((await area(4)).width, 205);
+    assert.equal(await divider.getAttribute("aria-valuenow"), "57");
+    await divider.dblclick();
+    await line(8);
+    console.log("PASS divider clamping, cancellation, pointer offset and final release position");
     await move(7, 1, 0.5, 0.92, "down");
     await move(6, 7, 0.97, 0.5, "right");
     const eight = await saved();
