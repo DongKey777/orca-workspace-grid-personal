@@ -91,12 +91,13 @@ function pagedHistory() {
   const row = (n) => ({ kind: "message", role: "assistant", itemId: "m" + n, text: "Row " + n });
   const entries = Array.from({ length: 40 }, (_, i) => row(i));
   const timeline = { id, scope: id, entries, older: "first", state: "working", live: true };
+  let next = entries.length;
   testGrid.pages = [];
   testGrid.advance = (mode) => {
     if (mode === "scope") timeline.scope = "new";
     if (mode === "restart") timeline.historyKey = "replacement";
-    timeline.entries = [...entries.slice(mode === "reset" ? entries.length : 1), row(40)];
-    timeline.older = "second";
+    timeline.entries = [...(mode === "reset" ? [] : timeline.entries.slice(1)), row(next++)];
+    timeline.older = "page-" + next;
     testGrid.changed({ ids: [id] });
   };
   orca.plugin.request = async (method, input, options) => {
@@ -297,7 +298,25 @@ async function run() {
       const retained = mode === "overlap" ? 1 : 0;
       assert.equal(await stream.getByText("Row -1", { exact: true }).count(), retained, mode);
       assert.equal(await first.count(), retained, mode);
-      if (retained) assert(Math.abs((await first.boundingBox()).y - top) < 2);
+      if (retained) {
+        assert(Math.abs((await first.boundingBox()).y - top) < 2);
+        const older = stream.getByText("Row -1", { exact: true });
+        await older.evaluate((el) => getSelection().selectAllChildren(el));
+        await page.mouse.wheel(0, 10000);
+        await checkBottom();
+        await page.evaluate(() => testGrid.advance());
+        await stream.getByText("Row 41", { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => getSelection().toString()), "Row -1");
+        await page.evaluate(() => {
+          getSelection().removeAllRanges();
+          testGrid.advance();
+        });
+        await stream.getByText("Row 42", { exact: true }).waitFor();
+        assert.equal(await stream.locator("[data-message-id]").count(), 40);
+        assert.equal(await older.count(), 0);
+        await checkBottom();
+        assert.deepEqual(await page.evaluate(() => testGrid.pages), ["first"]);
+      }
       if (returned) await checkBottom();
     }
     console.log("PASS live updates keep one overlapping history request and retire stale pages");
