@@ -39,6 +39,7 @@ import { createQueue, queueCss, type QueueCard, type QueueAction, type QueueMove
 import { createAttachments, attachmentsCss, draftFiles, type Attachment } from "./attachments";
 import { withUploads } from "./upload";
 import { connectionCss, connectionDialog } from "./connection";
+import { updateNotice } from "./update";
 import { offerStreamWelcome } from "./welcome";
 import { createOptions, optionsCss, type SessionOptions } from "./options";
 import { suggestionField, suggestionCss } from "./suggestion";
@@ -2761,10 +2762,16 @@ function syncVisibility() {
     void poll(true);
   }
 }
+const checkUpdate = updateNotice(() =>
+  canReceiveLayout() && !filesPane.hasPendingChanges() &&
+  !cells.some((c) => hasDraft(c.draft) || c.input.value ||
+    (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"),
+);
 function tick() {
   if (muted) return;
   syncVisibility();
   if (!parked && valid) {
+    if (!doc.readOnly) checkUpdate();
     sharedLayout?.resume();
     for (const c of cells) {
       if (c.node.hidden) continue;

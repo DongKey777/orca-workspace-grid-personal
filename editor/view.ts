@@ -84,6 +84,11 @@ export function style(extras: string) {
   .icon{padding:4px;color:var(--muted);flex-shrink:0}
  .recent{color:var(--muted);font-size:12px;white-space:nowrap}
  .status{font-size:12px;color:var(--danger);padding:5px 10px;border-bottom:1px solid var(--line)}
+ .grid-update{flex:none;align-self:flex-end;display:flex;align-items:center;gap:8px;margin:0 10px 8px;padding:4px 6px 4px 10px;max-width:calc(100% - 20px);font-size:12px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
+ .grid-update>svg{color:var(--muted)}
+ .grid-update span{min-width:0;overflow-wrap:anywhere}
+ .grid-update .apply{background:var(--accent);color:var(--orca-primary-foreground,var(--bg));font-weight:500;padding:4px 10px}
+ .grid-update .apply:enabled:hover{background:color-mix(in srgb,var(--accent) 88%,var(--bg));color:var(--orca-primary-foreground,var(--bg))}
  .grid-frame{display:flex;position:relative;flex:1;min-height:0}
  .stage{min-height:0;min-width:0;flex:1;overflow:auto}
  @media(max-width:759px){.grid-frame .session-rail{position:absolute;inset:0 auto 0 0;z-index:12;max-width:100%;box-shadow:3px 0 14px color-mix(in srgb,var(--fg) 7%,transparent)}}

@@ -397,3 +397,13 @@ test("flags and writes stay on their original path and are never retried", async
     code: "not_permitted",
   });
 });
+
+test("a Grid update reports approval_required without retrying or approving", async (t) => {
+  const state = fixture(t);
+  state.execute = (finish) => finish(Error("denied"), JSON.stringify({
+    ok: false, error: { code: "approval_required" },
+  }));
+  const args = ["plugin", "update", "dongkey777.workspace-grid"];
+  await assert.rejects(runLocalOrca(args), { code: "approval_required" });
+  assert.deepEqual(state.commands, [[...args, "--json"]]);
+});

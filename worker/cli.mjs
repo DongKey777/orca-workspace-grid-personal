@@ -83,11 +83,12 @@ function execute(args, signal) {
   const profile = process.env.ORCA_USER_DATA_PATH;
   if (!profile || !isAbsolute(profile) || !isAbsolute(home)) throw failure("unavailable");
   const file = installedCli(home);
+  const updating = args[0] === "plugin" && args[1] === "update";
   const options = {
     cwd: home,
     shell: false,
     maxBuffer: 12 * 1024 * 1024,
-    timeout: 12000,
+    timeout: updating ? 90000 : 12000,
     signal,
     env: {
       HOME: home,
@@ -114,7 +115,8 @@ function execute(args, signal) {
         error?.code === 2 &&
         response?.result?.status === "timed_out";
       if ((error && !pendingTurn) || response?.ok !== true || !response.result) {
-        reject(failure(cliError(error, response?.error?.code)));
+        const code = response?.error?.code;
+        reject(failure(updating && code === "approval_required" ? code : cliError(error, code)));
       } else {
         resolve(
           args[0] === "agent" && args[1] === "list"

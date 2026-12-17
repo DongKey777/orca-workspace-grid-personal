@@ -76,6 +76,7 @@ class ReleaseTests(unittest.TestCase):
             ("orca-plugin.json", '{"id":"workspace-grid","version":"../../outside"}'),
             ("empty.workspace-grid", '{"version":1,"slots":["sample_id"],"splits":{}}'),
             ("worker/main.mjs", None),
+            ("worker/native-version.mjs", None),
             ("PICKER-NOTICES.txt", None),
         ]:
             with self.subTest(name=name):

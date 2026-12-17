@@ -848,6 +848,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     restore,
     resume,
     flush,
+    hasPendingChanges: () => documents.some((tab) => dirty(tab) || busy(tab)),
     dispose() {
       disposed = true;
       mountController?.abort();

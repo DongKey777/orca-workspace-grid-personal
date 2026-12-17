@@ -189,6 +189,7 @@ function seed({ count, turns, tail, trace, mixed }) {
         ? { id: page.id, unchanged: true, version: page.version, liveRevision: page.liveRevision }
         : structuredClone(page);
     }
+    if (method === "grid.update" && args.action === "check" && records[method] === 1) return {};
     if (method === "grid.visible") return {};
     if (method === "grid.welcome") return { show: false };
     // On by default, so the visible-pane sampling is part of what this measures.
