@@ -3,12 +3,16 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownKey } from "./navigation.mjs";
 import { runLocalOrca } from "./cli.mjs";
+import { compareAppVersions, isPrereleaseAppVersion, isValidAppVersion } from "./native-version.mjs";
 
 const day = 86_400_000;
 const cacheKey = "grid.update.tags.v1";
 const gridRepo = "DongKey777/orca-workspace-grid-personal";
 const gridUrl = "https://github.com/" + gridRepo;
-const stableTag = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+function stableTag(tag) {
+  return typeof tag === "string" && isValidAppVersion(tag) && !isPrereleaseAppVersion(tag);
+}
 
 async function githubTags() {
   const response = await fetch(
@@ -28,9 +32,9 @@ function newestTag(refs) {
   for (const { ref } of refs) {
     if (!ref.startsWith("refs/tags/")) continue;
     const tag = ref.slice(10);
-    if (!stableTag.test(tag)) continue;
-    const version = tag.replace(/^v/, "");
-    if (version.localeCompare(latest, "en", { numeric: true }) > 0) latest = version;
+    if (!stableTag(tag)) continue;
+    const version = tag.replace(/^v/i, "");
+    if (compareAppVersions(version, latest) > 0) latest = version;
   }
   return latest;
 }
@@ -58,8 +62,9 @@ export function createUpdates(
     const entry = lock.plugins?.[key];
     if (lock.version !== 1 || entry?.contentHash !== basename(root)) return;
     const source = entry.source;
-    if (source?.kind !== "git" || source.url !== gridUrl || !stableTag.test(source.ref)) return;
-    if (source.ref.replace(/^v/, "") === entry.version) return entry.version;
+    if (source?.kind !== "git" || source.url !== gridUrl || !stableTag(source.ref)) return;
+    if (stableTag(entry.version) && compareAppVersions(source.ref, entry.version) === 0)
+      return entry.version;
   }
 
   async function check() {
@@ -76,10 +81,7 @@ export function createUpdates(
       }
       await storage.set(cacheKey, cache);
     }
-    if (
-      stableTag.test(cache.version) &&
-      cache.version.localeCompare(current, "en", { numeric: true }) > 0
-    ) {
+    if (stableTag(cache.version) && compareAppVersions(cache.version, current) > 0) {
       offered = { current, latest: cache.version, until: cache.until };
       return offered;
     }

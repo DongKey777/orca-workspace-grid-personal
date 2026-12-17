@@ -75,6 +75,17 @@ test("one GitHub check per day across panes and restarts, only newer stable vers
   assert.deepEqual(f.installs, []);
 });
 
+test("Grid tags use Orca version ordering and ignore build metadata for an equal version", async (t) => {
+  const f = fixture(t);
+  const run = f.start();
+  f.refs = ["v0.18.9+build.99", "v0.18.10-rc.1", "not-a-version"];
+  assert.equal((await run(check)).latest, undefined);
+  f.time += day;
+  f.refs.push("v0.18.10+build.1");
+  assert.equal((await run(check)).latest, "0.18.10+build.1");
+  assert.deepEqual(f.installs, []);
+});
+
 test("offline checks wait until the next day", async (t) => {
   const f = fixture(t);
   f.refs = null;
