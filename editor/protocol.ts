@@ -170,6 +170,10 @@ declare module "orca" {
         | { ticket: string; offset: number; size: number; content: string }
         | { cancelled: true };
     };
+    "grid.update": {
+      input: { action: "check" } | { action: "install"; version: string };
+      output: { current?: string; latest?: string; until?: number; approval?: boolean };
+    };
     "grid.visible": { input: { ids: string[] }; output: {} };
     "grid.quiet": {
       input:

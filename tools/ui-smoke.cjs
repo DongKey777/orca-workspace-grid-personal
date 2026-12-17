@@ -88,6 +88,14 @@ function mockOrca({ saved, remembered, backups }) {
             return { stopped: true };
           case "grid.visible":
             return {};
+          case "grid.update":
+            if (a.action === "check")
+              return storage.release
+                ? { current: "0.18.29", latest: storage.release, until: Date.now() + 86400000 }
+                : {};
+            test.actions.push(a);
+            delete storage.release;
+            throw Error("worker replaced");
           case "grid.list":
             return { sessions };
           case "grid.welcome":
@@ -1719,6 +1727,30 @@ async function run() {
     };
     const opened = () => page.evaluate(() => [...new Set(testGrid.reads)]);
     const actions = () => page.evaluate(() => testGrid.actions);
+
+    const update = at(".grid-update");
+    await mount({ seen: true, release: "0.18.30" });
+    await update.waitFor();
+    await update.locator(".icon").click();
+    await mount(await page.evaluate(() => testGrid.storage));
+    assert.equal(await update.isVisible(), false);
+    await mount({ ...await page.evaluate(() => testGrid.storage), release: "0.18.31" });
+    await update.waitFor();
+    await at('[data-slot="0"] .pick').click();
+    await at(".picker .result").filter({ hasText: "Second" }).click();
+    await input.fill("작성 중");
+    const bar = await update.boundingBox();
+    const composer = await input.boundingBox();
+    assert.ok(bar.y >= composer.y + composer.height);
+    assert.equal(bar.x + bar.width, page.viewportSize().width - 10);
+    await update.locator(".apply").click();
+    assert.deepEqual(await actions(), []);
+    assert.equal(await input.inputValue(), "작성 중");
+    await input.fill("");
+    await update.locator(".apply").click();
+    await update.waitFor({ state: "hidden" });
+    assert.deepEqual(await actions(), [{ action: "install", version: "0.18.31" }]);
+    console.log("PASS update notice position, dismissal, draft guard and lost worker reply");
 
     await mount();
     await start.waitFor();

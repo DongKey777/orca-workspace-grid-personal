@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 96368138b7e0a3999732e17bbc2a084c91fa579be1715836300a5d2fdff3e3b2
-// Payload SHA-256 a463e1746ff5090206b115bf986fac7bae3c6e7f73007b5a173b251d54fa6727
+// Sources SHA-256 738acf064fc4ed1c320ef5944f524ff21c8880d135c2495e4c7ad1e0e314387d
+// Payload SHA-256 6e23a71cfa92b1d775aa0b4af7ef4467a8780825c10b836f4dd167fc96d08093
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -6144,6 +6144,11 @@ function style(extras) {
   .icon{padding:4px;color:var(--muted);flex-shrink:0}
  .recent{color:var(--muted);font-size:12px;white-space:nowrap}
  .status{font-size:12px;color:var(--danger);padding:5px 10px;border-bottom:1px solid var(--line)}
+ .grid-update{flex:none;align-self:flex-end;display:flex;align-items:center;gap:8px;margin:0 10px 8px;padding:4px 6px 4px 10px;max-width:calc(100% - 20px);font-size:12px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
+ .grid-update>svg{color:var(--muted)}
+ .grid-update span{min-width:0;overflow-wrap:anywhere}
+ .grid-update .apply{background:var(--accent);color:var(--orca-primary-foreground,var(--bg));font-weight:500;padding:4px 10px}
+ .grid-update .apply:enabled:hover{background:color-mix(in srgb,var(--accent) 88%,var(--bg));color:var(--orca-primary-foreground,var(--bg))}
  .grid-frame{display:flex;position:relative;flex:1;min-height:0}
  .stage{min-height:0;min-width:0;flex:1;overflow:auto}
  @media(max-width:759px){.grid-frame .session-rail{position:absolute;inset:0 auto 0 0;z-index:12;max-width:100%;box-shadow:3px 0 14px color-mix(in srgb,var(--fg) 7%,transparent)}}
@@ -9444,6 +9449,7 @@ function createFilePane(frame2, reveal, writable) {
     restore: restore2,
     resume,
     flush,
+    hasPendingChanges: () => documents.some((tab) => dirty2(tab) || busy(tab)),
     dispose() {
       disposed = true;
       mountController?.abort();
@@ -10741,6 +10747,69 @@ var connectionCss = `
 .stream-welcome .stream-remember small{font-size:11px}
 .stream-remove{color:var(--danger)}
 `;
+
+// editor/update.ts
+var dismissedVersion = "grid.update.dismissed.v1";
+function updateNotice(canInstall) {
+  const bar = element("aside", "grid-update");
+  const message = element("span");
+  message.setAttribute("role", "status");
+  const install = button("Update", "apply");
+  const close2 = button("이 버전 알림 닫기", "icon", "close");
+  bar.append(icon("sync"), message, install, close2);
+  bar.hidden = true;
+  document.body.append(bar);
+  let next = 0, version = "", busy = false;
+  async function check4() {
+    next = Date.now() + 6e4;
+    const result = await orca.plugin.request(
+      "grid.update",
+      { action: "check" },
+      { timeoutMs: 2e4 }
+    );
+    next = result.until ?? Infinity;
+    version = result.latest ?? "";
+    bar.hidden = !version || await orca.storage.get(dismissedVersion) === version;
+    message.textContent = "Grid " + result.current + " → " + version;
+  }
+  close2.onclick = (e) => {
+    if (!e.isTrusted || busy) return;
+    bar.hidden = true;
+    void orca.storage.set(dismissedVersion, version).catch(() => {
+    });
+  };
+  install.onclick = async (e) => {
+    if (!e.isTrusted || busy || !version || bar.hidden) return;
+    if (!canInstall()) {
+      message.textContent = "작성 중인 내용과 진행 중인 작업을 먼저 확인해 주세요.";
+      return;
+    }
+    busy = install.disabled = close2.disabled = true;
+    message.textContent = "Grid 업데이트 중…";
+    try {
+      const result = await orca.plugin.request("grid.update", { action: "install", version }, { timeoutMs: 11e4 }).catch(() => null);
+      if (result?.approval) {
+        message.textContent = "Orca에서 업데이트 권한을 승인해 주세요.";
+        return;
+      }
+      await check4();
+      if (!bar.hidden) message.textContent = "업데이트를 확인하지 못했어요.";
+    } catch {
+      message.textContent = "업데이트를 확인하지 못했어요.";
+    } finally {
+      busy = install.disabled = close2.disabled = false;
+    }
+  };
+  return () => {
+    if (busy || Date.now() < next) return;
+    busy = true;
+    void check4().catch(() => {
+      bar.hidden = true;
+    }).finally(() => {
+      busy = false;
+    });
+  };
+}
 
 // editor/welcome.ts
 function offerStreamWelcome(eligible) {
@@ -15875,10 +15944,14 @@ function syncVisibility() {
     void poll(true);
   }
 }
+var checkUpdate = updateNotice(
+  () => canReceiveLayout() && !filesPane.hasPendingChanges() && !cells2.some((c) => hasDraft(c.draft) || c.input.value || (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working")
+);
 function tick() {
   if (muted) return;
   syncVisibility();
   if (!parked && valid2) {
+    if (!doc.readOnly) checkUpdate();
     sharedLayout?.resume();
     for (const c of cells2) {
       if (c.node.hidden) continue;
