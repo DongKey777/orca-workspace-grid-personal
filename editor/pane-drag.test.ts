@@ -1,10 +1,30 @@
 import { assert, test } from "orca/testing";
 import { dragDelay, paneDrop, scrollStep } from "./pane-drag";
 
+// Pane 1 has one tab, pane 2 four, with the first and the last one folded away.
 const panes = [
-  { slot: 0, x: 0, y: 0, width: 300, height: 536, header: 36 },
-  { slot: 1, x: 300, y: 0, width: 400, height: 236, header: 36 },
-  { slot: 2, x: 300, y: 236, width: 400, height: 300, header: 36 },
+  { slot: 0, x: 0, y: 0, width: 300, height: 536, header: 36, tabs: [{ at: 0, x: 7, width: 120 }] },
+  {
+    slot: 1,
+    x: 300,
+    y: 0,
+    width: 400,
+    height: 236,
+    header: 36,
+    tabs: [{ at: 0, x: 307, width: 200 }],
+  },
+  {
+    slot: 2,
+    x: 300,
+    y: 236,
+    width: 400,
+    height: 300,
+    header: 36,
+    tabs: [
+      { at: 1, x: 307, width: 100 },
+      { at: 2, x: 409, width: 64 },
+    ],
+  },
 ];
 const drop = (x: number, y: number, alt = false) => paneDrop(panes, 0, { x, y }, alt);
 
@@ -18,11 +38,51 @@ test("a click tolerates 12px of drift and one early move waits for a second samp
   assert.equal(dragDelay(down, { ...fast, timeStamp: 250 }, false), 0);
 });
 
-test("the target header inserts before or after its midpoint, the title's own strip is inert", () => {
+test("a header takes tabs before or after the middle of each of its own", () => {
+  const strip = { target: 1, zone: "strip" };
+  assert.deepEqual(drop(301, 20), { ...strip, at: 0, mark: 306 });
+  assert.deepEqual(drop(406, 20), { ...strip, at: 0, mark: 306 });
+  assert.deepEqual(drop(407, 20), { ...strip, at: 1, mark: 508 });
+  assert.deepEqual(drop(699, 20, true), { ...strip, at: 1, mark: 508 });
+});
+
+test("folded tabs stay outside the gaps on screen", () => {
+  const strip = { target: 2, zone: "strip" };
+  assert.deepEqual(drop(301, 240), { ...strip, at: 1, mark: 306 });
+  assert.deepEqual(drop(357, 240), { ...strip, at: 2, mark: 408 });
+  assert.deepEqual(drop(440, 240), { ...strip, at: 2, mark: 408 });
+  assert.deepEqual(drop(441, 240), { ...strip, at: 3, mark: 474 });
+  assert.deepEqual(drop(699, 240), { ...strip, at: 3, mark: 474 });
+  // A narrow header has room for the shown tab alone.
+  const narrow = { ...panes[1], width: 190, tabs: [{ at: 2, x: 330, width: 60 }] };
+  const at = (x: number) => paneDrop([narrow], 0, { x, y: 5 });
+  assert.deepEqual(at(359), { target: 1, zone: "strip", at: 2, mark: 329 });
+  assert.deepEqual(at(489), { target: 1, zone: "strip", at: 3, mark: 391 });
+});
+
+test("the header of an empty pane has one place and no mark", () => {
+  const empty = { ...panes[1], tabs: [] };
+  assert.deepEqual(paneDrop([empty], 0, { x: 650, y: 5 }), { target: 1, zone: "strip", at: 0 });
+});
+
+test("its own strip takes one of several tabs but never the whole pane", () => {
   assert.equal(drop(20, 10), undefined);
-  assert.deepEqual(drop(499, 20), { target: 1, zone: "left" });
-  assert.deepEqual(drop(500, 20), { target: 1, zone: "right" });
-  assert.deepEqual(drop(500, 260), { target: 2, zone: "right" });
+  const own = (x: number, y: number, alt = false) => paneDrop(panes, 2, { x, y }, alt, true);
+  assert.deepEqual(own(310, 240), { target: 2, zone: "strip", at: 1, mark: 306 });
+  assert.deepEqual(own(690, 240), { target: 2, zone: "strip", at: 3, mark: 474 });
+  assert.deepEqual(own(20, 10), { target: 0, zone: "strip", at: 0, mark: 6 });
+});
+
+test("one of several tabs splits its own pane, along the whole Grid only with ⌥", () => {
+  const own = (x: number, y: number, alt = false) => paneDrop(panes, 2, { x, y }, alt, true);
+  assert.equal(own(310, 289), undefined);
+  assert.equal(own(500, 400), undefined);
+  assert.deepEqual(own(310, 400), { target: 2, zone: "left" });
+  assert.deepEqual(own(690, 400), { target: 2, zone: "right" });
+  assert.deepEqual(own(500, 291), { target: 2, zone: "up" });
+  assert.deepEqual(own(310, 530), { target: 2, zone: "down" });
+  assert.deepEqual(own(690, 400, true), { target: 2, zone: "right", outer: true });
+  assert.deepEqual(own(150, 250), { target: 0, zone: "center" });
 });
 
 test("body bands span the footer, favor the sides at corners and leave the center for swapping", () => {

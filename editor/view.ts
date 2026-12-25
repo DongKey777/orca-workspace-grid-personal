@@ -65,12 +65,12 @@ export function dot(state: string) {
 }
 
 /** Returns a function that puts the focus back where it is now, or on `fallback`. */
-export function keepFocus(fallback: HTMLElement) {
+export function keepFocus(fallback?: HTMLElement) {
   const before = document.activeElement;
   return () => {
     const usable =
       before instanceof HTMLElement && before !== document.body && before.checkVisibility();
-    (usable ? before : fallback).focus({ preventScroll: true });
+    (usable ? before : fallback)?.focus({ preventScroll: true });
   };
 }
 

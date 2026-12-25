@@ -333,7 +333,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     el(
       "div",
       "hints",
-      "탭을 가장자리로 끌어 분할 · 가운데는 위치 교환\n⌥를 누르고 끌면 전체 너비나 높이로 배치",
+      "탭을 끌어 제목 줄에 놓으면 탭으로 추가 · 가장자리는 분할 · 가운데는 위치 교환\n⌥를 누르고 끌면 전체 너비나 높이로 배치",
     ),
   );
   anchor.setAttribute("aria-expanded", "true");

@@ -9,18 +9,11 @@ import { closeQuestions, createQuestions, pendingQuestionSession, questionCss, t
 import { MAX_PANES, type Axis } from "./tiling";
 import { layoutGrid, corner, geometry, minimum } from "./layout";
 import { neighbor } from "./geometry";
-import {
-  balance,
-  boardTree,
-  closePane,
-  insertPane,
-  movePane,
-  saveTree,
-  type Placement,
-} from "./board";
+import { balance, boardTree, closePane, insertPane, saveTree, type Placement } from "./board";
 import {
   addTab,
   allTabs,
+  applyDrop,
   createHistory,
   MAX_TABS,
   normalize,
@@ -30,6 +23,7 @@ import {
   replaceTab,
   showTab,
   tabsOf,
+  type TabDrop,
 } from "./tabs";
 import { createTabMemory, surplus } from "./tab-state";
 import { createTabStrip, tabStripCss, type Tab } from "./tab-strip";
@@ -85,7 +79,7 @@ import {
   createWriter,
   followLayout,
 } from "./sync";
-import { button, dot, icon, sameSessionLabels, style, subtitle, title } from "./view";
+import { button, dot, icon, keepFocus, sameSessionLabels, style, subtitle, title } from "./view";
 import { picker, pickerCss } from "./picker";
 import { createRail, railCss } from "./rail";
 import { appearance, openLayout, menuCss } from "./menu";
@@ -546,14 +540,17 @@ function setBoard(change: Placement, kind?: "bulk" | "restore") {
   rememberFocus();
   return true;
 }
+/** The tab a pane falls back to when this one leaves it. */
+function shownBefore(pane: number, id: string) {
+  return tabMemory.latest(tabsOf(board, pane).filter((tab) => tab !== id));
+}
 /** Takes a chat off the Grid. The last tab of a pane takes the pane with it. */
 function takeOffTab(id = board.slots[active]) {
   if (!id) return takeOffPane(active);
   const pane = paneOf(board, id);
   if (pane < 0) return;
-  const rest = tabsOf(board, pane).filter((tab) => tab !== id);
-  if (!rest.length) return takeOffPane(pane);
-  const next = removeTab(board, pane, id, tabMemory.latest(rest));
+  if (tabsOf(board, pane).length < 2) return takeOffPane(pane);
+  const next = removeTab(board, pane, id, shownBefore(pane, id));
   if (setBoard({ board: next, active: pane })) giveFocus(pane);
 }
 function takeOffPane(index: number) {
@@ -1185,42 +1182,54 @@ class Cell {
     showKey(this.remove, "remove-tab");
     for (const { dataset } of [this.pick, this.change]) dataset.hintAt = "start";
     let beforeDrag = index;
+    let restoreFocus = keepFocus();
     this.head.addEventListener(
       "pointerdown",
       () => {
         beforeDrag = active;
+        restoreFocus = keepFocus();
       },
       true,
     );
+    const place = (drop: TabDrop, id?: string) => {
+      // The other panes are out of sight, so only the order of the tabs can change.
+      if (zoomed && drop.zone !== "strip") return;
+      const from = this.index;
+      return applyDrop({ board, from, id, next: id && shownBefore(from, id) }, drop);
+    };
     this.cancelDrag = dragTitle(this.change, this.node, {
-      canDrag: () =>
+      canDrag: (id) =>
         !this.disposed &&
         !this.node.hidden &&
-        !this.change.disabled &&
-        !zoomed &&
         writeable() &&
-        cells.length > 1 &&
+        ((cells.length > 1 && !zoomed) || (!!id && tabsOf(board, this.index).length > 1)) &&
         !menuOpen() &&
         !root.matches(".resizing") &&
         !cells.some((c) => c.editing),
-      preview: (drop) => {
-        const next = movePane(board, this.index, drop);
+      preview: (drop, id) => {
+        const next = place(drop, id);
         if (!next) return;
         return geometry(boardTree(next.board), stage.clientWidth, stage.clientHeight).boxes[
           next.active
         ];
       },
-      move: (drop) => {
-        const next = movePane(board, this.index, drop);
+      move: (drop, id) => {
+        const next = place(drop, id);
         if (next && setBoard(next)) giveFocus(next.active);
       },
       cancel: () => {
-        if (this.disposed || !cells[beforeDrag]) return;
-        if (document.hasFocus() && document.activeElement === this.change) giveFocus(beforeDrag);
-        else focus(beforeDrag);
+        // A board that changed on the way has chosen its own pane and focus.
+        if (cells[this.index] !== this || !cells[beforeDrag]) return;
+        focus(beforeDrag);
+        const { activeElement } = document;
+        const lost = activeElement === document.body || this.head.contains(activeElement);
+        if (!document.hasFocus() || !lost) return;
+        giveFocus(beforeDrag);
+        restoreFocus();
       },
     });
-    this.head.title = "탭을 가장자리로 끌어 분할 · 빈 곳을 두 번 클릭해 확대 또는 복원";
+    this.head.title =
+      "탭을 다른 제목 줄로 끌어 옮기거나 가장자리로 끌어 분할\n빈 곳을 끌어 칸 전체 이동 · 두 번 클릭해 확대 또는 복원";
     this.head.ondblclick = (e) => {
       if (e.target === this.head) toggleZoom(this.index);
     };

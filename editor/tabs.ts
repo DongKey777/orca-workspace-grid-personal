@@ -166,6 +166,28 @@ export function splitOut(
   return insertAt(removeTab(board, from, id, next), drop, id);
 }
 
+/** A place to drop a tab or a pane on. `at` counts the gaps of the strip as in `moveTab`. */
+export type TabDrop = Drop | { target: number; zone: "strip"; at: number };
+
+/**
+ * What dropping the tab `id`, or without it the whole pane `from`, leads to. `next` is what the pane
+ * the tab leaves shows, as in `removeTab`. Undefined when nothing would change.
+ */
+export function applyDrop(
+  { board, from, id, next }: { board: Board; from: number; id?: string; next?: string },
+  drop: TabDrop,
+): Placement | undefined {
+  let placed: Placement | undefined;
+  if (drop.zone === "strip")
+    placed = id
+      ? moveTab(board, id, drop.target, drop.at, next)
+      : joinPane(board, from, drop.target, drop.at);
+  else if (!id) placed = movePane(board, from, drop);
+  else if (drop.zone === "center") placed = swapTabs(board, id, drop.target, next);
+  else placed = splitOut(board, id, drop, next);
+  if (placed && layoutOf(normalize(placed.board)) !== layoutOf(board)) return placed;
+}
+
 type Removal = { before: Placement; after: string; removed: string[] };
 type Known = (id: string) => boolean;
 const layoutOf = (board: Board) =>

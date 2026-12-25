@@ -420,6 +420,118 @@ async function run() {
       "PASS chat text and composer widths stay monotonic across compact and wide layouts",
     );
 
+    // Each pane is a list of its tabs, the shown one first.
+    const mountTabs = (...groups) =>
+      mount(groups.length, {
+        [layoutKey]: JSON.stringify({
+          version: 2,
+          slots: groups.map(([shown]) => ids[shown]),
+          splits: {},
+        }),
+        [layoutKey + ".tabs"]: JSON.stringify({
+          version: 1,
+          groups: groups.filter((tabs) => tabs.length > 1).map((tabs) => tabs.map((i) => ids[i])),
+        }),
+      });
+    const shown = page.locator(".grid .pane[data-slot]");
+    // Every pane from left to right, with a star on its shown tab.
+    const strips = () =>
+      shown.evaluateAll((nodes) =>
+        nodes
+          .sort((a, b) => a.dataset.slot - b.dataset.slot)
+          .map((node) =>
+            Array.from(node.querySelectorAll(".tab"), (tab) => {
+              const name = tab.querySelector(".clip").textContent;
+              return tab.matches(".on") ? name + "*" : name;
+            }).join(", "),
+          ),
+      );
+    const tab = (i) =>
+      shown.locator(".tab").filter({ hasText: titles[i] }).locator(".choose,.tab-go");
+    const hint = page.locator("[data-grid-drop]");
+    const pull = async (from, x, y) => {
+      const { x: left, y: top, height } = await tab(from).boundingBox();
+      await page.mouse.move(left + 12, top + height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x, y, { steps: 6 });
+    };
+    // `side` is the side of the tab `to` where the mark has to appear.
+    const toStrip = async (from, to, side, label) => {
+      const box = await tab(to).boundingBox();
+      await pull(from, side === "left" ? box.x + 4 : box.x + box.width - 4, box.y + 9);
+      await page.locator('[data-grid-drop="strip"]').waitFor();
+      assert.equal(await hint.textContent(), label);
+      const mark = await hint.locator("i").boundingBox();
+      const own = await shown.locator(".tab").filter({ hasText: titles[to] }).boundingBox();
+      const edge = side === "left" ? own.x - 1 : own.x + own.width + 1;
+      assert.ok(Math.abs(mark.x + mark.width / 2 - edge) <= 1.6, JSON.stringify([mark, own]));
+    };
+    const focused = (i) =>
+      page.waitForFunction(
+        (name) => document.activeElement.getAttribute("aria-label") === name + " 메시지 입력",
+        titles[i],
+      );
+    const drop = async (i) => {
+      await page.mouse.up();
+      await removeGhost();
+      await focused(i);
+    };
+    await mountTabs([0, 1, 2], [3], [4]);
+    await toStrip(0, 2, "right", "탭 순서 바꾸기");
+    await drop(0);
+    assert.deepEqual(await strips(), ["TypeScript, Design, API review*", "Tests*", "Docs*"]);
+    const beside = await tab(1).boundingBox();
+    await pull(2, beside.x + beside.width - 4, beside.y + 9);
+    await page.locator(".grid-drag-tab").waitFor();
+    await page.waitForTimeout(40);
+    assert.equal(await hint.count(), 0);
+    await page.mouse.up();
+    assert.deepEqual(await strips(), ["TypeScript, Design, API review*", "Tests*", "Docs*"]);
+    await focused(0);
+    await toStrip(2, 3, "left", "탭으로 추가");
+    await drop(2);
+    assert.deepEqual(await strips(), ["TypeScript, API review*", "Design*, Tests", "Docs*"]);
+    await toStrip(4, 3, "right", "탭으로 추가");
+    await drop(4);
+    assert.deepEqual(await strips(), ["TypeScript, API review*", "Design, Tests, Docs*"]);
+    const target = await area(4);
+    await pull(1, target.x + target.width / 2, target.y + target.height / 2);
+    await page.locator('[data-grid-drop="center"]').waitFor();
+    await drop(1);
+    assert.deepEqual(await strips(), ["Docs, API review*", "Design, Tests, TypeScript*"]);
+    const home = await area(0);
+    await pull(0, home.x + home.width * 0.95, home.y + home.height / 2);
+    await page.locator('[data-grid-drop="right"]:not([data-outer])').waitFor();
+    const promised = await hint.boundingBox();
+    await drop(0);
+    const landed = await area(0);
+    for (const key of ["x", "y", "height", "width"]) near(promised[key], landed[key]);
+    assert.deepEqual(await strips(), ["Docs*", "API review*", "Design, Tests, TypeScript*"]);
+    const head = await pane(1).locator(".pane-head").boundingBox();
+    const plus = await pane(1).locator(".new-tab").boundingBox();
+    await page.mouse.move(plus.x + plus.width + 6, head.y + 18);
+    await page.mouse.down();
+    const docs = await tab(4).boundingBox();
+    await page.mouse.move(docs.x + 4, docs.y + 9, { steps: 6 });
+    await page.locator('[data-grid-drop="strip"]').waitFor();
+    await drop(1);
+    assert.deepEqual(await strips(), ["Design, Tests, TypeScript*, Docs", "API review*"]);
+    assert.equal(await page.locator(".rail-reopen:not([hidden])").count(), 0);
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await mountTabs([0, 8], [1], [2], [3], [4], [5], [6], [7]);
+    const full = await area(3);
+    for (const [x, y] of [[0.05, 0.5], [0.95, 0.5], [0.5, 0.1], [0.5, 0.95]]) {
+      await pull(0, full.x + full.width * x, full.y + full.height * y);
+      await page.locator(".grid-drag-tab").waitFor();
+      await page.waitForTimeout(40);
+      assert.equal(await hint.count(), 0);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await removeGhost();
+    }
+    console.log("PASS tabs move within a header, to another one, to a new pane and by swapping");
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     await mount(2, {}, true);
     await hover(1, 0, 0.5, 0.9);
     await page.mouse.up();

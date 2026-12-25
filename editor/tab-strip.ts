@@ -108,7 +108,7 @@ export function createTabStrip(
   node.addEventListener("auxclick", (event) => {
     const tab = (event.target as Element).closest(".tab");
     if (event.button !== 1 || !tab || tabs.length < 2) return;
-    const id = tab === own ? tabs[shown].id : (tab as HTMLElement).dataset.tab!;
+    const id = (tab as HTMLElement).dataset.tab!;
     if (!tabs.find((item) => item.id === id)?.locked) remove(id);
   });
   const views = new Map<string, ReturnType<typeof tabView>>();
@@ -172,6 +172,7 @@ export function createTabStrip(
     tabs = next;
     shown = at;
     if (moved) {
+      own.dataset.tab = next[at].id;
       for (const id of views.keys()) if (!next.some((tab) => tab.id === id)) views.delete(id);
       const nodes = next.map(({ id }, i) => {
         if (i === at) return own;

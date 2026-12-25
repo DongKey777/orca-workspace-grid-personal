@@ -13,6 +13,7 @@ import {
 import {
   addTab,
   allTabs,
+  applyDrop,
   createHistory,
   joinPane,
   MAX_TABS,
@@ -27,6 +28,7 @@ import {
   splitOut,
   swapTabs,
   tabsOf,
+  type TabDrop,
 } from "./tabs";
 import { leaves, MAX_PANES } from "./tiling";
 
@@ -218,6 +220,70 @@ test("a tab splits out beside a pane or along the whole Grid", () => {
   assert.equal(full.slots.length, MAX_PANES);
   assert.equal(splitOut(full, "b", { target: 0, zone: "right" }), undefined);
   assert.deepEqual(layout(splitOut(full, "c", drop)!), ["c", "a b*", ..."defghi", 0]);
+});
+
+test("a drop moves a tab or the whole pane, and one that changes nothing is none", () => {
+  const board = grid("a b* c", "d", "");
+  const tab = (id: string, drop: TabDrop, next?: string) => {
+    const placed = applyDrop({ board, from: paneOf(board, id), id, next }, drop);
+    return placed && layout(placed);
+  };
+  const pane = (from: number, drop: TabDrop) => {
+    const placed = applyDrop({ board, from }, drop);
+    return placed && layout(placed);
+  };
+  const strip = (target: number, at: number) => ({ target, zone: "strip", at }) as const;
+  assert.deepEqual(
+    [0, 1, 2, 3].map((at) => tab("b", strip(0, at))?.[0]),
+    ["b* a c", undefined, undefined, "a c b*"],
+  );
+  assert.deepEqual(tab("b", strip(1, 0), "c"), ["a c*", "b* d", "", 1]);
+  assert.deepEqual(tab("d", strip(0, 1)), ["a d* b c", "", 0]);
+  assert.equal(tab("d", strip(1, 0)), undefined);
+  assert.equal(tab("d", strip(1, 1)), undefined);
+  assert.deepEqual(pane(0, strip(1, 1)), ["d a b* c", "", 0]);
+  assert.deepEqual(pane(0, strip(2, 0)), ["d", "a b* c", 1]);
+  assert.equal(pane(0, strip(0, 2)), undefined);
+  assert.equal(pane(2, strip(1, 0)), undefined);
+  const center = { target: 1, zone: "center" } as const;
+  assert.deepEqual(tab("c", center), ["a b* d", "c", "", 1]);
+  assert.deepEqual(pane(0, center), ["d", "a b* c", "", 1]);
+  assert.deepEqual(tab("a", { target: 2, zone: "center" }), ["b* c", "d", "a", 2]);
+  assert.equal(tab("a", { target: 0, zone: "center" }), undefined);
+  assert.deepEqual(tab("b", { target: 0, zone: "right" }, "c"), ["a c*", "b", "d", "", 1]);
+  assert.deepEqual(pane(0, { target: 1, zone: "right" }), ["d", "a b* c", "", 1]);
+  assert.deepEqual(pane(1, { target: 0, zone: "left" }), ["d", "a b* c", "", 0]);
+  assert.equal(pane(1, { target: 0, zone: "right" }), undefined);
+});
+
+test("a full Grid takes the last tab of a pane to an edge, but not one of several", () => {
+  const board = grid("a b*", ..."cdefghi");
+  const edge = { target: 3, zone: "down" } as const;
+  assert.equal(applyDrop({ board, from: 0, id: "b" }, edge), undefined);
+  assert.equal(applyDrop({ board, from: 0, id: "a" }, { ...edge, outer: true }), undefined);
+  const { board: moved, active } = applyDrop({ board, from: 1, id: "c" }, edge)!;
+  assert.equal(moved.slots.length, MAX_PANES);
+  assert.deepEqual(layout({ board: moved, active }), ["a b*", ..."decfghi", 3].flat());
+  assert.deepEqual(panes(applyDrop({ board, from: 0 }, edge)!.board)[3], "a b*");
+  const strip = { target: 7, zone: "strip", at: 0 } as const;
+  assert.deepEqual(panes(applyDrop({ board, from: 0, id: "a" }, strip)!.board)[7], "a* i");
+});
+
+test("moving chats around leaves nothing to undo", () => {
+  const board = grid("a b* c", "d e", "f");
+  const history = createHistory();
+  for (const drop of [
+    { target: 1, zone: "strip", at: 1 },
+    { target: 1, zone: "center" },
+    { target: 1, zone: "up" },
+    { target: 2, zone: "right", outer: true },
+  ] as TabDrop[])
+    for (const id of [undefined, "a", "b"]) {
+      const placed = applyDrop({ board, from: 0, id }, drop)!;
+      assert.deepEqual(allTabs(placed.board).sort(), [..."abcdef"]);
+      history.record({ board, active: 0 }, placed.board);
+    }
+  assert.equal(history.available({ board, active: 0 }, all), false);
 });
 
 test("undo returns the exact placement when nothing else changed", () => {
