@@ -48,6 +48,18 @@ export function paneOf(board: Board, id: string): number {
   return board.slots.findIndex((_, pane) => tabsOf(board, pane).includes(id));
 }
 
+/** Where every open chat is, in the words the session list and the picker use. */
+export function placeNames(board: Board, active: number): Map<string, string> {
+  const names = new Map<string, string>();
+  board.slots.forEach((shown, pane) => {
+    for (const id of tabsOf(board, pane)) {
+      const place = pane + 1 + "번 칸";
+      names.set(id, id !== shown ? place + " 탭" : pane === active ? "현재" : place);
+    }
+  });
+  return names;
+}
+
 function withTabs(board: Board, pane: number, tabs: string[], shown: Slot): Board {
   const old = board.slots[pane];
   const slots = board.slots.slice();

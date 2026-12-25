@@ -19,6 +19,7 @@ import {
   moveTab,
   normalize,
   paneOf,
+  placeNames,
   reconcile,
   removeTab,
   replaceTab,
@@ -93,6 +94,18 @@ test("lookups cover hidden tabs and empty panes", () => {
     ["a", "c", "d", "x"].map((id) => paneOf(board, id)),
     [0, 0, 2, -1],
   );
+});
+
+test("every open chat has a place name", () => {
+  const board = grid("a b* c", "", "d");
+  assert.deepEqual(Object.fromEntries(placeNames(board, 0)), {
+    a: "1번 칸 탭",
+    b: "현재",
+    c: "1번 칸 탭",
+    d: "3번 칸",
+  });
+  assert.equal(placeNames(board, 2).get("b"), "1번 칸");
+  assert.equal(placeNames(board, 1).size, 4);
 });
 
 test("a new tab opens right of the shown one or fills an empty pane", () => {
