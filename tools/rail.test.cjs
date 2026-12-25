@@ -49,6 +49,7 @@ async function run() {
     await page.waitForFunction(() => window.createRail);
     await page.evaluate(async () => {
       const picks = [],
+        newTabs = [],
         actions = [],
         sending = new Set();
       let pins = "",
@@ -69,7 +70,10 @@ async function run() {
         },
       };
       const rail = createRail(
-        (s) => picks.push(s),
+        (s, newTab) => {
+          picks.push(s);
+          newTabs.push(newTab);
+        },
         () => closed++,
         async () => {},
         (id) => sessions.find((s) => s.id === id),
@@ -123,6 +127,7 @@ async function run() {
         slots,
         update,
         picks,
+        newTabs,
         sending,
         actions,
         initial,
@@ -219,6 +224,19 @@ async function run() {
     });
     await page.getByRole("button", { name: "최근에 뺀 채팅 다시 열기" }).click();
     assert.deepEqual(await page.evaluate(() => testRail.actions.splice(0)), ["restore"]);
+    await page.evaluate(() => testRail.newTabs.splice(0));
+    const row = (i) => page.locator(".rail-row").nth(i);
+    assert.ok(await row(0).locator(".rail-add").isHidden(), "an open chat needs no new tab");
+    await row(2).locator(".rail-session").click();
+    await row(2)
+      .locator(".rail-session")
+      .click({ modifiers: ["Meta"] });
+    await row(2).hover();
+    await page.getByRole("button", { name: "Chat 2 새 탭으로 열기" }).click();
+    assert.deepEqual(
+      await page.evaluate(() => [testRail.picks.slice(-3).map((s) => s.id), testRail.newTabs]),
+      [Array(3).fill("session-2"), [false, true, true]],
+    );
     const search = page.getByRole("textbox");
     await search.fill("beta 8");
     assert.equal(await page.locator(".rail-session").count(), 1);

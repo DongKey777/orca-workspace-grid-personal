@@ -20,7 +20,8 @@ import {
 import { statusLabel, type Session, type WorkspaceInfo } from "./protocol";
 import { pinned } from "./session-actions";
 import { sessionTree } from "./session-tree";
-import { button, icon, sameSessionLabels, title } from "./view";
+import { keys } from "./shortcut-hints";
+import { button, icon, keepFocus, sameSessionLabels, title } from "./view";
 
 const collapsed = branchFolds();
 
@@ -35,17 +36,24 @@ function sessionState(state: string) {
   return agentStatusLabel(state) ?? statusLabel(state);
 }
 
-function chatRow(
-  s: Session,
-  selected: (string | null)[],
-  current: string | null,
-  pick: (s: Session) => void,
-) {
+export type PickerTarget = {
+  /** What a pick does to the pane: a tab beside the shown one, that one changed, or its first. */
+  mode: "add" | "change" | "fill";
+  current: string | null;
+  /** Where every open chat is. */
+  places: ReadonlyMap<string, string>;
+};
+const modes = {
+  add: ["새 탭으로 세션 추가", "new-tab"],
+  change: ["현재 탭의 세션 바꾸기", "change-session"],
+  fill: ["세션 선택", "new-tab"],
+} as const;
+
+function chatRow(s: Session, { places, current }: PickerTarget, pick: (s: Session) => void) {
   const row = el("div", "result compact-agent-row worktree-agent-row-hover");
   const agent = formatAgentTypeLabel(s.agent);
   const name = title(s);
-  const where = selected.indexOf(s.id);
-  const location = s.id === current ? "현재" : where >= 0 ? where + 1 + "번 칸" : "";
+  const location = places.get(s.id) ?? "";
   if (s.id === current) {
     row.dataset.current = "true";
     row.setAttribute("aria-current", "true");
@@ -89,18 +97,22 @@ function chatRow(
 
 export function picker(
   sessions: Session[],
-  selected: (string | null)[],
+  destination: PickerTarget,
   pick: (s: Session) => void,
   origin: HTMLElement,
   partial: boolean,
   closed: () => void,
   worktrees: readonly WorkspaceInfo[] = [],
 ) {
-  const pane = origin.closest<HTMLElement>("[data-slot]");
-  const anchor = pane?.querySelector<HTMLElement>(".choose") ?? origin;
-  const current = selected[Number(pane?.dataset.slot)];
+  const { mode, current, places } = destination;
+  const tab = origin.closest(".pane")?.querySelector<HTMLElement>(".choose");
+  const anchor = (mode !== "add" && tab) || origin;
+  const restoreFocus = keepFocus(origin);
   const box = el("section", "picker");
-  box.setAttribute("aria-label", "세션 선택");
+  const [heading, action] = modes[mode];
+  box.setAttribute("aria-label", heading);
+  const caption = el("div", "picker-title", heading);
+  caption.append(keys(action));
   const header = el("div", "picker-search");
   const input = el("input");
   input.placeholder = "프로젝트, 워크트리, 채팅 또는 에이전트 검색";
@@ -118,7 +130,7 @@ export function picker(
   list.setAttribute("aria-label", "세션 목록");
   input.setAttribute("aria-controls", list.id);
   header.append(icon("search"), input, close);
-  box.append(header, list);
+  box.append(caption, header, list);
   const notice = el("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요.");
   notice.hidden = !partial;
   box.append(notice);
@@ -155,7 +167,7 @@ export function picker(
     closed();
     box.remove();
     origin.setAttribute("aria-expanded", "false");
-    if (restore && origin.isConnected) origin.focus({ preventScroll: true });
+    if (restore && origin.isConnected) restoreFocus();
   };
   function choose(s: Session) {
     if (signal.aborted) return;
@@ -242,7 +254,7 @@ export function picker(
     function markCurrent(row: HTMLElement, index: number) {
       row.setAttribute("aria-current", "true");
       row.append(el("span", "picker-open", "현재"));
-      if (!query.length) target = index;
+      if (!query.length && mode !== "add") target = index;
     }
     function groupFor(heading: HTMLElement, group: HTMLElement) {
       group.id = heading.id + "-group";
@@ -309,13 +321,14 @@ export function picker(
         if (!card.expanded || !chats.length) continue;
         groupFor(row, card.group);
         for (const s of chats) {
-          const view = chatRow(s, selected, current, choose);
+          const view = chatRow(s, destination, choose);
           rows.set(s.id, view);
           const chat = view.row;
           chat.setAttribute("aria-level", String(depth + 3));
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
-          if (!query.length && s.id === current) target = chatIndex;
+          const start = mode === "add" ? target < 0 && !places.has(s.id) : s.id === current;
+          if (!query.length && start) target = chatIndex;
           card.group.append(chat);
         }
       }
@@ -430,6 +443,7 @@ export function picker(
 
 export const pickerCss = `
 .picker{--fg:var(--orca-foreground,light-dark(#0a0a0a,#f0f0f0));--muted:var(--orca-muted-foreground,light-dark(#696969,#acacac));--tree-bg:var(--orca-worktree-sidebar,light-dark(#f5f5f5,#2a2a2a));--tree-fg:var(--orca-worktree-sidebar-foreground,var(--fg));--tree-hover:var(--orca-worktree-sidebar-accent,light-dark(#eaeaea,#353535));--tree-focus:light-dark(color-mix(in srgb,var(--tree-fg) 12%,var(--orca-sidebar-accent,var(--tree-bg))),color-mix(in srgb,var(--orca-accent,#404040) 70%,transparent));position:fixed;z-index:90;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--orca-worktree-sidebar-border,var(--line));border-radius:10px;background:var(--tree-bg);color:var(--tree-fg);box-shadow:0 6px 24px #0002,0 1px 3px #0001;font:13px/1.5 var(--app-font);letter-spacing:.01rem}
+.picker-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding:7px 9px 1px 12px;font-size:12px;font-weight:600}
 .picker-search{display:flex;align-items:center;gap:7px;flex:none;padding:6px 8px 6px 12px;border-bottom:1px solid var(--line);color:var(--muted)}
 .picker-search input{min-width:0;flex:1;height:26px;padding:0;background:transparent;color:var(--fg);border:0;outline:none;font:inherit}
 .picker-list{overflow:auto;scroll-padding-top:28px;min-height:0;padding:1px 4px 0;overscroll-behavior:contain;scrollbar-width:thin;user-select:none}
@@ -461,6 +475,7 @@ export const pickerCss = `
 @container (width < 170px){.picker-age,.picker-agent{display:none}.picker .result{gap:2px}}
 @container (width < 125px){.picker .result .picker-open{display:none}}
 .picker-partial{padding:6px 10px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+@media(max-height:240px){.picker-title{display:none}}
 @media(max-height:175px){.picker .picker-list{scroll-padding-top:0}.picker-project>.picker-heading{position:static}.picker-search{padding-block:2px}.picker-partial{padding-block:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .picker-empty{padding:26px 10px;text-align:center;color:var(--muted);font-size:12px}
 `;

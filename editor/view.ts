@@ -64,6 +64,16 @@ export function dot(state: string) {
   return n;
 }
 
+/** Returns a function that puts the focus back where it is now, or on `fallback`. */
+export function keepFocus(fallback: HTMLElement) {
+  const before = document.activeElement;
+  return () => {
+    const usable =
+      before instanceof HTMLElement && before !== document.body && before.checkVisibility();
+    (usable ? before : fallback).focus({ preventScroll: true });
+  };
+}
+
 /** Puts exactly these children in this order and moves only what is out of place. */
 export function arrange(parent: HTMLElement, children: HTMLElement[]) {
   const keep = new Set<Element>(children);

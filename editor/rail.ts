@@ -28,7 +28,7 @@ import { placeNames } from "./tabs";
 import { arrange, button, icon, sameSessionLabels, subtitle, title } from "./view";
 
 export function createRail(
-  pick: (s: Session) => void,
+  pick: (s: Session, newTab: boolean) => void,
   close: () => void,
   refresh: (id?: string) => Promise<void>,
   sessionFor: (id: string) => Session | undefined,
@@ -139,7 +139,7 @@ export function createRail(
     if (reopenButton.hidden !== unavailable) reopenButton.hidden = unavailable;
     if (reopenButton.disabled !== !writable) reopenButton.disabled = !writable;
     const places = placeNames(board, active);
-    function markRow({ id, row, mark, markText, more }: Row) {
+    function markRow({ id, row, mark, markText, more, add }: Row) {
       const marker = places.get(id) ?? "";
       const unassigned = !marker;
       const current = id === board.slots[active];
@@ -148,6 +148,8 @@ export function createRail(
       if (row.ariaCurrent !== String(current)) row.ariaCurrent = String(current);
       if (row.disabled !== disabled) row.disabled = disabled;
       if (more.disabled !== menuDisabled) more.disabled = menuDisabled;
+      if (add.hidden === unassigned) add.hidden = !unassigned;
+      if (add.disabled !== !writable) add.disabled = !writable;
       if (mark.hidden !== unassigned) mark.hidden = unassigned;
       if (markText.data !== marker) markText.data = marker;
     }
@@ -180,11 +182,16 @@ export function createRail(
     const more = button("", "icon rail-more");
     more.replaceChildren(glyph("M5 12h.01M12 12h.01M19 12h.01"));
     more.setAttribute("aria-haspopup", "dialog");
-    wrap.append(row, more);
-    row.onclick = () => {
+    const add = button("", "icon rail-add", "plus");
+    wrap.append(row, more, add);
+    function open(newTab: boolean) {
       const s = sessionFor(id);
-      if (s && writable && !row.disabled) pick(s);
+      if (s && writable) pick(s, newTab);
+    }
+    row.onclick = (e) => {
+      if (!row.disabled) open(e.metaKey);
     };
+    add.onclick = () => open(true);
     function menu() {
       const s = sessionFor(id);
       if (!s || !writable || sending.has(id)) return;
@@ -227,7 +234,20 @@ export function createRail(
         menu();
       }
     };
-    return { id, wrap, row, mark, markText, more, indicator, caption, key: "", name: "", text: "" };
+    return {
+      id,
+      wrap,
+      row,
+      mark,
+      markText,
+      more,
+      add,
+      indicator,
+      caption,
+      key: "",
+      name: "",
+      text: "",
+    };
   }
 
   function updateStatus({ indicator, row, name }: Row, session: Session) {
@@ -254,7 +274,7 @@ export function createRail(
     const nextGroups = new Map<string, HTMLElement>();
     for (const s of sessions) {
       const item = rows.get(s.id) ?? makeRow(s.id);
-      const { row, more, caption, mark } = item;
+      const { row, more, add, caption, mark } = item;
       const name = title(s);
       const fixed = pinned.has(s.id);
       item.name = label(s);
@@ -265,6 +285,8 @@ export function createRail(
       if (more.title !== menuName) {
         more.title = menuName;
         more.setAttribute("aria-label", menuName);
+        add.title = name + " 새 탭으로 열기 (⌘클릭)";
+        add.setAttribute("aria-label", name + " 새 탭으로 열기");
       }
       updateStatus(item, s);
       const pin = row.querySelector(".rail-pin");
@@ -510,10 +532,12 @@ export const railCss =
 .lineage-chats .rail-mark{font-size:10px}
 @container (width < 120px){.lineage-chats .rail-row:is(:hover,:focus-within) .rail-mark{display:none}}
 .rail-row{display:flex;align-items:center;position:relative}
-.rail-row .rail-more{position:absolute;right:2px;opacity:0;pointer-events:none;padding:3px;flex:none}
+.rail-row>.icon{position:absolute;right:2px;opacity:0;pointer-events:none;padding:3px;flex:none}
 .rail-row .rail-more svg{stroke-width:4;stroke-linecap:round}
-.rail-row:is(:hover,:focus-within) .rail-more{opacity:1;pointer-events:auto}
+.rail-row:is(:hover,:focus-within)>.icon{opacity:1;pointer-events:auto}
 .rail-row:is(:hover,:focus-within) .rail-session{padding-right:24px}
+.rail-row:has(.rail-add:not([hidden])) .rail-more{right:24px}
+.rail-row:has(.rail-add:not([hidden])):is(:hover,:focus-within) .rail-session{padding-right:46px}
 .rail-row .rail-pin{width:12px;height:12px;color:var(--muted);flex:none}
 .rail-notice{font-size:11px;color:var(--muted);padding:6px 9px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .rail-head .rail-reopen{padding:1px}

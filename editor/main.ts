@@ -25,6 +25,7 @@ import {
   MAX_TABS,
   normalize,
   paneOf,
+  placeNames,
   removeTab,
   replaceTab,
   showTab,
@@ -58,7 +59,7 @@ import { offerStreamWelcome } from "./welcome";
 import { createOptions, optionsCss, type SessionOptions } from "./options";
 import { suggestionField, suggestionCss } from "./suggestion";
 import { registerGridShortcut } from "./grid-shortcut";
-import { showKey } from "./shortcut-hints";
+import { openShortcuts, shortcutCss, showKey } from "./shortcut-hints";
 import { ariaKeys, keyText, tooltip } from "./shortcuts";
 import { pageHidden, visibleWorkspaces } from "./visible-workspaces";
 import {
@@ -121,7 +122,8 @@ style(
     replyCss +
     suggestionCss +
     optionsCss +
-    tabStripCss,
+    tabStripCss +
+    shortcutCss,
 );
 void appearance();
 void loadFilePreference();
@@ -141,10 +143,10 @@ const compact = matchMedia("(max-width: 759px)");
 const railKey = "grid.rail.open.v1";
 let partial = false;
 const rail = createRail(
-  (s) => {
+  (s, newTab) => {
     if (!writeable() || !lookup.has(s.id)) return;
     if (compact.matches) showRail(false);
-    select(active, s);
+    select(active, s, newTab);
   },
   closeRail,
   async (id) => {
@@ -472,6 +474,9 @@ function newTab(index = active) {
   const cell = cells[index];
   if (cell) choose(index, cell.id ? cell.add : cell.change, !!cell.id);
 }
+function changeSession(index = active) {
+  if (cells[index]) choose(index, cells[index].change);
+}
 function choose(index: number, anchor: HTMLElement, add = false) {
   if (!writeable()) return;
   const toggle = anchor.getAttribute("aria-expanded") === "true";
@@ -482,7 +487,11 @@ function choose(index: number, anchor: HTMLElement, add = false) {
   const gen = revision;
   sessionPicker = picker(
     sessions,
-    board.slots,
+    {
+      mode: add ? "add" : board.slots[index] ? "change" : "fill",
+      current: board.slots[index],
+      places: placeNames(board, index),
+    },
     (s) => {
       if (gen === revision && writeable()) select(index, s, add);
     },
@@ -538,7 +547,8 @@ function setBoard(change: Placement, kind?: "bulk" | "restore") {
   return true;
 }
 /** Takes a chat off the Grid. The last tab of a pane takes the pane with it. */
-function takeOffTab(id: string) {
+function takeOffTab(id = board.slots[active]) {
+  if (!id) return takeOffPane(active);
   const pane = paneOf(board, id);
   if (pane < 0) return;
   const rest = tabsOf(board, pane).filter((tab) => tab !== id);
@@ -565,7 +575,7 @@ function splitPane(axis: Axis, index = active) {
   const next = insertPane(board, index, axis, null);
   if (!setBoard(next)) return;
   giveFocus(next.active);
-  choose(next.active, cells[next.active].change);
+  changeSession(next.active);
 }
 function changeCount(count: number) {
   const slots = resize(board.slots, count, active);
@@ -589,6 +599,7 @@ function toggleZoom(index: number) {
 }
 function layoutMenu(cell: Cell) {
   const trigger = cell.layout;
+  const { index, id } = cell;
   const toggle = trigger.getAttribute("aria-expanded") === "true";
   sessionPicker?.dismiss();
   menuClose?.();
@@ -597,6 +608,38 @@ function layoutMenu(cell: Cell) {
     board,
     active,
     quiet,
+    commands: [
+      {
+        action: "split-right",
+        label: "오른쪽으로 나누기",
+        enabled: canAddPane(),
+        run: () => splitPane("x", index),
+      },
+      {
+        action: "split-down",
+        label: "아래로 나누기",
+        enabled: canAddPane(),
+        run: () => splitPane("y", index),
+      },
+      {
+        action: "zoom",
+        label: zoomed ? "원래 크기로 복원" : "칸 확대",
+        enabled: cells.length > 1,
+        run: () => toggleZoom(index),
+      },
+      {
+        action: "remove-pane",
+        label: "칸 전체 빼기",
+        enabled: writeable() && (cells.length > 1 || !!id),
+        run: () => takeOffPane(index),
+      },
+      {
+        action: "all-shortcuts",
+        label: "단축키 전체 보기",
+        enabled: true,
+        run: openShortcuts,
+      },
+    ],
     writable: writeable(),
     recent: writeable() && online && !!sessions.length && board.slots.includes(null),
     resize: changeCount,
@@ -649,7 +692,7 @@ document.addEventListener("keydown", (e) => {
     giveFocus(neighbor(boxes, active, e.code));
   } else if (e.code === "KeyB") toggleRail();
   else if (e.code === "Enter") toggleZoom(active);
-  else if (e.code === "KeyK") choose(active, cells[active].change);
+  else if (e.code === "KeyK") changeSession();
   else if (e.code === "KeyL") layoutMenu(cells[active]);
   else return;
   e.preventDefault();
@@ -1108,10 +1151,7 @@ class Cell {
     this.moveTo(index);
     this.node.onpointerdown = () => focus(this.index);
     this.node.addEventListener("focusin", () => focus(this.index));
-    this.change.onclick = (e) => {
-      // The first click of a double click on another tab brought this one under the pointer.
-      if (e.detail < 2 || !this.head.classList.contains("many")) choose(this.index, this.change);
-    };
+    this.change.onclick = () => changeSession(this.index);
     this.add.onclick = () => newTab(this.index);
     this.split.onclick = (e) => splitPane(e.shiftKey ? "y" : "x", this.index);
     this.remove.onclick = () => takeOffPane(this.index);
@@ -1127,6 +1167,14 @@ class Cell {
       this.remove,
     );
     this.strip.watch();
+    // Showing a tab can bring another button under the pointer. A double click must not press it.
+    this.head.addEventListener(
+      "click",
+      (e) => {
+        if (e.detail > 1 && !(e.target as Element).closest(".tab-close")) e.stopPropagation();
+      },
+      true,
+    );
     showKey(this.pick, "new-tab");
     showKey(this.add, "new-tab");
     showKey(this.split, "split-right");
@@ -2641,7 +2689,7 @@ class Cell {
 
 let visibleKey: string | undefined;
 let visibleAt = 0;
-const visibleReport = createLatest(limiter(3, 3000));
+const visibleReport = createLatest(limiter(2, 5000));
 function reportVisible() {
   const ids =
     muted || suspended() ? [] : cells.flatMap((c) => (c.id && !c.node.hidden ? [c.id] : []));

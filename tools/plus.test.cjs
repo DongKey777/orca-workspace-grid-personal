@@ -94,6 +94,7 @@ async function run() {
     assert.deepEqual((await readLayout()).slots, [...chats, "example-chat-2"]);
 
     await page.setViewportSize({ width: 2200, height: 650 });
+    await page.waitForFunction(() => innerWidth === 2200);
     await checkHeader();
     await pane(0).locator(".maximize").click();
     assert.equal(await split.count(), 1);

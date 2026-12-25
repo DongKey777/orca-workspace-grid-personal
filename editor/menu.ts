@@ -1,5 +1,7 @@
 import { element as el } from "./markdown";
-import { button, icon } from "./view";
+import { button, icon, keepFocus } from "./view";
+import { keys } from "./shortcut-hints";
+import type { Action } from "./shortcuts";
 import { connectionDialog } from "./connection";
 import { readSnapshot, snapshot, type Board } from "./sync";
 import { boardTree } from "./board";
@@ -14,6 +16,8 @@ type MenuOptions = {
   writable: boolean;
   recent: boolean;
   quiet: VisibleWorkspaces;
+  /** What the menu does to its own pane. */
+  commands: { action: Action; label: string; enabled: boolean; run: () => void }[];
   resize: (count: number) => void;
   fill: () => void;
   reset: () => void;
@@ -85,21 +89,35 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
   pop.setAttribute("role", "dialog");
   const events = new AbortController(),
     { signal } = events;
+  const restoreFocus = keepFocus(anchor);
   const close = (restore = true) => {
     if (signal.aborted) return;
     events.abort();
     pop.remove();
     anchor.setAttribute("aria-expanded", "false");
-    if (restore && anchor.isConnected) anchor.focus({ preventScroll: true });
+    if (restore && anchor.isConnected) restoreFocus();
   };
   function place() {
     if (!anchor.isConnected) return close(false);
     const r = anchor.getBoundingClientRect();
     const x = Math.max(5, Math.min(innerWidth - pop.offsetWidth - 5, r.right - pop.offsetWidth));
     const top = r.bottom + 4;
+    // Below the button when there is some room, so that a double click does not press an entry.
+    const room = innerHeight - top - 5;
+    pop.style.maxHeight = room >= 240 ? room + "px" : "";
     pop.style.left = x + "px";
     pop.style.top = Math.max(5, Math.min(innerHeight - pop.offsetHeight - 5, top)) + "px";
   }
+  const commands = options.commands.map(({ action, label, enabled, run }) => {
+    const command = button(label, "menu-action");
+    command.replaceChildren(el("span", "", label), keys(action));
+    command.disabled = !enabled;
+    command.onclick = () => {
+      close();
+      run();
+    };
+    return command;
+  });
   const list = el("div", "layout-list");
   const current = boardTree(options.board);
   for (let n = 1; n <= MAX_PANES; n++) {
@@ -298,6 +316,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     if(pop.isConnected) place();
   });
   pop.append(
+    ...commands,
     el("div", "section-title", "분할"),
     list,
     fill,
@@ -314,7 +333,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     el(
       "div",
       "hints",
-      "탭을 가장자리로 끌어 분할 · 가운데는 위치 교환\n⌥를 누르고 끌면 전체 너비나 높이로 배치\n⌃⌥ 방향키  칸 이동　⌃⌥ K  세션 선택\n⌃⌥ Enter  확대　Esc  복원　⌃⌥ L  배치",
+      "탭을 가장자리로 끌어 분할 · 가운데는 위치 교환\n⌥를 누르고 끌면 전체 너비나 높이로 배치",
     ),
   );
   anchor.setAttribute("aria-expanded", "true");
@@ -379,6 +398,7 @@ export const menuCss = `
 .count svg{width:23px;height:23px;stroke-width:1.5}
 .count[aria-pressed=true]{color:var(--fg);background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
 .layout-menu .menu-action,.apply-preset{width:100%;justify-content:flex-start;padding:6px 8px;gap:9px}
+.menu-action .keys{margin-left:auto}
 .layout-menu .quiet-switch{white-space:normal;text-align:left}
 .quiet-track{margin-left:auto;display:flex;flex:none;width:26px;height:16px;padding:2px;border-radius:999px;background:var(--muted)}
 .quiet-track::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--bg)}
