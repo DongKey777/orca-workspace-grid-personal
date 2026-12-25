@@ -13,6 +13,9 @@ import {
   tabsKey,
 } from "./sync";
 import { addTab, allTabs, moveTab, normalize, removeTab, showTab, tabsOf } from "./tabs";
+import { createBudget } from "./requests";
+// Each simulated window counts its messages against its own frame budget.
+const frame = () => createBudget();
 function memoryStorage() {
   const map = new Map<string, string>();
   return {
@@ -33,7 +36,7 @@ test("autosave survives reopening without changing the editor or its dirty state
   const board = await restore(storage, seed);
   board.slots = [chat, null];
   board.splits["2"] = [37];
-  await createWriter(storage)(layoutKey(seed), board);
+  await createWriter(storage, frame())(layoutKey(seed), board);
   await h.flush();
   assert.equal(h.text, original);
   assert.deepEqual(h.edits, []);
@@ -50,7 +53,7 @@ test("legacy references restore once and leave the default layout independent", 
   assert.deepEqual(board.slots, [chat, null]);
   assert.deepEqual(board.splits["2"], [41]);
   board.slots = [null];
-  await createWriter(storage)(layoutKey(seed), board);
+  await createWriter(storage, frame())(layoutKey(seed), board);
   assert.deepEqual((await restore(storage, seed)).slots, [null]);
   assert.deepEqual(await restore(storage, blank), blank);
 });
@@ -70,7 +73,7 @@ test("rapid saves capture independent snapshots, skip superseded ones and recove
         throw Error("unavailable");
       }
     },
-  });
+  }, frame());
   const first = save("x", seed).then(
     () => false,
     () => true,
@@ -150,6 +153,7 @@ test("shared layouts ignore own writes, unrelated keys and invalid snapshots", a
       updates.push(snapshot(next));
       return true;
     },
+    frame(),
   );
   const alternate = snapshot({ ...board, slots: [chat, null], splits: { 2: [41] } });
   change(alternate, sharedKey + ".focus");
@@ -182,6 +186,7 @@ test("busy editors defer external changes and resume only with the latest layout
       updates.push(next.slots.length);
       return true;
     },
+    frame(),
   );
   change(snapshot({ ...board, slots: [chat] }));
   change(snapshot({ ...board, slots: [chat, null] }));
@@ -217,6 +222,7 @@ test("an outstanding snapshot read cannot undo a newer local save or a document 
       updates.push(next.slots.length);
       return true;
     },
+    frame(),
   );
   const stale = snapshot({ ...board, slots: [chat] });
   change(stale);
@@ -306,7 +312,8 @@ function plugin(values: Record<string, string> = {}) {
 // The part of main.ts that loads, applies, saves and follows a board.
 async function openGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typeof fakeClock>) {
   const { store, messages } = host.connect();
-  const write = createWriter(store);
+  const budget = frame();
+  const write = createWriter(store, budget);
   let board = blank;
   let last = 0;
   let saving = false;
@@ -339,6 +346,7 @@ async function openGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typeo
       board = next;
       return true;
     },
+    budget,
   );
   const tick = () => {
     follower.resume();
@@ -383,7 +391,7 @@ test("a tabs value that cannot be read leaves the layout alone and is not overwr
     await storage.set(tabsName, value);
     const board = await restore(storage, blank);
     assert.deepEqual(board, readSnapshot(saved([a, b])), value);
-    await createWriter(storage)(layoutName, { ...board, slots: [a] });
+    await createWriter(storage, frame())(layoutName, { ...board, slots: [a] });
     assert.equal(await storage.get(tabsName), value);
     assert.equal(await storage.get(layoutName), saved([a]));
   }
@@ -408,7 +416,7 @@ test("each key is written only when its value changed, tabs first and both at on
       values.set(name, String(value));
     },
   };
-  const write = createWriter(storage);
+  const write = createWriter(storage, frame());
   const expect = async (board: Board, ...keys: string[]) => {
     const saving = write(layoutName, board);
     assert.deepEqual(calls.splice(0), keys);
@@ -457,7 +465,7 @@ test("reopening a Grid with tabs and removing the last hidden one empties the ta
   await storage.set(layoutName, saved([a]));
   await storage.set(tabsName, grouped([a, b]));
   const board = await restore(storage, blank);
-  await createWriter(storage)(layoutName, removeTab(board, 0, b));
+  await createWriter(storage, frame())(layoutName, removeTab(board, 0, b));
   assert.equal(await storage.get(tabsName), grouped());
   assert.deepEqual(await restore(storage, blank), readSnapshot(saved([a])));
 });
@@ -468,7 +476,7 @@ test("only the newest waiting board is written and everyone waiting gets its res
     const [a, b, c] = names(3);
     const host = plugin();
     const { store, messages } = host.connect();
-    const write = createWriter(store);
+    const write = createWriter(store, frame());
     const base: Board = { ...blank, slots: [a] };
     const settled: string[] = [];
     const save = (name: string, board: Board, key = layoutName) =>
@@ -552,7 +560,7 @@ test("a save held back by the message limit goes out when the Grid closes", asyn
     const tabs = names(3);
     const host = plugin();
     const { store, messages } = host.connect();
-    const write = createWriter(store);
+    const write = createWriter(store, frame());
     let board: Board = { ...blank, slots: [tabs[0]], groups: [tabs] };
     for (let i = 1; i < 24; i++) {
       board = showTab(board, 0, tabs[i % 3]);

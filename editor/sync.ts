@@ -1,6 +1,6 @@
 import { legacyRows, validSplits } from "./layout";
 import { boardTree, weights, type Board, type Slot } from "./board";
-import { limiter } from "./requests";
+import { frameBudget } from "./requests";
 import { normalize } from "./tabs";
 import { MAX_PANES, readTile, type Tile, type Part } from "./tiling";
 export type { Board, Slot } from "./board";
@@ -140,13 +140,19 @@ type Link = {
   // what changed here, and leaves alone the tabs another window added meanwhile.
   known: Map<string, string>;
   hold: (count: number, keep?: number) => number;
+  spend: (count?: number) => void;
 };
 const links = new WeakMap<object, Link>();
-function linkOf(store: object) {
+// The first caller for a store settles which frame's budget its messages count against.
+function linkOf(store: object, budget: typeof frameBudget) {
   let link = links.get(store);
-  // requests.ts leaves 28 of Orca's 120 frame messages per 10 s for storage and interaction. The
-  // layout takes at most 26 of them.
-  if (!link) links.set(store, (link = { known: new Map(), hold: limiter(16, 1000) }));
+  // The layout takes at most 26 messages per 10 s of its own, and the ledger in requests.ts keeps
+  // it out of the room reads, keys and user actions need.
+  if (!link)
+    links.set(
+      store,
+      (link = { known: new Map(), hold: budget.limiter(16, 1000), spend: budget.spend }),
+    );
   return link;
 }
 function learn({ known }: Link, key: string, raw: unknown, tabs: unknown) {
@@ -161,8 +167,9 @@ export function followLayout(
   ready: () => boolean,
   current: () => Board,
   apply: (next: Board) => boolean,
+  budget = frameBudget,
 ) {
-  const link = linkOf(store);
+  const link = linkOf(store, budget);
   let pending = false,
     reading = false,
     disposed = false,
@@ -209,13 +216,13 @@ export function followLayout(
   };
 }
 
-export async function restore(store: Store, seed: Board): Promise<Board> {
+export async function restore(store: Store, seed: Board, budget = frameBudget): Promise<Board> {
   const key = layoutKey(seed);
   const [raw, tabs] = await Promise.all([store.get(key), store.get(tabsKey(key))]);
   if (raw !== null) {
     const parsed = readSnapshot(raw);
     if (!parsed) throw Error("Invalid saved layout");
-    learn(linkOf(store), key, raw, tabs);
+    learn(linkOf(store, budget), key, raw, tabs);
     return normalize({ ...parsed, groups: readTabs(tabs) });
   }
   const seen = new Set<string>();
@@ -234,8 +241,9 @@ type Save = { layout: string; tabs: string };
 
 // Start the first write immediately. While one is in flight or held back, only the newest board of
 // a layout waits. `flush` sends that one at once, for when the frame goes away.
-export function createWriter(store: Store) {
-  const { known, hold } = linkOf(store);
+export function createWriter(store: Store, budget = frameBudget) {
+  const link = linkOf(store, budget);
+  const { known, hold } = link;
   const running = new Map<string, Promise<void>>();
   const waiting = new Map<string, { save: Save; done: Promise<void> }>();
   function changes(key: string, { layout, tabs }: Save) {
@@ -284,7 +292,10 @@ export function createWriter(store: Store) {
     return next.done;
   }
   function flush() {
-    for (const [key, { save }] of waiting) start(key, save).catch(() => {});
+    for (const [key, { save }] of waiting) {
+      link.spend(changes(key, save).length);
+      start(key, save).catch(() => {});
+    }
   }
   return Object.assign(write, { flush });
 }

@@ -29,7 +29,7 @@ import { createTabMemory, surplus } from "./tab-state";
 import { createTabStrip, tabStripCss, type Tab } from "./tab-strip";
 import { element as el, markdownCss } from "./markdown";
 import { openFileError } from "./file-links";
-import { createLatest, limiter, readWithRetry, requestSlot, errorCode } from "./requests";
+import { createLatest, limiter, readWithRetry, requestSlot, retryAfter, errorCode } from "./requests";
 import {
   activateFile,
   fileMenuCss,
@@ -2745,7 +2745,7 @@ class Cell {
 
 let visibleKey: string | undefined;
 let visibleAt = 0;
-const visibleReport = createLatest(limiter(2, 5000));
+const visibleReport = createLatest(limiter(4, 500));
 function reportVisible() {
   const ids =
     muted || suspended() ? [] : cells.flatMap((c) => (c.id && !c.node.hidden ? [c.id] : []));
@@ -2756,10 +2756,15 @@ function reportVisible() {
   if (key === visibleKey && now - visibleAt < 10000) return;
   visibleKey = key;
   visibleAt = now;
-  const send = () =>
-    void orca.plugin.request("grid.visible", { ids }).catch(() => {
+  const send = async () => {
+    try {
+      await orca.plugin.request("grid.visible", { ids });
+    } catch (error) {
+      // A refusal is no failure: the newest report goes again by itself.
+      if (retryAfter(error) !== undefined) throw error;
       if (visibleKey === key && visibleAt === now) visibleKey = undefined;
-    });
+    }
+  };
   if (ids.length) visibleReport.send(send);
   else visibleReport.now(send);
 }

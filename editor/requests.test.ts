@@ -1,15 +1,15 @@
 import { assert, test } from "orca/testing";
-import { createLatest, createPacer, errorCode, readWithRetry } from "./requests";
+import { createBudget, errorCode, readWithRetry } from "./requests";
 import { describeError } from "./protocol";
 
 test("six busy chats leave room for file and send actions in every 10-second window", async () => {
   let now = 0;
-  const take = createPacer(
+  const take = createBudget(
     () => now,
     async (ms) => {
       now += ms;
     },
-  );
+  ).requestSlot;
   const calls: number[] = [];
   for (let i = 0; i < 720; i++) {
     if (i === 200) now += 60000;
@@ -24,12 +24,12 @@ test("six busy chats leave room for file and send actions in every 10-second win
 test("six history, model and draft reads allow an immediate switch within the host budget", async () => {
   let now = 20;
   const times: number[] = [];
-  const take = createPacer(
+  const take = createBudget(
     () => now,
     async (delay) => {
       now += delay;
     },
-  );
+  ).requestSlot;
   const burst = async (count: number) => {
     for (let i = 0; i < count; i++) {
       await take();
@@ -54,7 +54,7 @@ test("suspended readers resume in order without dispatching their full backlog",
   const order: number[] = [];
   const admissions: number[] = [];
   let suspended = false;
-  const take = createPacer(
+  const take = createBudget(
     () => now,
     async (ms) => {
       if (!suspended) {
@@ -62,7 +62,7 @@ test("suspended readers resume in order without dispatching their full backlog",
         suspended = true;
       } else now += ms;
     },
-  );
+  ).requestSlot;
   await Promise.all(
     Array.from({ length: 128 }, async (_, i) => {
       await take();
@@ -151,30 +151,41 @@ test("unrelated failures do not report a CLI outage", () => {
 });
 
 test("only the newest of a quick series of reports goes out, and leaving the screen does not wait", async () => {
-  const admit: (() => void)[] = [];
-  const slot = () => new Promise<void>((resolve) => admit.push(resolve));
-  const latest = createLatest(undefined, slot);
+  let wait = 0;
   const sent: string[] = [];
-  const settle = () => new Promise((resolve) => setTimeout(resolve));
-  for (const id of ["a", "b", "c"]) latest.send(() => sent.push(id));
-  assert.equal(admit.length, 1);
-  admit[0]();
-  await settle();
-  assert.deepEqual(sent, ["c"]);
+  const latest = createBudget().createLatest(() => wait);
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+  };
+  const report = (id: string, error?: unknown) => async () => {
+    sent.push(id);
+    if (error) throw error;
+  };
+  latest.send(report("at once"));
+  assert.deepEqual(sent, ["at once"]);
 
-  latest.send(() => sent.push("late"));
-  latest.now(() => sent.push("gone"));
-  latest.send(() => sent.push("back"));
-  admit.slice(1).forEach((open) => open());
+  wait = 1;
+  for (const id of ["a", "b", "c"]) latest.send(report(id));
+  assert.deepEqual(sent, ["at once"]);
+  wait = 0;
   await settle();
-  assert.deepEqual(sent, ["c", "gone", "back"]);
+  assert.deepEqual(sent, ["at once", "c"]);
 
-  const waits = [0, 500];
-  const first = createLatest(() => waits.shift()!, slot);
-  first.send(() => sent.push("at once"));
-  first.send(() => sent.push("too soon"));
-  assert.equal(sent.at(-1), "at once");
-  admit.at(-1)!();
+  wait = 1;
+  latest.send(report("late"));
+  latest.now(report("gone"));
   await settle();
-  assert.equal(sent.at(-1), "too soon");
+  assert.deepEqual(sent, ["at once", "c", "gone"]);
+
+  latest.send(report("waiting"));
+  latest.flush();
+  assert.equal(sent.at(-1), "waiting");
+
+  wait = 0;
+  latest.send(report("refused", { code: "rate_limited" }));
+  await settle();
+  assert.equal(sent.filter((id) => id === "refused").length, 3);
+  latest.send(report("failed", new Error("offline")));
+  await settle();
+  assert.equal(sent.filter((id) => id === "failed").length, 1);
 });

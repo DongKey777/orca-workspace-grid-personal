@@ -1,5 +1,5 @@
 import type { QuietChat, QuietStatus } from "./protocol";
-import { createLatest } from "./requests";
+import { createLatest, limiter, retryAfter } from "./requests";
 import { newId } from "./sync";
 
 type Pane = QuietChat & { stream: HTMLElement };
@@ -40,7 +40,8 @@ export function visibleWorkspaces(stage: HTMLElement, panes: () => Pane[]) {
   let heartbeat: number | undefined;
   let retry: number | undefined;
   let attempt = 0;
-  const latest = createLatest();
+  // A chat that becomes visible is reported within about a second, and a run of changes coalesces.
+  const latest = createLatest(limiter(4, 500));
 
   const observed = new Map<HTMLElement, boolean>();
   const intersections = new IntersectionObserver((entries) => {
@@ -93,10 +94,16 @@ export function visibleWorkspaces(stage: HTMLElement, panes: () => Pane[]) {
     last = key;
     const turn=++seq, generation=revision;
     const current = () => !signal.aborted && turn===seq && generation===revision && !saving && status?.enabled;
-    const send = () => void orca.plugin.request("grid.quiet",{action:"report",frame,seq:turn,focused,chats}).then(
-      value=>{ if(current()) accept(value); },
-      ()=>{ if(current()) accept({ enabled:true, issue:key ? "unavailable" : "restore" }); },
-    );
+    const send = async () => {
+      try {
+        const value = await orca.plugin.request("grid.quiet",{action:"report",frame,seq:turn,focused,chats});
+        if (current()) accept(value);
+      } catch (error) {
+        // A refusal is no outage: the newest report goes again by itself.
+        if (retryAfter(error) !== undefined) throw error;
+        if (current()) accept({ enabled:true, issue:key ? "unavailable" : "restore" });
+      }
+    };
     if (active()) latest.send(send);
     else latest.now(send);
   }

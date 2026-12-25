@@ -1,75 +1,148 @@
-// Orca allows 120 frame messages per sliding 10 s window. Reserve 28 for
-// interactive actions, storage and the host heartbeat.
+// Orca refuses a frame's messages above 120 per sliding 10 s with `rate_limited`. Every request,
+// storage call and cancel counts, and so do two messages per keydown with ⌘ or ⌃ that Orca posts
+// itself. One ledger per frame counts them all.
+const LIMIT = 120;
+const WINDOW = 10_000;
+// What chat reads may take of it. The rest carries saves, reports, keys and what the user starts.
+const READS = 92;
+// Left for the chord the user is about to press and the action it starts.
+const SPARE = 8;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-export function createPacer(now = () => performance.now(), sleep = pause) {
+
+export function createBudget(now = () => performance.now(), sleep = pause) {
   const interval = 134;
   const burst = 24;
-  const admissions = new Float64Array(92).fill(-Infinity);
+  // When the last LIMIT messages went out. Orca refuses anything above that, so older ones never
+  // decide anything.
+  const sent = new Float64Array(LIMIT).fill(-Infinity);
   let oldest = 0;
-  let next = -Infinity;
+  let pace = -Infinity;
   let pending = Promise.resolve();
-  const acquire = async () => {
-    const earliest = Math.max(next, admissions[oldest] + 10_000);
-    let time = now();
-    // Check the time again after sleep. A suspended tab must not flush its
-    // entire backlog when macOS wakes up.
-    while (time < earliest) {
-      await sleep(earliest - time);
-      time = now();
+  function record(at: number, count: number) {
+    for (let i = 0; i < count; i++) {
+      sent[oldest] = at;
+      oldest = (oldest + 1) % LIMIT;
     }
-    admissions[oldest] = time;
-    oldest = (oldest + 1) % admissions.length;
-    next = Math.max(next, time - (burst - 1) * interval) + interval;
-  };
-  // Serialize admission only. A slow session never holds up other responses.
-  return () => (pending = pending.then(acquire));
-}
-export const requestSlot = createPacer();
-
-/** For messages outside that pace: `burst` at once, then one per `interval` ms. */
-export function limiter(burst: number, interval: number) {
-  let spent = 0;
-  // Returns 0 when `count` messages may go out now and leave `keep`, else how long to wait.
-  return (count = 1, keep = 0) => {
-    const now = performance.now();
-    const next = Math.max(spent, now) + count * interval;
-    const wait = Math.max(0, next + (keep - burst) * interval - now);
-    if (!wait) spent = next;
-    return wait;
-  };
-}
-
-/**
- * For reports that can change faster than Orca takes them. What `spare` lets through goes out at
- * once. Otherwise the newest one waits for a slot, ahead of any read asked for later.
- */
-export function createLatest(spare?: () => number, slot: () => Promise<void> = requestSlot) {
-  let next: (() => void) | undefined;
-  function run() {
-    const newest = next;
-    next = undefined;
-    newest?.();
   }
+  /** Ms until `count` more messages fit below `cap`, 0 when they fit now. */
+  function until(count: number, cap: number, at: number) {
+    const rank = Math.min(LIMIT, Math.max(1, cap - count + 1));
+    return Math.max(0, sent[(oldest - rank + LIMIT) % LIMIT] + WINDOW - at);
+  }
+  const acquire = async () => {
+    for (;;) {
+      const time = now();
+      const wait = Math.max(pace - time, until(1, READS, time));
+      // Check the time again after sleep. A suspended tab must not flush its entire backlog when
+      // macOS wakes up, and anything else may have spent meanwhile.
+      if (wait > 0) {
+        await sleep(wait);
+        continue;
+      }
+      record(time, 1);
+      pace = Math.max(pace, time - (burst - 1) * interval) + interval;
+      return;
+    }
+  };
+  /** Records messages that left without waiting, the keys Orca posts included. */
+  const spend = (count = 1) => record(now(), count);
+
+  /**
+   * For messages that must not wait behind a read: `burst` at once, then one per `interval` ms,
+   * and never into the room the budget keeps for everything else. Returns 0 when `count` more may
+   * go out now and leave `keep` of both, and reserves them for the caller. Otherwise the ms to wait.
+   */
+  function limiter(burst: number, interval: number) {
+    let spent = 0;
+    return (count = 1, keep = 0) => {
+      const at = now();
+      const next = Math.max(spent, at) + count * interval;
+      const wait = Math.max(
+        next + (keep - burst) * interval - at,
+        until(count, LIMIT - SPARE - keep, at),
+      );
+      if (wait > 0) return wait;
+      spent = next;
+      record(at, count);
+      return 0;
+    };
+  }
+
+  /**
+   * For a report or save whose newest value is the only one that matters. It leaves as soon as
+   * `rate` allows, never behind a read. A refusal costs nothing, so the newest value goes again.
+   */
+  function createLatest(rate: () => number) {
+    let newest: (() => Promise<unknown>) | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let refusals = 0;
+    function flush() {
+      const report = newest;
+      if (!report) return;
+      clearTimeout(timer);
+      timer = undefined;
+      newest = undefined;
+      spend();
+      void report().catch(() => {});
+    }
+    function run() {
+      timer = undefined;
+      if (!newest) return;
+      const wait = rate();
+      if (wait) {
+        timer = setTimeout(run, wait);
+        return;
+      }
+      const report = newest;
+      newest = undefined;
+      void report().catch((error) => {
+        const again = retryAfter(error);
+        if (again === undefined || newest || timer !== undefined || ++refusals > 2) return;
+        newest = report;
+        timer = setTimeout(run, again);
+      });
+    }
+    return {
+      send(report: () => Promise<unknown>) {
+        newest = report;
+        refusals = 0;
+        if (timer === undefined) run();
+      },
+      /** Sends what waits at once, for when the frame goes away. */
+      flush,
+      /** Replaces what waits and sends it at once. */
+      now(report: () => Promise<unknown>) {
+        newest = report;
+        flush();
+      },
+    };
+  }
+
   return {
-    send(report: () => void) {
-      const waiting = !!next;
-      next = report;
-      if (waiting) return;
-      if (spare?.() === 0) run();
-      else void slot().then(run);
-    },
-    now(report: () => void) {
-      next = report;
-      run();
-    },
+    // Serialize admission only. A slow session never holds up other responses.
+    requestSlot: () => (pending = pending.then(acquire)),
+    spend,
+    limiter,
+    createLatest,
   };
 }
+export const frameBudget = createBudget();
+export const { requestSlot, spend, limiter, createLatest } = frameBudget;
 
 export function errorCode(error: unknown) {
   const failure = error as { code?: string; message?: string } | undefined;
   // Orca wraps worker codes outside its panel allowlist in action_failed.
   if (failure?.code === "action_failed" && failure.message === "stale_skill") return "stale_skill";
   return failure?.code;
+}
+
+/** How long Orca asks a refused message to wait, or nothing when it failed for another reason. */
+export function retryAfter(error: unknown) {
+  if (errorCode(error) !== "rate_limited") return;
+  const hint = (error as { retryAfterMs?: number }).retryAfterMs;
+  return typeof hint === "number" && Number.isFinite(hint)
+    ? Math.max(0, Math.min(10000, hint)) + 30
+    : 0;
 }
 
 // Read-only calls only. A lost reply to a send, save or tool action does not
@@ -82,18 +155,14 @@ export async function readWithRetry<T>(run: () => Promise<T>, wait = pause): Pro
       const code = errorCode(error);
       const message = (error as { message?: string })?.message;
       if (message === "file_missing" || message === "image_unavailable") throw error;
-      const limited = code === "rate_limited";
+      const again = retryAfter(error);
+      const limited = again !== undefined;
       if (
         attempt >= (limited ? 2 : 1) ||
         (!limited && code !== "unavailable" && code !== "action_failed" && code !== "timeout")
       )
         throw error;
-      const retry = (error as { retryAfterMs?: number }).retryAfterMs;
-      const hint =
-        limited && typeof retry === "number" && Number.isFinite(retry)
-          ? Math.max(0, Math.min(10000, retry)) + 30
-          : 0;
-      await wait(Math.max(hint, limited ? 450 * 2 ** attempt : 300));
+      await wait(Math.max(again ?? 0, limited ? 450 * 2 ** attempt : 300));
     }
   }
 }
