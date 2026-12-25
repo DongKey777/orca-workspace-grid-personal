@@ -10,7 +10,6 @@ import { rasterMimeType } from "./raster-type.mjs";
 export const maxBytes = 512 * 1024;
 const revisionKey = randomBytes(32);
 const privateParts = new Set([
-  ".git",
   ".ssh",
   ".gnupg",
   ".aws",

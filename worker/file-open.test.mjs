@@ -1474,6 +1474,38 @@ test("Markdown, large HTML and PDF in a chat resolve through Orca to their own w
     );
   }));
 
+test("a draft under .git opens for editing and launches like any other document", async () => {
+  const draft = ".git/local-drafts/PR 초안.md";
+  const write = async (root) => {
+    const path = join(root, draft);
+    await mkdir(join(root, ".git/local-drafts"), { recursive: true });
+    await writeFile(path, "# 초안");
+    return path;
+  };
+  await fixture(async ({ root, action, calls, grid, scope }) => {
+    const path = await write(root);
+    const side = (href) =>
+      grid.openFile({ id, scope, href, destination: "side" }, undefined, "panel");
+    const file = await side(draft);
+    assert.equal(file.text, "# 초안");
+    assert.ok(file.revision);
+    await action("system", draft);
+    assert.deepEqual(calls.at(-1), ["launch", path]);
+    await writeFile(join(root, ".git-credentials"), "private");
+    assert.equal((await side(".git-credentials")).reason, "private");
+  });
+  await outsideLinks(async ({ open, owner, item, grid, panel }) => {
+    const path = await write(owner.path);
+    item.revision++;
+    item.body.blocks[0].text = "[초안](" + path + ")";
+    await grid.read({ id }, undefined, panel);
+    const file = await open(path);
+    assert.equal(file.text, "# 초안");
+    assert.ok(file.revision);
+    assert.equal((await open(path, "info")).system, true);
+  });
+});
+
 test("a file outside all projects uses the host grant only inside the worker", () =>
   outsideLinks(async ({ open, outside, save, writes, env }) => {
     const file = await open(outside);
