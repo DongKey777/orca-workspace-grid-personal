@@ -36,6 +36,13 @@ const leaf = [
   h.slice(20, 32),
 ].join("-");
 
+async function workspaceChunk(root, selector, args) {
+  assert.equal(args.worktree, selector);
+  const data = await readFile(join(root, args.relativePath));
+  const part = data.subarray(args.offset, args.offset + args.length);
+  return { contentBase64: part.toString("base64"), bytesRead: part.length, eof: args.offset + part.length >= data.length };
+}
+
 async function fixture(run, mode = "git") {
   const base = await realpath(await mkdtemp(join(tmpdir(), "grid-files-")));
   try {
@@ -61,6 +68,11 @@ async function fixture(run, mode = "git") {
     const result = { opened: true, worktree: worktreeId, browserPageId: "page-a" };
     const native = async (owner, method, args) => {
       assert.equal(owner, "runtime");
+      if (method === "files.readChunk") {
+        const selector = worktree.identity ? "identity:" + worktree.identity.key : "id:" + worktree.id;
+        const chunk = await workspaceChunk(root, selector, args);
+        return result.onReadChunk ? result.onReadChunk(chunk, args) : chunk;
+      }
       if (method === "files.writeIfUnchanged") {
         calls.push(["write", args]);
         return result.write(args);
@@ -609,6 +621,38 @@ test("side previews return UTF-8 text, relative path and position without openin
     assert.ok(calls.every(([command]) => command === "worktree"));
   }, "instance"));
 
+test("Orca 1.4.310 and 1.4.311 chunks preserve split Korean text, BOM and CRLF", () =>
+  fixture(async ({ root, open, result }) => {
+    const path = join(root, "two-parts.md");
+    const boundary = 192 * 1024;
+    const text = "x".repeat(boundary - 4) + "한글\r\n";
+    const original = "\uFEFF" + text;
+    await writeFile(path, original);
+    for (const metadata of [{}, { size: Buffer.byteLength(original), ctime: 10, mtime: 11 }]) {
+      const offsets = [];
+      result.onReadChunk = (chunk, args) => {
+        offsets.push(args.offset);
+        return { ...chunk, ...metadata };
+      };
+      assert.equal((await open("two-parts.md", { destination: "side" })).text, text);
+      assert.deepEqual(offsets, [0, boundary]);
+    }
+  }));
+
+test("a preview stops when a workspace file changes during a chunked read", () =>
+  fixture(async ({ root, open, result }) => {
+    const path = join(root, "changes.txt");
+    const size = 220000;
+    await writeFile(path, "a".repeat(size));
+    result.onReadChunk = async (chunk, { offset }) => {
+      if (offset === 0) await writeFile(path, "b".repeat(size));
+      return chunk;
+    };
+    await assert.rejects(open("changes.txt", { destination: "side" }), /file_unavailable/);
+    result.onReadChunk = (chunk, { offset }) => ({ ...chunk, size, mtime: offset, ctime: 42 });
+    await assert.rejects(open("changes.txt", { destination: "side" }), /file_unavailable/);
+  }));
+
 test("side preview identifies raster bytes, rejects binary and bounds decoded dimensions", () =>
   fixture(async ({ root, action, calls }) => {
     const content =
@@ -1027,6 +1071,7 @@ function outsideChange(run) {
     const native = async (_, method, args) => {
       if (method === "agentSession.history") return { ok: true, page };
       if (method === "agentSession.item") return { item: records.get(args.itemId) };
+      if (method === "files.readChunk") return workspaceChunk(folder, "id:" + owner.id, args);
       assert.equal(method, "files.writeIfUnchanged");
       assert.equal(args.worktree, "id:" + owner.id);
       assert.equal(args.relativePath, "설계 사례.md");
@@ -1244,6 +1289,7 @@ async function outsideLinks(run) {
       pdf = join(remote, "자료 (최종).pdf");
     const outside = join(base, "외부 파일.md");
     const neighbor = join(remote, "neighbor.md");
+    await writeFile(join(root, "자료 (최종).md"), "다른 워크트리의 같은 이름");
     await writeFile(doc, "# First");
     await writeFile(html, "<h1>Two</h1>" + " ".repeat(2800000));
     await writeFile(pdf, "%PDF-1.7\n");
@@ -1277,6 +1323,7 @@ async function outsideLinks(run) {
     const env = { owner, source: worktree, readonly: false };
     const native = async (_, method, args) => {
       calls.push(method);
+      if (method === "files.readChunk") return workspaceChunk(remote, "id:" + owner.id, args);
       if (method === "agentSession.history") return { ok: true, page };
       if (method === "agentSession.item")
         return { item: args.itemId === item.itemId ? item : undefined };
@@ -1474,148 +1521,4 @@ test("only a cited path from the same panel, current chat and local host may cro
     item.revision++;
     item.body.blocks[0].text = "Removed";
     await assert.rejects(open(doc));
-  }));
-
-async function gitDraft(run) {
-  await fixture(async ({ root, base, scope, worktree, page }) => {
-    const draft = ".git/notes/pr.md";
-    const path = join(root, draft);
-    await mkdir(join(root, ".git/notes"), { recursive: true });
-    await writeFile(path, "# Review");
-    const other = { path: join(base, "other"), hostId: "local" };
-    other.id = "other::" + other.path;
-    const outside = join(other.path, draft);
-    await mkdir(join(other.path, ".git/notes"), { recursive: true });
-    await writeFile(outside, "External draft");
-    const state = { verified: true, approved: true };
-    const native = async (_, method) => {
-      if (method === "agentSession.history") return { ok: true, page };
-      assert.equal(method, "files.resolveTerminalPath");
-      if (!state.approved) return { exists: false };
-      return {
-        exists: true,
-        isDirectory: false,
-        worktree: other.id,
-        relativePath: draft,
-        absolutePath: outside,
-        openTarget: {
-          provider: "local",
-          kind: "worktree-file",
-          absolutePath: outside,
-          relativePath: draft,
-        },
-      };
-    };
-    const cli = async (args) => {
-      assert.equal(args[0], "worktree");
-      return { worktree: args[3] === "id:" + other.id ? other : worktree };
-    };
-    const launches = [];
-    const options = {
-      caller: "grid",
-      changes: { messages: { verify: async () => state.verified } },
-      launch: async (args, _signal, _location, verify) => {
-        await verify();
-        launches.push(args);
-      },
-    };
-    const target = async () => ({ sessionId, runtimeId: "runtime", worktreeId: worktree.id });
-    const request = (destination, fields = {}) =>
-      openChatFile(
-        { id, scope, fromMessage: "item", href: draft, destination, ...fields },
-        undefined,
-        target,
-        native,
-        cli,
-        options,
-      );
-    await run({ path, outside, root, state, request, launches, options });
-  });
-}
-
-test("a cited Git Markdown document is read-only and opens once per confirmation", () =>
-  gitDraft(async ({ request, path, launches }) => {
-    const preview = await request("side");
-    assert.equal(preview.text, "# Review");
-    assert.equal(preview.protectedDocument, true);
-    assert.equal((await request("info")).protectedDocument, true);
-    assert.equal((await request("side", { fromMessage: undefined })).reason, "private");
-    assert.equal((await readSideFile({ path, relative: ".git/notes/pr.md" })).preview.reason, "private");
-    assert.equal(preview.revision, undefined);
-    assert.deepEqual(await request("head"), { head: "unavailable" });
-    const { confirmation, path: shown } = await request("system");
-    assert.equal(shown, path);
-    assert.ok(confirmation);
-    assert.deepEqual(launches, []);
-    await request("system", { confirmation });
-    await assert.rejects(request("system", { confirmation }), /conflict/);
-    assert.deepEqual(launches, [[path]]);
-  }));
-
-test("a changed file, caller, citation or target cannot use the previous confirmation", () =>
-  gitDraft(async ({ request, path, options, launches }) => {
-    for (const fields of [{ href: "a b.md" }, { fromMessage: "other" }, {}]) {
-      const { confirmation } = await request("system");
-      if (!Object.keys(fields).length) options.caller = "other";
-      await assert.rejects(request("system", { ...fields, confirmation }), /conflict/);
-    }
-    const { confirmation } = await request("system");
-    await writeFile(path, "new draft");
-    await assert.rejects(request("system", { confirmation }), /conflict/);
-    assert.deepEqual(launches, []);
-  }));
-
-test("uncited documents, Git internals, private files and indirect paths stay restricted", () =>
-  gitDraft(async ({ request, state, path, root, launches }) => {
-    state.verified = false;
-    await assert.rejects(request("system"), /file_unsupported/);
-    state.verified = true;
-    for (const destination of ["finder", "editor", "browser"])
-      await assert.rejects(request(destination), /file_unsupported/);
-    for (const name of ["refs", "objects", "hooks", "logs", "worktrees", ".ssh", ".codex"]) {
-      await mkdir(join(root, ".git", name));
-      const href = ".git/" + name + "/file.md";
-      await writeFile(join(root, href), "private");
-      await assert.rejects(request("system", { href }), /file_unsupported/);
-    }
-    for (const name of ["config", "HEAD", "notes/.env.md", "notes/credentials.md", "notes/a.txt"]) {
-      const href = ".git/" + name;
-      await writeFile(join(root, href), "private");
-      await assert.rejects(request("system", { href }), /file_unsupported/);
-    }
-    await symlink(join(root, "a b.md"), path + ".alias.md");
-    await assert.rejects(request("side", { href: path + ".alias.md" }), /file_unsupported/);
-    await symlink(path, path + ".md");
-    await assert.rejects(request("system", { href: path + ".md" }), /file_unsupported/);
-    await chmod(path, 0o755);
-    await assert.rejects(request("system"), /file_unsupported/);
-    await chmod(path, 0o600);
-    for (const body of [
-      "a\0b",
-      "x".repeat(5000) + "-----BEGIN " + "PRIVATE KEY-----",
-      "a".repeat(524289),
-    ]) {
-      await writeFile(path, body);
-      await assert.rejects(request("system"), /file_unsupported/);
-    }
-    await writeFile(path, "review");
-    await link(path, path + ".other");
-    await assert.rejects(request("system"), /file_unsupported/);
-    assert.deepEqual(launches, []);
-  }));
-
-test("Git drafts in another local workspace require a verified citation and Orca approval", () =>
-  gitDraft(async ({ request, state, outside: href, launches }) => {
-    state.verified = false;
-    await assert.rejects(request("side", { href }), /file_outside|file_unsupported/);
-    state.verified = true;
-    state.approved = false;
-    await assert.rejects(request("system", { href }), /file_missing|file_outside/);
-    state.approved = true;
-    const preview = await request("side", { href });
-    assert.equal(preview.text, "External draft");
-    assert.equal(preview.revision, undefined);
-    const { confirmation } = await request("system", { href });
-    await request("system", { href, confirmation });
-    assert.deepEqual(launches, [[href]]);
   }));

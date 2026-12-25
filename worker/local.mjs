@@ -37,6 +37,7 @@ const methods = new Set([
   "agentSessionAttachment.read",
   "agentSessionAttachment.readTextChunk",
   "files.readChatImage",
+  "files.readChunk",
   "files.resolveTerminalPath",
   "files.writeTerminalArtifact",
   "files.writeIfUnchanged",

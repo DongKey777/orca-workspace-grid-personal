@@ -57,48 +57,10 @@ export function sensitive(path) {
 export async function privatePaths(paths, attachment = false) {
   if (attachment) return paths.some((path) => sensitive(basename(path)));
   if (paths.some(sensitive)) return true;
-  return inProfile(paths);
-}
-
-async function inProfile(paths) {
   const profile = process.env.ORCA_USER_DATA_PATH;
   if (!profile) return false;
   const owner = await realpath(profile);
   return paths.some((path) => path === owner || path.startsWith(owner + "/"));
-}
-
-// Only documents in a user directory under .git, never Git's own stores.
-// Check every other sensitive component and the original profile boundary.
-const gitStores = new Set([
-  "branches",
-  "hooks",
-  "info",
-  "logs",
-  "lost-found",
-  "modules",
-  "objects",
-  "refs",
-  "rebase-apply",
-  "rebase-merge",
-  "reftable",
-  "remotes",
-  "rr-cache",
-  "sequencer",
-  "svn",
-  "worktrees",
-  "lfs",
-  "annex",
-  "filter-repo",
-  "fsmonitor--daemon",
-]);
-
-export async function isGitDocumentPath(path) {
-  if (!/\.md$/i.test(path) || !path.includes("/.git/")) return false;
-  const [, tail] = path.split("/.git/");
-  const parts = tail.normalize("NFKC").toLowerCase().split("/");
-  if (parts.length < 2 || parts.some((part) => part.startsWith(".")) || gitStores.has(parts[0]))
-    return false;
-  return !sensitive(path.replace("/.git/", "/")) && !(await inProfile([path]));
 }
 
 export const containsPrivateKey = (text) => /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/.test(text);
@@ -130,27 +92,20 @@ export function sameFile(a, b) {
   );
 }
 
-export async function readVerifiedBytes(path, before, signal, limit, offset = 0) {
+async function withVerifiedFile(path, before, signal, read) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     async function verify() {
       signal?.throwIfAborted();
-      const opened = await handle.stat({ bigint: true });
       if (
-        !sameFile(before, opened) ||
+        !sameFile(before, await handle.stat({ bigint: true })) ||
         (await realpath(path)) !== path ||
         !sameFile(before, await lstat(path, { bigint: true }))
       )
         throw Error("file_changed");
     }
     await verify();
-    const data = Buffer.alloc(Math.min(limit, Number(before.size) - offset));
-    for (let at = 0; at < data.length;) {
-      signal?.throwIfAborted();
-      const { bytesRead } = await handle.read(data, at, data.length - at, offset + at);
-      if (!bytesRead) throw Error("file_changed");
-      at += bytesRead;
-    }
+    const data = await read(handle);
     await verify();
     return data;
   } finally {
@@ -158,7 +113,55 @@ export async function readVerifiedBytes(path, before, signal, limit, offset = 0)
   }
 }
 
-export async function readSideFile(target, signal, grant, { attachment = false } = {}) {
+export function readVerifiedBytes(path, before, signal, limit, offset = 0) {
+  return withVerifiedFile(path, before, signal, async (handle) => {
+    const data = Buffer.alloc(Math.min(limit, Number(before.size) - offset));
+    for (let at = 0; at < data.length;) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(data, at, data.length - at, offset + at);
+      if (!bytesRead) throw Error("file_changed");
+      at += bytesRead;
+    }
+    return data;
+  });
+}
+
+// 1.4.310 returns only bytes and EOF. Both versions use the same local file
+// identity checks around the whole read, including when the preview is read-only.
+async function readWorkspaceBytes(size, readChunk, signal) {
+  const bytes = Buffer.alloc(size);
+  const chunkBytes = 192 * 1024;
+  let offset = 0;
+  let first;
+  for (;;) {
+    signal?.throwIfAborted();
+    const chunk = await readChunk(offset, chunkBytes);
+    const { contentBase64, bytesRead, eof } = chunk;
+    if (
+      !Number.isSafeInteger(bytesRead) || bytesRead < 0 || bytesRead > chunkBytes ||
+      offset + bytesRead > size || typeof eof !== "boolean" || (!bytesRead && !eof) ||
+      typeof contentBase64 !== "string" || contentBase64.length !== 4 * Math.ceil(bytesRead / 3)
+    )
+      throw Error("invalid_chunk");
+    first ??= chunk;
+    if (
+      (chunk.size !== undefined && chunk.size !== size) ||
+      first.size !== chunk.size || first.mtime !== chunk.mtime || first.ctime !== chunk.ctime
+    )
+      throw Error("file_changed");
+    const part = Buffer.from(contentBase64, "base64");
+    if (part.length !== bytesRead || part.toString("base64") !== contentBase64)
+      throw Error("invalid_chunk");
+    bytes.set(part, offset);
+    offset += bytesRead;
+    if (eof) {
+      if (offset !== size) throw Error("file_changed");
+      return bytes;
+    }
+  }
+}
+
+export async function readSideFile(target, signal, grant, { attachment = false, readChunk } = {}) {
   const { path } = target;
   const label = attachment ? { path: basename(path), relative: basename(path) } : target;
   const unsupported = (reason) => ({ preview: { ...label, kind: "unsupported", reason } });
@@ -167,13 +170,16 @@ export async function readSideFile(target, signal, grant, { attachment = false }
   if (!before.isFile()) throw Object.assign(Error("file_missing"), { code: "ENOENT" });
   if (before.nlink !== 1n) return unsupported("private");
   if (before.size > maxBytes) return unsupported("large");
-  const data = await readVerifiedBytes(path, before, signal, maxBytes);
+  const textPath =
+    /\.svg$/i.test(path) || ["text", "csv"].includes(nativeChatAttachmentPreviewKind(path));
+  const data =
+    readChunk && textPath
+      ? await withVerifiedFile(path, before, signal, () =>
+          readWorkspaceBytes(Number(before.size), readChunk, signal),
+        )
+      : await readVerifiedBytes(path, before, signal, maxBytes);
   const preview = { ...label, ...contents(data) };
-  if (
-    preview.kind === "text" &&
-    !/\.svg$/i.test(path) &&
-    !["text", "csv"].includes(nativeChatAttachmentPreviewKind(path))
-  )
+  if (preview.kind === "text" && !textPath)
     return unsupported("binary");
   if (
     preview.reason === "binary" &&

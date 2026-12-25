@@ -1,18 +1,11 @@
 import { element as el } from "./markdown";
-import { confirmFile } from "./file-edit";
 import { glyph } from "./glyph";
 import { copyText } from "./clipboard";
 import { readWithRetry } from "./requests";
 import { fileName, type FileOpenHint, type FileSource } from "./side-file";
 import { openDraftCopy } from "./upload";
 
-export type FileInfo = {
-  path: string;
-  system: boolean;
-  html: boolean;
-  reveal?: boolean;
-  protectedDocument?: true;
-};
+export type FileInfo = { path: string; system: boolean; html: boolean; reveal?: boolean };
 export type FileGesture = MouseEvent | KeyboardEvent;
 export function markdownPreviewGesture(event: FileGesture) {
   return (
@@ -58,30 +51,13 @@ function action(label: string, run: () => void, path?: string) {
   return button;
 }
 
-export async function fileRequest(
+export function fileRequest(
   source: FileSource,
   destination: Exclude<FileDestination, "editor"> | "info",
-  current: () => boolean = () => true,
 ) {
-  if ("key" in source)
-    return orca.plugin.request("grid.attachmentAction", { key: source.key, destination });
-  const result = await orca.plugin.request("grid.openFile", { ...source, destination });
-  if (!("confirmation" in result)) return result;
-  if (destination !== "system" || !current() || document.querySelector("dialog[open]"))
-    throw Error("conflict");
-  const choice = await confirmFile(
-    "보호된 폴더의 문서를 열까요?",
-    "경로를 확인해 주세요. 이번 한 번만 기본 앱으로 열어요.",
-    "기본 앱으로 열기",
-    undefined,
-    result.path,
-  );
-  if (choice !== "ok" || !current()) return result;
-  return orca.plugin.request("grid.openFile", {
-    ...source,
-    destination,
-    confirmation: result.confirmation,
-  });
+  return "key" in source
+    ? orca.plugin.request("grid.attachmentAction", { key: source.key, destination })
+    : orca.plugin.request("grid.openFile", { ...source, destination });
 }
 
 export function activateFile(
@@ -110,7 +86,7 @@ export function activateFile(
   const name = "draft" in source ? source.draft.name : fileName(source);
   const html = /\.html?$/i.test(name);
   const externalAction = (destination: Exclude<FileDestination, "editor">) => {
-    if (!("draft" in source)) return fileRequest(source, destination, () => !!currentLink());
+    if (!("draft" in source)) return fileRequest(source, destination);
     return openDraftCopy(source, destination, async () => {
       if (!currentLink()) throw Error("conflict");
     });
@@ -337,7 +313,7 @@ function fileMenu(
       add(options.html ? "Orca 브라우저" : "파일 열기", primary, ["⌘", "Click"]);
       if (info.system)
         add(options.html ? "시스템 브라우저" : "기본 앱으로 열기", alternate, ["⇧", "⌘", "Click"]);
-      if (!info.protectedDocument) add("Finder에서 보기", "finder", []);
+      add("Finder에서 보기", "finder", []);
       if (options.draft)
         menu.append(el("small", "", "외부 앱과 Finder에서는 Orca에 저장한 첨부 사본을 열어요."));
       document.body.append(menu);

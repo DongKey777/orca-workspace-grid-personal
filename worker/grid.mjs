@@ -500,21 +500,8 @@ export function createGrid(
     return save(input, signal, caller);
   }
   async function openFile(input, signal, caller) {
-    validate(input, [
-      "id",
-      "scope",
-      "href",
-      "fromChange",
-      "fromMessage",
-      "destination",
-      "confirmation",
-    ]);
+    validate(input, ["id", "scope", "href", "fromChange", "fromMessage", "destination"]);
     check(signal);
-    if (
-      input.confirmation !== undefined &&
-      (typeof input.confirmation !== "string" || !NONCE.test(input.confirmation))
-    )
-      throw failure("invalid_params");
     return openChatFile(input, signal, targetFor, native, cli, { gridWorkspace, caller, changes });
   }
   async function reveal(input, signal) {

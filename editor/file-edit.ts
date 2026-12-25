@@ -174,13 +174,7 @@ export class WorkingCopy {
   }
 }
 
-export function confirmFile(
-  title: string,
-  message: string,
-  action: string,
-  discard?: string,
-  path?: string,
-) {
+export function confirmFile(title: string, message: string, action: string, discard?: string) {
   return new Promise<"ok" | "discard" | "cancel">((resolve) => {
     const prompt = document.createElement("dialog");
     prompt.className = "file-confirm";
@@ -189,12 +183,6 @@ export function confirmFile(
     heading.textContent = title;
     const description = document.createElement("p");
     description.textContent = message;
-    if (path) {
-      const file = document.createElement("code");
-      file.dir = "ltr";
-      file.textContent = path;
-      description.append(file);
-    }
     const buttons = document.createElement("div");
     const button = (label: string, value: string) => {
       const node = document.createElement("button");

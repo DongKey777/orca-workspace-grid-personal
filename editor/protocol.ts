@@ -139,11 +139,9 @@ declare module "orca" {
         fromChange?: true;
         fromMessage?: string;
         destination: FileDestination | "info" | "side" | "head";
-        confirmation?: string;
       };
       output:
         | FileInfo
-        | { confirmation: string; path: string }
         | SideFile
         | { opened: true }
         | { head: "tracked" | "untracked"; text: string }
