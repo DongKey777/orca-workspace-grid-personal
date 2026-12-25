@@ -1770,7 +1770,7 @@ async function run() {
       const original = orca.plugin.request;
       orca.plugin.request = async (method, args) => {
         const result = await original(method, args);
-        if (method !== "grid.read" || args.id !== "example-chat-1") return result;
+        if (method !== "grid.read" || args.id !== "example-chat-1" || testGrid.questionClosed) return result;
         return { ...result, version: "question", question: {
           key: "update-question", kind: "async",
           questions: [{ title: "파일 설명", options: [], multi: false, allowText: true }],
@@ -1786,7 +1786,18 @@ async function run() {
     assert.deepEqual(await actions(), []);
     await switchTo("Second");
     assert.equal(await answer.inputValue(), "작성 중인 답변");
-    await answer.fill("");
+    const setQuestion = (open) => page.evaluate((open) => {
+      testGrid.questionClosed = !open;
+      testGrid.changed({ ids: ["example-chat-1"] });
+    }, open);
+    await setQuestion(false);
+    await answer.waitFor({ state: "hidden" });
+    await setQuestion(true);
+    await answer.waitFor();
+    assert.equal(await answer.inputValue(), "작성 중인 답변");
+    // A closed question keeps its answer in case Orca returns it, but does not hold back the update.
+    await setQuestion(false);
+    await answer.waitFor({ state: "hidden" });
     await page.evaluate(() => {
       const original = orca.plugin.request;
       orca.plugin.request = async (method, args) => {

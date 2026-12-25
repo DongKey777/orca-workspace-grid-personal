@@ -24,7 +24,7 @@ export type QuestionPrompt = {
 };
 export type Answer = { selected: number[]; other?: string; attachments?: string[] };
 type Choice = { selected: number[]; text: string; typed: boolean; files?: Attachment[] };
-type Form = { index: number; choices: Choice[]; owner: string | null; initial: string[]; sent: boolean };
+type Form = { index: number; choices: Choice[]; owner: string | null; initial: string[]; closed: boolean };
 const draftForms = new Map<string, Form>();
 const check = "M20 6 9 17l-5-5";
 
@@ -52,7 +52,7 @@ export function answerValues(form: Choice[], questions?: Question[]): Answer[] {
 }
 
 function hasUnsentAnswer(form: Form) {
-  return !form.sent && form.choices.some((choice, index) =>
+  return !form.closed && form.choices.some((choice, index) =>
     choice.text !== form.initial[index] || choice.selected.length || choice.files?.length);
 }
 
@@ -60,9 +60,10 @@ export function pendingQuestionSession() {
   for (const form of draftForms.values()) if (hasUnsentAnswer(form)) return form.owner;
 }
 
-export function forgetClosedQuestions(owner: string, activeKey?: string) {
+// Keep the answer. A late rejection can bring the same question back.
+export function closeQuestions(owner: string, activeKey?: string) {
   for (const [key, form] of draftForms) {
-    if (form.owner === owner && key !== activeKey) draftForms.delete(key);
+    if (form.owner === owner && key !== activeKey) form.closed = true;
   }
 }
 
@@ -70,7 +71,7 @@ function formFor(prompt: QuestionPrompt, owner: string | null) {
   const saved = draftForms.get(prompt.key);
   if (saved) return saved;
   const form: Form = {
-    index: 0, owner, sent: false, initial: prompt.questions.map((q) => q.initialValue ?? ""),
+    index: 0, owner, closed: false, initial: prompt.questions.map((q) => q.initialValue ?? ""),
     choices: prompt.questions.map((q) => ({
       selected: [],
       text: q.initialValue ?? "",
@@ -256,7 +257,7 @@ export function createQuestions(
         );
       } else await submitAnswers();
       const submitted = draftForms.get(key);
-      if (submitted) submitted.sent = true;
+      if (submitted) submitted.closed = true;
       if (disposed || prompt?.key !== key) return;
       // Async sends can be rejected or withdrawn after the host receives them.
       if (action === "skip" || prompt.kind === "blocking") draftForms.delete(key);
@@ -568,7 +569,7 @@ export function createQuestions(
       }
       node.replaceChildren(heading, list, free, footer);
       form = formFor(next, session());
-      form.sent = false;
+      form.closed = false;
       draw();
       // Blocking questions replace the active composer. Async cards never steal focus.
       if (

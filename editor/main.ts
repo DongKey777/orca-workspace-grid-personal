@@ -5,7 +5,7 @@ import type { CommandTarget, SessionPart, SkillRef } from "./command-data";
 import { createFind, findCss } from "./find";
 import { restoreChat, backUpChat, flushChat } from "./chat-recovery";
 import { visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
-import { createQuestions, forgetClosedQuestions, pendingQuestionSession, questionCss, type QuestionPrompt } from "./questions";
+import { closeQuestions, createQuestions, pendingQuestionSession, questionCss, type QuestionPrompt } from "./questions";
 import { MAX_PANES } from "./tiling";
 import { layoutGrid, corner, geometry, minimum } from "./layout";
 import { neighbor } from "./geometry";
@@ -1946,7 +1946,7 @@ class Cell {
       this.live = !!data.live;
       this.promptSuggestion = data.promptSuggestion;
       // CLI-only history cannot tell us whether the native question has closed.
-      if (data.scope) forgetClosedQuestions(id, data.question?.key);
+      if (data.scope) closeQuestions(id, data.question?.key);
       this.question = data.question;
       this.turnKey = data.turnKey;
       this.observedState = data.state;

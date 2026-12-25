@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 aaaa97506cb7605f9a62d3466e6aa4cbcdd326202ce70b692ee9ba545784536b
-// Payload SHA-256 80cbed1e39931092ed5c55b93ecfb37860f10c79e51d0268544f85667854081e
+// Sources SHA-256 eb7b955eeaff07d93b05f17cf714b6f26310ccd1b25c247ee1bc89fa027173da
+// Payload SHA-256 67ded31ed406233fa9c3ecd2466d7d0fe43f005d3063abd8c5b9ab18b9f3a88d
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -7607,14 +7607,14 @@ function answerValues(form, questions) {
   });
 }
 function hasUnsentAnswer(form) {
-  return !form.sent && form.choices.some((choice, index) => choice.text !== form.initial[index] || choice.selected.length || choice.files?.length);
+  return !form.closed && form.choices.some((choice, index) => choice.text !== form.initial[index] || choice.selected.length || choice.files?.length);
 }
 function pendingQuestionSession() {
   for (const form of draftForms.values()) if (hasUnsentAnswer(form)) return form.owner;
 }
-function forgetClosedQuestions(owner, activeKey) {
+function closeQuestions(owner, activeKey) {
   for (const [key2, form] of draftForms) {
-    if (form.owner === owner && key2 !== activeKey) draftForms.delete(key2);
+    if (form.owner === owner && key2 !== activeKey) form.closed = true;
   }
 }
 function formFor(prompt, owner) {
@@ -7623,7 +7623,7 @@ function formFor(prompt, owner) {
   const form = {
     index: 0,
     owner,
-    sent: false,
+    closed: false,
     initial: prompt.questions.map((q) => q.initialValue ?? ""),
     choices: prompt.questions.map((q) => ({
       selected: [],
@@ -7769,7 +7769,7 @@ function createQuestions(current, send, refresh, session = () => null) {
         );
       } else await submitAnswers();
       const submitted = draftForms.get(key2);
-      if (submitted) submitted.sent = true;
+      if (submitted) submitted.closed = true;
       if (disposed || prompt?.key !== key2) return;
       if (action2 === "skip" || prompt.kind === "blocking") draftForms.delete(key2);
       node.hidden = true;
@@ -8055,7 +8055,7 @@ function createQuestions(current, send, refresh, session = () => null) {
       }
       node.replaceChildren(heading, list, free, footer);
       form = formFor(next, session());
-      form.sent = false;
+      form.closed = false;
       draw2();
       if (next.kind === "blocking" && current() && node.closest(".pane")?.contains(document.activeElement)) {
         if (!next.questions[form.index].options.length && next.questions[form.index].allowText)
@@ -15374,7 +15374,7 @@ var Cell = class {
       this.entries = data.entries;
       this.live = !!data.live;
       this.promptSuggestion = data.promptSuggestion;
-      if (data.scope) forgetClosedQuestions(id, data.question?.key);
+      if (data.scope) closeQuestions(id, data.question?.key);
       this.question = data.question;
       this.turnKey = data.turnKey;
       this.observedState = data.state;
