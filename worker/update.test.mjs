@@ -17,7 +17,11 @@ function fixture(t) {
   const root = join(profile, "plugins", key, "a".repeat(64));
   mkdirSync(root, { recursive: true });
   const data = new Map();
-  const storage = { get: (k) => data.get(k), set: (k, v) => data.set(k, v) };
+  const storage = {
+    get: (k) => data.get(k),
+    set: (k, v) => data.set(k, v),
+    delete: (k) => data.delete(k),
+  };
   const plugin = {
     contentHash: "a".repeat(64),
     version: "0.18.9",
@@ -189,4 +193,31 @@ test("an unconfirmed install expires without starting another install", async (t
   assert.deepEqual(await run({ action: "status" }), {});
   assert.equal((await run(check)).latest, apply.version);
   assert.equal(f.installs.length, 1);
+});
+
+test("an update that Orca refused or had nothing to install can be tried again at once", async (t) => {
+  for (const install of [
+    async () => { throw Object.assign(Error("refused"), { code: "update_failed" }); },
+    async () => {},
+  ]) {
+    const f = fixture(t), run = f.start();
+    await run(check);
+    f.install = install;
+    assert.deepEqual(await run(apply), { failed: true });
+    assert.deepEqual(await run({ action: "status" }), {});
+    assert.equal((await f.start()(check)).latest, apply.version);
+    assert.deepEqual(await run(apply), { failed: true });
+    assert.equal(f.installs.length, 2);
+  }
+});
+
+test("a confirmed update keeps its result for a Grid that lost the reply", async (t) => {
+  const f = fixture(t), run = f.start();
+  await run(check);
+  f.install = async () => {
+    f.plugin.source.ref = f.plugin.version = "0.18.10";
+    f.write();
+  };
+  assert.deepEqual(await run(apply), {});
+  assert.deepEqual(await run({ action: "status" }), { updated: true });
 });

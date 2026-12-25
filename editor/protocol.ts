@@ -172,7 +172,7 @@ declare module "orca" {
     };
     "grid.update": {
       input: { action: "check" } | { action: "status"; current?: string } | { action: "install"; version: string };
-      output: { current?: string; latest?: string; until?: number; approval?: boolean; updated?: boolean; pendingUntil?: number };
+      output: { current?: string; latest?: string; until?: number; approval?: boolean; failed?: boolean; updated?: boolean; pendingUntil?: number };
     };
     "grid.visible": { input: { ids: string[] }; output: {} };
     "grid.quiet": {

@@ -133,9 +133,12 @@ export function createUpdates(
           await storage.set(attemptKey, { current, until: now() + installWindow, approval: true });
           return { approval: true };
         }
-        throw error;
+        if (error.code !== "update_failed") throw error;
       }
-      return {};
+      // Orca has answered. Without a newer version, nothing is left to wait for.
+      if ((await attemptStatus(current)).updated) return {};
+      await storage.delete(attemptKey);
+      return { failed: true };
     } finally {
       installing = false;
     }

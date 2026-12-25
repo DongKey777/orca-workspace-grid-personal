@@ -1833,7 +1833,7 @@ async function run() {
           throw Error("write failed");
         if (method === "grid.update" && args.action === "install") {
           testGrid.actions.push(args);
-          return { approval: true };
+          return testGrid.actions.length === 1 ? { failed: true } : { approval: true };
         }
         return original(method, args);
       };
@@ -1847,7 +1847,11 @@ async function run() {
     await input.fill("다시 저장");
     await input.fill("");
     await update.locator(".apply").click();
-    await update.getByText("명령 복사").waitFor();
+    await update.getByText(/업데이트하지 못했어요/).waitFor();
+    assert.equal(await input.evaluate(n => !!n.closest("[inert]")), false);
+    assert.ok(await update.getByText("명령 복사").isVisible());
+    await update.locator(".apply").click();
+    await update.getByText(/추가 권한이 필요해요/).waitFor();
     assert.equal(await update.locator(".apply").isVisible(), false);
     await page.evaluate(() => {
       document.execCommand = (name) => {
@@ -1860,8 +1864,8 @@ async function run() {
     });
     await update.getByText("명령 복사").click();
     assert.equal(await page.evaluate(() => testGrid.copied), "orca plugin update dongkey777.workspace-grid");
-    assert.equal((await actions()).length, 1);
-    console.log("PASS failed backup restores editing and permission approval copies the CLI command");
+    assert.equal((await actions()).length, 2);
+    console.log("PASS failed backup or update restores editing and permission approval copies the CLI command");
 
     await mount();
     await start.waitFor();

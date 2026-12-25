@@ -20,6 +20,14 @@ function installedCli(home) {
   throw failure("unavailable");
 }
 
+// These codes, like a missing reply, leave open whether Orca is still installing.
+const unansweredUpdate = ["runtime_timeout", "runtime_unavailable", "invalid_runtime_response"];
+
+function updateError(error, code) {
+  if (code === "approval_required") return code;
+  return !code || unansweredUpdate.includes(code) ? cliError(error, code) : "update_failed";
+}
+
 function cliError(error, code) {
   if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "too_large";
   if (error?.killed || code === "runtime_timeout") return "timeout";
@@ -116,7 +124,7 @@ function execute(args, signal) {
         response?.result?.status === "timed_out";
       if ((error && !pendingTurn) || response?.ok !== true || !response.result) {
         const code = response?.error?.code;
-        reject(failure(updating && code === "approval_required" ? code : cliError(error, code)));
+        reject(failure((updating ? updateError : cliError)(error, code)));
       } else {
         resolve(
           args[0] === "agent" && args[1] === "list"

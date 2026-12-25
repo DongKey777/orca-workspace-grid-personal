@@ -79,7 +79,7 @@ export function updateNotice(frame: HTMLElement, blocked: () => string | undefin
   copy.onclick = (e) => {
     if (!e.isTrusted) return;
     message.textContent = copyText(command)
-      ? "터미널에 붙여 넣고 추가 권한을 확인해 주세요."
+      ? "터미널에 붙여 넣어 실행해 주세요."
       : "터미널에서 실행해 주세요: " + command;
   };
   install.onclick = async (e) => {
@@ -105,6 +105,11 @@ export function updateNotice(frame: HTMLElement, blocked: () => string | undefin
         .catch(() => undefined);
       if (result?.approval) {
         showApproval();
+        return;
+      }
+      if (result?.failed) {
+        copy.hidden = false;
+        message.textContent = "업데이트하지 못했어요. 명령을 복사해 터미널에서 원인을 확인해 주세요.";
         return;
       }
       await confirmInstall(deadline, current);

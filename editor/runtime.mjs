@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 eb7b955eeaff07d93b05f17cf714b6f26310ccd1b25c247ee1bc89fa027173da
-// Payload SHA-256 67ded31ed406233fa9c3ecd2466d7d0fe43f005d3063abd8c5b9ab18b9f3a88d
+// Sources SHA-256 8d97a011148754ba1fb5acd7c300fae28f7c6890c4d5f9ade036888b0b487300
+// Payload SHA-256 bd2750604b226d0ce93f6014c32032204761f6d040508186dc605d2fb470c7a3
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -10855,7 +10855,7 @@ function updateNotice(frame2, blocked, flush) {
   };
   copy2.onclick = (e) => {
     if (!e.isTrusted) return;
-    message.textContent = copyText(command) ? "터미널에 붙여 넣고 추가 권한을 확인해 주세요." : "터미널에서 실행해 주세요: " + command;
+    message.textContent = copyText(command) ? "터미널에 붙여 넣어 실행해 주세요." : "터미널에서 실행해 주세요: " + command;
   };
   install.onclick = async (e) => {
     if (!e.isTrusted || busy || !version || bar.hidden) return;
@@ -10879,6 +10879,11 @@ function updateNotice(frame2, blocked, flush) {
       const result = await orca.plugin.request("grid.update", { action: "install", version }, { timeoutMs: 11e4 }).catch(() => void 0);
       if (result?.approval) {
         showApproval();
+        return;
+      }
+      if (result?.failed) {
+        copy2.hidden = false;
+        message.textContent = "업데이트하지 못했어요. 명령을 복사해 터미널에서 원인을 확인해 주세요.";
         return;
       }
       await confirmInstall(deadline, current);
