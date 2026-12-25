@@ -43,13 +43,19 @@ Review the requested permissions and run the approval command Orca prints. Both 
 
 Click **⊞ Grid** in the status bar or press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>G</kbd>. Choose a chat in each pane or open your recent chats. Press the shortcut again to return to your previous workspace.
 
-Click **+** in the top right to add a column. If the panes no longer fit, scroll sideways to reach them.
+Click **+** next to a title to open another chat as a tab in the same pane. The split button adds a pane to the right, or below if you Shift-click it. If the panes no longer fit, scroll sideways to reach them.
+
+Removing a tab or a pane never deletes the chat. Press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>Z</kbd> to put it back.
+
+Hold <kbd>⌘</kbd> <kbd>⌥</kbd> to see the keys on screen, for example <kbd>N</kbd> for a new tab, <kbd>,</kbd> and <kbd>.</kbd> to switch tabs, and <kbd>1</kbd> to <kbd>8</kbd> to go to a pane. The [user guide](docs/guide.md#단축키) lists them all.
 
 Click a pane's title to switch chats. The picker and the left sidebar show nested worktrees, including parents with no chats of their own. Click the count under a worktree to fold its children. Search looks inside folded branches.
 
 Grid starts with the chat order Orca reports for each worktree. Grid remembers the order across plugin updates while Orca is running. After an Orca restart, a restored chat can move on its first new turn. Chats you pin in Grid stay at the top. **최근 채팅 열기** still picks chats by recent activity.
 
-Drag a title to the edge of another pane to split it, or to the center to swap places. To give a chat the full width below the others, drag its title straight down to the bottom of its own pane. The blue preview shows where it will land. Press Esc to cancel.
+Drag a title to the edge of another pane to split it, or to the center to swap places. To give a chat the full width below the others, drag its title straight down to the bottom of its own pane. If the pane has several tabs, hold <kbd>⌥</kbd> as you drag. The blue preview shows where it will land. Press Esc to cancel.
+
+Drag a tab along its header to reorder it, or drop it on another header to move it there. Drag the empty part of a header to move the pane with all its tabs.
 
 Drag a divider to resize the two panes next to it. Double-click to give them equal space. **분할 및 배치 → 한 줄로 펼치기** puts all chats back in one row.
 
@@ -59,7 +65,7 @@ To switch models, click the model name next to the send button. Search for a mod
 
 By default, Grid keeps encrypted copies of image previews on this Mac for up to seven days, with a limit of 100 images or 32 MiB. This lets you reopen a preview after a temporary file disappears. Without a protected key, previews stay in memory. Turn off **분할 및 배치 → 이전 이미지 미리보기 보관** to clear saved previews and stop saving new ones.
 
-While Orca is in front and a chat is visible in Grid, Grid mutes notifications for that chat's worktree. This is on by default. It also mutes other chats, terminals, approval requests, and phone notifications from the same worktree. Notifications come back when you hide Grid, switch apps, or leave your Mac idle for 3 minutes. Grid mutes them again within a few seconds of your return, without a click. To turn this off, use **분할 및 배치 → 보이는 워크트리 알림 끄기**.
+While Orca is in front and a chat is visible in Grid, Grid mutes notifications for that chat's worktree. This is on by default. It also mutes other chats, terminals, approval requests, and phone notifications from the same worktree. A worktree with a chat behind another tab keeps its notifications. Notifications come back when you hide Grid, switch apps, or leave your Mac idle for 3 minutes. Grid mutes them again within a few seconds of your return, without a click. To turn this off, use **분할 및 배치 → 보이는 워크트리 알림 끄기**.
 
 The controls are in Korean. On first launch, choose **실시간 연결** to set up streaming or **나중에** to skip it. You can change this later under **분할 및 배치 → 실시간 응답 연결**.
 
