@@ -1,6 +1,8 @@
 import { assert, mockEditorHost, test } from "orca/testing";
+import type { Board } from "./board";
 import {
   parseBoard,
+  readSnapshot,
   resize,
   start,
   layoutKey,
@@ -8,7 +10,9 @@ import {
   restore,
   followLayout,
   snapshot,
+  tabsKey,
 } from "./sync";
+import { addTab, allTabs, moveTab, normalize, removeTab, showTab, tabsOf } from "./tabs";
 function memoryStorage() {
   const map = new Map<string, string>();
   return {
@@ -50,7 +54,7 @@ test("legacy references restore once and leave the default layout independent", 
   assert.deepEqual((await restore(storage, seed)).slots, [null]);
   assert.deepEqual(await restore(storage, blank), blank);
 });
-test("rapid saves capture independent snapshots, preserve order and recover from a failed write", async () => {
+test("rapid saves capture independent snapshots, skip superseded ones and recover from a failed write", async () => {
   const seed = parseBoard("")!;
   let unblock = () => {};
   const delay = new Promise<void>((resolve) => {
@@ -79,7 +83,7 @@ test("rapid saves capture independent snapshots, preserve order and recover from
   unblock();
   assert.ok(await first);
   await Promise.all([second, last]);
-  assert.deepEqual(calls, [3, 2, 1]);
+  assert.deepEqual(calls, [3, 1]);
 });
 test("seven and eight slots import without a legacy row layout", () => {
   for (const count of [7, 8]) {
@@ -103,13 +107,17 @@ test("shrink removes blanks first and retains focused pane", () => {
   assert.deepEqual(resize(["a"], 3, 0), ["a", null, null]);
 });
 
+async function settle() {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+}
+
 function sharedStore() {
   let notify: ((change: { key: string }) => void) | undefined;
   let raw: string | null = null;
   const board = parseBoard("")!;
   const sharedKey = layoutKey(board);
   const store = {
-    get: async (_key: string) => raw,
+    get: async (_key: string): Promise<string | null> => raw,
     onDidChange(listener: (change: { key: string }) => void) {
       notify = listener;
       return {
@@ -145,17 +153,17 @@ test("shared layouts ignore own writes, unrelated keys and invalid snapshots", a
   );
   const alternate = snapshot({ ...board, slots: [chat, null], splits: { 2: [41] } });
   change(alternate, sharedKey + ".focus");
-  await Promise.resolve();
+  await settle();
   change(snapshot(board));
-  await Promise.resolve();
+  await settle();
   change('{"version":2,"slots":["term_fake"]}');
-  await Promise.resolve();
+  await settle();
   assert.deepEqual(updates, []);
   change(alternate);
-  await Promise.resolve();
+  await settle();
   observer.dispose();
   change(alternate);
-  await Promise.resolve();
+  await settle();
   assert.deepEqual(updates, [alternate]);
 });
 
@@ -179,13 +187,13 @@ test("busy editors defer external changes and resume only with the latest layout
   change(snapshot({ ...board, slots: [chat, null] }));
   idle = true;
   observer.resume();
-  await Promise.resolve();
+  await settle();
   assert.deepEqual(updates, []);
   focused = false;
   observer.resume();
-  await Promise.resolve();
+  await settle();
   observer.resume();
-  await Promise.resolve();
+  await settle();
   assert.deepEqual(updates, [2]);
   observer.dispose();
 });
@@ -193,10 +201,12 @@ test("busy editors defer external changes and resume only with the latest layout
 test("an outstanding snapshot read cannot undo a newer local save or a document replacement", async () => {
   const { board, sharedKey, store, change } = sharedStore();
   let resolve: (raw: string) => void = () => {};
-  store.get = () =>
-    new Promise<string>((r) => {
-      resolve = r;
-    });
+  store.get = (name) =>
+    name === tabsKey(sharedKey)
+      ? Promise.resolve(null)
+      : new Promise<string>((r) => {
+          resolve = r;
+        });
   const updates: number[] = [];
   const observer = followLayout(
     store,
@@ -210,15 +220,432 @@ test("an outstanding snapshot read cannot undo a newer local save or a document 
   );
   const stale = snapshot({ ...board, slots: [chat] });
   change(stale);
+  await settle();
   board.slots = [chat, null];
   observer.refresh();
   resolve(stale);
-  await Promise.resolve();
+  await settle();
   resolve(snapshot(board));
-  await Promise.resolve();
+  await settle();
   change(stale);
+  await settle();
   observer.dispose();
   resolve(stale);
-  await Promise.resolve();
+  await settle();
   assert.deepEqual(updates, []);
+});
+
+const layoutName = "grid.layout.v2.default";
+const tabsName = layoutName + ".tabs";
+const blank = parseBoard("")!;
+const saved = (slots: (string | null)[]) => snapshot({ version: 1, slots, splits: {} });
+const grouped = (...groups: string[][]) => JSON.stringify({ version: 1, groups });
+const names = (count: number) => Array.from({ length: count }, (_, i) => "session-" + i);
+
+function fakeClock() {
+  const real = { setTimeout: globalThis.setTimeout, now: performance.now };
+  let timers: { at: number; run: () => void }[] = [];
+  let now = 0;
+  performance.now = () => now;
+  const schedule = (run: () => void, ms = 0) => timers.push({ at: now + ms, run });
+  globalThis.setTimeout = schedule as unknown as typeof setTimeout;
+  return {
+    async advance(ms: number) {
+      const end = now + ms;
+      await settle();
+      for (;;) {
+        const at = Math.min(...timers.map((timer) => timer.at));
+        if (at > end) break;
+        now = at;
+        const due = timers.filter((timer) => timer.at === at);
+        timers = timers.filter((timer) => timer.at !== at);
+        for (const timer of due) timer.run();
+        await settle();
+      }
+      now = end;
+    },
+    restore() {
+      performance.now = real.now;
+      globalThis.setTimeout = real.setTimeout;
+    },
+  };
+}
+
+// Orca's store: one per plugin, a few milliseconds away, and it tells every window what changed.
+function plugin(values: Record<string, string> = {}) {
+  const windows: ((change: { key: string }) => void)[] = [];
+  const later = () => new Promise<void>((resolve) => setTimeout(resolve, 4));
+  function put(key: string, value: string) {
+    values[key] = value;
+    for (const tell of windows) tell({ key });
+  }
+  function connect() {
+    const messages: { at: number; name: string }[] = [];
+    const store = {
+      async get(key: string) {
+        messages.push({ at: performance.now(), name: "get " + key });
+        await later();
+        return values[key] ?? null;
+      },
+      async set(key: string, value: unknown) {
+        messages.push({ at: performance.now(), name: "set " + key });
+        await later();
+        put(key, String(value));
+        await later();
+      },
+      onDidChange(listener: (change: { key: string }) => void) {
+        windows.push(listener);
+        return { dispose: () => windows.splice(windows.indexOf(listener), 1) };
+      },
+    };
+    return { store, messages };
+  }
+  return { values, put, connect };
+}
+
+// The part of main.ts that loads, applies, saves and follows a board.
+async function openGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typeof fakeClock>) {
+  const { store, messages } = host.connect();
+  const write = createWriter(store);
+  let board = blank;
+  let last = 0;
+  let saving = false;
+  const loading = restore(store, blank);
+  await clock.advance(20);
+  board = await loading;
+  const grid = {
+    messages,
+    busy: false,
+    get board() {
+      return board;
+    },
+    set(next: Board) {
+      board = normalize(next);
+      saving = true;
+      const number = ++last;
+      void write(layoutName, board).then(() => {
+        if (number !== last) return;
+        saving = false;
+        follower.refresh();
+      });
+    },
+  };
+  const follower = followLayout(
+    store,
+    layoutName,
+    () => !saving && !grid.busy,
+    () => board,
+    (next) => {
+      board = next;
+      return true;
+    },
+  );
+  const tick = () => {
+    follower.resume();
+    setTimeout(tick, 450);
+  };
+  tick();
+  return grid;
+}
+
+test("tabs restore from their own key, fitted to the panes in the layout", async () => {
+  const [a, b, c, d, e] = names(5);
+  const storage = memoryStorage();
+  await storage.set(layoutName, saved([b, null, d]));
+  await storage.set(tabsName, grouped([a, b, c], [d, a, e], ["orphan-1", "orphan-2"]));
+  const board = await restore(storage, blank);
+  assert.deepEqual(board.slots, [b, null, d]);
+  assert.deepEqual(board.groups, [
+    [a, b, c],
+    [d, e],
+  ]);
+});
+
+test("a tabs value that cannot be read leaves the layout alone and is not overwritten", async () => {
+  const [a, b] = names(2);
+  const broken = [
+    "",
+    "{",
+    "null",
+    "[]",
+    '{"version":1}',
+    '{"version":1,"groups":{}}',
+    '{"version":2,"groups":[["session-0","session-1"]]}',
+    grouped([a, b], ["short"]),
+    grouped([a, "term_12345678"]),
+    '{"version":1,"groups":[["session-0",null]]}',
+    '{"version":1,"groups":["session-0"]}',
+    grouped([a, ...Array.from({ length: 300 }, (_, i) => "x".repeat(60) + i)]),
+  ];
+  for (const value of broken) {
+    const storage = memoryStorage();
+    await storage.set(layoutName, saved([a, b]));
+    await storage.set(tabsName, value);
+    const board = await restore(storage, blank);
+    assert.deepEqual(board, readSnapshot(saved([a, b])), value);
+    await createWriter(storage)(layoutName, { ...board, slots: [a] });
+    assert.equal(await storage.get(tabsName), value);
+    assert.equal(await storage.get(layoutName), saved([a]));
+  }
+});
+
+test("a layout with tabs is saved in the format older versions read", () => {
+  const board = { ...blank, slots: names(2) };
+  assert.equal(snapshot({ ...board, groups: [["session-0", "hidden-1"]] }), snapshot(board));
+});
+
+test("each key is written only when its value changed, tabs first and both at once", async () => {
+  const clock = fakeClock();
+  const [a, b, c] = names(3);
+  const calls: string[] = [];
+  const values = new Map<string, string>();
+  let fail = "";
+  const storage = {
+    get: async (name: string) => values.get(name) ?? null,
+    async set(name: string, value: unknown) {
+      calls.push(name);
+      if (name === fail) throw Error("unavailable");
+      values.set(name, String(value));
+    },
+  };
+  const write = createWriter(storage);
+  const expect = async (board: Board, ...keys: string[]) => {
+    const saving = write(layoutName, board);
+    assert.deepEqual(calls.splice(0), keys);
+    await saving;
+    await clock.advance(2000);
+  };
+  let board: Board = { ...blank, slots: [a, null] };
+  await expect(board, layoutName);
+  await expect(board);
+  board = { ...board, slots: [b, null] };
+  await expect(board, layoutName);
+  board = addTab(board, 0, c)!;
+  await expect(board, tabsName, layoutName);
+  assert.equal(values.get(tabsName), grouped([b, c]));
+  await expect(board);
+  board = showTab(board, 0, b);
+  await expect(board, layoutName);
+  board = moveTab(board, b, 0, 2).board;
+  await expect(board, tabsName);
+  assert.equal(values.get(tabsName), grouped([c, b]));
+
+  fail = tabsName;
+  board = addTab(board, 1, a)!;
+  board = addTab(board, 1, "session-9")!;
+  await assert.rejects(write(layoutName, board));
+  assert.deepEqual(calls.splice(0), [tabsName, layoutName]);
+  fail = "";
+  await expect(board, tabsName);
+  // The store may hold a value whose answer got lost, so going back is written too.
+  fail = layoutName;
+  await assert.rejects(write(layoutName, showTab(board, 1, a)));
+  assert.deepEqual(calls.splice(0), [layoutName]);
+  fail = "";
+  await expect(board, layoutName);
+
+  board = removeTab(removeTab(board, 0, c), 1, a);
+  await expect(board, tabsName);
+  assert.equal(values.get(tabsName), grouped());
+  await expect({ ...board, slots: [b, null] }, layoutName);
+  clock.restore();
+});
+
+test("reopening a Grid with tabs and removing the last hidden one empties the tabs key", async () => {
+  const [a, b] = names(2);
+  const storage = memoryStorage();
+  await storage.set(layoutName, saved([a]));
+  await storage.set(tabsName, grouped([a, b]));
+  const board = await restore(storage, blank);
+  await createWriter(storage)(layoutName, removeTab(board, 0, b));
+  assert.equal(await storage.get(tabsName), grouped());
+  assert.deepEqual(await restore(storage, blank), readSnapshot(saved([a])));
+});
+
+test("only the newest waiting board is written and everyone waiting gets its result", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c] = names(3);
+    const host = plugin();
+    const { store, messages } = host.connect();
+    const write = createWriter(store);
+    const base: Board = { ...blank, slots: [a] };
+    const settled: string[] = [];
+    const save = (name: string, board: Board, key = layoutName) =>
+      void write(key, board).then(() => settled.push(name));
+    save("first", addTab(base, 0, b)!);
+    save("second", addTab(base, 0, c)!);
+    save("other layout", { ...blank, slots: [c] }, "grid.layout.v2.other");
+    save("third", base);
+    assert.equal(messages.length, 3);
+    await clock.advance(9);
+    assert.deepEqual(settled, ["first", "other layout"]);
+    assert.equal(messages.length, 5);
+    await clock.advance(9);
+    assert.deepEqual(settled, ["first", "other layout", "second", "third"]);
+    assert.equal(host.values[layoutName], saved([a]));
+    assert.equal(host.values[tabsName], grouped());
+    assert.equal(host.values["grid.layout.v2.other"], saved([c]));
+  } finally {
+    clock.restore();
+  }
+});
+
+for (const [name, change] of [
+  ["switching tabs", (board: Board, next: string) => showTab(board, 0, next)],
+  [
+    "moving and switching tabs",
+    (board: Board, next: string) => showTab(moveTab(board, next, 0, 0).board, 0, next),
+  ],
+] as const)
+  test(`${name} quickly stays inside the message reserve and saves the last one`, async () => {
+    const clock = fakeClock();
+    try {
+      const tabs = names(5);
+      const host = plugin({ [layoutName]: saved([tabs[0]]), [tabsName]: grouped(tabs) });
+      const grid = await openGrid(host, clock);
+      const other = await openGrid(host, clock);
+      for (let i = 0; i < 900; i++) {
+        const all = tabsOf(grid.board, 0);
+        grid.set(change(grid.board, all[(all.indexOf(grid.board.slots[0]!) + 1) % all.length]));
+        await clock.advance(33);
+      }
+      const newest = grid.board;
+      await clock.advance(4000);
+      assert.equal(host.values[layoutName], snapshot(newest));
+      assert.equal(host.values[tabsName], grouped(...newest.groups!));
+      await clock.advance(5000);
+      for (const { board, messages } of [grid, other]) {
+        assert.deepEqual([board.slots, board.groups], [newest.slots, newest.groups]);
+        const loaded = messages.slice(2);
+        const busiest = Math.max(
+          ...loaded.map(({ at }) => loaded.filter((m) => m.at >= at && m.at < at + 10_000).length),
+        );
+        assert.ok(busiest <= 26, `${busiest} messages in 10 s`);
+      }
+      assert.ok(grid.messages.filter((m) => m.name === "set " + layoutName).length >= 12);
+    } finally {
+      clock.restore();
+    }
+  });
+
+test("ten changes in two seconds are each saved at once", async () => {
+  const clock = fakeClock();
+  try {
+    const tabs = names(3);
+    const host = plugin({ [layoutName]: saved([tabs[0]]), [tabsName]: grouped(tabs) });
+    const grid = await openGrid(host, clock);
+    for (let i = 1; i <= 10; i++) {
+      grid.set(showTab(grid.board, 0, tabs[i % 3]));
+      await clock.advance(20);
+      assert.equal(host.values[layoutName], saved([tabs[i % 3]]));
+      await clock.advance(180);
+    }
+  } finally {
+    clock.restore();
+  }
+});
+
+test("a save held back by the message limit goes out when the Grid closes", async () => {
+  const clock = fakeClock();
+  try {
+    const tabs = names(3);
+    const host = plugin();
+    const { store, messages } = host.connect();
+    const write = createWriter(store);
+    let board: Board = { ...blank, slots: [tabs[0]], groups: [tabs] };
+    for (let i = 1; i < 24; i++) {
+      board = showTab(board, 0, tabs[i % 3]);
+      void write(layoutName, board);
+      await clock.advance(20);
+    }
+    assert.notEqual(host.values[layoutName], snapshot(board));
+    write.flush();
+    await clock.advance(10);
+    assert.equal(host.values[layoutName], snapshot(board));
+    const sent = messages.length;
+    await clock.advance(5000);
+    assert.equal(messages.length, sent);
+  } finally {
+    clock.restore();
+  }
+});
+
+test("tabs follow into another window, and a busy window keeps both sides' tabs", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c, d] = names(4);
+    const host = plugin({ [layoutName]: saved([a, b]) });
+    const left = await openGrid(host, clock);
+    const right = await openGrid(host, clock);
+    left.set(addTab(left.board, 0, c)!);
+    await clock.advance(50);
+    assert.deepEqual(right.board, left.board);
+    assert.deepEqual(right.board.groups, [[a, c]]);
+
+    right.busy = true;
+    left.set(addTab(left.board, 1, d)!);
+    await clock.advance(50);
+    assert.deepEqual(allTabs(right.board), [a, c, b]);
+    right.set(showTab(right.board, 0, a));
+    await clock.advance(50);
+    right.busy = false;
+    await clock.advance(3000);
+    assert.deepEqual(right.board, left.board);
+    assert.deepEqual(right.board.slots, [a, b]);
+    assert.deepEqual(right.board.groups, [
+      [a, c],
+      [b, d],
+    ]);
+    left.set(removeTab(removeTab(left.board, 0, c), 1, d));
+    await clock.advance(3000);
+    assert.deepEqual(right.board, readSnapshot(saved([a, b])));
+  } finally {
+    clock.restore();
+  }
+});
+
+test("an older version changes only the layout and the tabs settle around its panes", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c, d, e] = names(5);
+    const tabs = grouped([a, b, c], [d, e]);
+    const host = plugin({ [layoutName]: saved([a, d]), [tabsName]: tabs });
+    const grid = await openGrid(host, clock);
+    host.put(layoutName, saved([b, d, "session-9"]));
+    await clock.advance(50);
+    assert.deepEqual(grid.board.slots, [b, d, "session-9"]);
+    assert.deepEqual(grid.board.groups, [
+      [a, b, c],
+      [d, e],
+    ]);
+    host.put(layoutName, saved([b, "session-9", c]));
+    await clock.advance(50);
+    assert.deepEqual(grid.board.slots, [b, "session-9", c]);
+    assert.deepEqual(grid.board.groups, [[a, b]]);
+    assert.equal(host.values[tabsName], tabs);
+    assert.deepEqual((await openGrid(host, clock)).board, grid.board);
+    grid.set({ ...grid.board, slots: [b, null, c] });
+    await clock.advance(50);
+    assert.equal(host.values[tabsName], grouped([a, b]));
+  } finally {
+    clock.restore();
+  }
+});
+
+test("a Grid that never had tabs never writes the tabs key", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c] = names(3);
+    const host = plugin();
+    const grid = await openGrid(host, clock);
+    for (const slots of [[a, null], [a, b], [c, b], [b]]) {
+      grid.set({ ...grid.board, slots });
+      await clock.advance(700);
+    }
+    assert.deepEqual(Object.keys(host.values), [layoutName]);
+    assert.ok(grid.messages.every((m) => m.name !== "set " + tabsName));
+  } finally {
+    clock.restore();
+  }
 });
