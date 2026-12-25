@@ -19,7 +19,14 @@ const read = (name, folder = root) => {
   return readFileSync(path);
 };
 
+const appVersion = "shared/app-lifecycle/identity/app-version";
 const outputs = {
+  "worker/native-version.mjs": [
+    ["isSameGitRepository", "shared/plugins/catalog/plugin-git-repository-identity"],
+    ["compareAppVersions", appVersion],
+    ["isValidAppVersion", appVersion],
+    ["isPrereleaseAppVersion", appVersion],
+  ],
   [worker]: [
     ["detectImageFileSignature", "shared/file-content/image-file-signature"],
     ["trimRetainedItems", "shared/agent-session/view/structured-agent-session-item-retention"],
@@ -141,7 +148,7 @@ assert.deepEqual(Object.keys(data.output), ["tools/vendor/file-policy.mjs", ...O
 for (const [name, digest] of Object.entries(data.output))
   assert.equal(sha(read(name)), digest, name);
 console.log(
-  "Orca file links, open policy and chat visuals verified",
+  "Orca version helpers, file links, open policy and chat visuals verified",
   commit,
   Object.keys(data.sources).length,
   "sources",

@@ -6,6 +6,7 @@
     "src/shared/agent-session/journal/agent-session-journal-item-key.ts": "f37680ae2bef3d00aac04aaa47da638999b4f2386d2dbe252a2ea393cd1ef807",
     "src/shared/agent-session/journal/agent-session-journal-producer.ts": "1512370f6789826b7446d4d97694542f284ea6088cd3802914dff5e15d6879fe",
     "src/shared/agent-session/view/structured-agent-session-item-retention.ts": "1e45ff316be1e5d0ac907b78f32e1dae2b1d4ece87c2da8a5eb8da867d8c2ba6",
+    "src/shared/app-lifecycle/identity/app-version.ts": "bc879a44f12b7599870bbe15e47311da7f176bc7385a0b7920e62b760c441afb",
     "src/shared/concurrency/priority-semaphore.ts": "5fbfb296b56ac67cd3a934043716077444c4820b09dc40de276afca36a54e79b",
     "src/shared/connector-webhook-id-pattern.ts": "e82fc28be95a5abfeff24d433355def0e200b6e1a27b181544987af770faab7c",
     "src/shared/file-access/cross-platform-path.ts": "01eaa5cb09e49a3b274121c66a9e3a041a986c6e968c0d5f77401de5d8b055de",
@@ -38,6 +39,7 @@
     "src/shared/native-chat/visuals/native-chat-visual-images.ts": "8f9afb694c87268ec03358175bfcede97167b8638d521daf5d0bc0bcdb17857c",
     "src/shared/native-chat/visuals/native-chat-visual-shell.ts": "1726911b1c760dd76fc0580c1f357c2c9781afd4c502bb17d52872f1acb8b4d0",
     "src/shared/native-chat/visuals/native-chat-visual-theme.ts": "4b7845fe02aaf9c2473b81bcc79303e23466195c2f3875df19e4c29c49a77e2e",
+    "src/shared/plugins/catalog/plugin-git-repository-identity.ts": "ffb7c32bacb9ca8c767abcd9507983a784d2370544e0acabb3973bc5a2c2da24",
     "src/shared/plugins/frames/plugin-panel-design-tokens.ts": "afc950e26e6ace80f5780b141662ce6dfc96012c15620070ce5b04c75f4cada5",
     "src/shared/plugins/frames/plugin-save-as-extensions.ts": "e32a1d9aaf87802511c1524ad72bc6cbed340165e86eb390053cf1365fc4e5e4",
     "src/shared/terminal/links/terminal-bare-file-link-detection.ts": "6e8f4c0321371de48bf556776a2453d123b2e44f284b5763b8dc2bd9f4432fbb",
@@ -54,7 +56,8 @@
     "src/shared/validation/positive-safe-integer.ts": "224b621cfe237390dcf2f81db66eab5c5c0886320dbde484c038edc9ccfdb871"
   },
   "output": {
-    "tools/vendor/file-policy.mjs": "95bcf655224481d97f39cf2638e035367714c87136575de968bcf7d5767efac9",
+    "tools/vendor/file-policy.mjs": "c19609b89dadb7cb67fa90763af28e1ce168023e379b197018a387e2a034c831",
+    "worker/native-version.mjs": "577755f567a8e12519f32fe30e5c58418aee56dfd3dba18bf62bcdb94682fa6a",
     "worker/file-policy.mjs": "9b3d46b31f761e7c8f4e5b86013afac1b3c60fbacefacdf4792e64601b5eba67",
     "editor/native-file-links.mjs": "2d3256556c50d0a68dc8851e0ff3c22cd1757ed1bee229049c724f20b536a412",
     "editor/native-visual.mjs": "69ac158f02ecad82cc77d0854e3e7cfe89b0455bafe3e9023dd11e565aee533a"
