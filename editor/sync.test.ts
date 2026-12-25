@@ -333,7 +333,7 @@ async function openGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typeo
       void write(layoutName, board).then(() => {
         if (number !== last) return;
         saving = false;
-        follower.refresh();
+        follower.resume();
       });
     },
   };

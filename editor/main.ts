@@ -401,7 +401,8 @@ function persist() {
       if (gen === revision && seq === saveNumber) {
         saving = false;
         saveError = "";
-        sharedLayout?.refresh();
+        // A change heard while this was saving waits for it. Our own write needs no read of its own.
+        sharedLayout?.resume();
         announce();
       }
     },

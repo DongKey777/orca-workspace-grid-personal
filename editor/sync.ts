@@ -1,6 +1,6 @@
 import { legacyRows, validSplits } from "./layout";
 import { boardTree, weights, type Board, type Slot } from "./board";
-import { frameBudget } from "./requests";
+import { frameBudget, readWithRetry, retryAfter } from "./requests";
 import { normalize } from "./tabs";
 import { MAX_PANES, readTile, type Tile, type Part } from "./tiling";
 export type { Board, Slot } from "./board";
@@ -141,6 +141,8 @@ type Link = {
   known: Map<string, string>;
   hold: (count: number, keep?: number) => number;
   spend: (count?: number) => void;
+  /** This window's own saves. A read that started before one cannot answer for it. */
+  writes: number;
 };
 const links = new WeakMap<object, Link>();
 // The first caller for a store settles which frame's budget its messages count against.
@@ -151,7 +153,12 @@ function linkOf(store: object, budget: typeof frameBudget) {
   if (!link)
     links.set(
       store,
-      (link = { known: new Map(), hold: budget.limiter(16, 1000), spend: budget.spend }),
+      (link = {
+        known: new Map(),
+        hold: budget.limiter(16, 1000),
+        spend: budget.spend,
+        writes: 0,
+      }),
     );
   return link;
 }
@@ -170,41 +177,58 @@ export function followLayout(
   budget = frameBudget,
 ) {
   const link = linkOf(store, budget);
-  let pending = false,
-    reading = false,
+  const names = [key, tabsKey(key)];
+  const changed = new Set<string>();
+  let reading = false,
     disposed = false,
     generation = 0;
   async function flush() {
     // Saves go first. A read that is held back happens at one of the next calls to `resume`.
-    if (!pending || reading || disposed || !ready() || link.hold(2, 6)) return;
+    if (!changed.size || reading || disposed || !ready()) return;
+    // A key nobody reported stays at the value this window last saw, so a tab step reads one key.
+    const wanted = names.filter((name) => changed.has(name) || !link.known.has(name));
+    if (!wanted.length) {
+      changed.clear();
+      return;
+    }
+    if (link.hold(wanted.length, 6)) return;
     reading = true;
     const request = generation;
+    const written = link.writes;
+    const value = (name: string): Promise<unknown> =>
+      wanted.includes(name)
+        ? readWithRetry(() => store.get(name))
+        : Promise.resolve(link.known.get(name) ?? null);
     try {
-      const [raw, tabs] = await Promise.all([store.get(key), store.get(tabsKey(key))]);
-      if (disposed || request !== generation || !ready()) return;
-      pending = false;
+      const [raw, tabs] = await Promise.all([value(key), value(tabsKey(key))]);
+      if (disposed || request !== generation || written !== link.writes || !ready()) return;
+      for (const name of wanted) changed.delete(name);
       const layout = readSnapshot(raw);
       if (!layout) return;
       const board = current();
       const next = normalize({ ...layout, groups: readTabs(tabs) });
       const same = raw === snapshot(board) && tabsValue(next.groups) === tabsValue(board.groups);
       if (same || apply(next)) learn(link, key, raw, tabs);
-      else pending = true;
+      else for (const name of wanted) changed.add(name);
     } finally {
       reading = false;
-      if (request !== generation) resume();
+      if (request !== generation || written !== link.writes) resume();
     }
   }
   function resume() {
     void flush().catch(() => {});
   }
-  function refresh() {
+  /** An answer already on its way predates this change, so it no longer counts. */
+  function hear(name: string) {
     generation++;
-    pending = true;
+    changed.add(name);
     resume();
   }
+  function refresh() {
+    for (const name of names) hear(name);
+  }
   const subscription = store.onDidChange((change) => {
-    if (change.key === key || change.key === tabsKey(key)) refresh();
+    if (names.includes(change.key)) hear(change.key);
   });
   return {
     refresh,
@@ -238,6 +262,7 @@ export async function restore(store: Store, seed: Board, budget = frameBudget): 
 }
 
 type Save = { layout: string; tabs: string };
+const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Start the first write immediately. While one is in flight or held back, only the newest board of
 // a layout waits. `flush` sends that one at once, for when the frame goes away.
@@ -253,12 +278,28 @@ export function createWriter(store: Store, budget = frameBudget) {
     if (layout !== known.get(key)) list.push([key, layout]);
     return list;
   }
+  // Orca refusing a save means "not now", and a refused message never counted, so the room held
+  // for it still stands. It waits as long as Orca asks and goes again.
+  async function put(key: string, name: string, value: string) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await store.set(name, value);
+        return true;
+      } catch (error) {
+        const again = retryAfter(error);
+        if (again === undefined || attempt >= 2) throw error;
+        await later(again);
+        // The newest board is on its way already, so this value has nothing left to say.
+        if (waiting.has(key)) return false;
+      }
+    }
+  }
   function start(key: string, save: Save) {
+    link.writes++;
     const writes = changes(key, save).map(async ([name, value]) => {
       // Matches no value, so the next save repeats a write that failed.
       known.set(name, "");
-      await store.set(name, value);
-      known.set(name, value);
+      if (await put(key, name, value)) known.set(name, value);
     });
     const done = Promise.allSettled(writes).then((results) => {
       for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -284,8 +325,7 @@ export function createWriter(store: Store, budget = frameBudget) {
     next.done = (async () => {
       await before?.catch(() => {});
       let wait: number;
-      while ((wait = hold(changes(key, next.save).length)))
-        await new Promise((resolve) => setTimeout(resolve, wait));
+      while ((wait = hold(changes(key, next.save).length))) await later(wait);
       waiting.delete(key);
       await start(key, next.save);
     })();
