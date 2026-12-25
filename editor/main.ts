@@ -29,7 +29,15 @@ import { createTabMemory, surplus } from "./tab-state";
 import { createTabStrip, tabStripCss, type Tab } from "./tab-strip";
 import { element as el, markdownCss } from "./markdown";
 import { openFileError } from "./file-links";
-import { createLatest, limiter, readWithRetry, requestSlot, retryAfter, errorCode } from "./requests";
+import {
+  createLatest,
+  limiter,
+  readWithRetry,
+  requestSlot,
+  retryAfter,
+  spend,
+  errorCode,
+} from "./requests";
 import {
   activateFile,
   fileMenuCss,
@@ -711,6 +719,16 @@ function runShortcut({ action, pane, arrow }: ShortcutMatch) {
 function keysBlocked() {
   return frame.inert || !cells[active] || menuOpen() || root.matches(".dragging,.resizing");
 }
+// Orca posts two messages of its own for every keydown with ⌘ or ⌃, one from the frame shell and
+// one from the preload, and the page cannot stop them. So one ⌘⌥X costs six. Counting them keeps
+// the reads, saves and reports of the same seconds inside Orca's budget.
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.isTrusted && !e.repeat && (e.metaKey || e.ctrlKey)) spend(2);
+  },
+  { capture: true, passive: true },
+);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || keysBlocked()) return;
   const { reply, input } = cells[active];
