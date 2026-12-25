@@ -175,6 +175,40 @@ export function appendTile(root: Tile, id: number): Tile {
   return outerTile(root, id, "x", true);
 }
 
+function beside(
+  root: Tile,
+  id: number,
+  target: number,
+  axis: Axis,
+  after: boolean,
+  keepEqual: boolean,
+): Tile {
+  const strip = keepEqual ? parent(root, target) : undefined;
+  if (strip?.axis === axis && uniform(strip.parts)) {
+    const parts = strip.parts.slice();
+    const index = parts.findIndex(([, child]) => child === target);
+    parts.splice(index + Number(after), 0, [parts[index][0], id]);
+    return rewrite(root, (node) => (node === strip ? { axis, parts } : node));
+  }
+  const pair: Group = {
+    axis,
+    parts: [
+      [1, after ? target : id],
+      [1, after ? id : target],
+    ],
+  };
+  return rewrite(root, (node) => (node === target ? pair : node));
+}
+
+export function insertTile(root: Tile, id: number, { target, zone, outer }: Drop): Tile {
+  const ids = leaves(root);
+  if (zone === "center" || ids.length >= MAX_PANES || ids.includes(id) || !ids.includes(target))
+    return root;
+  const axis = zone === "left" || zone === "right" ? "x" : "y";
+  const after = zone === "right" || zone === "down";
+  return outer ? outerTile(root, id, axis, after) : beside(root, id, target, axis, after, true);
+}
+
 export function moveTile(root: Tile, from: number, { target, zone, outer }: Drop): Tile {
   const source = parent(root, from);
   const destination = parent(root, target);
@@ -197,19 +231,5 @@ export function moveTile(root: Tile, from: number, { target, zone, outer }: Drop
   const rest = removeTile(root, from);
   if (rest === null) return root;
   if (outer) return outerTile(rest, from, axis, after);
-  const strip = source === destination ? parent(rest, target) : undefined;
-  if (strip?.axis === axis && uniform(strip.parts)) {
-    const parts = strip.parts.slice();
-    const index = parts.findIndex(([, child]) => child === target);
-    parts.splice(index + Number(after), 0, [parts[index][0], from]);
-    return rewrite(rest, (node) => (node === strip ? { axis, parts } : node));
-  }
-  const pair: Group = {
-    axis,
-    parts: [
-      [1, after ? target : from],
-      [1, after ? from : target],
-    ],
-  };
-  return rewrite(rest, (node) => (node === target ? pair : node));
+  return beside(rest, from, target, axis, after, source === destination);
 }

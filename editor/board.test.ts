@@ -1,5 +1,15 @@
 import { assert, test } from "orca/testing";
-import { addColumn, balance, boardTree, closePane, movePane, saveTree, type Board } from "./board";
+import {
+  addColumn,
+  balance,
+  boardTree,
+  closePane,
+  insertAt,
+  insertPane,
+  movePane,
+  saveTree,
+  type Board,
+} from "./board";
 import { geometry } from "./layout";
 import { readSnapshot, snapshot } from "./sync";
 import { columns, flat, leaves } from "./tiling";
@@ -155,4 +165,77 @@ test("reject snapshots that alias panes or smuggle foreign state into a split", 
   ]) {
     assert.equal(readSnapshot(JSON.stringify({ ...initial(2), version: 2, tree })), null);
   }
+});
+
+test("a pane inserted after the last column is today's added column, restored widths included", () => {
+  for (let count = 1; count < 8; count++) {
+    const plain = initial(count);
+    const resized = saveTree(plain, columns(count, [2, 3, 4, 5, 6, 7, 8].slice(0, count)));
+    const reopened = { ...plain, splits: { 2: [57], 3: [26, 62] } };
+    for (const board of [plain, resized, reopened]) {
+      const added = addColumn(board);
+      assert.deepEqual(insertPane(board, count - 1, "x", null), added);
+      const filled = insertPane(board, count - 1, "x", "demo-new");
+      assert.deepEqual(boxes(filled.board), boxes(added.board));
+      assert.deepEqual(filled.board.slots, [...board.slots, "demo-new"]);
+    }
+  }
+});
+
+test("a pane inserted elsewhere keeps equal columns equal and halves the pane otherwise", () => {
+  const equal = insertPane(initial(4), 1, "x", null);
+  assert.deepEqual(equal.board.slots, [
+    "demo-pane-0",
+    "demo-pane-1",
+    null,
+    "demo-pane-2",
+    "demo-pane-3",
+  ]);
+  assert.equal(equal.active, 2);
+  assert.ok(boxes(equal.board).every((box) => Math.abs(box.width - 360) < 1e-6));
+
+  const uneven = saveTree(initial(3), columns(3, [5, 3, 2]));
+  const halved = insertPane(uneven, 0, "x", "demo-new");
+  assert.deepEqual(
+    boxes(halved.board).map((box) => Math.round(box.width)),
+    [450, 450, 540, 360],
+  );
+  assert.equal(halved.active, 1);
+  assert.deepEqual(boxes(closePane(halved.board, 1, 1).board), boxes(uneven));
+
+  const below = insertPane(uneven, 2, "y", "demo-new");
+  assert.equal(below.active, 3);
+  assert.deepEqual(boxes(below.board).slice(0, 2), boxes(uneven).slice(0, 2));
+  assert.deepEqual(boxes(below.board)[3], { x: 1440, y: 450, width: 360, height: 450 });
+  const third = insertPane(below.board, 2, "y", null);
+  assert.deepEqual(
+    boxes(third.board)
+      .slice(2)
+      .map((box) => box.height),
+    [300, 300, 300],
+  );
+  assert.deepEqual(third.board.slots.slice(2), ["demo-pane-2", null, "demo-new"]);
+  assert.deepEqual(restored(third.board), third.board);
+});
+
+test("a full Grid takes no more panes and a pane needs a side to go to", () => {
+  const board = initial(8);
+  assert.deepEqual(insertPane(board, 7, "x", null), { board, active: 7 });
+  assert.equal(insertAt(board, { target: 0, zone: "left" }, null), undefined);
+  assert.equal(insertAt(initial(2), { target: 0, zone: "center" }, null), undefined);
+  const row = insertAt(initial(2), { target: 1, zone: "up", outer: true }, "demo-new")!;
+  assert.deepEqual(row.board.slots, ["demo-new", "demo-pane-0", "demo-pane-1"]);
+  assert.equal(boxes(row.board)[0].width, 1800);
+});
+
+test("pane operations keep the tab groups for the next reconcile", () => {
+  const board = { ...initial(3), groups: [["demo-pane-1", "demo-tab"]] };
+  for (const { board: next } of [
+    addColumn(board),
+    closePane(board, 0, 1),
+    insertPane(board, 0, "y", null),
+    movePane(board, 0, { target: 2, zone: "down" })!,
+    { board: balance(saveTree(board, columns(3, [1, 2, 3]))) },
+  ])
+    assert.deepEqual(next.groups, board.groups);
 });

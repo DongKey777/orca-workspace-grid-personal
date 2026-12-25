@@ -3,17 +3,29 @@ import {
   columns,
   equalize,
   flat,
+  insertTile,
   leaves,
   moveTile,
   removeTile,
   renumber,
   successor,
+  MAX_PANES,
+  type Axis,
   type Drop,
   type Tile,
 } from "./tiling";
 
 export type Slot = string | null;
-export type Board = { version: 1; slots: Slot[]; splits: Record<string, number[]>; tree?: Tile };
+// `slots` holds the chat each pane shows. `groups` holds the tabs, in order, of every pane with two
+// or more, found by the shown one. The operations here may leave a group without its pane. Whoever
+// applies the board calls `normalize` from tabs.ts.
+export type Board = {
+  version: 1;
+  slots: Slot[];
+  splits: Record<string, number[]>;
+  tree?: Tile;
+  groups?: string[][];
+};
 export type Placement = { board: Board; active: number };
 
 export function weights(cuts: number[]) {
@@ -45,13 +57,31 @@ export function balance(board: Board): Board {
   return { ...board, splits, tree: undefined };
 }
 
-export function addColumn(board: Board): Placement {
+export function addColumn(board: Board, slot: Slot = null): Placement {
   const n = board.slots.length;
   const current = boardTree(board);
   const restoreWidths = flat(current) && n < 3 && board.splits[n + 1];
   const useDefault = board.tree === undefined && (n > 3 || !board.splits[n]);
   const tree = restoreWidths || useDefault ? undefined : appendTile(current, n);
-  return { board: { ...board, slots: [...board.slots, null], tree }, active: n };
+  return { board: { ...board, slots: [...board.slots, slot], tree }, active: n };
+}
+
+export function insertAt(board: Board, drop: Drop, slot: Slot): Placement | undefined {
+  const n = board.slots.length;
+  if (n >= MAX_PANES) return;
+  const current = boardTree(board);
+  if (flat(current) && drop.target === n - 1 && drop.zone === "right")
+    return addColumn(board, slot);
+  const grown = insertTile(current, n, drop);
+  if (grown === current) return;
+  const order = leaves(grown);
+  const slots = order.map((id) => (id === n ? slot : board.slots[id]));
+  return { board: { ...board, slots, tree: renumber(grown) }, active: order.indexOf(n) };
+}
+
+export function insertPane(board: Board, pane: number, axis: Axis, slot: Slot): Placement {
+  const zone = axis === "x" ? "right" : "down";
+  return insertAt(board, { target: pane, zone }, slot) ?? { board, active: pane };
 }
 
 export function closePane(board: Board, index: number, active: number): Placement {

@@ -4,6 +4,7 @@ import {
   columns,
   equalize,
   flat,
+  insertTile,
   leaves,
   moveTile,
   readTile,
@@ -77,6 +78,11 @@ test("moving into another strip splits just the destination, including after a c
   assert.deepEqual(
     moveTile(initial, 2, { target: 4, zone: "up" }),
     x([6, y([2, 0], [1, 1])], [8, 3], [4, y([1, 2], [1, 4])]),
+  );
+  const even = x([2, 0], [2, 1], [2, y([1, 2], [1, 3])]);
+  assert.deepEqual(
+    moveTile(even, 3, { target: 0, zone: "right" }),
+    x([1, 0], [1, 3], [2, 1], [2, 2]),
   );
   assert.deepEqual(equalize(initial), x([1, y([1, 0], [1, x([1, 1], [1, 2])])], [1, 3], [1, 4]));
 });
@@ -232,6 +238,43 @@ test("every split tree up to six panes keeps all other panes in order on each dr
     }
   }
   assert.equal(checked, 515);
+});
+
+test("inserting beside any pane keeps the others in order and leaves uneven strips in place", () => {
+  assert.deepEqual(insertTile(0, 1, { target: 0, zone: "down" }), y([1, 0], [1, 1]));
+  assert.deepEqual(
+    insertTile(columns(3), 3, { target: 0, zone: "right" }),
+    x([1, 0], [1, 3], [1, 1], [1, 2]),
+  );
+  assert.deepEqual(
+    insertTile(columns(3, [4, 1, 1]), 3, { target: 0, zone: "left" }),
+    x([2, 3], [2, 0], [1, 1], [1, 2]),
+  );
+  const row = columns(2);
+  assert.equal(insertTile(row, 2, { target: 0, zone: "center" }), row);
+  assert.equal(insertTile(row, 1, { target: 0, zone: "left" }), row);
+  assert.equal(insertTile(row, 2, { target: 5, zone: "left" }), row);
+  const full = columns(8);
+  assert.equal(insertTile(full, 8, { target: 0, zone: "left" }), full);
+  for (let count = 1; count <= 5; count++) {
+    const boards = count === 1 ? [0] : [...layouts(count, "x"), ...layouts(count, "y")];
+    for (const root of boards) {
+      const original = JSON.stringify(root);
+      const slots = leaves(root);
+      for (const target of slots)
+        for (const zone of edges)
+          for (const outer of [false, true]) {
+            const next = insertTile(root, count, { target, zone, outer });
+            const after = zone === "right" || zone === "down";
+            const expected = slots.slice();
+            const index = outer ? (after ? count : 0) : target + Number(after);
+            expected.splice(index, 0, count);
+            assert.deepEqual(leaves(next), expected);
+            assert(readTile(renumber(next), count + 1) !== undefined);
+          }
+      assert.equal(JSON.stringify(root), original);
+    }
+  }
 });
 
 test("repeatedly halving the same strip leaves remote width ratios intact and saveable", () => {
