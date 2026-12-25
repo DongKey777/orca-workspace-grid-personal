@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 61a1c35b719c03a6c604edc3e2c948c6cb9be8beb285f5da3991da0709fc1c60
-// Payload SHA-256 fc1fc8f528e1efc89b74735c768829ede7fab3dad1410dee6760b68fa1127a42
+// Sources SHA-256 792272a019da91dd14564236b0bfed3195015f1cc6fd09d2a434903cfb60d25a
+// Payload SHA-256 c58e9d8c2effb44127dda899e118712cab1fe671125d6b3e228af8517b87961a
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -309,16 +309,16 @@ function expand(image) {
   const dialog = document.createElement("dialog");
   dialog.className = "md-zoom";
   dialog.setAttribute("aria-label", "다이어그램 확대");
-  const close2 = document.createElement("button");
-  close2.type = "button";
-  close2.textContent = "닫기";
-  close2.onclick = () => dialog.close();
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "닫기";
+  close.onclick = () => dialog.close();
   dialog.onclick = (e) => {
     if (e.target === dialog) dialog.close();
   };
   dialog.onkeydown = (e) => e.stopPropagation();
   dialog.onclose = () => dialog.remove();
-  dialog.append(close2, image.cloneNode());
+  dialog.append(close, image.cloneNode());
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -604,12 +604,12 @@ function fenceEnd(lines3, index, marker) {
   while (index < lines3.length && !lines3[index].trimStart().startsWith(marker)) index++;
   return index;
 }
-function cells(line) {
-  return line.trim().replace(/^\||\|$/g, "").split("|").map((s) => s.trim());
+function cells(line2) {
+  return line2.trim().replace(/^\||\|$/g, "").split("|").map((s) => s.trim());
 }
-function tableRow(parent2, tag3, line) {
+function tableRow(parent2, tag3, line2) {
   const row = element("tr");
-  for (const value of cells(line)) {
+  for (const value of cells(line2)) {
     const cell = element(tag3);
     inline(cell, value);
     row.append(cell);
@@ -622,23 +622,23 @@ var previewMaxLength = 1024 * 1024;
 var previewMaxLines = 16384;
 var resumeAt = /* @__PURE__ */ new WeakMap();
 var embedded = /* @__PURE__ */ new WeakMap();
-function canExtendParagraph(previous, line) {
-  return line.length <= maxLineLength && /^\s*\p{L}/u.test(previous) && !/[\r\n|$\\]/.test(line);
+function canExtendParagraph(previous, line2) {
+  return line2.length <= maxLineLength && /^\s*\p{L}/u.test(previous) && !/[\r\n|$\\]/.test(line2);
 }
 function appendMarkdown(body, before, after) {
   const start2 = before.lastIndexOf("\n") + 1;
   const previous = before.slice(start2);
-  const line = after.slice(start2);
+  const line2 = after.slice(start2);
   const tail = body.lastElementChild;
-  if (after.length <= maxMarkdownLength && canExtendParagraph(previous, line) && tail instanceof HTMLParagraphElement && !tail.className) {
+  if (after.length <= maxMarkdownLength && canExtendParagraph(previous, line2) && tail instanceof HTMLParagraphElement && !tail.className) {
     const text = tail.lastChild;
-    if (text instanceof Text && text.data === previous && !/[*/\x60~\[]/.test(line)) {
+    if (text instanceof Text && text.data === previous && !/[*/\x60~\[]/.test(line2)) {
       text.appendData(after.slice(before.length));
       return;
     }
     if (!tail.querySelector("br")) {
       tail.replaceChildren();
-      inline(tail, line);
+      inline(tail, line2);
       return;
     }
   }
@@ -649,8 +649,8 @@ function markdown(el, text, surface = "chat", visuals) {
   else embedded.delete(el);
   renderBlocks(el, text, void 0, surface);
 }
-function disclosureLine(parent2, line) {
-  const open = /^<details(\s+open)?\s*>(?:\s*<summary>(.*?)<\/summary>)?$/i.exec(line);
+function disclosureLine(parent2, line2) {
+  const open = /^<details(\s+open)?\s*>(?:\s*<summary>(.*?)<\/summary>)?$/i.exec(line2);
   if (open) {
     const section = element("details");
     section.open = !!open[1];
@@ -663,8 +663,8 @@ function disclosureLine(parent2, line) {
     return section;
   }
   if (parent2 instanceof HTMLDetailsElement) {
-    if (/^<\/details>$/i.test(line)) return parent2.parentElement;
-    const summary2 = /^<summary>(.*?)<\/summary>$/i.exec(line);
+    if (/^<\/details>$/i.test(line2)) return parent2.parentElement;
+    const summary2 = /^<summary>(.*?)<\/summary>$/i.exec(line2);
     if (summary2) {
       const heading = element("summary");
       inline(heading, summary2[1]);
@@ -672,24 +672,24 @@ function disclosureLine(parent2, line) {
       return parent2;
     }
   }
-  if (line.startsWith("<!--") && line.endsWith("-->") && line.indexOf("-->") === line.length - 3)
+  if (line2.startsWith("<!--") && line2.endsWith("-->") && line2.indexOf("-->") === line2.length - 3)
     return parent2;
 }
 function renderBlocks(el, text, start2, surface = "chat") {
   const lines3 = text.replace(/\r\n?/g, "\n").split("\n");
   const visuals = embedded.get(el);
-  const tooLarge = surface === "file" ? text.length > previewMaxLength || lines3.length > previewMaxLines : text.length > maxMarkdownLength || lines3.length > 1600 || lines3.some((line) => line.length > maxLineLength);
+  const tooLarge = surface === "file" ? text.length > previewMaxLength || lines3.length > previewMaxLines : text.length > maxMarkdownLength || lines3.length > 1600 || lines3.some((line2) => line2.length > maxLineLength);
   if (tooLarge) {
     resumeAt.delete(el);
     if (start2) el.replaceChildren();
     if (!visuals) el.append(element("p", "plain-block", text));
     else {
       let at = 0;
-      for (const [line, node] of visuals) {
-        if (line >= lines3.length) break;
-        if (at < line) el.append(element("p", "plain-block", lines3.slice(at, line).join("\n")));
+      for (const [line2, node] of visuals) {
+        if (line2 >= lines3.length) break;
+        if (at < line2) el.append(element("p", "plain-block", lines3.slice(at, line2).join("\n")));
         el.append(node);
-        at = line + 1;
+        at = line2 + 1;
       }
       if (at < lines3.length) el.append(element("p", "plain-block", lines3.slice(at).join("\n")));
     }
@@ -720,50 +720,50 @@ function renderBlocks(el, text, start2, surface = "chat") {
   let openMath = false;
   const last = lines3.length - 1;
   const mutableLine = lines3[last - 1]?.includes("|") ? last - 1 : last;
-  function rememberTail(node, line, canFinish) {
+  function rememberTail(node, line2, canFinish) {
     if (openMath || surface !== "chat") return;
     resumeAt.set(el, {
-      line,
+      line: line2,
       children: el.childNodes.length,
-      tail: { node, children: node.childNodes.length, row: canFinish ? lines3[line] : void 0 }
+      tail: { node, children: node.childNodes.length, row: canFinish ? lines3[line2] : void 0 }
     });
   }
   function tableRows(body) {
     while (i < lines3.length) {
-      const line = lines3[i];
-      const row = line.length <= maxLineLength && line.includes("|") && !/^\s*(?:```|~~~)/.test(line);
+      const line2 = lines3[i];
+      const row = line2.length <= maxLineLength && line2.includes("|") && !/^\s*(?:```|~~~)/.test(line2);
       if (i === last) rememberTail(body, i, row);
       if (!row) break;
-      tableRow(body, "td", line);
+      tableRow(body, "td", line2);
       i++;
     }
   }
   if (start2?.tail?.node.localName === "tbody") tableRows(start2.tail.node);
   while (i < lines3.length) {
-    const line = lines3[i++];
+    const line2 = lines3[i++];
     const visual = visuals?.get(i - 1);
     if (visual) {
       el.append(visual);
       resumeAt.set(el, { line: i, children: el.childNodes.length });
       continue;
     }
-    if (line.length > maxLineLength) {
-      el.append(element("p", "plain-block", line));
+    if (line2.length > maxLineLength) {
+      el.append(element("p", "plain-block", line2));
       continue;
     }
-    if (surface === "file" && line.trimStart().startsWith("<")) {
-      const parent2 = disclosureLine(el, line.trim());
+    if (surface === "file" && line2.trimStart().startsWith("<")) {
+      const parent2 = disclosureLine(el, line2.trim());
       if (parent2) {
         el = parent2;
         continue;
       }
     }
-    if (!line.trim()) {
+    if (!line2.trim()) {
       if (!openMath && i < lines3.length)
         resumeAt.set(el, { line: i, children: el.childNodes.length });
       continue;
     }
-    const fence = line.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s]*)/);
+    const fence = line2.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s]*)/);
     if (fence) {
       const end = fenceEnd(lines3, i, fence[1]);
       const closed = end < lines3.length;
@@ -779,13 +779,13 @@ function renderBlocks(el, text, start2, surface = "chat") {
       i = end + 1;
       continue;
     }
-    const mathOpener = /^ {0,3}(\$\$|\\\[)/.exec(line)?.[1];
+    const mathOpener = /^ {0,3}(\$\$|\\\[)/.exec(line2)?.[1];
     if (mathOpener) {
       const closer = mathOpener === "$$" ? "$$" : "\\]";
       let end = i - 1;
       const stop = Math.min(lines3.length, end + 150);
       while (end < stop && !lines3[end].trimEnd().endsWith(closer)) end++;
-      if (end === i - 1 && line.trim() === mathOpener) {
+      if (end === i - 1 && line2.trim() === mathOpener) {
         end++;
         while (end < stop && !lines3[end].trimEnd().endsWith(closer)) end++;
       }
@@ -799,28 +799,28 @@ function renderBlocks(el, text, start2, surface = "chat") {
       }
       openMath = true;
     }
-    const heading = line.match(/^ {0,3}(#{1,6})\s+(.+)/);
+    const heading = line2.match(/^ {0,3}(#{1,6})\s+(.+)/);
     if (heading) {
       const title2 = element("h" + heading[1].length);
       inline(title2, heading[2]);
       el.append(title2);
       continue;
     }
-    if (/^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+    if (/^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line2)) {
       el.append(element("hr"));
       continue;
     }
-    if (line.includes("|") && lines3[i]?.includes("|") && lines3[i].length <= maxLineLength && cells(lines3[i]).every((v) => /^:?-{2,}:?$/.test(v))) {
+    if (line2.includes("|") && lines3[i]?.includes("|") && lines3[i].length <= maxLineLength && cells(lines3[i]).every((v) => /^:?-{2,}:?$/.test(v))) {
       const wrap = element("div", "md-table");
-      const table = element("table");
-      tableRow(table.createTHead(), "th", line);
-      wrap.append(table);
+      const table2 = element("table");
+      tableRow(table2.createTHead(), "th", line2);
+      wrap.append(table2);
       el.append(wrap);
       i++;
-      tableRows(table.createTBody());
+      tableRows(table2.createTBody());
       continue;
     }
-    const list = line.match(/^\s*([-+*]|\d+[.)])\s+(.+)/);
+    const list = line2.match(/^\s*([-+*]|\d+[.)])\s+(.+)/);
     if (list) {
       const tag4 = list[1].length === 1 ? "ul" : "ol";
       const prev2 = el.lastElementChild;
@@ -828,19 +828,19 @@ function renderBlocks(el, text, start2, surface = "chat") {
       if (group2 !== prev2) {
         if (tag4 === "ol") group2.setAttribute("start", String(parseInt(list[1], 10)));
         el.append(group2);
-      } else if (i - 1 === mutableLine) rememberTail(group2, i - 1, !line.includes("|"));
+      } else if (i - 1 === mutableLine) rememberTail(group2, i - 1, !line2.includes("|"));
       const item = element("li");
       inline(item, list[2].replace(/^\[ \] /, "☐ ").replace(/^\[[xX]\] /, "☑ "));
       group2.append(item);
       continue;
     }
-    const quote = /^\s*>\s?/.test(line);
+    const quote = /^\s*>\s?/.test(line2);
     const tag3 = quote ? "blockquote" : "p";
-    const body = quote ? line.replace(/^\s*>\s?/, "") : line;
+    const body = quote ? line2.replace(/^\s*>\s?/, "") : line2;
     const prev = el.lastElementChild;
     if (prev instanceof HTMLElement && prev.localName === tag3 && lines3[i - 2]?.trim()) {
       const content = quote ? prev.querySelector("p") : prev;
-      if (i - 1 === mutableLine) rememberTail(content, i - 1, !line.includes("|"));
+      if (i - 1 === mutableLine) rememberTail(content, i - 1, !line2.includes("|"));
       content.append(element("br"));
       inline(content, body);
     } else {
@@ -948,7 +948,7 @@ function createWorkerDock(stream) {
   function reveal(key2) {
     const target = findAgent(key2);
     if (!target) return;
-    close2();
+    close();
     let box = target;
     while (box) {
       box.open = true;
@@ -1028,9 +1028,9 @@ function createWorkerDock(stream) {
     }
   }
   function outside(event) {
-    if (event.target instanceof Node && !node.contains(event.target)) close2();
+    if (event.target instanceof Node && !node.contains(event.target)) close();
   }
-  function close2() {
+  function close() {
     if (card.hidden) return;
     card.hidden = true;
     drawn = "";
@@ -1046,11 +1046,11 @@ function createWorkerDock(stream) {
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
   }
-  pill.onclick = () => card.hidden ? open() : close2();
+  pill.onclick = () => card.hidden ? open() : close();
   node.onkeydown = (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
     if (event.key === "Escape" && !card.hidden) {
-      close2();
+      close();
       pill.focus();
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       if (card.hidden) open();
@@ -1065,7 +1065,7 @@ function createWorkerDock(stream) {
   function update(next, nextScope) {
     const empty = next.length === 0;
     if (empty && node.hidden) return;
-    if (scope !== nextScope || empty) close2();
+    if (scope !== nextScope || empty) close();
     scope = nextScope;
     workers = [...next].sort(compareWorkers);
     if (node.hidden !== empty) node.hidden = empty;
@@ -1092,7 +1092,7 @@ function createWorkerDock(stream) {
     pill.title = counts;
     if (!card.hidden) draw2();
   }
-  return { node, update, dispose: close2 };
+  return { node, update, dispose: close };
 }
 var workerDockCss = `
 .worker-dock{pointer-events:none;position:absolute;inset:6px 8px 0;display:flex;flex-direction:column-reverse;align-items:center;gap:8px;z-index:2;font-size:12px;line-height:16px}
@@ -1157,6 +1157,37 @@ function createPacer(now = () => performance.now(), sleep = pause) {
   return () => pending = pending.then(acquire);
 }
 var requestSlot = createPacer();
+function limiter(burst, interval) {
+  let spent = 0;
+  return (count = 1, keep = 0) => {
+    const now = performance.now();
+    const next = Math.max(spent, now) + count * interval;
+    const wait = Math.max(0, next + (keep - burst) * interval - now);
+    if (!wait) spent = next;
+    return wait;
+  };
+}
+function createLatest(spare, slot = requestSlot) {
+  let next;
+  function run() {
+    const newest = next;
+    next = void 0;
+    newest?.();
+  }
+  return {
+    send(report) {
+      const waiting2 = !!next;
+      next = report;
+      if (waiting2) return;
+      if (spare?.() === 0) run();
+      else void slot().then(run);
+    },
+    now(report) {
+      next = report;
+      run();
+    }
+  };
+}
 function errorCode(error) {
   const failure = error;
   if (failure?.code === "action_failed" && failure.message === "stale_skill") return "stale_skill";
@@ -1178,6 +1209,178 @@ async function readWithRetry(run, wait = pause) {
       await wait(Math.max(hint, limited ? 450 * 2 ** attempt : 300));
     }
   }
+}
+
+// editor/shortcuts.ts
+var table = {
+  "new-tab": {
+    label: "새 탭으로 세션 추가",
+    short: "새 탭",
+    key: "N",
+    codes: ["KeyN"],
+    edits: true
+  },
+  "previous-tab": {
+    label: "이전 탭",
+    short: "탭 이동",
+    key: ",",
+    codes: ["Comma"],
+    edits: true
+  },
+  "next-tab": {
+    label: "다음 탭",
+    short: "탭 이동",
+    key: ".",
+    codes: ["Period"],
+    edits: true
+  },
+  "remove-tab": {
+    label: "현재 탭 빼기",
+    short: "탭 빼기",
+    key: "-",
+    codes: ["Minus", "NumpadSubtract"],
+    edits: true,
+    chatOnly: true
+  },
+  restore: {
+    label: "방금 뺀 것 되돌리기",
+    short: "되돌리기",
+    key: "Z",
+    codes: ["KeyZ"],
+    old: "⌘⇧KeyT",
+    edits: true
+  },
+  "change-session": {
+    label: "현재 탭의 세션 바꾸기",
+    short: "세션 바꾸기",
+    key: "K",
+    codes: ["KeyK"],
+    old: "⌃⌥KeyK",
+    edits: true
+  },
+  "split-right": {
+    label: "오른쪽으로 나누기",
+    short: "나누기",
+    key: "S",
+    codes: ["KeyS"],
+    edits: true
+  },
+  "split-down": {
+    label: "아래로 나누기",
+    short: "아래로 나누기",
+    key: "S",
+    codes: ["KeyS"],
+    shift: true,
+    edits: true
+  },
+  "go-pane": {
+    label: "1–8번 칸으로 이동",
+    short: "칸 이동",
+    key: "1–8",
+    codes: ["Digit", "Numpad"].flatMap((row) => Array.from("12345678", (n) => row + n)),
+    chatOnly: true
+  },
+  "remove-pane": {
+    label: "칸 전체 빼기",
+    short: "칸 빼기",
+    key: "-",
+    codes: ["Minus", "NumpadSubtract"],
+    shift: true,
+    edits: true,
+    chatOnly: true
+  },
+  zoom: {
+    label: "칸 확대 / 되돌리기",
+    short: "확대",
+    key: "↩",
+    codes: ["Enter", "NumpadEnter"],
+    old: "⌃⌥Enter"
+  },
+  "session-list": {
+    label: "세션 목록",
+    short: "세션 목록",
+    key: "E",
+    codes: ["KeyE"],
+    old: "⌃⌥KeyB"
+  },
+  "layout-menu": {
+    label: "배치 메뉴",
+    short: "배치",
+    key: "L",
+    codes: ["KeyL"],
+    old: "⌃⌥KeyL"
+  },
+  "all-shortcuts": {
+    label: "단축키 전체",
+    short: "전체 보기",
+    key: "/",
+    codes: ["Slash"]
+  },
+  // grid-shortcut.ts handles this one, so there is no code to match here.
+  "toggle-grid": {
+    label: "Grid 열기 / 돌아가기",
+    short: "Grid",
+    key: "G",
+    codes: []
+  }
+};
+var shortcuts = table;
+var actions = Object.keys(table);
+var sheetGroups = [
+  [
+    "탭",
+    [["new-tab"], ["previous-tab", "next-tab"], ["remove-tab"], ["restore"], ["change-session"]]
+  ],
+  ["칸", [["split-right"], ["split-down"], ["go-pane"], ["remove-pane"], ["zoom"]]],
+  ["보기", [["session-list"], ["layout-menu"], ["all-shortcuts"]]],
+  ["Grid", [["toggle-grid"]]]
+];
+var holdLine = [
+  ["new-tab"],
+  ["previous-tab", "next-tab"],
+  ["remove-tab"],
+  ["split-right"],
+  ["go-pane"],
+  ["restore"],
+  ["all-shortcuts"]
+];
+function matchShortcut(event, claimed = event.defaultPrevented) {
+  if (claimed || event.isComposing || event.keyCode === 229) return;
+  const { code, repeat } = event;
+  const held = (event.metaKey ? "⌘" : "") + (event.ctrlKey ? "⌃" : "") + (event.altKey ? "⌥" : "") + (event.shiftKey ? "⇧" : "");
+  if (held === "⌃⌥" && code.startsWith("Arrow"))
+    return { action: "go-neighbor", arrow: code, repeat: false };
+  const action2 = actions.find((name2) => {
+    const { codes, shift, old } = shortcuts[name2];
+    return held + code === old || held === (shift ? "⌘⌥⇧" : "⌘⌥") && codes.includes(code);
+  });
+  if (!action2) return;
+  return action2 === "go-pane" ? { action: action2, pane: Number(code.at(-1)), repeat } : { action: action2, repeat };
+}
+function gridKeysHeld({
+  metaKey,
+  ctrlKey,
+  altKey
+}) {
+  return altKey && (metaKey || ctrlKey);
+}
+var heldCaps = ["⌘", "⌥"];
+function keyCaps(action2) {
+  const { shift, key: key2 } = shortcuts[action2];
+  return [...heldCaps, ...shift ? ["⇧"] : [], key2];
+}
+function keyText(action2) {
+  return keyCaps(action2).join("");
+}
+function tooltip(label2, action2) {
+  return label2 + " (" + keyText(action2) + ")";
+}
+function ariaKeys(...names) {
+  return names.flatMap((name2) => {
+    const { key: key2, shift } = shortcuts[name2];
+    const keys2 = name2 === "go-pane" ? Array.from("12345678") : [key2 === "↩" ? "Enter" : key2];
+    return keys2.map((k) => "Meta+Alt+" + (shift ? "Shift+" : "") + k);
+  }).join(" ");
 }
 
 // editor/pdf-viewer.ts
@@ -1331,7 +1534,8 @@ function controls(root2, viewer, events, name2, signal) {
       else if (mod && ["=", "+", "-", "0"].includes(e.key))
         zoom(e.key === "0" ? 0 : e.key === "-" ? -1 : 1);
       else if (!search.hidden && e.key === "Escape") hide();
-      else if (e.target === input && e.key === "Enter" && !e.isComposing) find(true, e.shiftKey);
+      else if (e.target === input && e.key === "Enter" && !gridKeysHeld(e) && !e.isComposing)
+        find(true, e.shiftKey);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -1699,7 +1903,7 @@ function fileMenu(event, anchor, options) {
   menu.setAttribute("aria-label", "파일 작업");
   const life = new AbortController();
   const { signal } = life;
-  const close2 = (restore2 = false) => {
+  const close = (restore2 = false) => {
     if (signal.aborted) return;
     life.abort();
     menu.remove();
@@ -1707,7 +1911,7 @@ function fileMenu(event, anchor, options) {
     anchor.removeAttribute("aria-expanded");
     if (restore2) options.currentLink()?.focus({ preventScroll: true });
   };
-  closeCurrent = () => close2();
+  closeCurrent = () => close();
   const current = () => !signal.aborted && !!options.currentLink()?.getClientRects().length;
   const place = () => {
     const { offsetHeight: h, offsetWidth: w } = menu;
@@ -1715,7 +1919,7 @@ function fileMenu(event, anchor, options) {
     menu.style.top = Math.max(8, Math.min(y - h - 6 >= 8 ? y - h - 6 : y + 6, innerHeight - h - 8)) + "px";
   };
   const outside = (e) => {
-    if (!(e.target instanceof Node && menu.contains(e.target))) close2();
+    if (!(e.target instanceof Node && menu.contains(e.target))) close();
   };
   document.addEventListener("pointerdown", outside, { capture: true, signal });
   document.addEventListener(
@@ -1724,7 +1928,7 @@ function fileMenu(event, anchor, options) {
       if (!(e.target instanceof Node) || !e.target.contains(anchor)) return;
       const link = options.currentLink();
       const now = link?.getBoundingClientRect();
-      if (!now || Math.abs(now.left - rect.left) > 1 || Math.abs(now.top - rect.top) > 1) close2();
+      if (!now || Math.abs(now.left - rect.left) > 1 || Math.abs(now.top - rect.top) > 1) close();
     },
     { capture: true, signal }
   );
@@ -1737,7 +1941,7 @@ function fileMenu(event, anchor, options) {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        close2(true);
+        close(true);
         return;
       }
       const buttons = Array.from(menu.querySelectorAll("button:enabled"));
@@ -1757,7 +1961,7 @@ function fileMenu(event, anchor, options) {
   anchor.setAttribute("aria-busy", "true");
   signal.addEventListener("abort", () => anchor.removeAttribute("aria-busy"), { once: true });
   void options.info().then((info) => {
-    if (!current()) return close2();
+    if (!current()) return close();
     anchor.removeAttribute("aria-busy");
     const head = element("div", "file-menu-head");
     const label2 = element("span", "", info.path);
@@ -1788,7 +1992,7 @@ function fileMenu(event, anchor, options) {
           ["none", "⌘클릭으로만 열기"]
         ]) {
           const choice = action(title2, () => {
-            close2(true);
+            close(true);
             void orca.storage.set(key, value).then(() => {
               clickMode = value;
             }).catch(options.fail);
@@ -1804,10 +2008,10 @@ function fileMenu(event, anchor, options) {
     );
     head.append(label2, copyBtn, gear);
     menu.append(head);
-    const add = (title2, destination, keys) => {
+    const add = (title2, destination, keys2) => {
       const button2 = action(title2, () => {
         const valid3 = current();
-        close2(true);
+        close(true);
         if (valid3) options.open(destination);
       });
       button2.dataset.destination = destination;
@@ -1817,9 +2021,9 @@ function fileMenu(event, anchor, options) {
         button2.prepend(
           glyph("M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M2 12h20M12 2Q4 12 12 22Q20 12 12 2")
         );
-      if (keys.length) {
+      if (keys2.length) {
         const group2 = element("span", "file-keys");
-        for (const k of keys) group2.append(element("kbd", "", k));
+        for (const k of keys2) group2.append(element("kbd", "", k));
         button2.append(group2);
       }
       menu.append(button2);
@@ -1836,7 +2040,7 @@ function fileMenu(event, anchor, options) {
       menu.querySelector(".file-action")?.focus({ preventScroll: true });
   }).catch((error) => {
     const show = current();
-    close2();
+    close();
     if (show) options.fail(error);
   });
 }
@@ -2009,14 +2213,14 @@ function tablePreview(text, separator) {
   const wrap = element("div", "side-table");
   if (parsed.clipped)
     wrap.append(element("div", "side-info", "표의 일부만 표시합니다. 소스에서 전체 내용을 확인하세요."));
-  const table = element("table");
-  const head = table.createTHead(), body = table.createTBody();
+  const table2 = element("table");
+  const head = table2.createTHead(), body = table2.createTBody();
   parsed.rows.forEach((row, i) => {
     const tr = (i === 0 ? head : body).insertRow();
     tr.append(element("th", "", String(i + 1)));
     for (const field of row) tr.append(element(i === 0 ? "th" : "td", "", field));
   });
-  wrap.append(table);
+  wrap.append(table2);
   return wrap;
 }
 function svgPreview(file) {
@@ -2218,10 +2422,10 @@ function filePreview(file, source) {
 function bindDocumentLink(button2, child, follow) {
   const showError = (error) => {
     button2.title = openFileError(error);
-    const line = element("span", "file-link-error", button2.title);
-    line.setAttribute("role", "alert");
-    button2.after(line);
-    setTimeout(() => line.remove(), 5e3);
+    const line2 = element("span", "file-link-error", button2.title);
+    line2.setAttribute("role", "alert");
+    button2.after(line2);
+    setTimeout(() => line2.remove(), 5e3);
   };
   const open = (event) => activateFile(event, button2, child, {
     direct: true,
@@ -2345,8 +2549,8 @@ function isList(value) {
 }
 function isGroupRecord(node) {
   if (!node || typeof node !== "object" || Array.isArray(node)) return false;
-  const keys = Object.keys(node);
-  return keys.length === 2 && keys.includes("axis") && keys.includes("parts");
+  const keys2 = Object.keys(node);
+  return keys2.length === 2 && keys2.includes("axis") && keys2.includes("parts");
 }
 function readTile(value, count) {
   if (!Number.isInteger(count) || count < 1 || count > MAX_PANES) return;
@@ -2463,9 +2667,34 @@ function outerTile(root2, id, axis, after) {
   return group(axis, after ? [...parts, added] : [added, ...parts]);
 }
 function appendTile(root2, id) {
-  const ids2 = leaves(root2);
-  if (ids2.length >= MAX_PANES || ids2.includes(id)) return root2;
+  const ids = leaves(root2);
+  if (ids.length >= MAX_PANES || ids.includes(id)) return root2;
   return outerTile(root2, id, "x", true);
+}
+function beside(root2, id, target, axis, after, keepEqual) {
+  const strip = keepEqual ? parent(root2, target) : void 0;
+  if (strip?.axis === axis && uniform(strip.parts)) {
+    const parts = strip.parts.slice();
+    const index = parts.findIndex(([, child]) => child === target);
+    parts.splice(index + Number(after), 0, [parts[index][0], id]);
+    return rewrite(root2, (node) => node === strip ? { axis, parts } : node);
+  }
+  const pair = {
+    axis,
+    parts: [
+      [1, after ? target : id],
+      [1, after ? id : target]
+    ]
+  };
+  return rewrite(root2, (node) => node === target ? pair : node);
+}
+function insertTile(root2, id, { target, zone, outer }) {
+  const ids = leaves(root2);
+  if (zone === "center" || ids.length >= MAX_PANES || ids.includes(id) || !ids.includes(target))
+    return root2;
+  const axis = zone === "left" || zone === "right" ? "x" : "y";
+  const after = zone === "right" || zone === "down";
+  return outer ? outerTile(root2, id, axis, after) : beside(root2, id, target, axis, after, true);
 }
 function moveTile(root2, from, { target, zone, outer }) {
   const source = parent(root2, from);
@@ -2489,21 +2718,7 @@ function moveTile(root2, from, { target, zone, outer }) {
   const rest = removeTile(root2, from);
   if (rest === null) return root2;
   if (outer) return outerTile(rest, from, axis, after);
-  const strip = source === destination ? parent(rest, target) : void 0;
-  if (strip?.axis === axis && uniform(strip.parts)) {
-    const parts = strip.parts.slice();
-    const index = parts.findIndex(([, child]) => child === target);
-    parts.splice(index + Number(after), 0, [parts[index][0], from]);
-    return rewrite(rest, (node) => node === strip ? { axis, parts } : node);
-  }
-  const pair = {
-    axis,
-    parts: [
-      [1, after ? target : from],
-      [1, after ? from : target]
-    ]
-  };
-  return rewrite(rest, (node) => node === target ? pair : node);
+  return beside(rest, from, target, axis, after, source === destination);
 }
 
 // editor/geometry.ts
@@ -2701,13 +2916,13 @@ function layoutGrid(root2, cells3, tile, commit, settled) {
       h.style.touchAction = fixed ? "auto" : "none";
     }
     h.style.cssText = "position:absolute;z-index:5;user-select:none;display:grid;place-items:center;outline:none;" + (horizontal ? "height:8px;transform:translateY(-50%)" : "width:8px;transform:translateX(-50%)");
-    const line = doc2.createElement("span");
-    line.style.cssText = "pointer-events:none;" + (horizontal ? "height:1px;width:100%" : "width:1px;height:100%");
-    h.append(line);
+    const line2 = doc2.createElement("span");
+    line2.style.cssText = "pointer-events:none;" + (horizontal ? "height:1px;width:100%" : "width:1px;height:100%");
+    h.append(line2);
     function highlight2() {
       const lit = h.matches(":hover, :focus-visible") || drag?.index === i;
       h.style.background = lit ? "var(--hover)" : "transparent";
-      line.style.background = lit ? "var(--accent)" : "var(--line)";
+      line2.style.background = lit ? "var(--accent)" : "var(--line)";
     }
     h.onpointerenter = h.onpointerleave = h.onfocus = h.onblur = highlight2;
     const coordinate = (e) => horizontal ? e.clientY : e.clientX;
@@ -2896,13 +3111,29 @@ function balance(board2) {
   delete splits[board2.slots.length];
   return { ...board2, splits, tree: void 0 };
 }
-function addColumn(board2) {
+function addColumn(board2, slot = null) {
   const n = board2.slots.length;
   const current = boardTree(board2);
   const restoreWidths = flat(current) && n < 3 && board2.splits[n + 1];
   const useDefault = board2.tree === void 0 && (n > 3 || !board2.splits[n]);
   const tree = restoreWidths || useDefault ? void 0 : appendTile(current, n);
-  return { board: { ...board2, slots: [...board2.slots, null], tree }, active: n };
+  return { board: { ...board2, slots: [...board2.slots, slot], tree }, active: n };
+}
+function insertAt(board2, drop, slot) {
+  const n = board2.slots.length;
+  if (n >= MAX_PANES) return;
+  const current = boardTree(board2);
+  if (flat(current) && drop.target === n - 1 && drop.zone === "right")
+    return addColumn(board2, slot);
+  const grown = insertTile(current, n, drop);
+  if (grown === current) return;
+  const order = leaves(grown);
+  const slots = order.map((id) => id === n ? slot : board2.slots[id]);
+  return { board: { ...board2, slots, tree: renumber(grown) }, active: order.indexOf(n) };
+}
+function insertPane(board2, pane, axis, slot) {
+  const zone = axis === "x" ? "right" : "down";
+  return insertAt(board2, { target: pane, zone }, slot) ?? { board: board2, active: pane };
 }
 function closePane(board2, index, active3) {
   const current = boardTree(board2);
@@ -2922,6 +3153,182 @@ function movePane(board2, from, drop) {
   const slots = order.map((id) => board2.slots[id]);
   const next = { ...board2, slots, tree: renumber(moved) };
   return { board: next, active: order.indexOf(from) };
+}
+
+// editor/tabs.ts
+var MAX_TABS = 64;
+function reconcile(slots, groups) {
+  const shown = new Set(slots.filter((id) => id !== null));
+  const seen = /* @__PURE__ */ new Set();
+  let room = MAX_TABS - shown.size;
+  const kept = [];
+  for (const group2 of groups ?? []) {
+    const ids = [...new Set(group2)].filter((id) => !seen.has(id));
+    const front = ids.find((id) => shown.has(id));
+    if (front === void 0) continue;
+    const tabs = ids.filter((id) => id === front || !shown.has(id) && room-- > 0);
+    if (tabs.length < 2) continue;
+    for (const id of tabs) seen.add(id);
+    kept.push(tabs);
+  }
+  return kept.length ? kept : void 0;
+}
+function normalize({ groups, ...board2 }) {
+  const kept = reconcile(board2.slots, groups);
+  return kept ? { ...board2, groups: kept } : board2;
+}
+function tabsOf({ slots, groups }, pane) {
+  const shown = slots[pane];
+  if (!shown) return [];
+  return groups?.find((group2) => group2.includes(shown)) ?? [shown];
+}
+function allTabs(board2) {
+  return board2.slots.flatMap((_, pane) => tabsOf(board2, pane));
+}
+function paneOf(board2, id) {
+  return board2.slots.findIndex((_, pane) => tabsOf(board2, pane).includes(id));
+}
+function placeNames(board2, active3) {
+  const names = /* @__PURE__ */ new Map();
+  board2.slots.forEach((shown, pane) => {
+    for (const id of tabsOf(board2, pane)) {
+      const place = pane + 1 + "번 칸";
+      names.set(id, id !== shown ? place + " 탭" : pane === active3 ? "현재" : place);
+    }
+  });
+  return names;
+}
+function withTabs(board2, pane, tabs, shown) {
+  const old = board2.slots[pane];
+  const slots = board2.slots.slice();
+  slots[pane] = shown;
+  const groups = board2.groups?.slice() ?? [];
+  const index = groups.findIndex((group2) => old !== null && group2.includes(old));
+  if (index < 0) groups.push(tabs);
+  else groups[index] = tabs;
+  return normalize({ ...board2, slots, groups });
+}
+function addTab(board2, pane, id, at) {
+  const open = allTabs(board2);
+  if (open.includes(id) || open.length >= MAX_TABS) return;
+  const tabs = tabsOf(board2, pane).slice();
+  tabs.splice(at ?? tabs.indexOf(board2.slots[pane]) + 1, 0, id);
+  return withTabs(board2, pane, tabs, id);
+}
+function showTab(board2, pane, id) {
+  const tabs = tabsOf(board2, pane);
+  return tabs.includes(id) ? withTabs(board2, pane, tabs.slice(), id) : board2;
+}
+function replaceTab(board2, pane, id) {
+  const old = board2.slots[pane];
+  if (old === null) return addTab(board2, pane, id);
+  if (paneOf(board2, id) >= 0) return;
+  const tabs = tabsOf(board2, pane).map((tab) => tab === old ? id : tab);
+  return withTabs(board2, pane, tabs, id);
+}
+function removeTab(board2, pane, id, next) {
+  const tabs = tabsOf(board2, pane);
+  const index = tabs.indexOf(id);
+  if (index < 0) return board2;
+  const rest = tabs.filter((tab) => tab !== id);
+  let shown = board2.slots[pane];
+  if (shown === id)
+    shown = next && rest.includes(next) ? next : rest[Math.max(0, index - 1)] ?? null;
+  return withTabs(board2, pane, rest, shown);
+}
+function moveTab(board2, id, pane, at, next) {
+  const from = paneOf(board2, id);
+  if (from < 0) return { board: board2, active: pane };
+  const source = tabsOf(board2, from);
+  if (from === pane) {
+    const tabs = source.filter((tab) => tab !== id);
+    tabs.splice(at - Number(at > source.indexOf(id)), 0, id);
+    return { board: withTabs(board2, pane, tabs, board2.slots[pane]), active: pane };
+  }
+  const moved = addTab(removeTab(board2, from, id, next), pane, id, at);
+  return source.length > 1 ? { board: moved, active: pane } : closePane(moved, from, pane);
+}
+function joinPane(board2, from, pane, at) {
+  const moving = tabsOf(board2, from);
+  if (from === pane || !moving.length) return;
+  const tabs = tabsOf(board2, pane).slice();
+  tabs.splice(at, 0, ...moving);
+  const joined = withTabs(withTabs(board2, from, [], null), pane, tabs, board2.slots[from]);
+  return closePane(joined, from, pane);
+}
+function swapTabs(board2, id, pane, next) {
+  const from = paneOf(board2, id);
+  if (from < 0 || from === pane) return { board: board2, active: pane };
+  const other = board2.slots[pane];
+  if (other === null)
+    return { board: addTab(removeTab(board2, from, id, next), pane, id), active: pane };
+  const trade = (tab) => tab === id ? other : tab === other ? id : tab;
+  const slots = board2.slots.map((slot) => slot && trade(slot));
+  const groups = board2.groups?.map((group2) => group2.map(trade));
+  return { board: normalize({ ...board2, slots, groups }), active: pane };
+}
+function splitOut(board2, id, drop, next) {
+  const from = paneOf(board2, id);
+  if (from < 0) return;
+  if (tabsOf(board2, from).length === 1) return movePane(board2, from, drop);
+  return insertAt(removeTab(board2, from, id, next), drop, id);
+}
+function applyDrop({ board: board2, from, id, next }, drop) {
+  let placed;
+  if (drop.zone === "strip")
+    placed = id ? moveTab(board2, id, drop.target, drop.at, next) : joinPane(board2, from, drop.target, drop.at);
+  else if (!id) placed = movePane(board2, from, drop);
+  else if (drop.zone === "center") placed = swapTabs(board2, id, drop.target, next);
+  else placed = splitOut(board2, id, drop, next);
+  if (placed && layoutOf(normalize(placed.board)) !== layoutOf(board2)) return placed;
+}
+var layoutOf = (board2) => JSON.stringify([board2.slots, boardTree(board2), board2.groups ?? []]);
+function putBack({ board: board2, active: active3 }, { before, after, removed }, known2) {
+  const open = (id) => paneOf(board2, id) >= 0;
+  const missing = removed.filter((id) => known2(id) && !open(id));
+  if (missing.length === removed.length && layoutOf(board2) === after) return before;
+  const placed = missing.slice(0, MAX_TABS - allTabs(board2).length);
+  for (const id of placed) {
+    const tabs = tabsOf(before.board, paneOf(before.board, id));
+    const index = tabs.indexOf(id);
+    const left = tabs.slice(0, index).reverse().find(open);
+    const neighbour = left ?? tabs.slice(index + 1).find(open);
+    if (!neighbour && board2.slots[active3] !== null && board2.slots.length < MAX_PANES) {
+      ({ board: board2, active: active3 } = insertPane(board2, active3, "x", id));
+      continue;
+    }
+    const pane = neighbour ? paneOf(board2, neighbour) : active3;
+    const shown = board2.slots[pane];
+    const at = neighbour ? tabsOf(board2, pane).indexOf(neighbour) + Number(neighbour === left) : void 0;
+    board2 = addTab(board2, pane, id, at);
+    if (shown && !before.board.slots.includes(id)) board2 = showTab(board2, pane, shown);
+  }
+  if (!placed.length) return;
+  const current = before.board.slots[before.active];
+  const focus2 = current && placed.includes(current) ? current : placed[placed.length - 1];
+  return { board: board2, active: paneOf(board2, focus2) };
+}
+function createHistory(limit = 32) {
+  const removals2 = [];
+  return {
+    record(before, next) {
+      const board2 = normalize(next);
+      const left = new Set(allTabs(board2));
+      const removed = allTabs(before.board).filter((id) => !left.has(id));
+      if (!removed.length) return;
+      removals2.unshift({ before, after: layoutOf(board2), removed });
+      removals2.length = Math.min(removals2.length, limit);
+    },
+    restore(current, known2) {
+      for (const [index, removal] of removals2.entries()) {
+        const next = putBack(current, removal, known2);
+        if (!next) continue;
+        removals2.splice(index, 1);
+        return next;
+      }
+    },
+    available: (current, known2) => removals2.some((removal) => !!putBack(current, removal, known2))
+  };
 }
 
 // editor/sync.ts
@@ -3009,19 +3416,49 @@ function snapshot(board2) {
   const tree = board2.tree ?? (board2.slots.length >= 4 ? boardTree(board2) : void 0);
   return JSON.stringify({ version: 2, slots: board2.slots, splits: board2.splits, tree });
 }
+var tabsKey = (key2) => key2 + ".tabs";
+function tabsValue(groups) {
+  return JSON.stringify({ version: 1, groups: groups ?? [] });
+}
+var noTabs = tabsValue(void 0);
+function readTabs(raw) {
+  if (typeof raw !== "string" || raw.length > 16384) return;
+  try {
+    const { version, groups } = JSON.parse(raw);
+    const valid3 = (group2) => Array.isArray(group2) && group2.every(isChatId);
+    if (version === 1 && Array.isArray(groups) && groups.every(valid3)) return groups;
+  } catch {
+  }
+}
+var links = /* @__PURE__ */ new WeakMap();
+function linkOf(store2) {
+  let link = links.get(store2);
+  if (!link) links.set(store2, link = { known: /* @__PURE__ */ new Map(), hold: limiter(16, 1e3) });
+  return link;
+}
+function learn({ known: known2 }, key2, raw, tabs) {
+  known2.set(key2, String(raw));
+  if (readTabs(tabs)) known2.set(tabsKey(key2), String(tabs));
+  else known2.delete(tabsKey(key2));
+}
 function followLayout(store2, key2, ready, current, apply) {
+  const link = linkOf(store2);
   let pending = false, reading = false, disposed = false, generation = 0;
   async function flush() {
-    if (!pending || reading || disposed || !ready()) return;
+    if (!pending || reading || disposed || !ready() || link.hold(2, 6)) return;
     reading = true;
     const request2 = generation;
     try {
-      const raw = await store2.get(key2);
+      const [raw, tabs] = await Promise.all([store2.get(key2), store2.get(tabsKey(key2))]);
       if (disposed || request2 !== generation || !ready()) return;
       pending = false;
-      if (raw === snapshot(current())) return;
-      const next = readSnapshot(raw);
-      if (next && !apply(next)) pending = true;
+      const layout2 = readSnapshot(raw);
+      if (!layout2) return;
+      const board2 = current();
+      const next = normalize({ ...layout2, groups: readTabs(tabs) });
+      const same = raw === snapshot(board2) && tabsValue(next.groups) === tabsValue(board2.groups);
+      if (same || apply(next)) learn(link, key2, raw, tabs);
+      else pending = true;
     } finally {
       reading = false;
       if (request2 !== generation) resume();
@@ -3037,7 +3474,7 @@ function followLayout(store2, key2, ready, current, apply) {
     resume();
   }
   const subscription = store2.onDidChange((change) => {
-    if (change.key === key2) refresh();
+    if (change.key === key2 || change.key === tabsKey(key2)) refresh();
   });
   return {
     refresh,
@@ -3049,11 +3486,13 @@ function followLayout(store2, key2, ready, current, apply) {
   };
 }
 async function restore(store2, seed) {
-  const raw = await store2.get(layoutKey(seed));
+  const key2 = layoutKey(seed);
+  const [raw, tabs] = await Promise.all([store2.get(key2), store2.get(tabsKey(key2))]);
   if (raw !== null) {
     const parsed = readSnapshot(raw);
     if (!parsed) throw Error("Invalid saved layout");
-    return parsed;
+    learn(linkOf(store2), key2, raw, tabs);
+    return normalize({ ...parsed, groups: readTabs(tabs) });
   }
   const seen = /* @__PURE__ */ new Set();
   const slots = [];
@@ -3067,20 +3506,58 @@ async function restore(store2, seed) {
   return { ...seed, slots };
 }
 function createWriter(store2) {
-  let tail;
-  return (key2, board2) => {
-    const value = snapshot(board2);
-    const write2 = async () => {
-      await store2.set(key2, value);
-    };
-    const result = tail ? tail.then(write2, write2) : write2();
-    tail = result;
+  const { known: known2, hold } = linkOf(store2);
+  const running = /* @__PURE__ */ new Map();
+  const waiting2 = /* @__PURE__ */ new Map();
+  function changes(key2, { layout: layout2, tabs }) {
+    const list = [];
+    if (tabs !== (known2.get(tabsKey(key2)) ?? noTabs)) list.push([tabsKey(key2), tabs]);
+    if (layout2 !== known2.get(key2)) list.push([key2, layout2]);
+    return list;
+  }
+  function start2(key2, save) {
+    const writes = changes(key2, save).map(async ([name2, value]) => {
+      known2.set(name2, "");
+      await store2.set(name2, value);
+      known2.set(name2, value);
+    });
+    const done = Promise.allSettled(writes).then((results) => {
+      for (const result of results) if (result.status === "rejected") throw result.reason;
+    });
+    running.set(key2, done);
     const release2 = () => {
-      if (tail === result) tail = void 0;
+      if (running.get(key2) === done) running.delete(key2);
     };
-    result.then(release2, release2);
-    return result;
-  };
+    done.then(release2, release2);
+    return done;
+  }
+  function write2(key2, board2) {
+    const save = { layout: snapshot(board2), tabs: tabsValue(board2.groups) };
+    const queued = waiting2.get(key2);
+    if (queued) {
+      queued.save = save;
+      return queued.done;
+    }
+    const before = running.get(key2);
+    if (!before && !hold(changes(key2, save).length)) return start2(key2, save);
+    const next = { save, done: Promise.resolve() };
+    waiting2.set(key2, next);
+    next.done = (async () => {
+      await before?.catch(() => {
+      });
+      let wait;
+      while (wait = hold(changes(key2, next.save).length))
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      waiting2.delete(key2);
+      await start2(key2, next.save);
+    })();
+    return next.done;
+  }
+  function flush() {
+    for (const [key2, { save }] of waiting2) start2(key2, save).catch(() => {
+    });
+  }
+  return Object.assign(write2, { flush });
 }
 
 // editor/file-edit.ts
@@ -3571,7 +4048,7 @@ function createCommandMenu(input, anchor, callbacks) {
   let previous = input.value;
   let caret = input.selectionStart;
   let selection;
-  function close2() {
+  function close() {
     if (!popup) return;
     const old = popup;
     popup = void 0;
@@ -3582,7 +4059,7 @@ function createCommandMenu(input, anchor, callbacks) {
     input.removeAttribute("aria-activedescendant");
   }
   function reset() {
-    close2();
+    close();
     manual?.abort();
     previous = input.value;
     caret = input.selectionStart;
@@ -3614,7 +4091,7 @@ function createCommandMenu(input, anchor, callbacks) {
   }
   function refresh(menu) {
     if (popup !== menu) return;
-    if (!sameTarget(menu.target, callbacks.target())) return close2();
+    if (!sameTarget(menu.target, callbacks.target())) return close();
     menu.filter = commandFilter(menu.target, menu.session, menu.scan, menu.error);
     update();
   }
@@ -3688,10 +4165,10 @@ function createCommandMenu(input, anchor, callbacks) {
     const moved = caret !== input.selectionStart || previous !== input.value;
     caret = input.selectionStart === input.selectionEnd ? input.selectionStart : -1;
     previous = input.value;
-    if (!ready()) return close2();
+    if (!ready()) return close();
     const target = callbacks.target();
-    if (!target) return close2();
-    if (popup && !sameTarget(popup.target, target)) close2();
+    if (!target) return close();
+    if (popup && !sameTarget(popup.target, target)) close();
     const profile = getNativeChatAgentProfile(target.pickedAgent ?? target.agent);
     if (!popup && !isSkillPickerTriggered(previous.slice(0, caret), profile ?? slashOnly)) {
       dismissed = void 0;
@@ -3701,9 +4178,9 @@ function createCommandMenu(input, anchor, callbacks) {
     const view = filter(previous, caret);
     if (!view) {
       dismissed = moved ? void 0 : popup?.view.triggerKey;
-      return close2();
+      return close();
     }
-    if (view.triggerKey === dismissed) return close2();
+    if (view.triggerKey === dismissed) return close();
     dismissed = void 0;
     const menu = popup ?? open(target, filter, view);
     menu.view = view;
@@ -3718,7 +4195,7 @@ function createCommandMenu(input, anchor, callbacks) {
     const intent = pickAction(menu, item, action2);
     if (intent === "ignore") return;
     if (!ready() || previous !== input.value || caret !== input.selectionStart || !sameTarget(menu.target, callbacks.target()))
-      return close2();
+      return close();
     const result = applyPickerSuggestion(previous, caret, item);
     if (!result.insertedToken) return;
     const at = result.caret - result.insertedToken.length - 1;
@@ -3735,7 +4212,7 @@ function createCommandMenu(input, anchor, callbacks) {
       };
       callbacks.setMarks([...marks, mark].sort((a, b) => a.at - b.at));
     } else callbacks.setMarks(marks);
-    close2();
+    close();
     selection = void 0;
     dismissed = void 0;
     const bare = intent === "dispatch" && result.draft.trimEnd() === item.token;
@@ -3750,10 +4227,10 @@ function createCommandMenu(input, anchor, callbacks) {
   }
   function keydown(e) {
     if (composing || e.isComposing || e.keyCode === 229) return true;
-    if (!popup) return false;
+    if (!popup || gridKeysHeld(e)) return false;
     const pick = !e.shiftKey && (e.key === "Tab" || e.key === "Enter");
     if (!ready() || !sameTarget(popup.target, callbacks.target())) {
-      close2();
+      close();
       if (pick) e.preventDefault();
       return pick;
     }
@@ -3763,7 +4240,7 @@ function createCommandMenu(input, anchor, callbacks) {
     const count = menu.view.items.length;
     if (e.key === "Escape") {
       dismissed = menu.view.triggerKey;
-      close2();
+      close();
     } else if (count && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       menu.active = (menu.active + (e.key === "ArrowDown" ? 1 : -1) + count) % count;
       menu.navigated = menu.view.items[menu.active].id;
@@ -3796,7 +4273,7 @@ function createCommandMenu(input, anchor, callbacks) {
   }
   function composition(e) {
     composing = e.type === "compositionstart";
-    if (e.type === "blur") close2();
+    if (e.type === "blur") close();
   }
   input.addEventListener("beforeinput", beforeInput, { signal });
   input.addEventListener("input", onInput, { capture: true, signal });
@@ -3805,11 +4282,11 @@ function createCommandMenu(input, anchor, callbacks) {
   input.addEventListener("compositionend", composition, { signal });
   input.addEventListener("focus", update, { signal });
   input.addEventListener("blur", composition, { signal });
-  document.addEventListener("visibilitychange", close2, { signal });
+  document.addEventListener("visibilitychange", close, { signal });
   return {
     keydown,
     session,
-    close: close2,
+    close,
     reset,
     dispose() {
       life.abort();
@@ -3851,7 +4328,9 @@ var statusLabel = (s) => ({
   waiting: "응답 대기",
   done: "완료",
   failed: "실패",
-  idle: "대기"
+  idle: "대기",
+  // Only Grid says this, about a tab that was out of sight.
+  finished: "작업이 끝났어요"
 })[s] || "상태 확인 중";
 function recent(sessions3, slots) {
   const selected = new Set(slots);
@@ -3898,10 +4377,10 @@ function script(command2) {
   return quote ? command2 : text;
 }
 function commandPreview(command2) {
-  const line = script(command2).replace(/\s+/g, " ").trim();
-  if (line.length <= 80) return line;
-  const end = /[\uD800-\uDBFF]/.test(line[78]) ? 78 : 79;
-  return line.slice(0, end) + "…";
+  const line2 = script(command2).replace(/\s+/g, " ").trim();
+  if (line2.length <= 80) return line2;
+  const end = /[\uD800-\uDBFF]/.test(line2[78]) ? 78 : 79;
+  return line2.slice(0, end) + "…";
 }
 
 // editor/attachment-preview.ts
@@ -3995,8 +4474,8 @@ function preview(opener) {
   const minus = action2("축소", magnifier, () => zoom(scale / 1.25));
   const plus = action2("확대", magnifier + "M10 7v6", () => zoom(scale * 1.25));
   const fit = action2("화면에 맞추기", "M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6", () => zoom(1));
-  const close2 = action2("닫기", "M6 6l12 12M18 6 6 18", () => dialog.close());
-  close2.autofocus = true;
+  const close = action2("닫기", "M6 6l12 12M18 6 6 18", () => dialog.close());
+  close.autofocus = true;
   bar.append(caption, controls3);
   dialog.append(pane, bar);
   let scale = 1;
@@ -4305,8 +4784,8 @@ function parseReply(text) {
   let start2 = text.indexOf("\n") + 1;
   while (start2 && text[start2] === ">") {
     const end = text.indexOf("\n", start2);
-    const line = text.slice(start2, end < 0 ? text.length : end);
-    lines3.push(line.replace(/^>\s?/, "").replace(/\r$/, ""));
+    const line2 = text.slice(start2, end < 0 ? text.length : end);
+    lines3.push(line2.replace(/^>\s?/, "").replace(/\r$/, ""));
     start2 = end < 0 ? text.length : end + 1;
   }
   if (!lines3.length) return null;
@@ -4318,13 +4797,13 @@ function parseReply(text) {
   };
 }
 function replyExcerpt(text) {
-  const words = (parseReply(text)?.rest ?? text).split(/\r?\n/).filter((line) => !/^\s*(```|~~~)/.test(line)).map((line) => line.replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+)/, "")).join("\n").trim();
+  const words = (parseReply(text)?.rest ?? text).split(/\r?\n/).filter((line2) => !/^\s*(```|~~~)/.test(line2)).map((line2) => line2.replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+)/, "")).join("\n").trim();
   const chars = Array.from(words);
   return chars.length > 500 ? chars.slice(0, 499).join("").trimEnd() + "…" : words;
 }
 function quoteReply(text, quote) {
   const header2 = quote.author === "user" ? mine : `> Replying to the earlier message from ${quote.label}:`;
-  const lines3 = quote.excerpt.split(/\r?\n/).map((line) => line.trim() ? "> " + line : ">");
+  const lines3 = quote.excerpt.split(/\r?\n/).map((line2) => line2.trim() ? "> " + line2 : ">");
   return [header2, ...lines3, ...text.trim() ? ["", text] : []].join("\n");
 }
 function replyChip(quote) {
@@ -4344,16 +4823,16 @@ function createReply(getAgent, onChange) {
   const name2 = element("span", "clip reply-name");
   const snippet = element("span", "clip");
   const jump = element("button", "reply-jump");
-  const close2 = element("button", "reply-cancel");
+  const close = element("button", "reply-cancel");
   let target = null;
   let source;
   node.hidden = true;
   node.setAttribute("role", "group");
   node.setAttribute("aria-live", "polite");
-  close2.type = jump.type = "button";
-  close2.title = "답장 취소";
-  close2.setAttribute("aria-label", close2.title);
-  close2.append(glyph("M6 6l12 12M18 6 6 18"));
+  close.type = jump.type = "button";
+  close.title = "답장 취소";
+  close.setAttribute("aria-label", close.title);
+  close.append(glyph("M6 6l12 12M18 6 6 18"));
   jump.title = "원본 메시지 보기";
   jump.onclick = () => {
     if (!source?.isConnected && source?.dataset.messageId) {
@@ -4362,7 +4841,7 @@ function createReply(getAgent, onChange) {
       ) ?? void 0;
     }
     if (source?.isConnected) source.scrollIntoView({ block: "center", inline: "nearest" });
-    else node.replaceChildren(glyph(replyIcon), name2, snippet, close2);
+    else node.replaceChildren(glyph(replyIcon), name2, snippet, close);
   };
   function clear() {
     if (!target) return;
@@ -4372,7 +4851,7 @@ function createReply(getAgent, onChange) {
     node.replaceChildren();
     onChange();
   }
-  close2.onclick = () => {
+  close.onclick = () => {
     const input = node.closest(".compose")?.querySelector("textarea");
     clear();
     input?.focus({ preventScroll: true });
@@ -4388,7 +4867,7 @@ function createReply(getAgent, onChange) {
     snippet.title = snippet.textContent = target.excerpt.split("\n", 1)[0];
     jump.setAttribute("aria-label", jump.title + " · " + snippet.title);
     jump.replaceChildren(snippet, glyph("M7 17 17 7M7 7h10v10"));
-    node.replaceChildren(glyph(replyIcon), name2, source ? jump : snippet, close2);
+    node.replaceChildren(glyph(replyIcon), name2, source ? jump : snippet, close);
     node.hidden = false;
     onChange();
   }
@@ -4399,7 +4878,7 @@ function createReply(getAgent, onChange) {
     value: (text) => target ? quoteReply(text, target) : text,
     active: () => !!target,
     setDisabled(disabled) {
-      close2.disabled = disabled;
+      close.disabled = disabled;
     },
     snapshot: () => target && { author: target.author, text: target.text }
   };
@@ -4710,12 +5189,12 @@ function visualBlocks(context, itemId, visuals) {
       }
     );
   const nodes = /* @__PURE__ */ new Map();
-  for (const { line, file, title: title2 } of visuals.slice(0, 8)) {
+  for (const { line: line2, file, title: title2 } of visuals.slice(0, 8)) {
     const node = document.createElement(tag2);
     owners2.set(node, { ...context, itemId, file });
     node.setAttribute("aria-label", title2 || file);
     node.setAttribute("role", "group");
-    nodes.set(line, node);
+    nodes.set(line2, node);
   }
   return nodes;
 }
@@ -4745,8 +5224,8 @@ function summary(rows, partial2) {
     partial: partial2 || rows.length > shown.length
   };
 }
-function header(line, prefix) {
-  const name2 = line.slice(4).split("	", 1)[0];
+function header(line2, prefix) {
+  const name2 = line2.slice(4).split("	", 1)[0];
   if (name2 === "/dev/null") return "";
   return name2.startsWith(prefix) ? name2.slice(2) : name2;
 }
@@ -4758,20 +5237,20 @@ function unified(entry, path) {
   let match = single, hunk = false;
   const rows = [];
   for (let i = 0; i < source.length; i++) {
-    const line = source[i];
-    if (line.startsWith("diff --git ")) {
-      const split = line.lastIndexOf(" b/");
-      match = split >= 0 && (line.slice(11, split).replace(/^a\//, "") === path || line.slice(split + 3) === path);
+    const line2 = source[i];
+    if (line2.startsWith("diff --git ")) {
+      const split = line2.lastIndexOf(" b/");
+      match = split >= 0 && (line2.slice(11, split).replace(/^a\//, "") === path || line2.slice(split + 3) === path);
       hunk = false;
-    } else if (line.startsWith("--- ") && source[i + 1]?.startsWith("+++ ") && (!hunk || source[i + 2]?.startsWith("@@"))) {
-      const old = header(line, "a/"), next = header(source[++i], "b/");
+    } else if (line2.startsWith("--- ") && source[i + 1]?.startsWith("+++ ") && (!hunk || source[i + 2]?.startsWith("@@"))) {
+      const old = header(line2, "a/"), next = header(source[++i], "b/");
       match = old === path || next === path;
       hunk = false;
-    } else if (line.startsWith("@@")) {
+    } else if (line2.startsWith("@@")) {
       hunk = true;
-      if (match) rows.push(line);
-    } else if (hunk && match && /^[+\- \\]/.test(line)) {
-      rows.push(line);
+      if (match) rows.push(line2);
+    } else if (hunk && match && /^[+\- \\]/.test(line2)) {
+      rows.push(line2);
     }
   }
   if (!rows.some((row) => row.startsWith("+") || row.startsWith("-"))) return;
@@ -4788,12 +5267,12 @@ function compare(before, after) {
   const width = endB - start2 + 1;
   const cells3 = (endA - start2 + 1) * width;
   if (cells3 > 2e5) return;
-  const table = new Uint32Array(cells3);
+  const table2 = new Uint32Array(cells3);
   const index = (i2, j2) => (i2 - start2) * width + j2 - start2;
   for (let i2 = endA - 1; i2 >= start2; i2--)
     for (let j2 = endB - 1; j2 >= start2; j2--) {
       const k = index(i2, j2);
-      table[k] = a[i2] === b[j2] ? table[k + width + 1] + 1 : Math.max(table[k + width], table[k + 1]);
+      table2[k] = a[i2] === b[j2] ? table2[k + width + 1] + 1 : Math.max(table2[k + width], table2[k + 1]);
     }
   const rows = a.slice(Math.max(0, start2 - 3), start2).map((row) => " " + row);
   let i = start2, j = start2;
@@ -4802,7 +5281,7 @@ function compare(before, after) {
     if (i < endA && j < endB && a[i] === b[j]) {
       rows.push(" " + a[i++]);
       j++;
-    } else if (j === endB || i < endA && table[k + width] >= table[k + 1])
+    } else if (j === endB || i < endA && table2[k + width] >= table2[k + 1])
       rows.push("-" + a[i++]);
     else rows.push("+" + b[j++]);
   }
@@ -4980,21 +5459,21 @@ function agentPanel(group2, open, context) {
     info?.tokens !== void 0 ? tokens2(info.tokens) : ""
   ].filter(Boolean).join(" · ");
   header2.append(agentIcon(state), element("span", "agent-name clip", label2));
-  const actions = element("span", "agent-actions");
-  actions.append(glyph("m9 6 6 6-6 6", "agent-chevron"));
+  const actions2 = element("span", "agent-actions");
+  actions2.append(glyph("m9 6 6 6-6 6", "agent-chevron"));
   if (info?.startedAt) {
     const time2 = new Date(info.startedAt);
     if (Number.isFinite(time2.getTime())) {
       const display = time2.toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
-      actions.append(element("time", "", display));
+      actions2.append(element("time", "", display));
     }
   }
-  header2.append(actions);
+  header2.append(actions2);
   box.append(header2);
   header2.title = label2;
   header2.setAttribute(
     "aria-label",
-    [label2, agentStates[state], actions.querySelector("time")?.textContent].filter(Boolean).join(", ")
+    [label2, agentStates[state], actions2.querySelector("time")?.textContent].filter(Boolean).join(", ")
   );
   const feed = element("div", "agent-feed");
   for (const row of rows) {
@@ -5140,9 +5619,9 @@ function changedFile(path, entries, row, context, expanded) {
       return;
     }
     const pre = element("pre", "patch-code");
-    for (const line of patch.text.split("\n")) {
-      const css = line.startsWith("+") ? "patch-added" : line.startsWith("-") ? "patch-removed" : line.startsWith("@@") ? "patch-hunk" : "";
-      pre.append(element("span", css, line + "\n"));
+    for (const line2 of patch.text.split("\n")) {
+      const css = line2.startsWith("+") ? "patch-added" : line2.startsWith("-") ? "patch-removed" : line2.startsWith("@@") ? "patch-hunk" : "";
+      pre.append(element("span", css, line2 + "\n"));
     }
     area.append(pre);
     if (patch.partial) area.append(element("small", "", "변경 내용 일부만 표시됩니다."));
@@ -5416,26 +5895,26 @@ function renderRun(items, live, expanded, context) {
       head.append(element("span", "tool-state", state));
     if (disclosure) {
       head.append(glyph("m9 6 6 6-6 6"));
-      const line = element("details", "tool-entry");
-      if (id) line.dataset.toolId = line.dataset.itemId = id;
-      line.append(head);
+      const line2 = element("details", "tool-entry");
+      if (id) line2.dataset.toolId = line2.dataset.itemId = id;
+      line2.append(head);
       const showDetails = () => {
         const path = items[index].file;
-        if (path) line.append(fileRow(path));
-        line.append(...toolDetail(items[index], context));
+        if (path) line2.append(fileRow(path));
+        line2.append(...toolDetail(items[index], context));
       };
       const scroll = previous?.scroll;
       if (scroll) {
-        line.open = true;
+        line2.open = true;
         showDetails();
         if (scroll.some(Boolean))
           requestAnimationFrame(() => {
-            line.querySelectorAll("pre").forEach((block, n) => {
+            line2.querySelectorAll("pre").forEach((block, n) => {
               block.scrollTop = scroll[n] ?? 0;
             });
           });
-      } else line.addEventListener("toggle", showDetails, { once: true });
-      list.append(line);
+      } else line2.addEventListener("toggle", showDetails, { once: true });
+      list.append(line2);
     } else {
       if (id) head.dataset.toolId = head.dataset.itemId = id;
       list.append(head);
@@ -5469,8 +5948,8 @@ var actionSources = /* @__PURE__ */ new WeakMap();
 function messageActions(row, body, entry, mode, onReply) {
   const text = entry.text ?? "";
   const user = entry.role === "user";
-  const actions = element("div", "message-actions");
-  if (mode === "hover") actions.classList.add("hover-strip");
+  const actions2 = element("div", "message-actions");
+  if (mode === "hover") actions2.classList.add("hover-strip");
   if (text) {
     const source = { text };
     actionSources.set(row, source);
@@ -5498,7 +5977,7 @@ function messageActions(row, body, entry, mode, onReply) {
       clearTimeout(timer);
       timer = window.setTimeout(() => setCopy("메시지 복사", normal), 1500);
     };
-    actions.append(copy2);
+    actions2.append(copy2);
     if (onReply && !entry.shortened) {
       const reply = element("button");
       reply.type = "button";
@@ -5508,7 +5987,7 @@ function messageActions(row, body, entry, mode, onReply) {
       reply.onclick = (e) => {
         if (e.isTrusted) onReply(user ? "user" : "assistant", source.text, row);
       };
-      actions.append(reply);
+      actions2.append(reply);
     }
   }
   if (!user) {
@@ -5522,7 +6001,7 @@ function messageActions(row, body, entry, mode, onReply) {
       if (stream)
         stream.scrollTop += row.getBoundingClientRect().top - stream.getBoundingClientRect().top;
     };
-    actions.append(up);
+    actions2.append(up);
   }
   const stamp = entry.timestamp && messageTime(entry.timestamp, /* @__PURE__ */ new Date());
   if (stamp) {
@@ -5531,9 +6010,9 @@ function messageActions(row, body, entry, mode, onReply) {
     time2.dateTime = stamp.iso;
     time2.setAttribute("aria-label", stamp.full);
     if (user) time2.tabIndex = 0;
-    actions.append(time2);
+    actions2.append(time2);
   }
-  if (actions.childElementCount) row.append(actions);
+  if (actions2.childElementCount) row.append(actions2);
 }
 function renderMessage(entry, mode, onReply, context) {
   const row = messageContent(entry, mode, onReply, context);
@@ -5647,16 +6126,16 @@ var sessions = /* @__PURE__ */ new WeakMap();
 function appendTranscript(container, before, after) {
   if (!before.itemId || before.kind !== "message" || before.role !== "assistant" && before.role !== "reasoning" || before.shortened || before.settled || before.agentKey || before.roster?.length || before.changed?.length || before.embeddedCalls?.length || !before.text?.trim() || !after.text || after.text.length <= before.text.length || !after.text.startsWith(before.text))
     return false;
-  const keys = Object.keys(before);
-  if (keys.length !== Object.keys(after).length || keys.some((key2) => key2 !== "text" && before[key2] !== after[key2]))
+  const keys2 = Object.keys(before);
+  if (keys2.length !== Object.keys(after).length || keys2.some((key2) => key2 !== "text" && before[key2] !== after[key2]))
     return false;
   const item = mounted.get(container)?.find((row) => row.messageKey && row.source[0] === before);
   if (!item || item.node.parentElement !== container || item.node.hidden) return false;
   const body = item.node.querySelector(":scope > .prose");
   if (!body) return false;
   appendMarkdown(body, before.text, after.text);
-  const actions = actionSources.get(item.node);
-  if (actions) actions.text = after.text;
+  const actions2 = actionSources.get(item.node);
+  if (actions2) actions2.text = after.text;
   item.source[0] = after;
   item.signature = void 0;
   return true;
@@ -5786,10 +6265,10 @@ function renderTranscript(container, entries, options) {
   for (let i = 0; i < entries.length; ) {
     if (i === unreadFrom)
       add("unread", () => {
-        const line = element("div", "unread", "새 메시지");
-        line.setAttribute("role", "separator");
-        line.setAttribute("aria-label", "새 메시지");
-        return line;
+        const line2 = element("div", "unread", "새 메시지");
+        line2.setAttribute("role", "separator");
+        line2.setAttribute("aria-label", "새 메시지");
+        return line2;
       });
     if (i === afterPrompt) addElapsed();
     const index = i;
@@ -5845,9 +6324,9 @@ function renderTranscript(container, entries, options) {
           }
           if (!lead) return group2;
           const message = renderMessage(entry, controls3[index], options.onReply, context);
-          const actions = message.querySelector(".message-actions");
-          message.insertBefore(group2, actions);
-          if (images.length) message.insertBefore(imageStrip(images, "tool"), actions);
+          const actions2 = message.querySelector(".message-actions");
+          message.insertBefore(group2, actions2);
+          if (images.length) message.insertBefore(imageStrip(images, "tool"), actions2);
           return message;
         },
         run
@@ -6085,6 +6564,7 @@ var paths = {
   zoom: "M8 4H4v4 M16 4h4v4 M4 16v4h4 M20 16v4h-4",
   shrink: "M4 8h4V4 M20 8h-4V4 M4 16h4v4 M20 16h-4v4",
   panels: "M3 4h18v16H3z M12 4v16 M12 12h9",
+  split: "M3 5h18v14H3z M12 5v14 M16.5 10v4 M14.5 12h4",
   queued: "M4 5h16M4 11h10M4 17h6M17 13v8M13 17h8",
   reset: "M4 4h16v16H4z M12 4v16",
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -6124,6 +6604,27 @@ function dot(state) {
   n.title = statusLabel(state);
   return n;
 }
+function keepFocus(fallback) {
+  const before = document.activeElement;
+  return () => {
+    const usable2 = before instanceof HTMLElement && before !== document.body && before.checkVisibility();
+    (usable2 ? before : fallback)?.focus({ preventScroll: true });
+  };
+}
+function arrange(parent2, children) {
+  const keep = new Set(children);
+  let child = parent2.firstElementChild;
+  while (child) {
+    const next = child.nextElementSibling;
+    if (!keep.has(child)) child.remove();
+    child = next;
+  }
+  child = parent2.firstElementChild;
+  for (const item of children) {
+    if (item === child) child = child.nextElementSibling;
+    else parent2.insertBefore(item, child);
+  }
+}
 function style(extras) {
   const css = element("style");
   css.textContent = `
@@ -6155,14 +6656,14 @@ function style(extras) {
  .grid{height:100%;position:relative}
  .pane{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;container-type:size}
  .pane-head{height:36px;flex:none;border-bottom:1px solid var(--line);font-size:12px}
- .choose{min-width:0;padding:4px 8px;color:var(--muted);margin-right:auto}
-
+ .choose{min-width:0;padding:4px 8px;color:var(--muted)}
  .choose svg{height:13px;width:13px;color:var(--muted)}
  .clip{white-space:nowrap;overflow:hidden;min-width:0;text-overflow:ellipsis;display:block}
  .dot{display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:var(--muted);opacity:.58}
  .dot[data-state=working]{background:var(--success);opacity:1}
  .dot[data-state=waiting],.dot[data-state=blocked]{background:light-dark(#ad6a09,#f4b961);opacity:1}
  .dot[data-state=failed]{background:var(--danger);opacity:1}
+ .dot[data-state=finished]{background:light-dark(#266ebb,#83bfff);opacity:1}
  .empty{display:grid;flex:1;place-items:center;color:var(--muted);min-height:0}
  .pick{padding:6px 12px;border:1px solid var(--line);font-size:12px}
  .pane{background:var(--chat-canvas)}
@@ -6198,7 +6699,7 @@ function style(extras) {
  .note{font-size:11px;padding:0 4px 5px;color:var(--muted);max-height:48px;overflow:auto}
  .error{color:var(--danger)}
  .pane-head{padding:5px 7px;gap:2px;user-select:none}
- .choose{cursor:pointer;touch-action:none;height:26px;max-width:calc(100% - 94px);border:1px solid transparent;background:color-mix(in srgb,var(--fg) 3.5%,var(--bg));font-weight:500}
+ .choose{cursor:pointer;touch-action:none;height:26px;border:1px solid transparent;background:color-mix(in srgb,var(--fg) 3.5%,var(--bg));font-weight:500}
  .choose[aria-expanded=true],.selected .choose{background:color-mix(in srgb,var(--fg) 9%,var(--bg));color:var(--fg)}
  .choose:active{cursor:grabbing}
  .pane-head .icon{width:24px;height:24px;opacity:.72}
@@ -6206,7 +6707,6 @@ function style(extras) {
  .pane-head .maximize{opacity:0}
  .pane-head:hover .maximize,.pane-head:focus-within .maximize,.zoomed .maximize{opacity:1}
  .pane-head .layout-trigger svg{width:16px;height:16px}
- .pane-head .grid-toggle:not([hidden])+.choose{max-width:calc(100% - 115px)}
  .pane-head .close svg{width:14px;height:14px}
  .empty-inner{display:flex;flex-direction:column;align-items:center;gap:6px}
  .empty .recent{font-size:11px;color:var(--muted)}
@@ -6218,9 +6718,10 @@ function style(extras) {
  @keyframes grid-reveal{from{opacity:.68;translate:0 -3px}to{opacity:1;translate:0 0}}
  @media(prefers-reduced-motion:no-preference){
   .picker,.layout-menu,.file-menu,.session-options,.find-dock{animation:grid-reveal 115ms cubic-bezier(.2,.8,.2,1)}
-  .pane,.session-rail,.file-pane,.grid-drag-tab,[data-grid-drop]{animation:grid-appear 105ms ease-out}
+  .pane:not(.steady),.session-rail,.file-pane,.grid-drag-tab,[data-grid-drop]{animation:grid-appear 105ms ease-out}
  }
  .status{display:flex;align-items:center;gap:8px;justify-content:center}
+ .status.passing{position:absolute;z-index:20;top:44px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);padding:6px 12px;pointer-events:none;border:1px solid var(--line);border-radius:9px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 4px 16px #0002;word-break:keep-all}
  .foot{max-width:var(--reader-width);padding:8px 0 10px}
  .compose{--composer-faint:light-dark(var(--muted),color-mix(in srgb,var(--muted) 83%,var(--chat-canvas)));background:light-dark(var(--chat-canvas),color-mix(in srgb,var(--fg) 4%,transparent));border:1px solid light-dark(color-mix(in srgb,var(--fg) 11%,transparent),color-mix(in srgb,var(--fg) 9%,transparent));border-radius:14px;box-shadow:0 1px 2px #0000000d;padding:6px;contain:paint}
  .compose textarea{padding:4px 8px;color:color-mix(in srgb,var(--fg) 98%,var(--chat-canvas));font-family:var(--chat-font);font-size:var(--chat-size);line-height:var(--chat-line);min-height:48px;max-height:min(30cqh,calc(8lh + 8px))}
@@ -6241,7 +6742,6 @@ function style(extras) {
  .ack{font-size:11px;text-decoration:underline}
  @container(max-width:340px){.compose :is(.stop,.send){width:26px;height:26px}.compose .meta{min-height:26px}}
  @container(max-width:300px){.pane-head{padding-inline:5px}.compose{padding-bottom:4px}}
- @container(max-width:239px){.pane-head:has(.add-pane){gap:1px}.pane-head:has(.add-pane) .icon{width:19px}.pane-head:has(.add-pane) .choose{padding-inline:3px;gap:2px}}
  @container(max-height:265px){.foot{padding-block:2px 5px}.compose{padding:4px 7px}.compose .meta{margin:0}}
  ` + transcriptCss + extras + "}";
   document.head.append(css);
@@ -6360,8 +6860,8 @@ function center(range, root2, viewport) {
 function createFind(stream, read, leaveBottom, showLoadedHistory) {
   const trigger = button("대화 찾기 (⌘F)", "icon find-trigger", "search");
   const bar = element("div", "find-dock");
-  const line = element("div", "find-bar");
-  line.setAttribute("role", "search");
+  const line2 = element("div", "find-bar");
+  line2.setAttribute("role", "search");
   const input = element("input");
   input.type = "text";
   input.placeholder = "대화 찾기";
@@ -6374,15 +6874,15 @@ function createFind(stream, read, leaveBottom, showLoadedHistory) {
   const prev = button("이전 결과 (⇧Enter)", "icon");
   prev.replaceChildren(glyph("m6 15 6-6 6 6"));
   const next = button("다음 결과 (Enter)", "icon", "down");
-  const close2 = button("찾기 닫기 (Esc)", "icon", "close");
+  const close = button("찾기 닫기 (Esc)", "icon", "close");
   const archive = element("div", "find-archive");
   const live = button("현재 대화로 돌아가기", "find-return", "down");
   live.append("현재 대화로 돌아가기");
   const history = element("div", "find-history");
   archive.append(live, history);
   archive.hidden = bar.hidden = true;
-  line.append(input, count, prev, next, close2);
-  bar.append(line, archive);
+  line2.append(input, count, prev, next, close);
+  bar.append(line2, archive);
   const controller = new AbortController();
   const signal = controller.signal;
   const highlights = /* @__PURE__ */ new Map();
@@ -6582,7 +7082,7 @@ function createFind(stream, read, leaveBottom, showLoadedHistory) {
     prior = void 0;
   }
   trigger.onclick = () => bar.hidden ? open() : dismiss();
-  close2.onclick = () => dismiss();
+  close.onclick = () => dismiss();
   live.onclick = () => dismiss();
   prev.onclick = () => move(-1);
   next.onclick = () => move(1);
@@ -6596,7 +7096,7 @@ function createFind(stream, read, leaveBottom, showLoadedHistory) {
       e.preventDefault();
       e.stopPropagation();
       dismiss();
-    } else if (e.key === "Enter" && e.target === input) {
+    } else if (e.key === "Enter" && !gridKeysHeld(e) && e.target === input) {
       e.preventDefault();
       move(e.shiftKey ? -1 : 1);
     }
@@ -6640,7 +7140,7 @@ var findCss = `
 .find-focus{outline:1px solid var(--accent);outline-offset:1px}
 ::highlight(grid-find-hit){background-color:light-dark(#fef1b4,#59481a)}
 ::highlight(grid-find-active){background-color:light-dark(#ffbc66,#965723);text-decoration:underline}
-@container(max-width:310px){.pane-head .find-trigger,.find-bar .icon{width:19px}}
+@container(max-width:310px){.find-bar .icon{width:19px}}
 `;
 
 // editor/backup.ts
@@ -7093,10 +7593,10 @@ function draftPreview(file, openCopy) {
   view.setAttribute("aria-label", file.name);
   const panel = element("div", "attachment-panel");
   const head = element("header");
-  const close2 = button("닫기", "attachment-preview-close", "close");
-  close2.autofocus = true;
-  close2.onclick = () => view.close();
-  head.append(glyph(fileIcon), element("span", "clip", file.name), close2);
+  const close = button("닫기", "attachment-preview-close", "close");
+  close.autofocus = true;
+  close.onclick = () => view.close();
+  head.append(glyph(fileIcon), element("span", "clip", file.name), close);
   const body = element("div", "attachment-content");
   panel.append(head, body);
   view.append(panel);
@@ -8106,6 +8606,626 @@ var questionCss = `
 @container(max-width:310px){.ask-heading{padding-left:9px}.ask-list,.ask-footer{padding-inline:8px}.ask-choice,.ask-free{gap:7px;padding-inline:8px}.ask-free{margin-inline:8px}}
 `;
 
+// editor/tab-state.ts
+function createTabMemory() {
+  const shown = /* @__PURE__ */ new Set();
+  const working = /* @__PURE__ */ new Map();
+  const finished = /* @__PURE__ */ new Set();
+  return {
+    show(ids) {
+      for (const id of ids) {
+        shown.delete(id);
+        shown.add(id);
+        working.delete(id);
+        finished.delete(id);
+      }
+    },
+    /** A tab that was still working left the screen. */
+    leaveWorking(id, row) {
+      working.set(id, row);
+    },
+    /** The session list has a new row for a background tab. */
+    observe(id, row) {
+      if (row.state === "working") {
+        working.set(id, row);
+        finished.delete(id);
+        return;
+      }
+      if (!working.has(id)) return;
+      const before = working.get(id);
+      if (before && before.state !== "working" && before.updatedAt === row.updatedAt) return;
+      working.delete(id);
+      if (row.state === "done" || row.state === "idle") finished.add(id);
+    },
+    finished: (id) => finished.has(id),
+    /** The one of these that was on screen last. */
+    latest(ids) {
+      let last;
+      for (const id of shown) if (ids.includes(id)) last = id;
+      return last;
+    }
+  };
+}
+function surplus(kept, limit, busy) {
+  let over = kept.size - limit;
+  return [...kept].filter(([, item]) => over > 0 && !busy(item) && over-- > 0);
+}
+
+// editor/session-actions.ts
+function workspaceGroup(s) {
+  const project = s.projectId || s.project || "";
+  return JSON.stringify(s.workspaceId ? [project, s.workspaceId] : [project, null, s.workspace]);
+}
+var valid = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{8,128}$/.test(id) && !id.startsWith("term_");
+function readPinned(raw) {
+  if (typeof raw === "string") {
+    try {
+      const ids = JSON.parse(raw);
+      if (Array.isArray(ids)) return new Set(ids.filter(valid).slice(0, 128));
+    } catch {
+    }
+  }
+  return /* @__PURE__ */ new Set();
+}
+function byPin(sessions3, pinned2) {
+  if (!pinned2.size) return sessions3;
+  return [
+    ...sessions3.filter((s) => pinned2.has(s.id)),
+    ...sessions3.filter((s) => !pinned2.has(s.id))
+  ];
+}
+var pinKey = "grid.sessions.pinned.v1";
+var pinned = /* @__PURE__ */ new Set();
+var icons = {
+  pin: "M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z",
+  edit: "M12 20h9M4 16 17 3l4 4L8 20H4z",
+  new: "M8 12h8M12 8v8M6 3h12a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H9l-6 2V6a3 3 0 0 1 3-3",
+  open: "M14 3h7v7m0-7L10 14m0-9H4v16h15v-7"
+};
+function popupMenu(anchor, label2) {
+  if (document.querySelector("dialog[open]")) return;
+  const dialog = element("dialog", "session-menu");
+  dialog.setAttribute("aria-label", label2);
+  function dismiss() {
+    dialog.close();
+    if (anchor.isConnected) anchor.focus({ preventScroll: true });
+  }
+  dialog.onclose = () => dialog.remove();
+  dialog.addEventListener("pointerdown", (e) => {
+    if (e.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+      dismiss();
+  });
+  dialog.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      dismiss();
+      return;
+    }
+    if (!dialog.classList.contains("renaming") && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      const choices = Array.from(dialog.querySelectorAll("button"));
+      const i = choices.indexOf(document.activeElement);
+      choices[(i + (e.key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length]?.focus();
+    }
+  });
+  function open() {
+    const rect = anchor.getBoundingClientRect();
+    document.body.append(dialog);
+    dialog.showModal();
+    const { offsetWidth: width, offsetHeight: height } = dialog;
+    const left = Math.min(rect.right - width, innerWidth - width - 6);
+    const below = rect.bottom + height + 8 <= innerHeight;
+    dialog.style.left = Math.max(6, left) + "px";
+    dialog.style.top = Math.max(6, below ? rect.bottom + 3 : rect.top - height - 3) + "px";
+  }
+  return { dialog, dismiss, open };
+}
+function sessionMenu(anchor, session, events) {
+  const id = session.id;
+  const menu = popupMenu(anchor, title(session) + " 세션 메뉴");
+  if (!menu) return;
+  const { dialog, dismiss } = menu;
+  let pending = false;
+  async function perform(kind, name2) {
+    if (pending || !dialog.open) return;
+    if (!events.canRun()) {
+      dismiss();
+      events.notify("세션이 바뀌었어요. 다시 선택하세요.");
+      return;
+    }
+    pending = true;
+    dismiss();
+    try {
+      if (kind === "pin") {
+        await events.pin();
+        return;
+      }
+      const info = await orca.plugin.request("grid.sessionAction", { action: "info", id });
+      if (!("token" in info) || !events.canRun() || info.agent !== session.agent)
+        throw { code: "conflict" };
+      if (kind === "open") {
+        await orca.plugin.request("grid.reveal", { id, key: info.key });
+      } else if (kind === "rename") {
+        const result = await orca.plugin.request("grid.sessionAction", {
+          action: "rename",
+          id,
+          token: info.token,
+          name: name2
+        });
+        if (!("renamed" in result)) throw Error();
+        await events.refresh();
+      } else {
+        const result = await orca.plugin.request("grid.sessionAction", {
+          action: "create",
+          id,
+          token: info.token
+        });
+        if (!("created" in result)) throw Error();
+        await events.refresh(events.canRun() ? result.created : void 0);
+      }
+    } catch (error) {
+      const code = error?.code;
+      events.notify(
+        code === "conflict" ? "세션이 바뀌었어요. 다시 선택하세요." : code === "not_permitted" ? "이 작업은 지원되는 로컬 채팅에서만 가능해요." : kind === "create" ? "새 채팅을 확인할 수 없어요. 다시 만들기 전에 원본 탭을 확인하세요." : kind === "pin" ? "고정 상태를 저장할 수 없어요." : kind === "rename" ? "이름 변경을 확인할 수 없어요. 원본 채팅을 확인하세요." : "원본 채팅을 열 수 없어요."
+      );
+    }
+  }
+  function rename() {
+    dialog.classList.add("renaming");
+    const label2 = element("label", "", "채팅 이름 변경");
+    const input = element("input");
+    input.autocomplete = "off";
+    input.type = "text";
+    input.maxLength = 128;
+    input.value = session.title;
+    label2.append(input);
+    const actions2 = element("div", "session-name-actions");
+    const cancel = element("button", "", "취소");
+    const apply = element("button", "", "변경");
+    cancel.type = apply.type = "button";
+    cancel.onclick = dismiss;
+    const validate2 = () => {
+      apply.disabled = !input.value.trim() || input.value.trim() === session.title || input.value.trim().length > 128;
+    };
+    input.oninput = validate2;
+    const commit = (e) => {
+      validate2();
+      if (e.isTrusted && !apply.disabled) void perform("rename", input.value.trim());
+    };
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.repeat && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        commit(e);
+      }
+    };
+    apply.onclick = commit;
+    actions2.append(cancel, apply);
+    validate2();
+    dialog.replaceChildren(label2, actions2);
+    input.focus();
+    input.select();
+  }
+  function add(label2, icon2, fn) {
+    const button2 = element("button");
+    button2.type = "button";
+    button2.append(glyph(icons[icon2]), element("span", "clip", label2));
+    button2.onclick = (e) => {
+      if (e.isTrusted && e.detail < 2) fn();
+    };
+    dialog.append(button2);
+  }
+  add("원본 채팅 열기", "open", () => void perform("open"));
+  add("새 채팅 · " + session.agent, "new", () => void perform("create"));
+  add("채팅 이름 변경", "edit", rename);
+  add(pinned.has(id) ? "Grid 고정 해제" : "Grid에 고정", "pin", () => void perform("pin"));
+  menu.open();
+}
+var sessionCss = `
+.session-menu{width:max-content;min-width:min(194px,calc(100vw - 12px));max-width:min(336px,calc(100vw - 12px));max-height:calc(100vh - 12px);position:fixed;inset:auto;margin:0;padding:4px;color:var(--fg);background:var(--orca-popover,var(--bg));box-shadow:0 12px 36px #0002;border:1px solid var(--line);border-radius:9px;font:13px/20px var(--app-font)}
+.session-menu::backdrop{background:transparent}
+.session-menu>button{display:flex;width:100%;height:30px;justify-content:flex-start;gap:8px;text-align:left}
+.session-menu>button svg{color:var(--muted);width:14px;height:14px}
+.session-menu.renaming{width:min(330px,calc(100vw - 24px));padding:16px;inset:0!important;margin:auto}
+.session-menu.renaming label{display:block;font-weight:600}
+.session-menu.renaming input{margin:10px 0;display:block;width:100%;font-weight:400;border:1px solid var(--line);padding:6px 8px;border-radius:6px}
+.session-menu.renaming input:focus{border-color:var(--muted)}
+.session-name-actions{display:flex;justify-content:flex-end;gap:8px}
+.session-name-actions button:last-child{background:var(--fg);color:var(--bg)}
+`;
+
+// editor/shortcut-hints.ts
+var HOLD_MS = 400;
+function createHold(allowed, toggle) {
+  let timer;
+  let shown = false;
+  function clear() {
+    clearTimeout(timer);
+    timer = void 0;
+    if (!shown) return;
+    shown = false;
+    toggle(false);
+  }
+  function handle(event) {
+    const held = event.metaKey && event.altKey;
+    const modifier = event.key === "Meta" || event.key === "Alt";
+    const composing = event.isComposing || event.keyCode === 229;
+    if (event.type === "keydown" && modifier && held && !event.ctrlKey && !event.shiftKey && !composing) {
+      if (shown || timer !== void 0 || !allowed()) return;
+      timer = setTimeout(() => {
+        timer = void 0;
+        if (!allowed()) return;
+        shown = true;
+        toggle(true);
+      }, HOLD_MS);
+      return;
+    }
+    const ends = event.type === "keydown" || event.type === "pointerdown" || modifier;
+    if (ends || !held) clear();
+  }
+  return { handle, clear };
+}
+function capGroup(caps) {
+  const group2 = element("span", "keys");
+  for (const cap of caps) group2.append(element("kbd", "", cap));
+  return group2;
+}
+function keys(action2) {
+  return capGroup(keyCaps(action2));
+}
+function holdTip() {
+  const tip = element("div", "hold-tip");
+  tip.append(capGroup(heldCaps), "를 누르고 있으면 단축키가 보여요.");
+  return tip;
+}
+function showKey(host, action2, label2 = host.getAttribute("aria-label") ?? "") {
+  host.title = tooltip(label2, action2);
+  host.setAttribute("aria-keyshortcuts", ariaKeys(action2));
+  host.dataset.hint = action2;
+  host.dataset.hintKey = shortcuts[action2].key;
+}
+function clearKey(host) {
+  host.removeAttribute("aria-keyshortcuts");
+  delete host.dataset.hint;
+  delete host.dataset.hintKey;
+}
+function line(frame2, usable2) {
+  const bar = element("div", "hold-line");
+  bar.setAttribute("aria-hidden", "true");
+  const crowded = Array.from(
+    frame2.querySelectorAll(
+      ":is(.pane.selected *,.grid-toggle)[data-hint]:not([hidden],:disabled)"
+    )
+  ).filter((host) => !host.checkVisibility()).map((host) => host.dataset.hint);
+  const rows = [...holdLine];
+  for (const action2 of new Set(crowded))
+    if (!holdLine.flat().includes(action2)) rows.splice(-1, 0, [action2]);
+  for (const row of rows) {
+    if (!usable2(row[0])) continue;
+    const item = element("span");
+    const caps = row.map((action2) => shortcuts[action2].key).join(" ");
+    item.append(element("kbd", "", caps), shortcuts[row[0]].short);
+    bar.append(item);
+  }
+  return bar;
+}
+function registerHints(frame2, stage3, allowed, usable2) {
+  let bar;
+  const { handle, clear } = createHold(allowed, (on) => {
+    bar?.remove();
+    if (on) {
+      bar = line(frame2, usable2);
+      bar.style.left = stage3.offsetLeft + stage3.offsetWidth / 2 + "px";
+      bar.style.maxWidth = stage3.offsetWidth - 24 + "px";
+      frame2.append(bar);
+    }
+    frame2.classList.toggle("hinting", on);
+  });
+  const options = { capture: true, passive: true };
+  for (const type of ["keydown", "keyup", "pointerdown", "pointermove", "wheel"])
+    window.addEventListener(type, handle, options);
+  for (const type of ["blur", "resize"]) window.addEventListener(type, handle);
+  document.addEventListener("visibilitychange", handle);
+  return clear;
+}
+function openShortcuts() {
+  if (document.querySelector("dialog[open]")) return;
+  const dialog = element("dialog", "shortcut-sheet");
+  const heading = element("h2", "", "단축키");
+  heading.id = "grid-shortcuts-title";
+  dialog.setAttribute("aria-labelledby", heading.id);
+  dialog.tabIndex = -1;
+  const close = button("닫기", "icon", "close");
+  close.onclick = () => dialog.close();
+  const head = element("header");
+  head.append(heading, close);
+  const groups = element("div", "shortcut-groups");
+  for (const [name2, rows] of sheetGroups) {
+    const section = element("section");
+    const list = element("dl");
+    for (const row of rows) {
+      const entry = element("div");
+      const combos = element("dd");
+      combos.append(...row.map(keys));
+      const label2 = row.map((action2) => shortcuts[action2].label).join(" / ");
+      entry.append(element("dt", "", label2), combos);
+      list.append(entry);
+    }
+    section.append(element("h3", "", name2), list);
+    groups.append(section);
+  }
+  const card = element("div", "shortcut-card");
+  card.append(head, groups);
+  dialog.append(card);
+  dialog.onclick = (e) => {
+    if (e.target === dialog) dialog.close();
+  };
+  dialog.onkeydown = (e) => {
+    e.stopPropagation();
+    const match = matchShortcut(e);
+    if (match?.action !== "all-shortcuts") return;
+    e.preventDefault();
+    if (!match.repeat) dialog.close();
+  };
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+  dialog.focus();
+}
+var hinted = ".hinting :is(.pane.selected *,.grid-toggle,:not(.pane *))[data-hint]:not(:disabled)";
+var shortcutCss = `
+.keys{display:inline-flex;gap:2px;flex:none}
+:is(.keys,.hold-line) kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;border:1px solid var(--line);background:color-mix(in srgb,var(--fg) 5%,var(--orca-popover,var(--bg)));color:var(--fg);font:500 11px/1 var(--app-font)}
+:where(${hinted}){position:relative}
+${hinted}{opacity:1}
+${hinted}::before{content:attr(data-hint-key) / "";box-sizing:border-box;position:absolute;z-index:3;top:50%;left:50%;translate:-50% -50%;width:max-content;min-width:min(20px,100%);height:20px;padding:0 5px;display:grid;place-items:center;border-radius:5px;background:var(--accent);color:var(--orca-primary-foreground,var(--bg));font:600 11px/1 var(--app-font)}
+${hinted}[data-hint-at=start]::before{left:0;translate:0 -50%}
+.hinting .pane[data-number]::before{content:"";position:absolute;z-index:6;inset:36px 0 0;pointer-events:none;background:color-mix(in srgb,var(--chat-canvas) 55%,transparent)}
+.hinting .pane[data-number]::after{content:attr(data-number) / "";box-sizing:border-box;position:absolute;z-index:7;inset:36px 0 0;margin:auto;width:50px;height:50px;pointer-events:none;display:grid;place-items:center;border:1px solid var(--line);border-radius:13px;background:var(--orca-popover,var(--bg));color:var(--fg);box-shadow:0 4px 16px #0002;font:600 24px/1 var(--app-font)}
+.hinting .pane.selected[data-number]::after{border-color:transparent;background:var(--accent);color:var(--orca-primary-foreground,var(--bg))}
+.hold-line{position:absolute;z-index:20;bottom:12px;transform:translateX(-50%);width:max-content;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 12px;padding:8px 13px;pointer-events:none;border:1px solid var(--line);border-radius:11px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 8px 28px #0002;font-size:12px}
+.hold-tip{padding:0 10px;font-size:12px;line-height:20px;text-align:center;text-wrap:balance;word-break:keep-all}
+.hold-tip .keys{margin-right:3px}
+.hold-line span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.shortcut-sheet{width:min(620px,calc(100vw - 24px));max-height:calc(100vh - 24px);padding:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;outline:none;border:1px solid var(--line);border-radius:13px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 12px 40px #0002}
+.shortcut-sheet::backdrop{background:color-mix(in srgb,var(--bg) 60%,transparent)}
+.shortcut-card{padding:14px 18px 12px}
+.shortcut-card header{display:flex;align-items:center;justify-content:space-between}
+.shortcut-card :is(h2,h3,dl,dd){margin:0}
+.shortcut-card h2{font-size:14px;font-weight:600}
+.shortcut-card h3{margin:8px 0 2px;font-size:12px;font-weight:500;color:var(--muted)}
+.shortcut-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:0 26px}
+.shortcut-groups dl>div{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;min-height:27px;padding:3px 0;word-break:keep-all;border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+.shortcut-groups dd{display:flex;gap:4px;margin-left:auto}
+@media(prefers-reduced-motion:no-preference){
+ .hold-line,.shortcut-sheet{animation:grid-reveal 115ms cubic-bezier(.2,.8,.2,1)}
+ ${hinted}::before,.hinting .pane[data-number]:is(::before,::after){animation:grid-appear 105ms ease-out}
+}
+`;
+
+// editor/tab-strip.ts
+var SHOWN = 84;
+var OTHER = 64;
+var MORE = 44;
+var GAP = 2;
+function tabsInView(count, shown, room) {
+  const step = OTHER + GAP;
+  let spare = room - SHOWN;
+  if ((count - 1) * step <= spare) return [0, count];
+  let start2 = shown;
+  let end = shown + 1;
+  for (spare -= MORE + GAP; spare >= step; spare -= step) {
+    const rightIsNearer = end - shown <= shown - start2 + 1;
+    if (end < count && (rightIsNearer || !start2)) end++;
+    else start2--;
+  }
+  return [start2, end];
+}
+function waits({ state }) {
+  return state === "waiting" || state === "blocked";
+}
+function describe({ name: name2, detail, state }) {
+  return [name2, [detail, state && statusLabel(state)].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+}
+function tabView(id, go, remove) {
+  const node = element("div", "tab");
+  node.dataset.tab = id;
+  const open = button("", "tab-go");
+  open.dataset.hintAt = "start";
+  open.onclick = () => go(id);
+  const close = button("", "icon tab-close", "close");
+  close.onclick = () => remove(id);
+  node.append(open, close);
+  let drawn = "";
+  function update(tab, enabled, neighbour) {
+    const next = JSON.stringify([tab, enabled, neighbour]);
+    if (next === drawn) return;
+    drawn = next;
+    open.replaceChildren(...tab.state ? [dot(tab.state)] : [], element("span", "clip", tab.name));
+    open.disabled = !enabled;
+    open.setAttribute(
+      "aria-label",
+      [tab.name, tab.state && statusLabel(tab.state)].filter(Boolean).join(" · ")
+    );
+    if (neighbour)
+      showKey(
+        open,
+        neighbour,
+        describe(tab) + (neighbour === "next-tab" ? "\n다음 탭" : "\n이전 탭")
+      );
+    else {
+      clearKey(open);
+      open.title = describe(tab);
+    }
+    close.title = tab.name + " 탭 빼기";
+    close.setAttribute("aria-label", close.title);
+    close.disabled = !enabled || tab.locked;
+  }
+  return { node, update };
+}
+function createTabStrip(change, go, remove) {
+  const node = element("div", "tab-strip");
+  const own = element("div", "tab on");
+  const close = button("", "icon tab-close", "close");
+  close.hidden = true;
+  close.onclick = () => remove(tabs[shown].id);
+  own.append(change, close);
+  const more = button("", "tab-more");
+  more.hidden = true;
+  more.setAttribute("aria-haspopup", "dialog");
+  more.onclick = openMore;
+  node.append(own, more);
+  node.addEventListener("auxclick", (event) => {
+    const tab = event.target.closest(".tab");
+    if (event.button !== 1 || !tab || tabs.length < 2) return;
+    const id = tab.dataset.tab;
+    if (!tabs.find((item) => item.id === id)?.locked) remove(id);
+  });
+  const views = /* @__PURE__ */ new Map();
+  let tabs = [];
+  let shown = 0;
+  let folded = [];
+  function fit() {
+    const head = node.parentElement;
+    if (!head?.clientWidth) return;
+    const { paddingLeft, paddingRight } = getComputedStyle(head);
+    let room = head.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+    for (const item of head.children) {
+      const width = item === node ? 0 : item.offsetWidth;
+      if (width) room -= width + GAP;
+    }
+    const [start2, end] = tabsInView(tabs.length, shown, room);
+    folded = tabs.filter((_, i) => i < start2 || i >= end);
+    tabs.forEach(({ id }, i) => {
+      const view = views.get(id);
+      const hidden = i < start2 || i >= end;
+      if (view && view.node.hidden !== hidden) view.node.hidden = hidden;
+    });
+    node.classList.toggle("tight", end - start2 === 1);
+    markMore();
+  }
+  function markMore() {
+    if (more.hidden !== !folded.length) more.hidden = !folded.length;
+    const waiting2 = folded.find(waits);
+    const label2 = `가려진 탭 ${folded.length}개 보기` + (waiting2 ? " · " + statusLabel(waiting2.state) : "");
+    if (more.title === label2) return;
+    more.title = label2;
+    more.setAttribute("aria-label", label2);
+    more.replaceChildren(...waiting2 ? [dot(waiting2.state)] : [], "+" + folded.length);
+  }
+  function openMore() {
+    const menu = popupMenu(more, "가려진 탭");
+    if (!menu) return;
+    for (const { id, name: name2, state } of folded) {
+      const row = element("button");
+      row.type = "button";
+      row.append(element("span", "clip", name2));
+      if (state) {
+        row.prepend(dot(state));
+        row.append(element("span", "tab-state", statusLabel(state)));
+      }
+      row.onclick = () => {
+        menu.dismiss();
+        go(id);
+      };
+      menu.dialog.append(row);
+    }
+    menu.open();
+  }
+  function update(next, at, pane, enabled) {
+    const many = next.length > 1;
+    const moved = next.length !== tabs.length || next.some(({ id }, i) => id !== tabs[i].id);
+    tabs = next;
+    shown = at;
+    if (moved) {
+      own.dataset.tab = next[at].id;
+      for (const id of views.keys()) if (!next.some((tab) => tab.id === id)) views.delete(id);
+      const nodes = next.map(({ id }, i) => {
+        if (i === at) return own;
+        const view = views.get(id) ?? tabView(id, go, remove);
+        views.set(id, view);
+        return view.node;
+      });
+      arrange(node, [...many ? nodes : [own], more]);
+      close.hidden = !many;
+      if (many) {
+        node.setAttribute("role", "group");
+        change.setAttribute("aria-current", "true");
+      } else {
+        node.removeAttribute("role");
+        node.removeAttribute("aria-label");
+        change.removeAttribute("aria-current");
+      }
+    }
+    if (many) {
+      const label2 = pane + 1 + "번 칸 탭";
+      if (node.getAttribute("aria-label") !== label2) node.setAttribute("aria-label", label2);
+      const name2 = next[at].name + " 탭 빼기";
+      if (close.getAttribute("aria-label") !== name2) {
+        close.setAttribute("aria-label", name2);
+        showKey(close, "remove-tab");
+      }
+      close.disabled = !enabled || next[at].locked;
+      const after = (at + 1) % next.length;
+      const before = (at + next.length - 1) % next.length;
+      next.forEach((tab, i) => {
+        const key2 = i === after ? "next-tab" : i === before ? "previous-tab" : void 0;
+        views.get(tab.id)?.update(tab, enabled, key2);
+      });
+    }
+    folded = folded.flatMap(({ id }) => next.find((tab) => tab.id === id) ?? []);
+    if (moved) fit();
+    else markMore();
+  }
+  const sizes = new ResizeObserver(fit);
+  return {
+    node,
+    update,
+    fit,
+    /** Follows the width of the header once the strip is in it. */
+    watch: () => sizes.observe(node.parentElement),
+    dispose: () => sizes.disconnect()
+  };
+}
+var tabStripCss = `
+.tab-strip{display:flex;align-items:center;gap:${GAP}px;min-width:0;flex:0 1 auto}
+.tab-strip:has(+[hidden]),.new-tab{margin-right:auto}
+.tab{position:relative;display:flex;min-width:${OTHER}px;max-width:180px;flex:0 4 auto;align-items:center;border-radius:6px;color:var(--muted)}
+.tab.on{--tab:color-mix(in srgb,var(--fg) 3.5%,var(--bg));min-width:0;max-width:none;flex-shrink:1}
+.many .tab.on{min-width:${SHOWN}px;max-width:180px;background:var(--tab)}
+.many .tight .tab.on{min-width:0}
+.selected .tab.on{--tab:color-mix(in srgb,var(--fg) 9%,var(--bg))}
+.many .choose{flex:1;justify-content:flex-start}
+.many .choose,.many .choose:enabled:hover{background:none}
+.many .choose>svg{display:none}
+.tab-go{flex:1;min-width:0;height:26px;padding:4px 8px;justify-content:flex-start;font-weight:500}
+.tab-go:enabled:hover{background:none;color:inherit}
+.tab:not(.on){--tab:color-mix(in srgb,var(--fg) 4%,var(--bg))}
+.tab:not(.on):is(:hover,:focus-within){background:var(--tab);color:var(--fg)}
+.pane-head .tab-close{width:18px;height:18px;margin-right:4px;padding:3px}
+.pane-head .tab-close svg{width:12px;height:12px}
+.tab:not(.on)>.tab-close{position:absolute;right:0;margin:0 4px;background:var(--tab);box-shadow:-4px 0 3px var(--tab)}
+.tab:not(.on):not(:hover)>.tab-close:not(:focus-visible){opacity:0;pointer-events:none}
+.pane-head .tab-close:enabled:hover{background:color-mix(in srgb,var(--fg) 12%,var(--bg))}
+.tab-more{position:relative;flex:none;height:22px;padding:0 6px;font-size:11px;color:var(--muted);background:color-mix(in srgb,var(--fg) 5%,transparent)}
+:is(.tab,.tab-more,.session-menu) .dot:is([data-state=waiting],[data-state=blocked]){box-shadow:0 0 0 3px color-mix(in srgb,light-dark(#ad6a09,#f4b961) 28%,transparent)}
+.session-menu .tab-state{margin-left:auto;padding-left:12px;font-size:12px;color:var(--muted)}
+@container(max-width:470px){.many .find-trigger{display:none}}
+@container(max-width:430px){.many .maximize{display:none}}
+@container(max-width:400px){.many .split{display:none}}
+@container(max-width:285px){.pane-head .find-trigger{display:none}}
+@container(max-width:260px){.pane-head .maximize{display:none}}
+@container(max-width:239px){
+ .pane-head .split{display:none}
+ .many .choose{padding-inline:6px}
+ .on>.tab-close{position:absolute;right:0;margin:0 4px;background:var(--tab);box-shadow:-4px 0 3px var(--tab)}
+ .on:not(:hover)>.tab-close:not(:focus-visible){opacity:0;pointer-events:none}
+}
+`;
+
 // editor/pane-recovery.ts
 function backupPaths(board2, identities) {
   const paths3 = /* @__PURE__ */ new Set();
@@ -8582,9 +9702,9 @@ async function codeSurface(copy2, name2, mode, signal) {
     mode: "source",
     focus: () => view.focus(),
     stopUndoGroup: () => view.pushUndoStop(),
-    jump: ({ line, column }) => {
-      if (!line) return;
-      const pos = value.validatePosition({ lineNumber: line, column: column ?? 1 });
+    jump: ({ line: line2, column }) => {
+      if (!line2) return;
+      const pos = value.validatePosition({ lineNumber: line2, column: column ?? 1 });
       view.setPosition(pos);
       view.revealPositionInCenterIfOutsideViewport(pos);
     },
@@ -8838,7 +9958,7 @@ function resizePane(panel, frame2) {
   };
   divider.ondblclick = () => size(initialWidth, true);
   divider.onkeydown = (e) => {
-    if (drag || e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    if (drag || gridKeysHeld(e) || e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     e.stopPropagation();
     size(panel.offsetWidth * 100 / bounds.total + (e.key === "ArrowLeft" ? 2 : -2), true);
@@ -8858,7 +9978,7 @@ function createFilePane(frame2, reveal, writable) {
   const tabs = element("div", "file-tabs");
   const pathBar = element("div", "file-path");
   const path = element("span", "clip");
-  const actions = element("div", "file-tools");
+  const actions2 = element("div", "file-tools");
   const body = element("div", "transcript file-content");
   body.tabIndex = 0;
   const note = element("div", "file-note");
@@ -8971,7 +10091,7 @@ function createFilePane(frame2, reveal, writable) {
       return;
     }
     if (!copy2) return;
-    const save = actions.querySelector(".file-save");
+    const save = actions2.querySelector(".file-save");
     if (save) save.disabled = !copy2.canSave || !writable();
     const warning = copy2.error || tab.warning;
     report(warning || tab.transient);
@@ -9027,7 +10147,7 @@ function createFilePane(frame2, reveal, writable) {
     tab.comparison?.dispose();
     tab.comparison = void 0;
   }
-  async function close2(tab) {
+  async function close(tab) {
     if (closing || tab && !documents.includes(tab)) return;
     ++ticket;
     panel.removeAttribute("aria-busy");
@@ -9057,7 +10177,7 @@ function createFilePane(frame2, reveal, writable) {
         return;
       }
       body.replaceChildren();
-      actions.replaceChildren();
+      actions2.replaceChildren();
       tabs.replaceChildren();
       path.textContent = path.title = "";
       panel.hidden = true;
@@ -9088,7 +10208,7 @@ function createFilePane(frame2, reveal, writable) {
       };
       strip.append(
         select2,
-        tool(name2 + " 닫기", closeIcon, () => void close2(tab))
+        tool(name2 + " 닫기", closeIcon, () => void close(tab))
       );
       tabs.append(strip);
       strip.classList.toggle("active", tab === selected);
@@ -9122,7 +10242,7 @@ function createFilePane(frame2, reveal, writable) {
     const { file, copy: copy2, source } = tab;
     const md = isMarkdown(file.relative);
     const previewable = isPreviewable(file.relative);
-    actions.replaceChildren();
+    actions2.replaceChildren();
     const mode = (name2, label2, shape) => {
       const control = tool(label2, shape, () => switchMode(tab, name2));
       control.setAttribute("aria-pressed", String(tab.mode === name2));
@@ -9137,18 +10257,18 @@ function createFilePane(frame2, reveal, writable) {
       if (md && !tab.noRich)
         group2.append(mode("rich", "리치 에디터", "m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"));
       group2.append(mode("git", "변경 사항 · Git HEAD", "M4 3h16v18H4zM8 8h8M12 5v6M8 16h8"));
-      actions.append(group2);
-      if (previewable) actions.append(mode("preview", "미리보기", eye));
+      actions2.append(group2);
+      if (previewable) actions2.append(mode("preview", "미리보기", eye));
       const save = tool(
         "저장 (⌘S)",
         "M4 3h13l4 4v14H3V3zM7 3v6h9V3M7 21v-8h10v8",
         () => void saveTab(tab)
       );
       save.classList.add("file-save");
-      actions.append(save);
+      actions2.append(save);
     } else if (file.kind === "text" && previewable) {
       const preview2 = tab.mode === "preview";
-      actions.append(
+      actions2.append(
         tool(
           preview2 ? "소스 보기" : "미리보기",
           preview2 ? code : eye,
@@ -9164,11 +10284,11 @@ function createFilePane(frame2, reveal, writable) {
         } else if (!copy2) window.getSelection()?.selectAllChildren(body);
       });
       duplicate.classList.add("file-copy");
-      actions.append(duplicate);
+      actions2.append(duplicate);
     }
     const refresh = tool("새로고침", "M20 11a8 8 0 1 0-2 6 M20 4v7h-7", () => void reload(tab));
     refresh.classList.add("pane-reload");
-    if (!tab.draft) actions.append(refresh);
+    if (!tab.draft) actions2.append(refresh);
     const handoff = async (destination) => {
       if (busy(tab) || tab.draft || selected !== tab) return;
       if (destination !== "finder" && dirty2(tab)) {
@@ -9195,7 +10315,7 @@ function createFilePane(frame2, reveal, writable) {
         () => void handoff("editor")
       );
       external2.classList.add("pane-external");
-      actions.append(external2);
+      actions2.append(external2);
     }
     const more = tool("파일 옵션", "M5 12h.1M12 12h.1M19 12h.1", () => {
       fileOptions(more, [
@@ -9225,7 +10345,7 @@ function createFilePane(frame2, reveal, writable) {
     });
     more.classList.add("file-more-options");
     more.setAttribute("aria-haspopup", "menu");
-    actions.append(more);
+    actions2.append(more);
     status2(tab);
   }
   const follow = (child, hint) => void open(child, void 0, hint);
@@ -9427,9 +10547,9 @@ function createFilePane(frame2, reveal, writable) {
   }
   header2.append(
     tabs,
-    tool("파일 창 닫기", closeIcon, () => void close2())
+    tool("파일 창 닫기", closeIcon, () => void close())
   );
-  pathBar.append(path, actions);
+  pathBar.append(path, actions2);
   panel.append(header2, pathBar, note, body);
   frame2.append(panel);
   const stopResizing = resizePane(panel, frame2);
@@ -9474,7 +10594,7 @@ function createFilePane(frame2, reveal, writable) {
     if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && !selected?.copy) {
       e.stopPropagation();
       e.preventDefault();
-      void close2(selected);
+      void close(selected);
     }
   };
   return {
@@ -9822,7 +10942,7 @@ function createQueue(act, focus2, target) {
   const nativeSizing = CSS.supports("field-sizing", "content");
   input.rows = 1;
   input.setAttribute("aria-label", "메시지 편집 중");
-  const actions = element("div", "queue-actions");
+  const actions2 = element("div", "queue-actions");
   const save = button("저장", "queue-save");
   const cancel = button("취소", "queue-cancel");
   const copy2 = button("복사", "queue-copy");
@@ -9830,8 +10950,8 @@ function createQueue(act, focus2, target) {
   warning.setAttribute("role", "status");
   const tooLong = element("div", "queue-warning", "너무 길어서 저장할 수 없습니다. 줄이세요.");
   tooLong.setAttribute("role", "status");
-  actions.append(cancel, copy2, save);
-  body.append(input, warning, tooLong, actions);
+  actions2.append(cancel, copy2, save);
+  body.append(input, warning, tooLong, actions2);
   const anchor = element("div");
   editor.append(heading, anchor, body);
   let cards = [];
@@ -10061,7 +11181,7 @@ function createQueue(act, focus2, target) {
         }))
       ]);
       body.prepend(attachments.node);
-      actions.prepend(attachments.button);
+      actions2.prepend(attachments.button);
     } else {
       heading.append(element("span", "", "이미지 " + imageCount(card) + "개"));
     }
@@ -10289,11 +11409,11 @@ function createQueue(act, focus2, target) {
     const imageNames = card.imageRefs?.map(imageLabel);
     const countLabel = "이미지 " + count + "개";
     const quote = parseReply(card.text);
-    const line = [
+    const line2 = [
       (quote?.rest ?? card.text).trim() || (!count ? "" : count === 1 && imageNames?.[0] || countLabel),
       ...card.files ?? []
     ].filter(Boolean).join(" · ");
-    const text = element("div", "queue-text", line);
+    const text = element("div", "queue-text", line2);
     if (card.fileKeys?.length && card.files) {
       const label3 = (quote?.rest ?? card.text).trim() || (!count ? "" : count === 1 && imageNames?.[0] || countLabel);
       text.replaceChildren(label3);
@@ -10309,7 +11429,7 @@ function createQueue(act, focus2, target) {
         text.append(link);
       });
     }
-    text.title = line;
+    text.title = line2;
     body2.append(text);
     if (quote) {
       const chip = replyChip(quote);
@@ -10352,7 +11472,7 @@ function createQueue(act, focus2, target) {
       toggle.title = show ? "접기" : "전체 메시지 보기";
       toggle.setAttribute("aria-label", toggle.title);
       toggle.setAttribute("aria-expanded", String(show));
-      toggle.hidden = !show && !quote && !line.includes("\n") && text.scrollWidth <= text.clientWidth;
+      toggle.hidden = !show && !quote && !line2.includes("\n") && text.scrollWidth <= text.clientWidth;
     };
     toggle.onclick = () => {
       if (expanded.has(card.id)) expanded.delete(card.id);
@@ -10563,7 +11683,7 @@ function connectionDialog(welcome2) {
   const dialog = element("dialog", "stream-dialog");
   if (welcome2) dialog.classList.add("stream-welcome");
   const title2 = element("div", "stream-title");
-  const close2 = button("닫기", "icon", "close");
+  const close = button("닫기", "icon", "close");
   const heading = element("strong", "", welcome2 ? "실시간 연결" : "실시간 응답");
   heading.id = "stream-heading";
   dialog.setAttribute("aria-labelledby", heading.id);
@@ -10572,7 +11692,7 @@ function connectionDialog(welcome2) {
     heading.autofocus = true;
     title2.append(icon("activity"));
   }
-  title2.append(heading, close2);
+  title2.append(heading, close);
   const field = element("input");
   field.type = "password";
   field.setAttribute("aria-label", "이 컴퓨터 전용 페어링 링크");
@@ -10610,7 +11730,7 @@ function connectionDialog(welcome2) {
   form.append(hint, field, detail, usage, choice, row);
   form.hidden = true;
   dialog.append(title2, feedback, form);
-  close2.onclick = () => dialog.close();
+  close.onclick = () => dialog.close();
   dialog.onkeydown = (e) => e.stopPropagation();
   dialog.addEventListener("paste", (e) => e.stopPropagation());
   let mode = "manual";
@@ -10790,14 +11910,14 @@ function updateNotice(frame2, blocked, flush) {
   message.setAttribute("role", "status");
   const install = button("최신 정식 버전으로 업데이트", "apply");
   const copy2 = button("명령 복사", "copy-command");
-  const close2 = button("이 버전 알림 닫기", "icon", "close");
+  const close = button("이 버전 알림 닫기", "icon", "close");
   copy2.hidden = true;
-  bar.append(icon("sync"), message, install, copy2, close2);
+  bar.append(icon("sync"), message, install, copy2, close);
   bar.hidden = true;
   document.body.append(bar);
   let next = 0, version = "", current = "", busy = false;
   function lock(value) {
-    frame2.inert = install.disabled = close2.disabled = value;
+    frame2.inert = install.disabled = close.disabled = value;
   }
   function showApproval() {
     install.hidden = true;
@@ -10847,7 +11967,7 @@ function updateNotice(frame2, blocked, flush) {
     message.textContent = "Grid " + current + " → " + version;
     if (result.approval) showApproval();
   }
-  close2.onclick = (e) => {
+  close.onclick = (e) => {
     if (!e.isTrusted || busy) return;
     bar.hidden = true;
     if (version) void orca.storage.set(dismissedVersion, version).catch(() => {
@@ -11024,7 +12144,7 @@ function ensureStyle() {
   sheet.textContent = pickerStyles;
   document.head.append(sheet);
 }
-function createModelPicker(actions) {
+function createModelPicker(actions2) {
   ensureStyle();
   const model = element("div", "model-trigger");
   model.hidden = true;
@@ -11033,7 +12153,7 @@ function createModelPicker(actions) {
   let agentSwitch;
   let agents = /* @__PURE__ */ new Map();
   let applying = false;
-  function close2() {
+  function close() {
     open?.abort();
     open = void 0;
     for (const item of agents.values()) item.request?.abort();
@@ -11114,18 +12234,18 @@ function createModelPicker(actions) {
       item.requestedEfforts?.clear();
     }
     void load5(item, true, selectedModel);
-    if (current.settings.agent === agent) void actions.load(open.signal).catch(() => {
+    if (current.settings.agent === agent) void actions2.load(open.signal).catch(() => {
     });
     render();
   }
   async function discover() {
     if (!current) return;
-    close2();
+    close();
     open = new AbortController();
     const { signal } = open;
     const { id, settings: settings2 } = current;
     const active3 = settings2.agent;
-    if (!settings2.models.length) void actions.load(signal).catch(() => {
+    if (!settings2.models.length) void actions2.load(signal).catch(() => {
     });
     try {
       await requestSlot();
@@ -11158,7 +12278,7 @@ function createModelPicker(actions) {
       if (!agentSwitch || !item) return false;
       const catalog = item.reply?.catalog;
       if (catalog?.unavailable || options?.model && !catalog?.models?.some((m) => m.id === options.model)) {
-        actions.error("이 에이전트에서 사용할 수 있는 모델을 다시 확인하세요.");
+        actions2.error("이 에이전트에서 사용할 수 있는 모델을 다시 확인하세요.");
         return false;
       }
       const pick = restorePick({
@@ -11168,7 +12288,7 @@ function createModelPicker(actions) {
         ...options && Object.keys(options).length ? { options } : {}
       });
       if (!pick) return false;
-      actions.select(pick);
+      actions2.select(pick);
       return true;
     }
     if (agent !== active3) return false;
@@ -11176,21 +12296,21 @@ function createModelPicker(actions) {
     try {
       if (options && Object.keys(options).length) {
         if (!ctx.settings.models.length && open) {
-          const fresh = await actions.load(open.signal);
+          const fresh = await actions2.load(open.signal);
           if (fresh.agent !== active3 || fresh.model !== ctx.settings.model || !fresh.models.length)
             return false;
           version = fresh.version;
         }
-        await actions.change(options, version);
+        await actions2.change(options, version);
       }
       if (current?.scope !== ctx.scope || current?.id !== ctx.id || current?.settings.agent !== active3)
         return false;
-      if (ctx.pick) actions.select(void 0);
+      if (ctx.pick) actions2.select(void 0);
       return true;
     } catch {
       if (current?.scope === ctx.scope && current.id === ctx.id) {
-        actions.error("모델 설정을 다시 확인하세요.");
-        if (open) void actions.load(open.signal).catch(() => {
+        actions2.error("모델 설정을 다시 확인하세요.");
+        if (open) void actions2.load(open.signal).catch(() => {
         });
       }
       return false;
@@ -11202,10 +12322,10 @@ function createModelPicker(actions) {
   const picker2 = mountPicker(model, {
     pick: apply,
     onOpen: discover,
-    onClose: close2,
+    onClose: close,
     onDemand: refreshAgent,
-    focusComposer: actions.focus,
-    onError: () => actions.error("모델 설정을 확인하지 못했어요.")
+    focusComposer: actions2.focus,
+    onError: () => actions2.error("모델 설정을 확인하지 못했어요.")
   });
   function update(next) {
     const prev = current;
@@ -11214,7 +12334,7 @@ function createModelPicker(actions) {
       if (prev.settings.version === next.settings.version && prev.pick === next.pick && prev.queuedAgent === next.queuedAgent && prev.working === next.working && prev.writable === next.writable)
         return;
     } else {
-      close2();
+      close();
       agents.clear();
       agentSwitch = void 0;
     }
@@ -11228,7 +12348,7 @@ function createModelPicker(actions) {
     supportsSwitch: () => agentSwitch === true,
     openModel: (id) => picker2.open(id),
     dispose() {
-      close2();
+      close();
       current = void 0;
       picker2.dispose();
     }
@@ -11271,16 +12391,16 @@ function permissionSummary(options) {
       return "";
   }
 }
-function createOptions(actions) {
-  const native = createModelPicker(actions);
+function createOptions(actions2) {
+  const native = createModelPicker(actions2);
   const permission = button("권한", "permission-trigger");
   permission.hidden = true;
   permission.setAttribute("aria-haspopup", "dialog");
-  let close2;
+  let close;
   let current;
   let revealable = false;
   function open() {
-    if (close2) return close2();
+    if (close) return close();
     if (!current || permission.hidden) return;
     const events = new AbortController();
     const { signal } = events;
@@ -11306,10 +12426,10 @@ function createOptions(actions) {
       popup.style.top = Math.max(6, r.top - 4 - popup.offsetHeight) + "px";
     };
     const observer = new ResizeObserver(place);
-    close2 = (restore2 = true) => {
+    close = (restore2 = true) => {
       events.abort();
       observer.disconnect();
-      close2 = void 0;
+      close = void 0;
       popup.remove();
       permission.setAttribute("aria-expanded", "false");
       if (restore2 && !permission.hidden) permission.focus({ preventScroll: true });
@@ -11318,8 +12438,8 @@ function createOptions(actions) {
       if (!e.isTrusted || !revealable || go.disabled) return;
       go.disabled = true;
       try {
-        await actions.reveal();
-        if (!signal.aborted) close2?.(false);
+        await actions2.reveal();
+        if (!signal.aborted) close?.(false);
       } catch {
         go.disabled = !revealable;
         notice2.textContent = "원본 채팅을 열 수 없어요.";
@@ -11327,14 +12447,14 @@ function createOptions(actions) {
     };
     const outside = (e) => {
       if (!popup.contains(e.target) && !permission.contains(e.target))
-        close2?.(false);
+        close?.(false);
     };
     document.addEventListener("pointerdown", outside, { capture: true, signal });
     document.addEventListener("focusin", outside, { signal });
     window.addEventListener("resize", place, { signal });
     popup.onkeydown = (e) => {
       e.stopPropagation();
-      if (e.key === "Escape" && !e.isComposing) close2?.();
+      if (e.key === "Escape" && !e.isComposing) close?.();
     };
     document.body.append(popup);
     observer.observe(popup);
@@ -11347,7 +12467,7 @@ function createOptions(actions) {
     if (e.isTrusted) open();
   };
   permission.onkeydown = (e) => {
-    if (e.key === "ArrowDown" && !e.isComposing) {
+    if (e.key === "ArrowDown" && !gridKeysHeld(e) && !e.isComposing) {
       e.preventDefault();
       open();
     }
@@ -11356,7 +12476,7 @@ function createOptions(actions) {
     native.update(ctx);
     const data = ctx?.settings;
     if (current?.version === data?.version && canReveal === revealable) return;
-    close2?.(false);
+    close?.(false);
     current = data;
     revealable = canReveal;
     permission.hidden = !data?.permissionSource && !data?.permission;
@@ -11376,7 +12496,7 @@ function createOptions(actions) {
     permission,
     update,
     dispose() {
-      close2?.(false);
+      close?.(false);
       native.dispose();
     }
   };
@@ -11521,6 +12641,7 @@ function visibleWorkspaces(stage3, panes) {
   let heartbeat;
   let retry;
   let attempt = 0;
+  const latest = createLatest();
   const observed = /* @__PURE__ */ new Map();
   const intersections = new IntersectionObserver((entries) => {
     for (const entry of entries) {
@@ -11570,7 +12691,7 @@ function visibleWorkspaces(stage3, panes) {
     last = key2;
     const turn = ++seq, generation = revision2;
     const current = () => !signal.aborted && turn === seq && generation === revision2 && !saving2 && status2?.enabled;
-    void orca.plugin.request("grid.quiet", { action: "report", frame: frame2, seq: turn, focused, chats }).then(
+    const send = () => void orca.plugin.request("grid.quiet", { action: "report", frame: frame2, seq: turn, focused, chats }).then(
       (value) => {
         if (current()) accept(value);
       },
@@ -11578,14 +12699,16 @@ function visibleWorkspaces(stage3, panes) {
         if (current()) accept({ enabled: true, issue: key2 ? "unavailable" : "restore" });
       }
     );
+    if (active3()) latest.send(send);
+    else latest.now(send);
   }
-  function reconcile() {
+  function reconcile2() {
     if (active3()) {
       if (heartbeat === void 0) {
         sizes.observe(stage3);
         overlays.observe(document.body, { childList: true });
         heartbeat = window.setInterval(() => {
-          if (pageHidden()) return reconcile();
+          if (pageHidden()) return reconcile2();
           renewing = true;
           update();
         }, 3e3);
@@ -11610,7 +12733,7 @@ function visibleWorkspaces(stage3, panes) {
     if (!changed && status2?.issue === next.issue) return;
     status2 = next;
     listener?.(status2, saving2);
-    if (changed) reconcile();
+    if (changed) reconcile2();
     plan();
   }
   function plan() {
@@ -11671,16 +12794,16 @@ function visibleWorkspaces(stage3, panes) {
     if (!saving2) void refresh();
   }
   function input() {
-    if (heartbeat === void 0 && active3()) reconcile();
+    if (heartbeat === void 0 && active3()) reconcile2();
   }
   const subscription = orca.storage.onDidChange(({ key: key2 }) => {
     if (key2 === "grid.quiet.enabled.v1") void refresh();
   });
   for (const type of ["pointerdown", "keydown"])
     window.addEventListener(type, input, { signal, capture: true, passive: true });
-  window.addEventListener("focus", reconcile, { signal });
+  window.addEventListener("focus", reconcile2, { signal });
   window.addEventListener("blur", () => setTimeout(update), { signal });
-  document.addEventListener("visibilitychange", reconcile, { signal });
+  document.addEventListener("visibilitychange", reconcile2, { signal });
   stage3.addEventListener("scroll", update, { signal, passive: true });
   window.addEventListener("resize", update, { signal });
   window.addEventListener("pagehide", () => {
@@ -11688,7 +12811,7 @@ function visibleWorkspaces(stage3, panes) {
     clearTimeout(retry);
     listener = void 0;
     subscription.dispose();
-    reconcile();
+    reconcile2();
   }, { once: true });
   void refresh();
   return { update, listen, toggle };
@@ -11696,183 +12819,6 @@ function visibleWorkspaces(stage3, panes) {
 
 // editor/lineage.ts
 import { suggestRepoMonogram } from "./native-picker.mjs";
-
-// editor/session-actions.ts
-function workspaceGroup(s) {
-  const project = s.projectId || s.project || "";
-  return JSON.stringify(s.workspaceId ? [project, s.workspaceId] : [project, null, s.workspace]);
-}
-var valid = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{8,128}$/.test(id) && !id.startsWith("term_");
-function readPinned(raw) {
-  if (typeof raw === "string") {
-    try {
-      const ids2 = JSON.parse(raw);
-      if (Array.isArray(ids2)) return new Set(ids2.filter(valid).slice(0, 128));
-    } catch {
-    }
-  }
-  return /* @__PURE__ */ new Set();
-}
-function byPin(sessions3, pinned2) {
-  if (!pinned2.size) return sessions3;
-  return [
-    ...sessions3.filter((s) => pinned2.has(s.id)),
-    ...sessions3.filter((s) => !pinned2.has(s.id))
-  ];
-}
-var pinKey = "grid.sessions.pinned.v1";
-var pinned = /* @__PURE__ */ new Set();
-var icons = {
-  pin: "M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z",
-  edit: "M12 20h9M4 16 17 3l4 4L8 20H4z",
-  new: "M8 12h8M12 8v8M6 3h12a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H9l-6 2V6a3 3 0 0 1 3-3",
-  open: "M14 3h7v7m0-7L10 14m0-9H4v16h15v-7"
-};
-function sessionMenu(anchor, session, events) {
-  if (document.querySelector("dialog[open]")) return;
-  const id = session.id;
-  const dialog = element("dialog", "session-menu");
-  dialog.setAttribute("aria-label", title(session) + " 세션 메뉴");
-  const rect = anchor.getBoundingClientRect();
-  function dismiss() {
-    dialog.close();
-    if (anchor.isConnected) anchor.focus({ preventScroll: true });
-  }
-  dialog.onclose = () => dialog.remove();
-  dialog.addEventListener("pointerdown", (e) => {
-    if (e.target !== dialog) return;
-    const r = dialog.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
-      dismiss();
-  });
-  dialog.addEventListener("keydown", (e) => {
-    e.stopPropagation();
-    if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      dismiss();
-      return;
-    }
-    if (!dialog.classList.contains("renaming") && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-      e.preventDefault();
-      const choices = Array.from(dialog.querySelectorAll("button"));
-      const i = choices.indexOf(document.activeElement);
-      choices[(i + (e.key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length]?.focus();
-    }
-  });
-  let pending = false;
-  async function perform(kind, name2) {
-    if (pending || !dialog.open) return;
-    if (!events.canRun()) {
-      dismiss();
-      events.notify("세션이 바뀌었어요. 다시 선택하세요.");
-      return;
-    }
-    pending = true;
-    dismiss();
-    try {
-      if (kind === "pin") {
-        await events.pin();
-        return;
-      }
-      const info = await orca.plugin.request("grid.sessionAction", { action: "info", id });
-      if (!("token" in info) || !events.canRun() || info.agent !== session.agent)
-        throw { code: "conflict" };
-      if (kind === "open") {
-        await orca.plugin.request("grid.reveal", { id, key: info.key });
-      } else if (kind === "rename") {
-        const result = await orca.plugin.request("grid.sessionAction", {
-          action: "rename",
-          id,
-          token: info.token,
-          name: name2
-        });
-        if (!("renamed" in result)) throw Error();
-        await events.refresh();
-      } else {
-        const result = await orca.plugin.request("grid.sessionAction", {
-          action: "create",
-          id,
-          token: info.token
-        });
-        if (!("created" in result)) throw Error();
-        await events.refresh(events.canRun() ? result.created : void 0);
-      }
-    } catch (error) {
-      const code = error?.code;
-      events.notify(
-        code === "conflict" ? "세션이 바뀌었어요. 다시 선택하세요." : code === "not_permitted" ? "이 작업은 지원되는 로컬 채팅에서만 가능해요." : kind === "create" ? "새 채팅을 확인할 수 없어요. 다시 만들기 전에 원본 탭을 확인하세요." : kind === "pin" ? "고정 상태를 저장할 수 없어요." : kind === "rename" ? "이름 변경을 확인할 수 없어요. 원본 채팅을 확인하세요." : "원본 채팅을 열 수 없어요."
-      );
-    }
-  }
-  function rename() {
-    dialog.classList.add("renaming");
-    const label2 = element("label", "", "채팅 이름 변경");
-    const input = element("input");
-    input.autocomplete = "off";
-    input.type = "text";
-    input.maxLength = 128;
-    input.value = session.title;
-    label2.append(input);
-    const actions = element("div", "session-name-actions");
-    const cancel = element("button", "", "취소");
-    const apply = element("button", "", "변경");
-    cancel.type = apply.type = "button";
-    cancel.onclick = dismiss;
-    const validate2 = () => {
-      apply.disabled = !input.value.trim() || input.value.trim() === session.title || input.value.trim().length > 128;
-    };
-    input.oninput = validate2;
-    const commit = (e) => {
-      validate2();
-      if (e.isTrusted && !apply.disabled) void perform("rename", input.value.trim());
-    };
-    input.onkeydown = (e) => {
-      if (e.key === "Enter" && !e.repeat && !e.isComposing && e.keyCode !== 229) {
-        e.preventDefault();
-        commit(e);
-      }
-    };
-    apply.onclick = commit;
-    actions.append(cancel, apply);
-    validate2();
-    dialog.replaceChildren(label2, actions);
-    input.focus();
-    input.select();
-  }
-  function add(label2, icon2, fn) {
-    const button2 = element("button");
-    button2.type = "button";
-    button2.append(glyph(icons[icon2]), element("span", "clip", label2));
-    button2.onclick = (e) => {
-      if (e.isTrusted && e.detail < 2) fn();
-    };
-    dialog.append(button2);
-  }
-  add("원본 채팅 열기", "open", () => void perform("open"));
-  add("새 채팅 · " + session.agent, "new", () => void perform("create"));
-  add("채팅 이름 변경", "edit", rename);
-  add(pinned.has(id) ? "Grid 고정 해제" : "Grid에 고정", "pin", () => void perform("pin"));
-  document.body.append(dialog);
-  dialog.showModal();
-  const width = dialog.offsetWidth, height = dialog.offsetHeight;
-  dialog.style.left = Math.max(6, Math.min(rect.right - width, innerWidth - width - 6)) + "px";
-  dialog.style.top = Math.max(6, rect.bottom + height + 8 <= innerHeight ? rect.bottom + 3 : rect.top - height - 3) + "px";
-}
-var sessionCss = `
-.session-menu{width:max-content;min-width:min(194px,calc(100vw - 12px));max-width:min(336px,calc(100vw - 12px));max-height:calc(100vh - 12px);position:fixed;inset:auto;margin:0;padding:4px;color:var(--fg);background:var(--orca-popover,var(--bg));box-shadow:0 12px 36px #0002;border:1px solid var(--line);border-radius:9px;font:13px/20px var(--app-font)}
-.session-menu::backdrop{background:transparent}
-.session-menu>button{display:flex;width:100%;height:30px;justify-content:flex-start;gap:8px;text-align:left}
-.session-menu>button svg{color:var(--muted);width:14px;height:14px}
-.session-menu.renaming{width:min(330px,calc(100vw - 24px));padding:16px;inset:0!important;margin:auto}
-.session-menu.renaming label{display:block;font-weight:600}
-.session-menu.renaming input{margin:10px 0;display:block;width:100%;font-weight:400;border:1px solid var(--line);padding:6px 8px;border-radius:6px}
-.session-menu.renaming input:focus{border-color:var(--muted)}
-.session-name-actions{display:flex;justify-content:flex-end;gap:8px}
-.session-name-actions button:last-child{background:var(--fg);color:var(--bg)}
-`;
-
-// editor/lineage.ts
 var pickerWidth = 398;
 var indent = 25;
 function branchFolds() {
@@ -11958,7 +12904,7 @@ function projectLines(project, query, text, folded) {
     const name2 = foreign ? item.name + " · " + source : item.name;
     const remaining = unmatched(parent2?.remaining ?? words, name2);
     const chats = remaining.length ? item.children.filter((s) => remaining.every((term) => text(s).includes(term))) : item.children;
-    const line = {
+    const line2 = {
       item,
       name: name2,
       parent: parent2,
@@ -11969,26 +12915,26 @@ function projectLines(project, query, text, folded) {
       last: true,
       branchKey: "branches:" + item.key
     };
-    lines3.push(line);
-    if (!remaining.length && folded.has(line.branchKey)) {
-      line.count = item.branches.length;
+    lines3.push(line2);
+    if (!remaining.length && folded.has(line2.branchKey)) {
+      line2.count = item.branches.length;
       continue;
     }
     for (let i = item.branches.length - 1; i >= 0; i--)
-      pending.push({ item: item.branches[i], parent: line });
+      pending.push({ item: item.branches[i], parent: line2 });
   }
-  const matched = (line) => !line.remaining.length || line.chats.length || line.count;
+  const matched = (line2) => !line2.remaining.length || line2.chats.length || line2.count;
   for (let i = lines3.length - 1; i >= 0; i--) {
-    const line = lines3[i], parent2 = line.parent;
-    if (!parent2 || !matched(line)) continue;
-    line.last = parent2.count++ === 0;
+    const line2 = lines3[i], parent2 = line2.parent;
+    if (!parent2 || !matched(line2)) continue;
+    line2.last = parent2.count++ === 0;
   }
   let hiddenBelow = Infinity;
-  return lines3.filter((line) => {
-    if (!matched(line) || line.depth > hiddenBelow) return false;
-    hiddenBelow = folded.has(line.branchKey) ? line.depth : Infinity;
-    const parent2 = line.parent;
-    line.rail = parent2 && !parent2.last && parent2.depth * indent < pickerWidth ? parent2 : parent2?.rail;
+  return lines3.filter((line2) => {
+    if (!matched(line2) || line2.depth > hiddenBelow) return false;
+    hiddenBelow = folded.has(line2.branchKey) ? line2.depth : Infinity;
+    const parent2 = line2.parent;
+    line2.rail = parent2 && !parent2.last && parent2.depth * indent < pickerWidth ? parent2 : parent2?.rail;
     return true;
   });
 }
@@ -12000,9 +12946,9 @@ function projectMark(name2) {
     mark.style.fontSize = "8px";
   return mark;
 }
-function guides(row, line) {
-  if (!line.parent) return;
-  row.style.setProperty("--indent", line.depth * indent + "px");
+function guides(row, line2) {
+  if (!line2.parent) return;
+  row.style.setProperty("--indent", line2.depth * indent + "px");
   row.classList.add("lineage-child");
   function stroke(kind, css) {
     const part = element("span", "lineage-stroke " + css);
@@ -12011,16 +12957,16 @@ function guides(row, line) {
     row.append(part);
     return part;
   }
-  if (line.last) stroke("branch", "lineage-elbow");
+  if (line2.last) stroke("branch", "lineage-elbow");
   else {
     stroke("rail", "lineage-vertical");
     stroke("rail", "lineage-tick");
   }
-  for (let p = line.rail; p; p = p.rail)
+  for (let p = line2.rail; p; p = p.rail)
     stroke("rail", "lineage-ancestor").style.setProperty("--ancestor", p.depth * indent + "px");
 }
-function workspaceCard(line, folded, toggle, surface, ages) {
-  const { item, name: name2, branchKey, count, chats } = line;
+function workspaceCard(line2, folded, toggle, surface, ages) {
+  const { item, name: name2, branchKey, count, chats } = line2;
   const { info } = item;
   const picker2 = surface === "picker";
   const row = element("section", "lineage-row");
@@ -12091,7 +13037,7 @@ function workspaceCard(line, folded, toggle, surface, ages) {
   const group2 = element("div", "lineage-chats");
   if (chats.length && expanded) panel.append(group2);
   if (!count && !chats.length) row.classList.add("lineage-empty");
-  guides(row, line);
+  guides(row, line2);
   row.append(panel);
   return { row, panel, heading, badge, group: group2, expanded };
 }
@@ -12174,8 +13120,8 @@ function sessionTree(sessions3, current, pins, worktrees2 = []) {
     const projectId = info?.projectId || row.projectId || projectName;
     const key2 = workspaceGroup(info?.projectId ? info : row);
     const id = info ?? key2;
-    const known = entries.get(id);
-    if (known) return known.tree;
+    const known2 = entries.get(id);
+    if (known2) return known2.tree;
     const suffix = "id" in row && row.disambiguator ? " · " + row.disambiguator : "";
     const tree = {
       kind: "worktree",
@@ -12269,23 +13215,27 @@ function label(s) {
 function sessionState(state) {
   return agentStatusLabel(state) ?? statusLabel(state);
 }
-function chatRow(s, selected, current, pick) {
+var modes2 = {
+  add: ["새 탭으로 세션 추가", "new-tab"],
+  change: ["현재 탭의 세션 바꾸기", "change-session"],
+  fill: ["세션 선택", "new-tab"]
+};
+function chatRow(s, { places, current }, pick) {
   const row = element("div", "result compact-agent-row worktree-agent-row-hover");
   const agent = formatAgentTypeLabel(s.agent);
   const name2 = title(s);
-  const where = selected.indexOf(s.id);
-  const location2 = s.id === current ? "현재" : where >= 0 ? where + 1 + "번 칸" : "";
+  const location2 = places.get(s.id) ?? "";
   if (s.id === current) {
     row.dataset.current = "true";
     row.setAttribute("aria-current", "true");
   }
-  const line = element("span", "clip picker-content");
-  line.append(element("span", "picker-name", name2));
-  if (agent && agent !== name2) line.append(element("span", "picker-agent", " - " + agent));
+  const line2 = element("span", "clip picker-content");
+  line2.append(element("span", "picker-name", name2));
+  if (agent && agent !== name2) line2.append(element("span", "picker-agent", " - " + agent));
   let session = s;
   row.onclick = () => pick(session);
   let status2 = agentStatusGlyph(s.state);
-  row.append(status2, agentGlyph(s.agent), line);
+  row.append(status2, agentGlyph(s.agent), line2);
   if (pinned.has(s.id)) row.append(element("span", "picker-open", "고정"));
   if (location2) row.append(element("span", "picker-open", location2));
   let age;
@@ -12313,12 +13263,16 @@ function chatRow(s, selected, current, pick) {
   update(s);
   return { row, update };
 }
-function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 = []) {
-  const pane = origin.closest("[data-slot]");
-  const anchor = pane?.querySelector(".choose") ?? origin;
-  const current = selected[Number(pane?.dataset.slot)];
+function picker(sessions3, destination, pick, origin, partial2, closed, worktrees2 = []) {
+  const { mode, current, places } = destination;
+  const tab = origin.closest(".pane")?.querySelector(".choose");
+  const anchor = mode !== "add" && tab || origin;
+  const restoreFocus = keepFocus(origin);
   const box = element("section", "picker");
-  box.setAttribute("aria-label", "세션 선택");
+  const [heading, action2] = modes2[mode];
+  box.setAttribute("aria-label", heading);
+  const caption = element("div", "picker-title", heading);
+  caption.append(keys(action2));
   const header2 = element("div", "picker-search");
   const input = element("input");
   input.placeholder = "프로젝트, 워크트리, 채팅 또는 에이전트 검색";
@@ -12329,14 +13283,14 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   input.setAttribute("aria-autocomplete", "list");
   input.setAttribute("aria-expanded", "true");
   input.setAttribute("aria-haspopup", "tree");
-  const close2 = button("닫기", "icon", "close");
+  const close = button("닫기", "icon", "close");
   const list = element("div", "picker-list");
   list.id = "grid-session-options";
   list.setAttribute("role", "tree");
   list.setAttribute("aria-label", "세션 목록");
   input.setAttribute("aria-controls", list.id);
-  header2.append(icon("search"), input, close2);
-  box.append(header2, list);
+  header2.append(icon("search"), input, close);
+  box.append(caption, header2, list);
   const notice2 = element("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요.");
   notice2.hidden = !partial2;
   box.append(notice2);
@@ -12370,7 +13324,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
     closed();
     box.remove();
     origin.setAttribute("aria-expanded", "false");
-    if (restore2 && origin.isConnected) origin.focus({ preventScroll: true });
+    if (restore2 && origin.isConnected) restoreFocus();
   };
   function choose2(s) {
     if (signal.aborted) return;
@@ -12402,14 +13356,14 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
   }
   function highlight2(index, scroll = false, restoreTop) {
     if (!choices.length) return;
-    function selected2(row2, on) {
+    function selected(row2, on) {
       if (row2 instanceof HTMLButtonElement) row2.toggleAttribute("data-selected", on);
       else row2.ariaSelected = String(on);
     }
-    if (choices[cursor]) selected2(choices[cursor].row, false);
+    if (choices[cursor]) selected(choices[cursor].row, false);
     cursor = (index + choices.length) % choices.length;
     const row = choices[cursor].row;
-    selected2(row, true);
+    selected(row, true);
     input.setAttribute("aria-activedescendant", row.id);
     if (restoreTop !== void 0) list.scrollTop = restoreTop;
     if (scroll) {
@@ -12455,24 +13409,24 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
     function markCurrent(row, index) {
       row.setAttribute("aria-current", "true");
       row.append(element("span", "picker-open", "현재"));
-      if (!query.length) target = index;
+      if (!query.length && mode !== "add") target = index;
     }
-    function groupFor(heading, group2) {
-      group2.id = heading.id + "-group";
+    function groupFor(heading2, group2) {
+      group2.id = heading2.id + "-group";
       group2.setAttribute("role", "group");
-      heading.setAttribute("aria-owns", group2.id);
+      heading2.setAttribute("aria-owns", group2.id);
     }
     for (const project of tree) {
       const lines3 = projectLines(project, query, searchText, folded);
       if (!lines3.length) continue;
       const frame2 = element("div", "picker-project");
-      const heading = element("div", "picker-heading");
+      const heading2 = element("div", "picker-heading");
       const expanded = !folded.has(project.key);
-      const projectIndex = add(heading, -1, project.key);
-      heading.setAttribute("aria-level", "1");
-      heading.ariaExpanded = String(expanded);
-      heading.ariaLabel = heading.title = project.name;
-      heading.append(
+      const projectIndex = add(heading2, -1, project.key);
+      heading2.setAttribute("aria-level", "1");
+      heading2.ariaExpanded = String(expanded);
+      heading2.ariaLabel = heading2.title = project.name;
+      heading2.append(
         worktrees2.length ? projectMark(project.name) : glyph(
           "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
           "picker-folder"
@@ -12480,25 +13434,25 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
       );
       const arrow = element("span", "picker-chevron");
       arrow.append(icon("swap"));
-      heading.append(element("span", "clip", project.name));
-      if (!expanded && project.current) markCurrent(heading, projectIndex);
-      heading.append(arrow);
-      heading.onclick = () => toggle(project.key);
-      frame2.append(heading);
+      heading2.append(element("span", "clip", project.name));
+      if (!expanded && project.current) markCurrent(heading2, projectIndex);
+      heading2.append(arrow);
+      heading2.onclick = () => toggle(project.key);
+      frame2.append(heading2);
       fragment.append(frame2);
       if (!expanded) continue;
       const group2 = element("div", "picker-group");
-      groupFor(heading, group2);
+      groupFor(heading2, group2);
       frame2.append(group2);
       const parents = [projectIndex];
       const badges = /* @__PURE__ */ new Map();
-      for (const line of lines3) {
-        const { depth, item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "picker", ages);
+      for (const line2 of lines3) {
+        const { depth, item, chats, branchKey } = line2;
+        const card = workspaceCard(line2, folded, toggle, "picker", ages);
         const row = card.heading;
         group2.append(card.row);
         row.setAttribute("aria-level", String(depth + 2));
-        if (!line.count && !chats.length) {
+        if (!line2.count && !chats.length) {
           row.setAttribute("role", "treeitem");
           row.ariaDisabled = "true";
           continue;
@@ -12520,13 +13474,14 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
         if (!card.expanded || !chats.length) continue;
         groupFor(row, card.group);
         for (const s of chats) {
-          const view = chatRow(s, selected, current, choose2);
+          const view = chatRow(s, destination, choose2);
           rows.set(s.id, view);
           const chat = view.row;
           chat.setAttribute("aria-level", String(depth + 3));
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
-          if (!query.length && s.id === current) target = chatIndex;
+          const start2 = mode === "add" ? target < 0 && !places.has(s.id) : s.id === current;
+          if (!query.length && start2) target = chatIndex;
           card.group.append(chat);
         }
       }
@@ -12548,7 +13503,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
       scroll
     );
   }
-  close2.onclick = () => dismiss();
+  close.onclick = () => dismiss();
   input.oninput = () => {
     temporary.clear();
     query = terms(input.value);
@@ -12633,6 +13588,7 @@ function picker(sessions3, selected, pick, origin, partial2, closed, worktrees2 
 }
 var pickerCss = `
 .picker{--fg:var(--orca-foreground,light-dark(#0a0a0a,#f0f0f0));--muted:var(--orca-muted-foreground,light-dark(#696969,#acacac));--tree-bg:var(--orca-worktree-sidebar,light-dark(#f5f5f5,#2a2a2a));--tree-fg:var(--orca-worktree-sidebar-foreground,var(--fg));--tree-hover:var(--orca-worktree-sidebar-accent,light-dark(#eaeaea,#353535));--tree-focus:light-dark(color-mix(in srgb,var(--tree-fg) 12%,var(--orca-sidebar-accent,var(--tree-bg))),color-mix(in srgb,var(--orca-accent,#404040) 70%,transparent));position:fixed;z-index:90;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--orca-worktree-sidebar-border,var(--line));border-radius:10px;background:var(--tree-bg);color:var(--tree-fg);box-shadow:0 6px 24px #0002,0 1px 3px #0001;font:13px/1.5 var(--app-font);letter-spacing:.01rem}
+.picker-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding:7px 9px 1px 12px;font-size:12px;font-weight:600}
 .picker-search{display:flex;align-items:center;gap:7px;flex:none;padding:6px 8px 6px 12px;border-bottom:1px solid var(--line);color:var(--muted)}
 .picker-search input{min-width:0;flex:1;height:26px;padding:0;background:transparent;color:var(--fg);border:0;outline:none;font:inherit}
 .picker-list{overflow:auto;scroll-padding-top:28px;min-height:0;padding:1px 4px 0;overscroll-behavior:contain;scrollbar-width:thin;user-select:none}
@@ -12664,12 +13620,13 @@ var pickerCss = `
 @container (width < 170px){.picker-age,.picker-agent{display:none}.picker .result{gap:2px}}
 @container (width < 125px){.picker .result .picker-open{display:none}}
 .picker-partial{padding:6px 10px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+@media(max-height:240px){.picker-title{display:none}}
 @media(max-height:175px){.picker .picker-list{scroll-padding-top:0}.picker-project>.picker-heading{position:static}.picker-search{padding-block:2px}.picker-partial{padding-block:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .picker-empty{padding:26px 10px;text-align:center;color:var(--muted);font-size:12px}
 `;
 
 // editor/rail.ts
-function createRail(pick, close2, refresh, sessionFor) {
+function createRail(pick, close, refresh, sessionFor, removed) {
   const node = element("aside", "session-rail");
   node.setAttribute("aria-label", "그리드 세션");
   const header2 = element("div", "rail-head");
@@ -12678,12 +13635,14 @@ function createRail(pick, close2, refresh, sessionFor) {
   const targetText = document.createTextNode("");
   target.append(targetText);
   const collapse = button("세션 목록 접기", "icon", "close");
-  collapse.onclick = close2;
-  const reopenButton = button("최근에 뺀 채팅 다시 열기 (⌘⇧T)", "icon rail-reopen");
+  showKey(collapse, "session-list");
+  collapse.onclick = close;
+  const reopenButton = button("최근에 뺀 채팅 다시 열기", "icon rail-reopen");
+  showKey(reopenButton, "restore");
   reopenButton.replaceChildren(glyph("M3 12a9 9 0 1 1 3 7M3 5v7h6M12 7v5l4 2"));
   reopenButton.hidden = true;
   reopenButton.onclick = (e) => {
-    if (e.isTrusted) reopen();
+    if (e.isTrusted) removed.restore();
   };
   header2.append(icon("grid"), element("span", "", "그리드"), target, reopenButton, collapse);
   const field = element("div", "rail-search");
@@ -12714,7 +13673,7 @@ function createRail(pick, close2, refresh, sessionFor) {
   const ages = /* @__PURE__ */ new Map();
   const collapsed2 = branchFolds();
   const temporary = /* @__PURE__ */ new Set();
-  let slots = [];
+  let board2 = { version: 1, slots: [], splits: {} };
   let active3 = 0;
   let writable = false;
   let rows = /* @__PURE__ */ new Map();
@@ -12731,30 +13690,9 @@ function createRail(pick, close2, refresh, sessionFor) {
   let dirty2 = true;
   let loadingPins = true;
   let pinning = Promise.resolve();
-  const removed = [];
-  function remember(id) {
-    const index = removed.indexOf(id);
-    if (index >= 0) removed.splice(index, 1);
-    removed.unshift(id);
-    if (removed.length > 32) removed.pop();
-  }
-  function recoverable() {
-    for (const id of removed) {
-      if (!slots.includes(id)) {
-        const s = sessionFor(id);
-        if (s) return s;
-      }
-    }
-  }
   function busy() {
-    const id = slots[active3];
+    const id = board2.slots[active3];
     return !!id && sending2.has(id);
-  }
-  function reopen() {
-    const s = recoverable();
-    if (!s || !writable || busy()) return false;
-    pick(s);
-    return true;
   }
   function refreshPins(value) {
     pinned.clear();
@@ -12783,26 +13721,26 @@ function createRail(pick, close2, refresh, sessionFor) {
   function markSlots(redraw = false) {
     const text = active3 + 1 + "번 칸";
     if (targetText.data !== text) targetText.data = text;
-    const unavailable = !recoverable();
+    const unavailable = !removed.available();
     const blocked = busy();
     if (reopenButton.hidden !== unavailable) reopenButton.hidden = unavailable;
-    const locked = !writable || blocked;
-    if (reopenButton.disabled !== locked) reopenButton.disabled = locked;
-    function markRow({ id, row, mark, markText, more }) {
-      const index = slots.indexOf(id);
-      const unassigned = index < 0;
-      const current = !unassigned && index === active3;
+    if (reopenButton.disabled !== !writable) reopenButton.disabled = !writable;
+    const places = placeNames(board2, active3);
+    function markRow({ id, row, mark, markText, more, add }) {
+      const marker = places.get(id) ?? "";
+      const unassigned = !marker;
+      const current = id === board2.slots[active3];
       const disabled = !writable || blocked && unassigned;
       const menuDisabled = !writable || sending2.has(id);
-      const marker = unassigned ? "" : current ? "현재" : index + 1 + "번 칸";
       if (row.ariaCurrent !== String(current)) row.ariaCurrent = String(current);
       if (row.disabled !== disabled) row.disabled = disabled;
       if (more.disabled !== menuDisabled) more.disabled = menuDisabled;
+      if (add.hidden === unassigned) add.hidden = !unassigned;
+      if (add.disabled !== !writable) add.disabled = !writable;
       if (mark.hidden !== unassigned) mark.hidden = unassigned;
       if (markText.data !== marker) markText.data = marker;
     }
-    const next = new Set(sending2);
-    for (const id of slots) if (id) next.add(id);
+    const next = /* @__PURE__ */ new Set([...sending2, ...places.keys()]);
     const nextMode = !writable ? "readonly" : blocked ? "busy" : "ready";
     if (redraw || mode !== nextMode) visible2.forEach(markRow);
     else {
@@ -12829,16 +13767,21 @@ function createRail(pick, close2, refresh, sessionFor) {
     const more = button("", "icon rail-more");
     more.replaceChildren(glyph("M5 12h.01M12 12h.01M19 12h.01"));
     more.setAttribute("aria-haspopup", "dialog");
-    wrap.append(row, more);
-    row.onclick = () => {
+    const add = button("", "icon rail-add", "plus");
+    wrap.append(row, more, add);
+    function open(newTab2) {
       const s = sessionFor(id);
-      if (s && writable && !row.disabled) pick(s);
+      if (s && writable) pick(s, newTab2);
+    }
+    row.onclick = (e) => {
+      if (!row.disabled) open(e.metaKey);
     };
+    add.onclick = () => open(true);
     function menu() {
       const s = sessionFor(id);
       if (!s || !writable || sending2.has(id)) return;
       const key2 = workspaceGroup(s);
-      const index = active3, prior = slots[active3];
+      const index = active3, prior = board2.slots[active3];
       const canRun = () => {
         const next = sessionFor(id);
         return writable && !sending2.has(id) && !!next && workspaceGroup(next) === key2 && next.agent === s.agent && next.title === s.title;
@@ -12853,9 +13796,9 @@ function createRail(pick, close2, refresh, sessionFor) {
         },
         notify,
         refresh: async (created) => {
-          const replace = created && index === active3 && slots[active3] === prior && !busy();
+          const replace = created && index === active3 && board2.slots[active3] === prior && !busy();
           await refresh(replace ? created : void 0);
-          if (created && !slots.includes(created))
+          if (created && !placeNames(board2, active3).has(created))
             notify("새 채팅을 만들었어요. 세션 목록에서 선택하세요.");
         }
       });
@@ -12869,7 +13812,20 @@ function createRail(pick, close2, refresh, sessionFor) {
         menu();
       }
     };
-    return { id, wrap, row, mark, markText, more, indicator, caption, key: "", name: "", text: "" };
+    return {
+      id,
+      wrap,
+      row,
+      mark,
+      markText,
+      more,
+      add,
+      indicator,
+      caption,
+      key: "",
+      name: "",
+      text: ""
+    };
   }
   function updateStatus({ indicator, row, name: name2 }, session) {
     const state = statusLabel(session.state);
@@ -12878,21 +13834,21 @@ function createRail(pick, close2, refresh, sessionFor) {
       indicator.title = state;
       indicator.ariaLabel = state;
     }
-    const tooltip = [
+    const tooltip2 = [
       title(session),
       name2,
       session.agent,
       state,
       pinned.has(session.id) && "Grid에 고정"
     ].filter(Boolean).join(" · ");
-    if (row.title !== tooltip) row.title = tooltip;
+    if (row.title !== tooltip2) row.title = tooltip2;
   }
   function indexSessions(projected) {
     const nextRows = /* @__PURE__ */ new Map();
     const nextGroups = /* @__PURE__ */ new Map();
     for (const s of sessions3) {
       const item = rows.get(s.id) ?? makeRow(s.id);
-      const { row, more, caption, mark } = item;
+      const { row, more, add, caption, mark } = item;
       const name2 = title(s);
       const fixed = pinned.has(s.id);
       item.name = label(s);
@@ -12903,6 +13859,8 @@ function createRail(pick, close2, refresh, sessionFor) {
       if (more.title !== menuName) {
         more.title = menuName;
         more.setAttribute("aria-label", menuName);
+        add.title = name2 + " 새 탭으로 열기 (⌘클릭)";
+        add.setAttribute("aria-label", name2 + " 새 탭으로 열기");
       }
       updateStatus(item, s);
       const pin = row.querySelector(".rail-pin");
@@ -12923,20 +13881,6 @@ function createRail(pick, close2, refresh, sessionFor) {
     groups = nextGroups;
     tree = projected ?? (worktrees2.length ? sessionTree(sessions3, null, pinned, worktrees2) : []);
     dirty2 = false;
-  }
-  function reconcile(parent2, children) {
-    const keep = new Set(children);
-    let child = parent2.firstElementChild;
-    while (child) {
-      const next = child.nextElementSibling;
-      if (!keep.has(child)) child.remove();
-      child = next;
-    }
-    child = parent2.firstElementChild;
-    for (const item of children) {
-      if (item === child) child = child.nextElementSibling;
-      else parent2.insertBefore(item, child);
-    }
   }
   function flatSections(terms2) {
     const sections = /* @__PURE__ */ new Map();
@@ -12965,10 +13909,10 @@ function createRail(pick, close2, refresh, sessionFor) {
         show(item);
         elements.push(item.wrap);
       }
-      reconcile(group2, elements);
+      arrange(group2, elements);
     }
     for (const group2 of groups.values()) {
-      if (!sections.has(group2)) reconcile(group2, [group2.firstElementChild]);
+      if (!sections.has(group2)) arrange(group2, [group2.firstElementChild]);
     }
     return [...sections.keys()];
   }
@@ -12995,11 +13939,11 @@ function createRail(pick, close2, refresh, sessionFor) {
       section.append(heading);
       sections.push(section);
       if (folded.has(project.key)) continue;
-      for (const line of lines3) {
-        const { item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "rail", ages);
+      for (const line2 of lines3) {
+        const { item, chats, branchKey } = line2;
+        const card = workspaceCard(line2, folded, toggle, "rail", ages);
         card.row.classList.add("rail-group");
-        card.row.ariaLabel = line.name;
+        card.row.ariaLabel = line2.name;
         card.heading.dataset.key = item.key;
         if (card.badge) card.badge.dataset.key = branchKey;
         section.append(card.row);
@@ -13027,7 +13971,7 @@ function createRail(pick, close2, refresh, sessionFor) {
       const message = sessions3.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
       if (empty.textContent !== message) empty.textContent = message;
     }
-    reconcile(list, sections.length ? sections : [empty]);
+    arrange(list, sections.length ? sections : [empty]);
     markSlots(true);
     list.scrollTop = top;
     if (focused && document.activeElement !== focused) {
@@ -13047,7 +13991,7 @@ function createRail(pick, close2, refresh, sessionFor) {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      if (!search.value) return close2();
+      if (!search.value) return close();
       search.value = "";
       draw2(true);
       search.focus();
@@ -13074,7 +14018,7 @@ function createRail(pick, close2, refresh, sessionFor) {
       if (!e.repeat) next?.click();
     } else (next ?? search).focus();
   };
-  function update(next, selected, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set(), catalogue = worktrees2) {
+  function update(next, open, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set(), catalogue = worktrees2) {
     if (incomplete !== partial2) {
       partial2 = incomplete;
       notify();
@@ -13106,14 +14050,14 @@ function createRail(pick, close2, refresh, sessionFor) {
     }
     worktrees2 = catalogue;
     sessions3 = next;
-    slots = selected;
+    board2 = open;
     active3 = index;
     writable = enabled;
     if (node.hidden) return;
     if (dirty2) draw2(false, projected);
     else markSlots();
   }
-  return { node, search, update, remember, reopen };
+  return { node, search, update };
 }
 var railCss = lineageCss + sessionCss + `
 .session-rail{display:flex;flex-direction:column;flex:none;width:clamp(180px,23vw,226px);min-height:0;height:100%;border-right:1px solid var(--line);background:var(--orca-sidebar,var(--bg));color:var(--orca-sidebar-foreground,var(--fg))}
@@ -13139,10 +14083,12 @@ var railCss = lineageCss + sessionCss + `
 .lineage-chats .rail-mark{font-size:10px}
 @container (width < 120px){.lineage-chats .rail-row:is(:hover,:focus-within) .rail-mark{display:none}}
 .rail-row{display:flex;align-items:center;position:relative}
-.rail-row .rail-more{position:absolute;right:2px;opacity:0;pointer-events:none;padding:3px;flex:none}
+.rail-row>.icon{position:absolute;right:2px;opacity:0;pointer-events:none;padding:3px;flex:none}
 .rail-row .rail-more svg{stroke-width:4;stroke-linecap:round}
-.rail-row:is(:hover,:focus-within) .rail-more{opacity:1;pointer-events:auto}
+.rail-row:is(:hover,:focus-within)>.icon{opacity:1;pointer-events:auto}
 .rail-row:is(:hover,:focus-within) .rail-session{padding-right:24px}
+.rail-row:has(.rail-add:not([hidden])) .rail-more{right:24px}
+.rail-row:has(.rail-add:not([hidden])):is(:hover,:focus-within) .rail-session{padding-right:46px}
 .rail-row .rail-pin{width:12px;height:12px;color:var(--muted);flex:none}
 .rail-notice{font-size:11px;color:var(--muted);padding:6px 9px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .rail-head .rail-reopen{padding:1px}
@@ -13212,21 +14158,34 @@ function openLayout(anchor, options) {
   pop.setAttribute("aria-label", "레이아웃 설정");
   pop.setAttribute("role", "dialog");
   const events = new AbortController(), { signal } = events;
-  const close2 = (restore2 = true) => {
+  const restoreFocus = keepFocus(anchor);
+  const close = (restore2 = true) => {
     if (signal.aborted) return;
     events.abort();
     pop.remove();
     anchor.setAttribute("aria-expanded", "false");
-    if (restore2 && anchor.isConnected) anchor.focus({ preventScroll: true });
+    if (restore2 && anchor.isConnected) restoreFocus();
   };
   function place() {
-    if (!anchor.isConnected) return close2(false);
+    if (!anchor.isConnected) return close(false);
     const r = anchor.getBoundingClientRect();
     const x = Math.max(5, Math.min(innerWidth - pop.offsetWidth - 5, r.right - pop.offsetWidth));
     const top = r.bottom + 4;
+    const room = innerHeight - top - 5;
+    pop.style.maxHeight = room >= 240 ? room + "px" : "";
     pop.style.left = x + "px";
     pop.style.top = Math.max(5, Math.min(innerHeight - pop.offsetHeight - 5, top)) + "px";
   }
+  const commands = options.commands.map(({ action: action2, label: label2, enabled, run }) => {
+    const command2 = button(label2, "menu-action");
+    command2.replaceChildren(element("span", "", label2), keys(action2));
+    command2.disabled = !enabled;
+    command2.onclick = () => {
+      close();
+      run();
+    };
+    return command2;
+  });
   const list = element("div", "layout-list");
   const current = boardTree(options.board);
   for (let n = 1; n <= MAX_PANES; n++) {
@@ -13237,7 +14196,7 @@ function openLayout(anchor, options) {
     b.replaceChildren(glyph2(selected ? current : columns(n)), element("span", "", String(n)));
     b.disabled = !options.writable;
     b.onclick = () => {
-      close2();
+      close();
       if (!selected) options.resize(n);
     };
     list.append(b);
@@ -13247,7 +14206,7 @@ function openLayout(anchor, options) {
   fill.prepend(icon("plus"));
   fill.disabled = !options.recent;
   fill.onclick = () => {
-    close2();
+    close();
     options.fill();
   };
   const rowLayout = button("한 줄로 펼치기", "menu-action row-layout");
@@ -13255,14 +14214,14 @@ function openLayout(anchor, options) {
   rowLayout.disabled = !options.writable;
   rowLayout.prepend(glyph2(columns(3)));
   rowLayout.onclick = () => {
-    close2();
+    close();
     options.resize(options.board.slots.length);
   };
   const reset = button("균등하게 나누기", "menu-action");
   reset.prepend(icon("reset"));
   reset.disabled = !options.writable || options.board.slots.length === 1;
   reset.onclick = () => {
-    close2();
+    close();
     options.reset();
   };
   const text = element("div", "text-settings");
@@ -13326,7 +14285,7 @@ function openLayout(anchor, options) {
       apply.replaceChildren(glyph2(boardTree(saved)), element("span", "clip", item.name));
       apply.disabled = !options.writable;
       apply.onclick = () => {
-        close2();
+        close();
         options.apply(saved, item.active);
       };
       const del = button(item.name + " 삭제", "remove-preset icon", "close");
@@ -13343,9 +14302,9 @@ function openLayout(anchor, options) {
           del.classList.remove("error");
         };
       };
-      const line = element("div", "preset-row");
-      line.append(apply, del);
-      presets.append(line);
+      const line2 = element("div", "preset-row");
+      line2.append(apply, del);
+      presets.append(line2);
     }
     place();
   }
@@ -13364,7 +14323,7 @@ function openLayout(anchor, options) {
   const connection = button("실시간 응답 연결", "menu-action stream-connection");
   connection.prepend(icon("sync"));
   connection.onclick = () => {
-    close2();
+    close();
     connectionDialog();
   };
   const previewCache = element("div", "quiet-settings");
@@ -13422,6 +14381,7 @@ function openLayout(anchor, options) {
     if (pop.isConnected) place();
   });
   pop.append(
+    ...commands,
     element("div", "section-title", "분할"),
     list,
     fill,
@@ -13438,13 +14398,14 @@ function openLayout(anchor, options) {
     element(
       "div",
       "hints",
-      "탭을 가장자리로 끌어 분할 · 가운데는 위치 교환\n⌥를 누르고 끌면 전체 너비나 높이로 배치\n⌃⌥ 방향키  칸 이동　⌃⌥ K  세션 선택\n⌃⌥ Enter  확대　Esc  복원　⌃⌥ L  배치"
+      "탭을 끌어 제목 줄에 놓으면 탭으로 추가 · 가장자리는 분할 · 가운데는 위치 교환\n⌥를 누르고 끌면 전체 너비나 높이로 배치"
     )
   );
   anchor.setAttribute("aria-expanded", "true");
   document.body.append(pop);
   place();
-  list.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
+  const first = list.querySelector("[aria-pressed=true]:enabled");
+  (first ?? pop.querySelector("button:enabled"))?.focus({ preventScroll: true });
   void orca.storage.get(presetsKey).then((raw) => {
     if (signal.aborted) return;
     const data = raw === null ? [] : JSON.parse(String(raw));
@@ -13459,14 +14420,14 @@ function openLayout(anchor, options) {
   document.addEventListener(
     "pointerdown",
     (e) => {
-      if (!pop.contains(e.target) && !anchor.contains(e.target)) close2(false);
+      if (!pop.contains(e.target) && !anchor.contains(e.target)) close(false);
     },
     { signal, capture: true }
   );
   document.addEventListener(
     "focusin",
     (e) => {
-      if (!pop.contains(e.target) && !anchor.contains(e.target)) close2(false);
+      if (!pop.contains(e.target) && !anchor.contains(e.target)) close(false);
     },
     { signal }
   );
@@ -13475,13 +14436,13 @@ function openLayout(anchor, options) {
     if (e.isComposing) return;
     if (e.key === "Escape") {
       e.preventDefault();
-      close2();
+      close();
     }
-    if (e.target !== input && /^\d$/.test(e.key))
+    if (e.target !== input && !gridKeysHeld(e) && /^\d$/.test(e.key))
       list.querySelector('[data-count="' + e.key + '"]')?.click();
   };
   window.addEventListener("resize", place, { signal });
-  return () => close2();
+  return () => close();
 }
 var menuCss = `
 .layout-menu{position:fixed;z-index:80;max-height:calc(100vh - 10px);overflow:auto;overscroll-behavior:contain;width:min(294px,calc(100vw - 10px));border:1px solid var(--line);border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001;font-size:12px;padding:5px;scrollbar-width:thin}
@@ -13492,6 +14453,7 @@ var menuCss = `
 .count svg{width:23px;height:23px;stroke-width:1.5}
 .count[aria-pressed=true]{color:var(--fg);background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
 .layout-menu .menu-action,.apply-preset{width:100%;justify-content:flex-start;padding:6px 8px;gap:9px}
+.menu-action .keys{margin-left:auto}
 .layout-menu .quiet-switch{white-space:normal;text-align:left}
 .quiet-track{margin-left:auto;display:flex;flex:none;width:26px;height:16px;padding:2px;border-radius:999px;background:var(--muted)}
 .quiet-track::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--bg)}
@@ -13514,7 +14476,14 @@ var menuCss = `
 `;
 
 // editor/pane-drag.ts
-function paneDrop(panes, from, point, alt = false) {
+function stripDrop({ slot: target, tabs }, x) {
+  const next = tabs.find((tab) => x < tab.x + tab.width / 2);
+  if (next) return { target, zone: "strip", at: next.at, mark: next.x - 1 };
+  const last = tabs[tabs.length - 1];
+  if (!last) return { target, zone: "strip", at: 0 };
+  return { target, zone: "strip", at: last.at + 1, mark: last.x + last.width + 1 };
+}
+function paneDrop(panes, from, point, alt = false, apart = false) {
   let nearest;
   let reach = 6;
   for (const pane of panes) {
@@ -13531,10 +14500,7 @@ function paneDrop(panes, from, point, alt = false) {
   const own = from === target;
   const x = point.x - nearest.x;
   const y = point.y - nearest.y - header2;
-  if (y < 0) {
-    if (own) return;
-    return { target, zone: x < width / 2 ? "left" : "right" };
-  }
+  if (y < 0) return own && !apart ? void 0 : stripDrop(nearest, point.x);
   if (own && y < 18) return;
   const body = height - header2;
   const bottom = y > body * 0.8;
@@ -13546,7 +14512,7 @@ function paneDrop(panes, from, point, alt = false) {
   else if (y < body * 0.2) zone = "up";
   else if (bottom) zone = "down";
   else return own ? void 0 : { target, zone: "center" };
-  return own || alt ? { target, zone, outer: true } : { target, zone };
+  return own && !apart || alt ? { target, zone, outer: true } : { target, zone };
 }
 function scrollStep(at, size) {
   if (at < 0 || at > size) return 0;
@@ -13565,9 +14531,10 @@ var labels = {
   right: "오른쪽에 놓기",
   up: "위에 놓기",
   down: "아래에 놓기",
-  center: "위치 교환"
+  center: "위치 교환",
+  strip: "탭으로 추가"
 };
-function showDrag(handle, owner, root2, stage3, down, actions, signal) {
+function showDrag(handle, owner, root2, stage3, down, tab, actions2, signal) {
   const from = Number(owner.dataset.slot);
   const origin = root2.getBoundingClientRect();
   const view = stage3.getBoundingClientRect();
@@ -13582,43 +14549,76 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
         y: box.top - origin.top,
         width: box.width,
         height: box.height,
-        header: pane.querySelector(".pane-head").getBoundingClientRect().height
+        header: pane.querySelector(".pane-head").getBoundingClientRect().height,
+        // Read when needed, because a new title or state changes the widths during a drag.
+        get tabs() {
+          const shift = box.left - origin.left - pane.getBoundingClientRect().left;
+          return Array.from(pane.querySelectorAll(".pane-head [data-tab]"), (node, at) => {
+            const { left, width: width2 } = node.getBoundingClientRect();
+            return { at, x: left + shift, width: width2 };
+          }).filter(({ width: width2 }) => width2);
+        }
       };
     }
   );
-  const tab = handle.getBoundingClientRect();
-  const offsetX = down.target === handle.parentElement ? tab.width / 2 : down.clientX - tab.left;
-  const offsetY = down.clientY - tab.top;
+  const grabbed = handle.getBoundingClientRect();
+  const offsetX = handle.contains(down.target) ? down.clientX - grabbed.left : grabbed.width / 2;
+  const offsetY = down.clientY - grabbed.top;
   const ghost = document.createElement("div");
   ghost.className = "grid-drag-tab";
   ghost.setAttribute("aria-hidden", "true");
-  ghost.style.width = Math.max(94, tab.width) + "px";
-  ghost.style.height = tab.height + "px";
-  ghost.append(...Array.from(handle.childNodes, (node) => node.cloneNode(true)));
+  ghost.style.width = Math.max(94, grabbed.width) + "px";
+  ghost.style.height = grabbed.height + "px";
+  for (const node of handle.children)
+    if (node.checkVisibility()) ghost.append(node.cloneNode(true));
   const overlay = document.createElement("div");
   overlay.setAttribute("role", "status");
   const label2 = document.createElement("span");
   const title2 = document.createElement("bdi");
   const action2 = document.createTextNode("");
   label2.append(title2, action2);
-  overlay.append(label2);
+  const mark = document.createElement("i");
+  overlay.append(label2, mark);
   let anchor = null;
-  owner.classList.add("drag-origin");
+  const lifted = handle.closest(tab ? ".tab" : ".tab-strip");
+  lifted?.classList.add("drag-origin");
   root2.classList.add("dragging");
   document.body.append(ghost);
   let point = down;
-  let drawn;
   let alt = down.altKey;
   let current;
   let frame2 = 0;
-  function sameTarget2(next) {
-    return next?.target === current?.target && next?.zone === current?.zone && next?.outer === current?.outer;
-  }
+  const apart = () => !!tab && !!handle.closest(".many");
+  const sameTarget2 = (next) => JSON.stringify(next) === JSON.stringify(current);
+  const paneOf2 = ({ target: target2 }) => panes.find(({ slot }) => slot === target2);
   function target(event, outer) {
     const x = event.clientX - view.left;
     const y = event.clientY - view.top;
     if (x < 0 || x > width || y < 0 || y > height) return;
-    return paneDrop(panes, from, { x: x + stage3.scrollLeft, y: y + stage3.scrollTop }, outer);
+    const at = { x: x + stage3.scrollLeft, y: y + stage3.scrollTop };
+    return paneDrop(panes, from, at, outer, apart());
+  }
+  function show(next, result) {
+    const pane = paneOf2(next);
+    const own = next.target === from;
+    const strip = next.zone === "strip";
+    const outer = !strip && !!next.outer;
+    const { x, y, width: width2, height: height2 } = strip ? { ...pane, height: pane.header } : result;
+    overlay.dataset.gridDrop = next.zone;
+    overlay.toggleAttribute("data-outer", outer);
+    overlay.style.cssText = `left:${x}px;top:${y}px;width:${width2}px;height:${height2}px`;
+    mark.hidden = next.mark === void 0;
+    if (next.mark !== void 0) mark.style.left = next.mark - x + "px";
+    if (!strip && !outer && !own) {
+      anchor = root2.querySelector('.pane[data-slot="' + next.target + '"] .choose');
+      anchor?.setAttribute("data-drop-target", "");
+    }
+    const beside2 = pane.tabs.length ? anchor?.querySelector(".clip")?.textContent : "";
+    title2.textContent = beside2 ?? "";
+    action2.data = (outer ? "맨 " : "") + labels[next.zone];
+    if (strip && own) action2.data = "탭 순서 바꾸기";
+    if (next.zone === "center" && apart() && !pane.tabs.length) action2.data = "여기로 옮기기";
+    if (!overlay.isConnected) root2.append(overlay);
   }
   function paint() {
     frame2 = 0;
@@ -13630,28 +14630,18 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
     const next = target(point, alt);
     if (!sameTarget2(next)) {
       current = next;
-      const box = next && actions.preview(next);
+      const result = next && actions2.preview(next, tab);
       anchor?.removeAttribute("data-drop-target");
       anchor = null;
-      if (next && box) {
-        overlay.dataset.gridDrop = next.zone;
-        overlay.toggleAttribute("data-outer", !!next.outer);
-        overlay.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px`;
-        if (!next.outer) {
-          anchor = root2.querySelector(
-            '.pane[data-slot="' + next.target + '"] .choose'
-          );
-          anchor?.setAttribute("data-drop-target", "");
-        }
-        title2.textContent = anchor?.querySelector(".clip")?.textContent ?? "";
-        action2.data = (next.outer ? "맨 " : "") + labels[next.zone];
-        if (!overlay.isConnected) root2.append(overlay);
-      } else overlay.remove();
+      if (next && result) show(next, result);
+      else overlay.remove();
     }
-    if (drawn !== point) {
-      ghost.style.transform = `translate3d(${point.clientX - offsetX}px,${point.clientY - offsetY}px,0)`;
-      drawn = point;
+    let top = point.clientY - offsetY;
+    if (next?.zone === "strip") {
+      const pane = paneOf2(next);
+      top = view.top - stage3.scrollTop + pane.y + pane.header + 6;
     }
+    ghost.style.transform = `translate3d(${point.clientX - offsetX}px,${top}px,0)`;
   }
   function schedule() {
     if (!frame2) frame2 = requestAnimationFrame(paint);
@@ -13662,7 +14652,7 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
     anchor?.removeAttribute("data-drop-target");
     overlay.remove();
     ghost.remove();
-    owner.classList.remove("drag-origin");
+    lifted?.classList.remove("drag-origin");
     root2.classList.remove("dragging");
   });
   return {
@@ -13674,15 +14664,16 @@ function showDrag(handle, owner, root2, stage3, down, actions, signal) {
     drop(event) {
       const next = target(event, event.altKey);
       if (sameTarget2(next) && overlay.isConnected) return next;
-      return next && actions.preview(next) ? next : void 0;
+      return next && actions2.preview(next, tab) ? next : void 0;
     }
   };
 }
-function dragTitle(handle, owner, actions) {
+function dragTitle(shown, owner, actions2) {
+  const head = shown.closest(".pane-head");
   let cancelPress;
   let ignoreClick = false;
   function afterDrag(event) {
-    if (ignoreClick && event.detail && handle.parentElement?.contains(event.target)) {
+    if (ignoreClick && event.detail && head.contains(event.target)) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -13694,10 +14685,13 @@ function dragTitle(handle, owner, actions) {
     (down) => {
       if (cancelPress || !down.isPrimary || down.button !== 0) return;
       ignoreClick = false;
-      const head = handle.parentElement;
-      const grab = down.target === head ? head : handle.contains(down.target) ? handle : null;
+      const whole = down.target === head;
+      const handle = whole ? shown : down.target.closest(".choose,.tab-go");
+      const grab = whole ? head : handle;
+      const tab = whole ? void 0 : handle?.closest("[data-tab]")?.dataset.tab;
+      const allowed = () => !!grab?.isConnected && !handle?.disabled && actions2.canDrag(tab);
       const root2 = owner.parentElement, stage3 = root2?.parentElement;
-      if (!grab || !root2 || !stage3 || handle.disabled || root2.classList.contains("dragging") || !actions.canDrag())
+      if (!handle || !grab || !root2 || !stage3 || root2.classList.contains("dragging") || !allowed())
         return;
       const controller = new AbortController();
       const { signal } = controller;
@@ -13711,8 +14705,8 @@ function dragTitle(handle, owner, actions) {
         window.clearTimeout(confirmation);
         controller.abort();
         if (grab.hasPointerCapture(id)) grab.releasePointerCapture(id);
-        if (drop) actions.move(drop);
-        else if (drag) actions.cancel();
+        if (drop) actions2.move(drop, tab);
+        else if (drag) actions2.cancel();
       };
       const cancel = () => finish();
       cancelPress = cancel;
@@ -13728,9 +14722,8 @@ function dragTitle(handle, owner, actions) {
             return;
           }
           ignoreClick = true;
-          if (!actions.canDrag() || !grab.isConnected || root2.classList.contains("dragging"))
-            return cancel();
-          drag = showDrag(handle, owner, root2, stage3, down, actions, signal);
+          if (!allowed() || root2.classList.contains("dragging")) return cancel();
+          drag = showDrag(handle, owner, root2, stage3, down, tab, actions2, signal);
           const changes = new MutationObserver(() => {
             if (!handle.isConnected || owner.parentElement !== root2 || root2.parentElement !== stage3)
               cancel();
@@ -13755,9 +14748,7 @@ function dragTitle(handle, owner, actions) {
         (event) => {
           if (event.pointerId !== id) return;
           if (confirmation !== void 0) move(event);
-          finish(
-            drag && grab.isConnected && !handle.disabled && actions.canDrag() ? drag.drop(event) : void 0
-          );
+          finish(drag && allowed() ? drag.drop(event) : void 0);
         },
         capture
       );
@@ -13790,14 +14781,16 @@ function dragTitle(handle, owner, actions) {
 var dragCss = `
  .pane-head{touch-action:none}
  .grid.dragging{overflow:clip}
- .dragging,.dragging .pane-head,.dragging .choose{cursor:grabbing!important;user-select:none}
- .drag-origin .choose{opacity:.5}
+ .dragging,.dragging :is(.pane-head,.choose,.tab-go){cursor:grabbing!important;user-select:none}
+ .drag-origin{opacity:.5}
  .dragging .choose[data-drop-target]{color:var(--fg);background:rgba(59,130,246,.15);box-shadow:inset 0 0 0 1px rgba(59,130,246,.55)}
- .grid-drag-tab{position:fixed;top:0;left:0;z-index:10001;pointer-events:none;will-change:transform;display:flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--orca-popover,var(--bg));color:var(--fg);box-shadow:0 4px 16px #0002,0 1px 3px #0002;font-size:12px;font-weight:500;white-space:nowrap}
+ .grid-drag-tab{position:fixed;top:0;left:0;z-index:10001;pointer-events:none;will-change:transform;display:flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--orca-popover,var(--bg));color:var(--fg);box-shadow:0 4px 16px #0002,0 1px 3px #0002;font-size:12px;font-weight:500;letter-spacing:normal;white-space:nowrap}
  .grid-drag-tab svg{width:13px;height:13px;color:var(--muted)}
  [data-grid-drop]{position:absolute;z-index:9;pointer-events:none;display:flex;align-items:flex-start;justify-content:center;border:2px solid rgba(59,130,246,.5);border-radius:6px;background:rgba(59,130,246,.2)}
  [data-grid-drop=center]{border-style:dashed}
+ [data-grid-drop] i{position:absolute;top:2px;bottom:2px;width:3px;margin-left:-3.5px;border-radius:2px;background:rgb(59,130,246)}
  [data-grid-drop] span{position:sticky;top:44px;left:8px;right:8px;margin-top:12px;padding:3px 9px;display:flex;align-items:center;gap:6px;max-width:calc(100% - 16px);font-size:11px;font-weight:500;white-space:nowrap;color:var(--fg);background:var(--orca-popover,var(--bg));border-radius:6px;box-shadow:0 1px 6px #0002}
+ [data-grid-drop=strip] span{position:absolute;top:100%;left:auto;right:auto;margin-top:38px}
  [data-grid-drop] bdi{overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
  [data-grid-drop] bdi:empty{display:none}
 `;
@@ -13828,11 +14821,11 @@ function firstNew(previous, next, missed) {
       }
       return first(0);
     }
-    const known = new Map(previous.map((row) => [row.itemId, row]));
+    const known2 = new Map(previous.map((row) => [row.itemId, row]));
     const end = previous.at(-1)?.sequence;
     const idx2 = next.findIndex((row) => {
       if (!received(row)) return false;
-      const prior2 = known.get(row.itemId);
+      const prior2 = known2.get(row.itemId);
       if (prior2) return grew(prior2, row);
       return row.sequence == null || end == null || row.sequence >= end;
     });
@@ -13854,7 +14847,7 @@ function firstNew(previous, next, missed) {
 // editor/main.ts
 setImageLoader(loadChatImage);
 style(
-  pickerCss + menuCss + dragCss + railCss + queueCss + workerDockCss + questionCss + findCss + markdownCss + imagesCss + fileMenuCss + filePaneCss + previewStyles + attachmentsCss + connectionCss + replyCss + suggestionCss + optionsCss
+  pickerCss + menuCss + dragCss + railCss + queueCss + workerDockCss + questionCss + findCss + markdownCss + imagesCss + fileMenuCss + filePaneCss + previewStyles + attachmentsCss + connectionCss + replyCss + suggestionCss + optionsCss + tabStripCss + shortcutCss
 );
 void appearance();
 void loadFilePreference();
@@ -13869,16 +14862,15 @@ var stage2 = element("div", "stage");
 var root = element("main", "grid");
 var frame = element("div", "grid-frame");
 var railButton = button("그리드 세션 목록 열기", "icon grid-toggle", "grid");
-var addPaneButton = button("분할 추가", "icon add-pane", "plus");
 var nativeInputSizing = CSS.supports("field-sizing", "content");
 var compact = matchMedia("(max-width: 759px)");
 var railKey = "grid.rail.open.v1";
 var partial = false;
 var rail = createRail(
-  (s) => {
+  (s, newTab2) => {
     if (!writeable() || !lookup.has(s.id)) return;
     if (compact.matches) showRail(false);
-    select(active2, s);
+    select(active2, s, newTab2);
   },
   closeRail,
   async (id) => {
@@ -13895,19 +14887,17 @@ var rail = createRail(
       }
     }
   },
-  (id) => lookup.get(id)
+  (id) => lookup.get(id),
+  { available: () => removals.available({ board, active: active2 }, known), restore: restoreRemoved }
 );
 rail.node.id = "grid-sessions";
 rail.node.hidden = true;
-railButton.title = "그리드 세션 목록 열기 (⌃⌥B)";
+showKey(railButton, "session-list");
 railButton.setAttribute("aria-controls", rail.node.id);
 railButton.setAttribute("aria-expanded", "false");
-for (const control of [railButton, addPaneButton]) {
-  control.onpointerdown = (e) => e.stopPropagation();
-  control.addEventListener("focusin", (e) => e.stopPropagation());
-}
+railButton.onpointerdown = (e) => e.stopPropagation();
+railButton.addEventListener("focusin", (e) => e.stopPropagation());
 railButton.onclick = () => showRail(true);
-addPaneButton.onclick = addPane;
 compact.addEventListener("change", () => {
   if (compact.matches && !rail.node.hidden) showRail(false, false);
 });
@@ -13946,15 +14936,18 @@ var wantFocus;
 var menuClose;
 var focusKey = () => storageKey + ".focus";
 var menuOpen = () => !!document.querySelector(
-  '.layout-menu,.picker,.session-options,.file-menu,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]'
+  '.layout-menu,.picker,.session-options,.file-menu,.pane-options,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]'
 );
 function filesPaneFocused() {
   return !!document.activeElement?.closest(".file-pane");
 }
+var savedFocus;
 function rememberFocus() {
-  if (valid2 && !doc.readOnly && storageKey)
-    void orca.storage.set(focusKey(), active2).catch(() => {
-    });
+  if (!valid2 || doc.readOnly || !storageKey || active2 === savedFocus) return;
+  savedFocus = active2;
+  void orca.storage.set(focusKey(), active2).catch(() => {
+    savedFocus = void 0;
+  });
 }
 var layout;
 function disposeLayout() {
@@ -13973,18 +14966,27 @@ var listFlight;
 var readingChoices = false;
 var choicesAfter = -Infinity;
 var cells2 = [];
-var quiet = visibleWorkspaces(
-  stage2,
-  () => valid2 && online && !muted ? cells2.flatMap(
-    ({ id, scope, loaded, stale, node, body, stream, disposed }) => id && scope && loaded && !stale && !disposed && !node.hidden && !body.hidden && lookup.has(id) ? [{ id, scope, stream }] : []
-  ) : []
-);
+var resting = /* @__PURE__ */ new Map();
+var MAX_RESTING = 6;
+var everyCell = () => [...cells2, ...resting.values()];
+var tabMemory = createTabMemory();
+var removals = createHistory();
+var known = (id) => lookup.has(id);
+var hiddenTabs = () => allTabs(board).filter((id) => !board.slots.includes(id));
+var quiet = visibleWorkspaces(stage2, () => {
+  if (!valid2 || !online || muted) return [];
+  const audible = new Set(hiddenTabs().map((id) => lookup.get(id)?.workspaceId));
+  return cells2.flatMap(({ id, scope, loaded, stale, node, body, stream, disposed }) => {
+    const chat = id && lookup.get(id);
+    if (!chat || !scope || !loaded || stale || disposed || node.hidden || body.hidden) return [];
+    return chat.workspaceId && audible.has(chat.workspaceId) ? [] : [{ id, scope, stream }];
+  });
+});
 var draftFor = createDraftStore();
 var sending = /* @__PURE__ */ new Set();
-var ids = () => board.slots;
 var writeable = () => valid2 && !doc.readOnly;
 function updateRail() {
-  rail.update(sessions2, ids(), active2, writeable(), partial, sending, worktrees);
+  rail.update(sessions2, board, active2, writeable(), partial, sending, worktrees);
 }
 async function refreshWorktrees(fresh = false) {
   if (readingTree || !fresh && Date.now() - lastTreeRead < 1e4) return;
@@ -14008,6 +15010,10 @@ function closeRail() {
   showRail(false);
   giveFocus(active2);
 }
+function toggleRail() {
+  if (rail.node.hidden) showRail(true);
+  else closeRail();
+}
 function refreshChoices() {
   if (muted || suspended() || !valid2 || !online) return;
   if (!listFlight && performance.now() >= choicesAfter) void poll(true, "inventory");
@@ -14019,6 +15025,7 @@ function showRail(open, interactive = true) {
   railButton.hidden = open;
   railButton.setAttribute("aria-expanded", String(open));
   updateRail();
+  for (const cell of cells2) cell.strip.fit();
   if (!interactive) return;
   if (!compact.matches) void orca.storage.set(railKey, open).catch(() => {
   });
@@ -14026,11 +15033,21 @@ function showRail(open, interactive = true) {
 }
 var saveError2 = "";
 var connectionError = "";
-var operationError = "";
+var passing = "";
+var passingTimer;
+function showNote(text) {
+  clearTimeout(passingTimer);
+  passing = text;
+  if (text) passingTimer = setTimeout(showNote, 5e3, "");
+  announce();
+}
 function announce() {
+  const error = saveError2 || connectionError;
   const stale = cells2.some((c) => c.stale);
-  const text = saveError2 || connectionError || operationError || (stale ? "일부 대화를 갱신하지 못했어요." : "") || (!valid2 ? "잘못된 그리드 파일입니다. Source에서 내용을 확인하세요." : doc.readOnly ? "읽기 전용입니다. 변경하려면 편집 가능한 파일로 여세요." : "");
+  const lasting = error || (stale ? "일부 대화를 갱신하지 못했어요." : "") || (!valid2 ? "잘못된 그리드 파일입니다. Source에서 내용을 확인하세요." : doc.readOnly ? "읽기 전용입니다. 변경하려면 편집 가능한 파일로 여세요." : "");
+  const text = error || passing || lasting;
   if (noticeText.textContent !== text) noticeText.textContent = text;
+  notice.classList.toggle("passing", !lasting);
   const hideSync = !(saveError2 || connectionError || stale);
   if (sync.hidden !== hideSync) sync.hidden = hideSync;
   if (notice.hidden !== !text) notice.hidden = !text;
@@ -14041,8 +15058,10 @@ function controls2(previous) {
     if (previous && cell.id) {
       const before = previous.get(cell.id);
       const after = lookup.get(cell.id);
-      if (before && after && before.state === after.state && sameSessionLabels(before, after))
+      if (before && after && before.state === after.state && sameSessionLabels(before, after)) {
+        cell.updateTabs();
         continue;
+      }
     }
     cell.update();
   }
@@ -14085,15 +15104,6 @@ function persist() {
     }
   );
 }
-function assign(changes, index) {
-  if (!writeable()) return;
-  const slots = board.slots.slice();
-  for (const [pos, s] of changes) {
-    if (!lookup.has(s.id) || pos >= slots.length) return;
-    slots[pos] = s.id;
-  }
-  setBoard({ board: { ...board, slots }, active: index });
-}
 function giveFocus(index) {
   const c = cells2[index];
   if (!c) return;
@@ -14102,10 +15112,12 @@ function giveFocus(index) {
     position();
   }
   focus(index);
+  if (compact.matches && !rail.node.hidden) showRail(false);
   c.node.scrollIntoView({ block: "nearest", inline: "nearest" });
   wantFocus = void 0;
+  const spare = !c.change.disabled ? c.change : c.body.hidden ? c.layout : c.stream;
   if (!c.id || !lookup.has(c.id)) {
-    c.change.focus({ preventScroll: true });
+    spare.focus({ preventScroll: true });
     return;
   }
   if (c.questions.blocking()) {
@@ -14118,23 +15130,62 @@ function giveFocus(index) {
   }
   if (c.input.disabled) {
     wantFocus = c;
-    c.change.focus({ preventScroll: true });
+    spare.focus({ preventScroll: true });
     return;
   }
   c.input.focus({ preventScroll: true });
   const pos = c.draft.position;
   if (pos) c.input.setSelectionRange(...pos);
 }
-function select(index, session) {
-  const other = ids().indexOf(session.id);
-  if (other !== -1) {
-    giveFocus(other);
-    return;
-  }
-  assign(/* @__PURE__ */ new Map([[index, session]]), index);
-  if (ids()[index] === session.id) giveFocus(index);
+function nameOf(id) {
+  const chat = lookup.get(id);
+  return chat ? title(chat) : lastList ? "세션 다시 선택" : "불러오는 중…";
 }
-function choose(index, anchor) {
+function tabRow(id) {
+  const chat = lookup.get(id);
+  return {
+    id,
+    name: nameOf(id),
+    detail: chat ? subtitle(chat) : "",
+    state: tabMemory.finished(id) ? "finished" : chat?.state,
+    locked: sending.has(id)
+  };
+}
+function goToTab(id) {
+  const pane = paneOf(board, id);
+  if (pane < 0) return;
+  if (board.slots[pane] === id || setBoard({ board: showTab(board, pane, id), active: pane }))
+    giveFocus(pane);
+}
+function stepTab(step, index = active2) {
+  const tabs = tabsOf(board, index);
+  if (tabs.length < 2) return showNote("이 칸에는 다른 탭이 없어요.");
+  const at = tabs.indexOf(board.slots[index]) + step;
+  goToTab(tabs[(at + tabs.length) % tabs.length]);
+}
+function goToPane(index) {
+  if (cells2[index]) giveFocus(index);
+}
+function select(index, { id }, add = false) {
+  if (paneOf(board, id) >= 0) return goToTab(id);
+  if (!writeable() || !cells2[index] || !lookup.has(id)) return;
+  const next = add ? addTab(board, index, id) : replaceTab(board, index, id);
+  if (!next) noteTabLimit();
+  else if (setBoard({ board: next, active: index })) giveFocus(index);
+}
+function noteTabLimit() {
+  showNote(`탭은 ${MAX_TABS}개까지 열 수 있어요.`);
+}
+function newTab(index = active2) {
+  const cell = cells2[index];
+  if (!cell) return;
+  if (allTabs(board).length >= MAX_TABS) return noteTabLimit();
+  choose(index, cell.id ? cell.add : cell.change, !!cell.id);
+}
+function changeSession(index = active2) {
+  if (cells2[index]) choose(index, cells2[index].change);
+}
+function choose(index, anchor, add = false) {
   if (!writeable()) return;
   const toggle = anchor.getAttribute("aria-expanded") === "true";
   sessionPicker?.dismiss();
@@ -14144,9 +15195,13 @@ function choose(index, anchor) {
   const gen = revision;
   sessionPicker = picker(
     sessions2,
-    ids(),
+    {
+      mode: add ? "add" : board.slots[index] ? "change" : "fill",
+      current: board.slots[index],
+      places: placeNames(board, index)
+    },
     (s) => {
-      if (gen === revision && writeable()) select(index, s);
+      if (gen === revision && writeable()) select(index, s, add);
     },
     anchor,
     partial,
@@ -14158,68 +15213,81 @@ function choose(index, anchor) {
 }
 function fillRecent() {
   if (!writeable()) return;
-  const available = recent(sessions2, ids());
-  const picks = /* @__PURE__ */ new Map();
-  board.slots.forEach((ref, i) => {
-    if (!ref && available.length) picks.set(i, available.shift());
-  });
-  if (picks.size) assign(picks, active2);
-  else {
-    operationError = "더 불러올 채팅이 없어요. Orca에서 새 채팅을 열어 주세요.";
-    announce();
-  }
+  const open = allTabs(board);
+  const picks = recent(sessions2, [...board.slots, ...open]).slice(0, MAX_TABS - open.length);
+  if (!picks.length) return showNote("더 불러올 채팅이 없어요. Orca에서 새 채팅을 열어 주세요.");
+  const slots = board.slots.map((id) => id ?? picks.shift()?.id ?? null);
+  setBoard({ board: { ...board, slots }, active: active2 });
 }
-function setBoard({ board: next, active: index }) {
+function setBoard(change, kind) {
   if (!writeable()) return false;
-  const { slots } = next;
-  if ([...sending].some((id) => board.slots.includes(id) && !slots.includes(id))) {
-    operationError = "전송 중인 칸은 전송이 끝나면 닫을 수 있어요.";
-    announce();
-    position();
-    return;
+  const next = normalize(change.board);
+  const index = Math.max(0, Math.min(change.active, next.slots.length - 1));
+  const open = new Set(allTabs(next));
+  const leaving = allTabs(board).filter((id) => !open.has(id));
+  if (leaving.some((id) => sending.has(id))) {
+    showNote("전송 중인 채팅은 전송이 끝나면 뺄 수 있어요.");
+    return false;
   }
-  if (cells2.some((c) => c.queue.editing() && !slots.includes(c.id))) {
-    operationError = "편집 중인 대기 메시지를 저장하거나 취소한 뒤 칸을 바꾸세요.";
-    announce();
-    position();
-    return;
+  if (everyCell().some((c) => c.queue.editing() && c.id && leaving.includes(c.id))) {
+    showNote("편집 중인 대기 메시지를 저장하거나 취소한 뒤 칸을 바꾸세요.");
+    return false;
   }
   const moved = prepareMove(cells2);
+  if (kind !== "restore") removals.record({ board, active: active2 }, next);
+  if (kind === "bulk" || index !== active2 || next.slots.length !== cells2.length) zoomed = false;
   board = next;
-  active2 = Math.max(0, Math.min(index, slots.length - 1));
-  operationError = "";
+  active2 = index;
   draw();
   moved?.(cells2);
+  if (kind === "bulk" ? leaving.length : leaving.length > 1)
+    showNote(
+      `채팅 ${leaving.length}개를 Grid에서 뺐어요. ${keyText("restore")}로 되돌릴 수 있어요.`
+    );
+  else if (leaving.length || kind === "restore") showNote("");
   persist();
   rememberFocus();
   return true;
 }
-function close(index) {
-  if (!writeable()) return;
-  const id = board.slots[index];
-  if (id && sending.has(id)) return;
-  if (id && !cells2[index].queue.editing()) rail.remember(id);
-  zoomed = false;
+function shownBefore(pane, id) {
+  return tabMemory.latest(tabsOf(board, pane).filter((tab) => tab !== id));
+}
+function takeOffTab(id = board.slots[active2]) {
+  if (!id) return takeOffPane(active2);
+  const pane = paneOf(board, id);
+  if (pane < 0) return;
+  if (tabsOf(board, pane).length < 2) return takeOffPane(pane);
+  const next = removeTab(board, pane, id, shownBefore(pane, id));
+  if (setBoard({ board: next, active: pane })) giveFocus(pane);
+}
+function takeOffPane(index) {
+  if (cells2.length === 1 && !board.slots[0]) return;
   if (setBoard(closePane(board, index, active2))) giveFocus(active2);
+}
+function restoreRemoved() {
+  if (!writeable()) return;
+  const back = removals.restore({ board, active: active2 }, known);
+  if (!back) return showNote("되돌릴 채팅이 없어요.");
+  if (setBoard(back, "restore")) giveFocus(active2);
+  else removals.record(back, board);
 }
 function canAddPane() {
   return writeable() && board.slots.length < MAX_PANES;
 }
-function addPane() {
-  if (!canAddPane()) return;
-  zoomed = false;
-  const next = addColumn(board);
+function splitPane(axis, index = active2) {
+  if (!writeable()) return;
+  if (!canAddPane()) return showNote(`칸은 ${MAX_PANES}개까지 만들 수 있어요.`);
+  const next = insertPane(board, index, axis, null);
   if (!setBoard(next)) return;
   giveFocus(next.active);
-  choose(next.active, cells2[next.active].change);
+  changeSession(next.active);
 }
 function changeCount(count) {
-  if (!writeable()) return;
-  zoomed = false;
   const slots = resize(board.slots, count, active2);
   const selected = board.slots[active2];
   const index = selected ? slots.indexOf(selected) : active2;
-  if (setBoard({ board: { ...board, slots, tree: void 0 }, active: index })) giveFocus(active2);
+  if (setBoard({ board: { ...board, slots, tree: void 0 }, active: index }, "bulk"))
+    giveFocus(active2);
 }
 function toggleZoom(index) {
   if (cells2.length < 2) return;
@@ -14230,12 +15298,11 @@ function toggleZoom(index) {
   zoomed = !zoomed;
   position();
   moved?.(cells2);
-  const cell = cells2[index];
-  cell.node.scrollIntoView({ block: "nearest", inline: "nearest" });
-  if (!cell.input.disabled) giveFocus(index);
+  giveFocus(index);
 }
 function layoutMenu(cell) {
   const trigger = cell.layout;
+  const { index, id } = cell;
   const toggle = trigger.getAttribute("aria-expanded") === "true";
   sessionPicker?.dismiss();
   menuClose?.();
@@ -14244,6 +15311,38 @@ function layoutMenu(cell) {
     board,
     active: active2,
     quiet,
+    commands: [
+      {
+        action: "split-right",
+        label: "오른쪽으로 나누기",
+        enabled: canAddPane(),
+        run: () => splitPane("x", index)
+      },
+      {
+        action: "split-down",
+        label: "아래로 나누기",
+        enabled: canAddPane(),
+        run: () => splitPane("y", index)
+      },
+      {
+        action: "zoom",
+        label: zoomed ? "원래 크기로 복원" : "칸 확대",
+        enabled: cells2.length > 1,
+        run: () => toggleZoom(index)
+      },
+      {
+        action: "remove-pane",
+        label: "칸 전체 빼기",
+        enabled: writeable() && (cells2.length > 1 || !!id),
+        run: () => takeOffPane(index)
+      },
+      {
+        action: "all-shortcuts",
+        label: "단축키 전체 보기",
+        enabled: true,
+        run: openShortcuts
+      }
+    ],
     writable: writeable(),
     recent: writeable() && online && !!sessions2.length && board.slots.includes(null),
     resize: changeCount,
@@ -14256,49 +15355,77 @@ function layoutMenu(cell) {
         persist();
       }
     },
-    apply: (saved, index) => {
-      if (writeable()) {
-        zoomed = false;
-        if (setBoard({ board: saved, active: index })) giveFocus(active2);
-      }
+    apply: (saved, index2) => {
+      if (setBoard({ board: saved, active: index2 }, "bulk")) giveFocus(active2);
     }
   });
 }
-document.addEventListener("keydown", (e) => {
-  if (frame.inert || e.isComposing || e.keyCode === 229 || !cells2[active2]) return;
-  const reopen = e.isTrusted && e.metaKey && e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyT" && !e.repeat;
-  const navigate = e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey;
-  if (e.key !== "Escape" && !reopen && !navigate) return;
-  if (menuOpen() || root.matches(".dragging,.resizing")) return;
-  if (e.key === "Escape" && cells2[active2].reply.active() && !cells2[active2].input.disabled) {
-    e.preventDefault();
-    cells2[active2].reply.clear();
-    cells2[active2].input.focus({ preventScroll: true });
-    return;
+function usable(action2) {
+  return writeable() || !shortcuts[action2].edits;
+}
+function runShortcut({ action: action2, pane, arrow }) {
+  switch (action2) {
+    case "new-tab":
+      return newTab();
+    case "previous-tab":
+      return stepTab(-1);
+    case "next-tab":
+      return stepTab(1);
+    case "remove-tab":
+      return takeOffTab();
+    case "restore":
+      return restoreRemoved();
+    case "change-session":
+      return changeSession();
+    case "split-right":
+      return splitPane("x");
+    case "split-down":
+      return splitPane("y");
+    case "go-pane":
+      return goToPane(pane - 1);
+    case "go-neighbor": {
+      const { boxes } = geometry(boardTree(board), stage2.clientWidth, stage2.clientHeight);
+      return giveFocus(neighbor(boxes, active2, arrow));
+    }
+    case "remove-pane":
+      return takeOffPane(active2);
+    case "zoom":
+      return toggleZoom(active2);
+    case "session-list":
+      return toggleRail();
+    case "layout-menu":
+      return layoutMenu(cells2[active2]);
+    case "all-shortcuts":
+      return openShortcuts();
   }
-  if (e.key === "Escape" && zoomed) {
+}
+function keysBlocked() {
+  return frame.inert || !cells2[active2] || menuOpen() || root.matches(".dragging,.resizing");
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || keysBlocked()) return;
+  const { reply, input } = cells2[active2];
+  if (reply.active() && !input.disabled) {
+    e.preventDefault();
+    reply.clear();
+    input.focus({ preventScroll: true });
+  } else if (zoomed) {
     e.preventDefault();
     toggleZoom(active2);
-    return;
   }
-  if (reopen && writeable() && !filesPaneFocused()) {
-    e.preventDefault();
-    void rail.reopen();
-    return;
+});
+document.addEventListener("keydown", (e) => {
+  if (!e.isTrusted) return;
+  const claimed = e.defaultPrevented && !(e.key === "Enter" && e.target instanceof Element && e.target.closest(".ProseMirror"));
+  const match = matchShortcut(e, claimed);
+  if (!match || keysBlocked()) return;
+  if (match.action !== "go-neighbor") {
+    if (!usable(match.action)) return;
+    if (filesPaneFocused() && (shortcuts[match.action].chatOnly || e.code === "KeyT")) return;
   }
-  if (!navigate) return;
-  if (e.code.startsWith("Arrow")) {
-    const { boxes } = geometry(boardTree(board), stage2.clientWidth, stage2.clientHeight);
-    giveFocus(neighbor(boxes, active2, e.code));
-  } else if (e.code === "KeyB") {
-    if (rail.node.hidden) showRail(true);
-    else closeRail();
-  } else if (e.code === "Enter") toggleZoom(active2);
-  else if (e.code === "KeyK") choose(active2, cells2[active2].change);
-  else if (e.code === "KeyL") layoutMenu(cells2[active2]);
-  else return;
   e.preventDefault();
   e.stopPropagation();
+  if (!match.repeat) runShortcut(match);
 });
 document.addEventListener(
   "pointerdown",
@@ -14313,50 +15440,88 @@ var Cell = class {
   constructor(index, id) {
     this.id = id;
     this.index = index;
-    this.node.dataset.slot = String(index);
+    this.moveTo(index);
     this.node.onpointerdown = () => focus(this.index);
     this.node.addEventListener("focusin", () => focus(this.index));
-    this.change.onclick = () => choose(this.index, this.change);
-    this.remove.onclick = () => close(this.index);
+    this.change.onclick = () => changeSession(this.index);
+    this.add.onclick = () => newTab(this.index);
+    this.split.onclick = (e) => splitPane(e.shiftKey ? "y" : "x", this.index);
+    this.remove.onclick = () => takeOffPane(this.index);
     this.pick.onclick = () => choose(this.index, this.pick);
     this.pick.prepend(icon("plus"));
+    this.pick.append(keys("new-tab"));
+    this.head.append(
+      this.strip.node,
+      this.add,
+      this.zoom,
+      this.finder.button,
+      this.split,
+      this.layout,
+      this.remove
+    );
+    this.strip.watch();
+    this.head.addEventListener(
+      "click",
+      (e) => {
+        if (e.detail > 1 && !e.target.closest(".tab-close")) e.stopPropagation();
+      },
+      true
+    );
+    showKey(this.pick, "new-tab");
+    showKey(this.add, "new-tab");
+    showKey(this.split, "split-right");
+    this.split.title += "\n" + tooltip("⇧클릭하면 아래로 나누기", "split-down");
+    this.split.setAttribute("aria-keyshortcuts", ariaKeys("split-right", "split-down"));
+    showKey(this.zoom, "zoom");
+    showKey(this.layout, "layout-menu");
+    showKey(this.remove, "remove-tab");
+    for (const { dataset } of [this.pick, this.change]) dataset.hintAt = "start";
     let beforeDrag = index;
+    let restoreFocus = keepFocus();
     this.head.addEventListener(
       "pointerdown",
       () => {
         beforeDrag = active2;
+        restoreFocus = keepFocus();
       },
       true
     );
+    const place = (drop, id2) => {
+      if (zoomed && drop.zone !== "strip") return;
+      const from = this.index;
+      return applyDrop({ board, from, id: id2, next: id2 && shownBefore(from, id2) }, drop);
+    };
     this.cancelDrag = dragTitle(this.change, this.node, {
-      canDrag: () => !this.disposed && !this.node.hidden && !this.change.disabled && !zoomed && writeable() && cells2.length > 1 && !menuOpen() && !root.matches(".resizing") && !cells2.some((c) => c.editing),
-      preview: (drop) => {
-        const next = movePane(board, this.index, drop);
+      canDrag: (id2) => !this.disposed && !this.node.hidden && writeable() && (cells2.length > 1 && !zoomed || !!id2 && tabsOf(board, this.index).length > 1) && !menuOpen() && !root.matches(".resizing") && !cells2.some((c) => c.editing),
+      preview: (drop, id2) => {
+        const next = place(drop, id2);
         if (!next) return;
         return geometry(boardTree(next.board), stage2.clientWidth, stage2.clientHeight).boxes[next.active];
       },
-      move: (drop) => {
-        const next = movePane(board, this.index, drop);
+      move: (drop, id2) => {
+        const next = place(drop, id2);
         if (next && setBoard(next)) giveFocus(next.active);
       },
       cancel: () => {
-        if (this.disposed || !cells2[beforeDrag]) return;
-        if (document.hasFocus() && document.activeElement === this.change) giveFocus(beforeDrag);
-        else focus(beforeDrag);
+        if (cells2[this.index] !== this || !cells2[beforeDrag]) return;
+        focus(beforeDrag);
+        const { activeElement } = document;
+        const lost = activeElement === document.body || this.head.contains(activeElement);
+        if (!document.hasFocus() || !lost) return;
+        giveFocus(beforeDrag);
+        restoreFocus();
       }
     });
-    this.head.title = "탭을 가장자리로 끌어 분할 · 빈 곳을 두 번 클릭해 확대 또는 복원";
+    this.head.title = "탭을 다른 제목 줄로 끌어 옮기거나 가장자리로 끌어 분할\n빈 곳을 끌어 칸 전체 이동 · 두 번 클릭해 확대 또는 복원";
     this.head.ondblclick = (e) => {
       if (e.target === this.head) toggleZoom(this.index);
     };
     this.zoom.onclick = () => toggleZoom(this.index);
     this.layout.onclick = () => layoutMenu(this);
     this.layout.setAttribute("aria-haspopup", "dialog");
-    this.layout.title = "분할 및 배치 (⌃⌥L)";
-    this.head.append(this.change, this.finder.button, this.zoom, this.layout, this.remove);
     const inner = element("div", "empty-inner");
     this.recentButton.onclick = fillRecent;
-    inner.append(this.pick, this.recentButton);
+    inner.append(this.pick, this.recentButton, holdTip());
     this.empty.append(inner);
     this.historyStatus.setAttribute("role", "status");
     this.historyStatus.hidden = true;
@@ -14640,6 +15805,9 @@ var Cell = class {
   submittedSuggestion;
   head = element("div", "pane-head");
   change = button("세션 변경", "choose");
+  strip = createTabStrip(this.change, goToTab, takeOffTab);
+  add = button("새 탭으로 세션 추가", "icon new-tab", "plus");
+  split = button("오른쪽으로 나누기", "icon split", "split");
   zoom = button("확대", "icon maximize", "zoom");
   layout = button("분할 및 배치", "icon layout-trigger", "panels");
   recentButton = button("최근 채팅 열기", "recent");
@@ -14989,6 +16157,33 @@ var Cell = class {
     this.previousTop = next.scroll?.top ?? 0;
     this.grow();
   }
+  /** Its pane on screen, or -1 behind another tab. */
+  moveTo(index) {
+    this.index = index;
+    if (index < 0) {
+      delete this.node.dataset.slot;
+      delete this.node.dataset.number;
+    } else {
+      this.node.dataset.slot = String(index);
+      this.node.dataset.number = String(index + 1);
+    }
+  }
+  /** In the middle of something that would be lost with this Cell. */
+  busy() {
+    return !!this.id && sending.has(this.id) || this.editing || this.changingOption || this.steering || this.stopping || this.slash.busy() || this.queue.editing() || !!this.node.querySelector("[data-opening-file]");
+  }
+  /** Goes behind another tab with everything in place. It neither reads nor reports until then. */
+  rest() {
+    this.rememberDraft();
+    void flushChat(this.draft);
+    this.cancelDrag();
+    this.cancelOlder();
+    this.commands.close();
+    if (wantFocus === this) wantFocus = void 0;
+    this.moveTo(-1);
+    this.node.hidden = true;
+    this.node.classList.remove("selected", "zoomed", "steady");
+  }
   dispose() {
     this.rememberDraft();
     this.readPending = void 0;
@@ -15006,18 +16201,32 @@ var Cell = class {
     if (wantFocus === this) wantFocus = void 0;
     this.disposed = true;
     this.observer.disconnect();
+    this.strip.dispose();
     this.node.remove();
+  }
+  updateTabs() {
+    if (this.index < 0) return;
+    const tabs = tabsOf(board, this.index);
+    const many = tabs.length > 1;
+    this.head.classList.toggle("many", many);
+    const unused = many || board.slots.length === 1 && !this.id;
+    if (this.remove.hidden !== unused) this.remove.hidden = unused;
+    if (this.add.hidden === !!this.id) this.add.hidden = !this.id;
+    if (this.add.disabled === writeable()) this.add.disabled = !writeable();
+    this.strip.update(tabs.map(tabRow), tabs.indexOf(this.id), this.index, writeable());
   }
   update() {
     const id = this.id;
     const s = id && lookup.get(id);
     const restoring = !!id && !s && !lastList;
-    const info = s ? title(s) : restoring ? "불러오는 중…" : id ? "세션 다시 선택" : "세션 선택";
+    const info = id ? nameOf(id) : "세션 선택";
     const label2 = info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
     const signature = label2 + (s ? s.state : "");
+    this.updateTabs();
     if (signature !== this.lastLabel) {
       this.lastLabel = signature;
-      this.change.title = label2;
+      showKey(this.change, "change-session", id ? label2 + "\n세션 바꾸기" : info);
+      this.change.setAttribute("aria-label", id ? info + " · 세션 바꾸기" : info);
       this.change.replaceChildren(
         ...s ? [dot(s.state)] : [],
         element("span", "clip", info),
@@ -15051,7 +16260,6 @@ var Cell = class {
     }
     this.finder.button.hidden = !s;
     this.change.disabled = this.remove.disabled = this.pick.disabled = !writeable() || !!(id && sending.has(id));
-    this.remove.hidden = board.slots.length === 1 && !this.id;
     this.empty.hidden = !!s || restoring;
     this.body.hidden = this.foot.hidden = !s;
     const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
@@ -15099,8 +16307,9 @@ var Cell = class {
     this.updateInput();
     if (wantFocus === this && !this.input.disabled) {
       wantFocus = void 0;
-      if (this.index === active2 && !menuOpen() && document.activeElement === this.change)
-        giveFocus(this.index);
+      const { activeElement } = document;
+      const waiting2 = activeElement === this.change || activeElement === this.stream;
+      if (this.index === active2 && !menuOpen() && waiting2) giveFocus(this.index);
     }
     this.note.replaceChildren();
     const warning = this.stale || this.draft.uncertain && this.draft.note || this.backupWarning || this.fileNotice || this.draft.note || (this.queueOffline && this.draft.scope ? "대화 연결을 확인 중이에요. 초안은 그대로 유지돼요." : this.queueOffline ? "기본 대화 모드 · 대기열 연결 중" : "") || (this.queueView?.cards.length ? "" : this.waitNotice) || "";
@@ -15170,7 +16379,6 @@ var Cell = class {
       if (!this.disposed && action2 !== "acquire" && action2 !== "renew") {
         this.queueRevision++;
         this.version = void 0;
-        if (!cells2.some((c) => c.queue.editing())) operationError = "";
         void this.refresh(true);
       }
     }
@@ -15275,7 +16483,7 @@ var Cell = class {
     try {
       const data = await readWithRetry(async () => {
         await requestSlot();
-        if (this.disposed || this.id !== id || !lookup.has(id)) throw { code: "cancelled" };
+        if (this.disposed || this.node.hidden || !lookup.has(id)) throw { code: "cancelled" };
         this.again = false;
         this.readPending = [];
         const trim = this.expandedHistory === "returned" && this.canTrimHistory();
@@ -15532,10 +16740,10 @@ var Cell = class {
         );
         if (!active3()) return;
         if (!result || result.id !== id || result.scope !== scope) return;
-        const ids2 = new Set(this.entries.map((entry) => entry.itemId));
+        const ids = new Set(this.entries.map((entry) => entry.itemId));
         const rows = result.entries.filter(({ itemId }) => {
-          if (!itemId || ids2.has(itemId)) return false;
-          ids2.add(itemId);
+          if (!itemId || ids.has(itemId)) return false;
+          ids.add(itemId);
           return true;
         });
         this.older = result.older && !seen.has(result.older) ? result.older : void 0;
@@ -15789,22 +16997,25 @@ var Cell = class {
 };
 var visibleKey;
 var visibleAt = 0;
+var visibleReport = createLatest(limiter(2, 5e3));
 function reportVisible() {
-  const ids2 = muted || suspended() ? [] : cells2.flatMap((c) => c.id && !c.node.hidden ? [c.id] : []);
-  const key2 = JSON.stringify(ids2);
+  const ids = muted || suspended() ? [] : cells2.flatMap((c) => c.id && !c.node.hidden ? [c.id] : []);
+  const key2 = JSON.stringify(ids);
   const now = performance.now();
   if (key2 === visibleKey && now - visibleAt < 1e4) return;
   visibleKey = key2;
   visibleAt = now;
-  void orca.plugin.request("grid.visible", { ids: ids2 }).catch(() => {
+  const send = () => void orca.plugin.request("grid.visible", { ids }).catch(() => {
     if (visibleKey === key2 && visibleAt === now) visibleKey = void 0;
   });
+  if (ids.length) visibleReport.send(send);
+  else visibleReport.now(send);
 }
-orca.plugin.on("grid.changed", ({ ids: ids2, appends }) => {
-  if (muted || suspended() || !Array.isArray(ids2)) return;
+orca.plugin.on("grid.changed", ({ ids, appends }) => {
+  if (muted || suspended() || !Array.isArray(ids)) return;
   const patches = [];
   for (const cell of cells2) {
-    if (!cell.id || cell.node.hidden || !ids2.includes(cell.id)) continue;
+    if (!cell.id || cell.node.hidden || !ids.includes(cell.id)) continue;
     const patch = appends?.find((item) => item.id === cell.id);
     if (patch && cell.holdReply(patch)) continue;
     if (patch)
@@ -15825,31 +17036,32 @@ function followLayoutChange() {
   for (const cell of cells2) if (!cell.node.hidden && cell.loaded) cell.end();
 }
 function position() {
+  const woken = [];
   cells2.forEach((cell, i) => {
-    const hidden = cell.node.hidden;
-    const shouldHide = zoomed && i !== active2;
-    if (hidden !== shouldHide) cell.node.hidden = shouldHide;
-    if (hidden && !shouldHide) void cell.refresh(true);
+    const hidden = zoomed && i !== active2;
+    if (cell.node.hidden !== hidden) {
+      cell.node.hidden = hidden;
+      if (hidden) cell.node.classList.remove("steady");
+      else woken.push(cell);
+    }
     cell.node.classList.toggle("zoomed", zoomed && i === active2);
     const single = cells2.length === 1;
     if (cell.zoom.hidden !== single) cell.zoom.hidden = single;
+    if (cell.split.hidden !== !canAddPane()) cell.split.hidden = !canAddPane();
     const name2 = zoomed ? "원래 크기로 복원" : "확대";
-    const tooltip = name2 + " (⌃⌥Enter)";
-    if (cell.zoom.title === tooltip) return;
+    if (cell.zoom.getAttribute("aria-label") === name2) return;
     cell.zoom.setAttribute("aria-label", name2);
-    cell.zoom.title = tooltip;
+    showKey(cell.zoom, "zoom");
     cell.zoom.replaceChildren(icon(zoomed ? "shrink" : "zoom"));
   });
   const shown = cells2.filter((c) => !c.node.hidden);
   quiet.update();
   reportVisible();
+  for (const cell of woken) void cell.refresh(true);
   if (!shown.length) return disposeLayout();
   const tree = zoomed ? 0 : boardTree(board);
   const left = shown[corner(tree, "left")].head;
   if (railButton.parentElement !== left) left.prepend(railButton);
-  const rightLayout = shown[corner(tree, "right")].layout;
-  if (!canAddPane()) addPaneButton.remove();
-  else if (addPaneButton.nextElementSibling !== rightLayout) rightLayout.before(addPaneButton);
   const min = minimum(tree);
   root.style.minWidth = min.width + "px";
   root.style.minHeight = min.height + "px";
@@ -15868,31 +17080,57 @@ function position() {
       followLayoutChange
     );
   }
+  for (const cell of shown) cell.strip.fit();
   followLayoutChange();
 }
 function draw() {
   menuClose?.();
   sessionPicker?.dismiss();
+  const open = new Set(allTabs(board));
   const previous = new Set(cells2);
+  const samePanes = cells2.length === board.slots.length;
   const added = [];
-  cells2 = board.slots.map((ref, index) => {
-    const old = Array.from(previous).find((c) => c.id === ref);
-    const cell = old ?? new Cell(index, ref);
-    previous.delete(cell);
-    if (cell.index !== index) {
-      cell.node.dataset.slot = String(index);
-      cell.index = index;
-    }
-    if (!old) {
-      root.append(cell.node);
+  const woken = [];
+  let before;
+  cells2 = board.slots.map((id, index) => {
+    let cell = Array.from(previous).find((c) => c.id === id);
+    if (cell) previous.delete(cell);
+    else if (id && (cell = resting.get(id))) {
+      resting.delete(id);
+      woken.push(cell);
+    } else {
+      cell = new Cell(index, id);
+      if (before) before.node.after(cell.node);
+      else root.prepend(cell.node);
       added.push(cell);
     }
-    return cell;
+    if (cell.index !== index) cell.moveTo(index);
+    return before = cell;
   });
-  previous.forEach((c) => c.dispose());
+  for (const cell of previous) {
+    const { id } = cell;
+    if (!id || !open.has(id)) {
+      cell.dispose();
+      continue;
+    }
+    if (sending.has(id) || (cell.observedState ?? lookup.get(id)?.state) === "working")
+      tabMemory.leaveWorking(id, lookup.get(id));
+    cell.rest();
+    resting.set(id, cell);
+  }
+  const forget = ([id, cell]) => {
+    resting.delete(id);
+    cell.dispose();
+  };
+  [...resting].filter(([id]) => !open.has(id)).forEach(forget);
+  surplus(resting, MAX_RESTING, (c) => c.busy()).forEach(forget);
+  tabMemory.show(board.slots.filter((id) => id !== null));
+  for (const { id, node } of [...added, ...woken])
+    node.classList.toggle("steady", samePanes && !!id);
   position();
   focus(Math.min(active2, cells2.length - 1));
   controls2(lookup);
+  for (const cell of woken) cell.update();
   for (const c of added) {
     c.grow();
     void c.refresh();
@@ -15900,9 +17138,11 @@ function draw() {
 }
 function receiveLayout(next) {
   const selected = cells2[active2];
-  const index = selected?.id ? next.slots.indexOf(selected.id) : -1;
-  if (index < 0 && selected && document.hasFocus() && selected.input === document.activeElement)
+  const { id } = selected ?? {};
+  const shown = id ? next.slots.indexOf(id) : -1;
+  if (shown < 0 && selected && document.hasFocus() && selected.input === document.activeElement)
     return false;
+  const index = shown < 0 && id ? paneOf(next, id) : shown;
   if (index < 0) zoomed = false;
   active2 = index >= 0 ? index : Math.min(active2, next.slots.length - 1);
   board = next;
@@ -15910,7 +17150,7 @@ function receiveLayout(next) {
   return true;
 }
 function canReceiveLayout() {
-  return valid2 && !muted && !saving && !saveError2 && !document.hidden && !sending.size && !menuOpen() && !root.matches(".dragging, .resizing") && !root.querySelector("[data-grid-divider]:active, .choose:active") && !cells2.some((c) => c.editing || c.queue.editing() || c.changingOption);
+  return valid2 && !muted && !saving && !saveError2 && !document.hidden && !sending.size && !menuOpen() && !root.matches(".dragging, .resizing") && !root.querySelector("[data-grid-divider]:active, .pane-head button:active") && !everyCell().some((c) => c.editing || c.queue.editing() || c.changingOption);
 }
 async function load4(text) {
   const gen = ++revision;
@@ -15922,11 +17162,14 @@ async function load4(text) {
   valid2 = false;
   sessionPicker?.dismiss();
   disposeLayout();
-  cells2.forEach((c) => c.dispose());
+  everyCell().forEach((c) => c.dispose());
   cells2 = [];
+  resting.clear();
+  tabMemory = createTabMemory();
+  removals = createHistory();
+  passing = "";
   quiet.update();
   saveError2 = "";
-  operationError = "";
   const seed = parseBoard(text);
   if (!seed) {
     controls2();
@@ -15940,6 +17183,7 @@ async function load4(text) {
     ]);
     if (gen !== revision) return;
     storageKey = key2;
+    savedFocus = typeof index === "number" ? index : void 0;
     board = restored;
     active2 = typeof index === "number" && Number.isInteger(index) && index >= 0 && index < board.slots.length ? index : 0;
   } catch {
@@ -15984,6 +17228,10 @@ function poll(force = false, target) {
       if (online && (!force || target)) previous = lookup;
       sessions2 = data.sessions;
       lookup = new Map(sessions2.map((x) => [x.id, x]));
+      for (const id of hiddenTabs()) {
+        const row = lookup.get(id);
+        if (row) tabMemory.observe(id, row);
+      }
       sessionPicker?.update(sessions2, partial, worktrees);
       if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
         void refreshWorktrees(force && !target);
@@ -16016,16 +17264,14 @@ sync.onclick = () => {
   }
   void poll(true);
 };
-registerGridShortcut((message) => {
-  operationError = message;
-  announce();
-  setTimeout(() => {
-    if (operationError === message) {
-      operationError = "";
-      announce();
-    }
-  }, 6e3);
-});
+registerGridShortcut(showNote);
+registerHints(
+  frame,
+  stage2,
+  // The file editor keeps some of the keys, so there the hints would promise too much.
+  () => !keysBlocked() && !filesPaneFocused(),
+  usable
+);
 doc.onReplace((value) => void load4(value));
 function syncVisibility() {
   const hidden = suspended();
@@ -16041,7 +17287,7 @@ function syncVisibility() {
 }
 function updateBlockReason() {
   const listed = (id) => !!id && lookup.has(id);
-  const cell = cells2.find((c) => listed(c.id) && (hasDraft(c.draft) || c.input.value));
+  const cell = everyCell().find((c) => listed(c.id) && (hasDraft(c.draft) || c.input.value));
   const chat = lookup.get(pendingQuestionSession(listed) ?? draftFor.pendingSession(listed) ?? cell?.id ?? "");
   if (chat) return title(chat) + " 채팅에 보내지 않은 내용이 있어요.";
   if (filesPane.hasPendingChanges()) return "편집 중인 파일을 먼저 저장해 주세요.";
@@ -16076,9 +17322,12 @@ function tick() {
     );
 }
 async function flushDrafts() {
-  await Promise.allSettled([filesPane.flush(), ...cells2.map((c) => flushChat(c.draft))]);
+  await Promise.allSettled([filesPane.flush(), ...everyCell().map((c) => flushChat(c.draft))]);
 }
-var draftFlush = orca.on?.("editor.flush", flushDrafts);
+var draftFlush = orca.on?.("editor.flush", () => {
+  write.flush();
+  return flushDrafts();
+});
 window.addEventListener("blur", () => void flushDrafts());
 document.addEventListener("visibilitychange", syncVisibility);
 window.addEventListener("focus", () => {
@@ -16088,13 +17337,14 @@ window.addEventListener("focus", () => {
 window.addEventListener(
   "pagehide",
   () => {
+    write.flush();
     void flushDrafts();
     draftFlush?.dispose();
     muted = true;
     sharedLayout?.dispose();
     reportVisible();
     disposeLayout();
-    cells2.forEach((c) => c.dispose());
+    everyCell().forEach((c) => c.dispose());
     filesPane.dispose();
     doc.dispose();
   },
