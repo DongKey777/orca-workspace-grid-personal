@@ -70,9 +70,10 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
 
   /**
    * For a report or save whose newest value is the only one that matters. It leaves as soon as
-   * `rate` allows, never behind a read. A refusal costs nothing, so the newest value goes again.
+   * `rate` allows, never behind a read: a few at once, then about twice a second. A refusal costs
+   * nothing, so the newest value goes again.
    */
-  function createLatest(rate: () => number) {
+  function createLatest(rate = limiter(4, 500)) {
     let newest: (() => Promise<unknown>) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let refusals = 0;
@@ -127,7 +128,7 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
   };
 }
 export const frameBudget = createBudget();
-export const { requestSlot, spend, limiter, createLatest } = frameBudget;
+export const { requestSlot, spend, createLatest } = frameBudget;
 
 export function errorCode(error: unknown) {
   const failure = error as { code?: string; message?: string } | undefined;

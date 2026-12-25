@@ -1,5 +1,5 @@
 import type { QuietChat, QuietStatus } from "./protocol";
-import { createLatest, limiter, retryAfter } from "./requests";
+import { createLatest, retryAfter } from "./requests";
 import { newId } from "./sync";
 
 type Pane = QuietChat & { stream: HTMLElement };
@@ -41,7 +41,7 @@ export function visibleWorkspaces(stage: HTMLElement, panes: () => Pane[]) {
   let retry: number | undefined;
   let attempt = 0;
   // A chat that becomes visible is reported within about a second, and a run of changes coalesces.
-  const latest = createLatest(limiter(4, 500));
+  const latest = createLatest();
 
   const observed = new Map<HTMLElement, boolean>();
   const intersections = new IntersectionObserver((entries) => {

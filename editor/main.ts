@@ -31,7 +31,6 @@ import { element as el, markdownCss } from "./markdown";
 import { openFileError } from "./file-links";
 import {
   createLatest,
-  limiter,
   readWithRetry,
   requestSlot,
   retryAfter,
@@ -240,7 +239,7 @@ function filesPaneFocused() {
 }
 let savedFocus: number | undefined;
 // Walking the panes writes the pane a person stopped at, not every one on the way.
-const focusWrite = createLatest(limiter(2, 1000));
+const focusWrite = createLatest();
 function rememberFocus() {
   if (!valid || doc.readOnly || !storageKey || active === savedFocus) return;
   const index = active;
@@ -2773,7 +2772,7 @@ class Cell {
 
 let visibleKey: string | undefined;
 let visibleAt = 0;
-const visibleReport = createLatest(limiter(4, 500));
+const visibleReport = createLatest();
 function reportVisible() {
   const ids =
     muted || suspended() ? [] : cells.flatMap((c) => (c.id && !c.node.hidden ? [c.id] : []));
