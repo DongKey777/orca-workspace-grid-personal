@@ -239,11 +239,20 @@ function filesPaneFocused() {
   return !!document.activeElement?.closest(".file-pane");
 }
 let savedFocus: number | undefined;
+// Walking the panes writes the pane a person stopped at, not every one on the way.
+const focusWrite = createLatest(limiter(2, 1000));
 function rememberFocus() {
   if (!valid || doc.readOnly || !storageKey || active === savedFocus) return;
-  savedFocus = active;
-  void orca.storage.set(focusKey(), active).catch(() => {
-    savedFocus = undefined;
+  const index = active;
+  const key = focusKey();
+  savedFocus = index;
+  focusWrite.send(async () => {
+    try {
+      await orca.storage.set(key, index);
+    } catch (error) {
+      if (retryAfter(error) !== undefined) throw error;
+      if (savedFocus === index) savedFocus = undefined;
+    }
   });
 }
 
@@ -3140,6 +3149,7 @@ async function flushDrafts() {
 }
 const draftFlush = orca.on?.("editor.flush", () => {
   write.flush();
+  focusWrite.flush();
   return flushDrafts();
 });
 window.addEventListener("blur", () => void flushDrafts());
@@ -3152,6 +3162,7 @@ window.addEventListener(
   "pagehide",
   () => {
     write.flush();
+    focusWrite.flush();
     void flushDrafts();
     draftFlush?.dispose();
     muted = true;
