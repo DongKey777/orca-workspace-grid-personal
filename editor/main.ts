@@ -5,7 +5,7 @@ import type { CommandTarget, SessionPart, SkillRef } from "./command-data";
 import { createFind, findCss } from "./find";
 import { restoreChat, backUpChat, flushChat } from "./chat-recovery";
 import { visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
-import { createQuestions, questionCss, type QuestionPrompt } from "./questions";
+import { createQuestions, forgetClosedQuestions, pendingQuestionSession, questionCss, type QuestionPrompt } from "./questions";
 import { MAX_PANES } from "./tiling";
 import { layoutGrid, corner, geometry, minimum } from "./layout";
 import { neighbor } from "./geometry";
@@ -533,7 +533,7 @@ function layoutMenu(cell: Cell) {
   });
 }
 document.addEventListener("keydown", (e) => {
-  if (e.isComposing || e.keyCode === 229 || !cells[active]) return;
+  if (frame.inert || e.isComposing || e.keyCode === 229 || !cells[active]) return;
   const reopen =
     e.isTrusted &&
     e.metaKey &&
@@ -1945,6 +1945,8 @@ class Cell {
       this.entries = data.entries;
       this.live = !!data.live;
       this.promptSuggestion = data.promptSuggestion;
+      // CLI-only history cannot tell us whether the native question has closed.
+      if (data.scope) forgetClosedQuestions(id, data.question?.key);
       this.question = data.question;
       this.turnKey = data.turnKey;
       this.observedState = data.state;
@@ -2762,11 +2764,21 @@ function syncVisibility() {
     void poll(true);
   }
 }
-const checkUpdate = updateNotice(() =>
-  canReceiveLayout() && !filesPane.hasPendingChanges() &&
-  !cells.some((c) => hasDraft(c.draft) || c.input.value ||
-    (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"),
-);
+function updateBlockReason() {
+  const cell = cells.find((c) => hasDraft(c.draft) || c.input.value);
+  const id = pendingQuestionSession() ?? draftFor.pendingSession() ?? cell?.id;
+  if (id) {
+    const chat = lookup.get(id);
+    return (chat ? title(chat) : id) + " 채팅에 보내지 않은 내용이 있어요.";
+  }
+  if (filesPane.hasPendingChanges()) return "편집 중인 파일을 먼저 저장해 주세요.";
+  if (cell || !canReceiveLayout() || cells.some((c) =>
+    (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
+    return "진행 중인 작업을 먼저 마쳐 주세요.";
+}
+const checkUpdate = updateNotice(frame, updateBlockReason, async () => {
+  await Promise.all([filesPane.flush(true), ...Array.from(draftFor.all(), (d) => flushChat(d, true))]);
+});
 function tick() {
   if (muted) return;
   syncVisibility();

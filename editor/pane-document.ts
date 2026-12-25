@@ -130,8 +130,8 @@ export class PaneDocument {
     this.cancelAutosave();
     await this.release?.clear();
   }
-  async flush() {
-    await this.release?.flush();
+  async flush(requireSuccess = false) {
+    await this.release?.flush(requireSuccess);
   }
   stop() {
     this.disposed = true;

@@ -145,5 +145,48 @@ test("an approval prompt never causes a second CLI call", async (t) => {
     throw Object.assign(Error("approval"), { code: "approval_required" });
   };
   assert.deepEqual(await run(apply), { approval: true });
+  const reopened = f.start();
+  assert.equal((await reopened(check)).approval, true);
+  assert.deepEqual(await reopened(apply), { approval: true });
   assert.deepEqual(f.installs, [["plugin", "update", key]]);
+});
+
+test("the same GitHub repository follows tags with HTTPS, .git, lowercase and SSH URLs", async (t) => {
+  for (const url of [repo, repo + ".git", repo.toLowerCase(), "git@github.com:DongKey777/orca-workspace-grid-personal.git"]) {
+    const f = fixture(t);
+    f.plugin.source.url = url;
+    f.write();
+    assert.equal((await f.start()(check)).latest, apply.version);
+  }
+});
+
+test("a timed out update checks the installed version without a second CLI run", async (t) => {
+  const f = fixture(t), run = f.start();
+  await run(check);
+  f.install = async () => { throw Error("disconnected"); };
+  await assert.rejects(run(apply));
+  const reopened = f.start();
+  assert.ok((await reopened(check)).pendingUntil > f.time);
+  await assert.rejects(reopened(apply));
+  f.plugin.contentHash = "b".repeat(64);
+  f.plugin.source.ref = f.plugin.version = "0.18.11";
+  f.write();
+  assert.deepEqual(await reopened({ action: "status" }), { updated: true });
+  assert.equal(f.requests, 1);
+  assert.equal(f.installs.length, 1);
+});
+
+test("an unconfirmed install expires without starting another install", async (t) => {
+  const f = fixture(t);
+  const run = f.start();
+  await run(check);
+  f.install = async () => { throw Error("disconnected"); };
+  await assert.rejects(run(apply));
+  const { pendingUntil } = await run({ action: "status" });
+  f.time = pendingUntil - 1;
+  assert.deepEqual(await run(check), { pendingUntil });
+  f.time++;
+  assert.deepEqual(await run({ action: "status" }), {});
+  assert.equal((await run(check)).latest, apply.version);
+  assert.equal(f.installs.length, 1);
 });

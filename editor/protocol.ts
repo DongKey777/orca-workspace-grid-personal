@@ -171,8 +171,8 @@ declare module "orca" {
         | { cancelled: true };
     };
     "grid.update": {
-      input: { action: "check" } | { action: "install"; version: string };
-      output: { current?: string; latest?: string; until?: number; approval?: boolean };
+      input: { action: "check" } | { action: "status"; current?: string } | { action: "install"; version: string };
+      output: { current?: string; latest?: string; until?: number; approval?: boolean; updated?: boolean; pendingUntil?: number };
     };
     "grid.visible": { input: { ids: string[] }; output: {} };
     "grid.quiet": {

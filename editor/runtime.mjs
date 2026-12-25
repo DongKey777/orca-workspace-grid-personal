@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 738acf064fc4ed1c320ef5944f524ff21c8880d135c2495e4c7ad1e0e314387d
-// Payload SHA-256 6e23a71cfa92b1d775aa0b4af7ef4467a8780825c10b836f4dd167fc96d08093
+// Sources SHA-256 aaaa97506cb7605f9a62d3466e6aa4cbcdd326202ce70b692ee9ba545784536b
+// Payload SHA-256 80cbed1e39931092ed5c55b93ecfb37860f10c79e51d0268544f85667854081e
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -3325,24 +3325,24 @@ function createSlash(input, reveal, showModel, refresh, settings2, change) {
   }) {
     if (pickedSkill || !text.startsWith("/")) return;
     if (pending || signal.aborted || !canRun()) return { accepted: false };
-    let command = slashMatch(text, agent);
-    if (!command && /^\/(?:goal|plan|default|fork|usage|mcp|side|btw)(?:\s|$)/i.test(text)) {
+    let command2 = slashMatch(text, agent);
+    if (!command2 && /^\/(?:goal|plan|default|fork|usage|mcp|side|btw)(?:\s|$)/i.test(text)) {
       pending = true;
       try {
         const session = await catalog().catch(() => void 0);
         if (signal.aborted || !canRun()) return { accepted: false };
         if (!session) return refused("이 채팅의 명령을 확인할 수 없어요. 잠시 후 다시 시도하세요.");
-        command = slashMatch(text, agent, session);
+        command2 = slashMatch(text, agent, session);
       } finally {
         pending = false;
       }
     }
-    if (!command) return;
-    if (attached && (command.original || !command.prompt))
+    if (!command2) return;
+    if (attached && (command2.original || !command2.prompt))
       return refused("명령을 실행하려면 첨부와 인용을 먼저 제거하세요.");
     if (!key2) return refused("채팅에 다시 연결한 뒤 명령을 실행하세요.");
-    if (command.original) return original(command.name, canRun);
-    const { name: name2, argument } = command;
+    if (command2.original) return original(command2.name, canRun);
+    const { name: name2, argument } = command2;
     if (argument && (name2 === "clear" || name2 === "new"))
       return refused("/" + name2 + " 뒤에는 다른 내용을 입력할 수 없어요.");
     if (name2 === "goal" && !argument)
@@ -3389,7 +3389,7 @@ function createSlash(input, reveal, showModel, refresh, settings2, change) {
         { timeoutMs: 11e4 }
       );
       if (!result.accepted) return refused("명령을 실행하지 못했어요.");
-      if (command.prompt) return { accepted: true, prompt: command.prompt };
+      if (command2.prompt) return { accepted: true, prompt: command2.prompt };
       refresh();
       return { accepted: true, note: result.queued ? "대기열에 추가했어요." : void 0 };
     } catch (err) {
@@ -3876,10 +3876,10 @@ function recent(sessions3, slots) {
 
 // editor/command-preview.ts
 var shell = /^\s*(?:[\w./:\\-]+[\\/])?(?:ba|da|fi|k|z)?sh(?:\.exe)?\s+-[a-zA-Z]*c\s+(?=['"])/;
-function script(command) {
-  const prefix = shell.exec(command);
-  if (!prefix) return command;
-  const word = command.slice(prefix[0].length).trimEnd();
+function script(command2) {
+  const prefix = shell.exec(command2);
+  if (!prefix) return command2;
+  const word = command2.slice(prefix[0].length).trimEnd();
   let quote = "";
   let text = "";
   for (let i = 0; i < word.length; i++) {
@@ -3888,17 +3888,17 @@ function script(command) {
     else if (!quote && (char === '"' || char === "'")) quote = char;
     else if (char === "\\" && quote !== "'") {
       const next = word[++i];
-      if (next === void 0) return command;
+      if (next === void 0) return command2;
       if (next === "\n") continue;
       if (quote && !/[$`"\\]/.test(next)) text += "\\";
       text += next;
     } else if (quote || /[\w@%+=:,./\]-]/.test(char)) text += char;
-    else return command;
+    else return command2;
   }
-  return quote ? command : text;
+  return quote ? command2 : text;
 }
-function commandPreview(command) {
-  const line = script(command).replace(/\s+/g, " ").trim();
+function commandPreview(command2) {
+  const line = script(command2).replace(/\s+/g, " ").trim();
   if (line.length <= 80) return line;
   const end = /[\uD800-\uDBFF]/.test(line[78]) ? 78 : 79;
   return line.slice(0, end) + "…";
@@ -6815,7 +6815,7 @@ function backupFor(kind, identity) {
 function createDraftStore() {
   const latest = /* @__PURE__ */ new Map();
   const conversations = /* @__PURE__ */ new Map();
-  return (id, scope) => {
+  const get = (id, scope) => {
     if (!scope) {
       const prior = latest.get(id);
       if (prior) return prior;
@@ -6826,6 +6826,12 @@ function createDraftStore() {
     latest.set(id, draft);
     return draft;
   };
+  return Object.assign(get, {
+    pendingSession() {
+      for (const [id, draft] of latest) if (hasDraft(draft)) return id;
+    },
+    all: () => conversations.values()
+  });
 }
 function hasDraft(draft) {
   return !!(draft.text || draft.reply || draft.files.length || draft.pick);
@@ -6978,10 +6984,13 @@ function backUpChat(draft, warning) {
     return JSON.stringify({ ...data, reattach: true });
   });
 }
-async function flushChat(draft) {
+async function flushChat(draft, requireSuccess = false) {
   const state = states.get(draft);
   if (!state) return;
-  await state.box.flush().catch(() => {
+  if (requireSuccess) {
+    await state.ready;
+    await state.box.flush();
+  } else await state.box.flush().catch(() => {
   });
   await state.writing;
 }
@@ -7597,18 +7606,38 @@ function answerValues(form, questions) {
     };
   });
 }
-function formFor(prompt) {
+function hasUnsentAnswer(form) {
+  return !form.sent && form.choices.some((choice, index) => choice.text !== form.initial[index] || choice.selected.length || choice.files?.length);
+}
+function pendingQuestionSession() {
+  for (const form of draftForms.values()) if (hasUnsentAnswer(form)) return form.owner;
+}
+function forgetClosedQuestions(owner, activeKey) {
+  for (const [key2, form] of draftForms) {
+    if (form.owner === owner && key2 !== activeKey) draftForms.delete(key2);
+  }
+}
+function formFor(prompt, owner) {
   const saved = draftForms.get(prompt.key);
   if (saved) return saved;
   const form = {
     index: 0,
+    owner,
+    sent: false,
+    initial: prompt.questions.map((q) => q.initialValue ?? ""),
     choices: prompt.questions.map((q) => ({
       selected: [],
       text: q.initialValue ?? "",
       typed: !q.options.length && !!q.initialValue
     }))
   };
-  if (draftForms.size >= 32) draftForms.delete(draftForms.keys().next().value);
+  if (draftForms.size >= 32) {
+    for (const [key2, prior] of draftForms) {
+      if (hasUnsentAnswer(prior)) continue;
+      draftForms.delete(key2);
+      break;
+    }
+  }
   draftForms.set(prompt.key, form);
   return form;
 }
@@ -7739,6 +7768,8 @@ function createQuestions(current, send, refresh, session = () => null) {
           }
         );
       } else await submitAnswers();
+      const submitted = draftForms.get(key2);
+      if (submitted) submitted.sent = true;
       if (disposed || prompt?.key !== key2) return;
       if (action2 === "skip" || prompt.kind === "blocking") draftForms.delete(key2);
       node.hidden = true;
@@ -8023,7 +8054,8 @@ function createQuestions(current, send, refresh, session = () => null) {
         return;
       }
       node.replaceChildren(heading, list, free, footer);
-      form = formFor(next);
+      form = formFor(next, session());
+      form.sent = false;
       draw2();
       if (next.kind === "blocking" && current() && node.closest(".pane")?.contains(document.activeElement)) {
         if (!next.questions[form.index].options.length && next.questions[form.index].allowText)
@@ -8185,13 +8217,14 @@ var FileRecovery = class {
       this.failed(seq, err);
     }
   }
-  async flush() {
+  async flush(requireSuccess = false) {
     if (!this.available) return;
     const seq = this.sequence;
     try {
       await this.box.flush();
     } catch (err) {
       this.failed(seq, err);
+      if (requireSuccess) throw err;
     }
   }
 };
@@ -8305,8 +8338,8 @@ var PaneDocument = class {
     this.cancelAutosave();
     await this.release?.clear();
   }
-  async flush() {
-    await this.release?.flush();
+  async flush(requireSuccess = false) {
+    await this.release?.flush(requireSuccess);
   }
   stop() {
     this.disposed = true;
@@ -8583,23 +8616,23 @@ async function richSurface(copy2, relative, follow, signal) {
   node.append(bar, viewport);
   const rich = createRich(host, copy2.text, (value) => copy2.update(value));
   if (!rich) return null;
-  const buttons = richActions.map(([command, title2, label2]) => {
+  const buttons = richActions.map(([command2, title2, label2]) => {
     const button2 = element("button", "", label2);
-    button2.dataset.format = command;
+    button2.dataset.format = command2;
     button2.type = "button";
     button2.title = title2;
     button2.setAttribute("aria-label", title2);
     button2.onmousedown = (e) => e.preventDefault();
     button2.onclick = (e) => {
-      if (e.isTrusted) rich.command(command);
+      if (e.isTrusted) rich.command(command2);
     };
     bar.append(button2);
-    return { button: button2, command };
+    return { button: button2, command: command2 };
   });
   const update = () => {
     if (!node.contains(document.activeElement)) return;
-    for (const { button: button2, command } of buttons)
-      button2.setAttribute("aria-pressed", String(rich.active(command)));
+    for (const { button: button2, command: command2 } of buttons)
+      button2.setAttribute("aria-pressed", String(rich.active(command2)));
   };
   document.addEventListener("selectionchange", update);
   const openLink = (e) => {
@@ -8890,8 +8923,8 @@ function createFilePane(frame2, reveal, writable) {
     })();
     return loading;
   }
-  async function flush() {
-    await Promise.all(documents.map((tab) => tab.flush()));
+  async function flush(requireSuccess = false) {
+    await Promise.all(documents.map((tab) => tab.flush(requireSuccess)));
   }
   function resume(id, scope) {
     scopes.set(id, scope);
@@ -10750,54 +10783,110 @@ var connectionCss = `
 
 // editor/update.ts
 var dismissedVersion = "grid.update.dismissed.v1";
-function updateNotice(canInstall) {
+var command = "orca plugin update dongkey777.workspace-grid";
+function updateNotice(frame2, blocked, flush) {
   const bar = element("aside", "grid-update");
   const message = element("span");
   message.setAttribute("role", "status");
-  const install = button("Update", "apply");
+  const install = button("최신 정식 버전으로 업데이트", "apply");
+  const copy2 = button("명령 복사", "copy-command");
   const close2 = button("이 버전 알림 닫기", "icon", "close");
-  bar.append(icon("sync"), message, install, close2);
+  copy2.hidden = true;
+  bar.append(icon("sync"), message, install, copy2, close2);
   bar.hidden = true;
   document.body.append(bar);
-  let next = 0, version = "", busy = false;
+  let next = 0, version = "", current = "", busy = false;
+  function lock(value) {
+    frame2.inert = install.disabled = close2.disabled = value;
+  }
+  function showApproval() {
+    install.hidden = true;
+    copy2.hidden = false;
+    message.textContent = "추가 권한이 필요해요. 명령을 복사해 터미널에서 확인해 주세요.";
+  }
+  async function confirmInstall(deadline, from) {
+    bar.hidden = false;
+    message.textContent = "설치 상태 확인 중…";
+    do {
+      const status2 = await orca.plugin.request("grid.update", { action: "status", current: from }, { timeoutMs: 5e3 }).catch(() => void 0);
+      if (status2?.approval) {
+        showApproval();
+        return;
+      }
+      if (status2?.updated) {
+        bar.hidden = true;
+        next = 0;
+        return;
+      }
+      if (status2?.pendingUntil) deadline = Math.min(deadline, status2.pendingUntil);
+      if (status2 && !status2.pendingUntil) break;
+      await new Promise((resolve) => setTimeout(resolve, 3e3));
+    } while (Date.now() < deadline);
+    message.textContent = "설치 여부를 확인하지 못했어요. Orca에서 설치된 버전을 확인해 주세요.";
+    install.hidden = true;
+    next = Date.now() + 864e5;
+  }
   async function check4() {
     next = Date.now() + 6e4;
-    const result = await orca.plugin.request(
-      "grid.update",
-      { action: "check" },
-      { timeoutMs: 2e4 }
-    );
+    const result = await orca.plugin.request("grid.update", { action: "check" }, { timeoutMs: 2e4 });
+    if (result.pendingUntil) {
+      lock(true);
+      try {
+        await confirmInstall(result.pendingUntil);
+      } finally {
+        lock(false);
+      }
+      return;
+    }
     next = result.until ?? Infinity;
     version = result.latest ?? "";
+    current = result.current ?? "";
+    install.hidden = false;
+    copy2.hidden = true;
     bar.hidden = !version || await orca.storage.get(dismissedVersion) === version;
-    message.textContent = "Grid " + result.current + " → " + version;
+    message.textContent = "Grid " + current + " → " + version;
+    if (result.approval) showApproval();
   }
   close2.onclick = (e) => {
     if (!e.isTrusted || busy) return;
     bar.hidden = true;
-    void orca.storage.set(dismissedVersion, version).catch(() => {
+    if (version) void orca.storage.set(dismissedVersion, version).catch(() => {
     });
+  };
+  copy2.onclick = (e) => {
+    if (!e.isTrusted) return;
+    message.textContent = copyText(command) ? "터미널에 붙여 넣고 추가 권한을 확인해 주세요." : "터미널에서 실행해 주세요: " + command;
   };
   install.onclick = async (e) => {
     if (!e.isTrusted || busy || !version || bar.hidden) return;
-    if (!canInstall()) {
-      message.textContent = "작성 중인 내용과 진행 중인 작업을 먼저 확인해 주세요.";
+    const reason = blocked();
+    if (reason) {
+      message.textContent = reason;
       return;
     }
-    busy = install.disabled = close2.disabled = true;
-    message.textContent = "Grid 업데이트 중…";
+    busy = true;
+    lock(true);
     try {
-      const result = await orca.plugin.request("grid.update", { action: "install", version }, { timeoutMs: 11e4 }).catch(() => null);
-      if (result?.approval) {
-        message.textContent = "Orca에서 업데이트 권한을 승인해 주세요.";
+      message.textContent = "작성 중인 내용 확인 중…";
+      await flush();
+      const afterSave = blocked();
+      if (afterSave) {
+        message.textContent = afterSave;
         return;
       }
-      await check4();
-      if (!bar.hidden) message.textContent = "업데이트를 확인하지 못했어요.";
+      message.textContent = "Grid 업데이트 중…";
+      const deadline = Date.now() + 11 * 6e4;
+      const result = await orca.plugin.request("grid.update", { action: "install", version }, { timeoutMs: 11e4 }).catch(() => void 0);
+      if (result?.approval) {
+        showApproval();
+        return;
+      }
+      await confirmInstall(deadline, current);
     } catch {
-      message.textContent = "업데이트를 확인하지 못했어요.";
+      message.textContent = "저장하지 못해 업데이트를 멈췄어요. 작성 중인 내용을 확인해 주세요.";
     } finally {
-      busy = install.disabled = close2.disabled = false;
+      lock(false);
+      busy = false;
     }
   };
   return () => {
@@ -14171,7 +14260,7 @@ function layoutMenu(cell) {
   });
 }
 document.addEventListener("keydown", (e) => {
-  if (e.isComposing || e.keyCode === 229 || !cells2[active2]) return;
+  if (frame.inert || e.isComposing || e.keyCode === 229 || !cells2[active2]) return;
   const reopen = e.isTrusted && e.metaKey && e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyT" && !e.repeat;
   const navigate = e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey;
   if (e.key !== "Escape" && !reopen && !navigate) return;
@@ -15285,6 +15374,7 @@ var Cell = class {
       this.entries = data.entries;
       this.live = !!data.live;
       this.promptSuggestion = data.promptSuggestion;
+      if (data.scope) forgetClosedQuestions(id, data.question?.key);
       this.question = data.question;
       this.turnKey = data.turnKey;
       this.observedState = data.state;
@@ -15557,7 +15647,7 @@ var Cell = class {
     }
     if (draft.startsWith("/")) {
       const canRun = () => !this.disposed && this.id === id && owner === this.draft && owner.pick === pick && sendingAgent === lookup.get(id)?.agent && key2 === this.queueView?.key && this.input.value === draft && !this.changingOption && !this.stale && lookup.has(id) && online && valid2 && !doc.readOnly && !sending.has(id);
-      const command = await this.slash.submit({
+      const command2 = await this.slash.submit({
         id,
         key: key2,
         text: draft,
@@ -15567,15 +15657,15 @@ var Cell = class {
         attached: !!(files.length || owner.reply),
         canRun
       });
-      if (command?.prompt) message = command.prompt;
-      else if (command) {
-        if (command.accepted && owner === this.draft && this.input.value === draft) {
+      if (command2?.prompt) message = command2.prompt;
+      else if (command2) {
+        if (command2.accepted && owner === this.draft && this.input.value === draft) {
           this.input.value = "";
           owner.skills = void 0;
           this.commands.reset();
           this.input.dispatchEvent(new Event("input"));
         }
-        if (command.note && owner === this.draft) owner.note = command.note;
+        if (command2.note && owner === this.draft) owner.note = command2.note;
         if (!this.disposed) this.update();
         return;
       }
@@ -15944,9 +16034,20 @@ function syncVisibility() {
     void poll(true);
   }
 }
-var checkUpdate = updateNotice(
-  () => canReceiveLayout() && !filesPane.hasPendingChanges() && !cells2.some((c) => hasDraft(c.draft) || c.input.value || (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working")
-);
+function updateBlockReason() {
+  const cell = cells2.find((c) => hasDraft(c.draft) || c.input.value);
+  const id = pendingQuestionSession() ?? draftFor.pendingSession() ?? cell?.id;
+  if (id) {
+    const chat = lookup.get(id);
+    return (chat ? title(chat) : id) + " 채팅에 보내지 않은 내용이 있어요.";
+  }
+  if (filesPane.hasPendingChanges()) return "편집 중인 파일을 먼저 저장해 주세요.";
+  if (cell || !canReceiveLayout() || cells2.some((c) => (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
+    return "진행 중인 작업을 먼저 마쳐 주세요.";
+}
+var checkUpdate = updateNotice(frame, updateBlockReason, async () => {
+  await Promise.all([filesPane.flush(true), ...Array.from(draftFor.all(), (d) => flushChat(d, true))]);
+});
 function tick() {
   if (muted) return;
   syncVisibility();

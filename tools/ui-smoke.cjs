@@ -89,6 +89,7 @@ function mockOrca({ saved, remembered, backups }) {
           case "grid.visible":
             return {};
           case "grid.update":
+            if (a.action === "status") return { updated: !storage.release };
             if (a.action === "check")
               return storage.release
                 ? { current: "0.18.29", latest: storage.release, until: Date.now() + 86400000 }
@@ -1746,11 +1747,110 @@ async function run() {
     await update.locator(".apply").click();
     assert.deepEqual(await actions(), []);
     assert.equal(await input.inputValue(), "작성 중");
+    assert.match(await update.textContent(), /Second/);
     await input.fill("");
+    const updatePane = at('[data-slot="0"]');
+    const switchTo = async (name) => {
+      await updatePane.locator(".choose").click();
+      await at(".picker .result").filter({ hasText: name }).click();
+      await input.waitFor();
+    };
+    const chooser = page.waitForEvent("filechooser");
+    await updatePane.locator(".compose .attachment-trigger").click();
+    await (await chooser).setFiles({ name: "보낼 파일.txt", mimeType: "text/plain", buffer: Buffer.from("첨부") });
+    await updatePane.locator(".attachment-remove").waitFor();
+    await switchTo("First");
     await update.locator(".apply").click();
+    assert.match(await update.textContent(), /Second 채팅에 보내지 않은 내용/);
+    assert.deepEqual(await actions(), []);
+    await switchTo("Second");
+    await updatePane.locator(".attachment-remove").click();
+
+    await page.evaluate(() => {
+      const original = orca.plugin.request;
+      orca.plugin.request = async (method, args) => {
+        const result = await original(method, args);
+        if (method !== "grid.read" || args.id !== "example-chat-1") return result;
+        return { ...result, version: "question", question: {
+          key: "update-question", kind: "async",
+          questions: [{ title: "파일 설명", options: [], multi: false, allowText: true }],
+        } };
+      };
+      testGrid.changed({ ids: ["example-chat-1"] });
+    });
+    const answer = updatePane.locator("[data-native-chat-answer-field]");
+    await answer.fill("작성 중인 답변");
+    await switchTo("First");
+    await update.locator(".apply").click();
+    assert.match(await update.textContent(), /Second 채팅에 보내지 않은 내용/);
+    assert.deepEqual(await actions(), []);
+    await switchTo("Second");
+    assert.equal(await answer.inputValue(), "작성 중인 답변");
+    await answer.fill("");
+    await page.evaluate(() => {
+      const original = orca.plugin.request;
+      orca.plugin.request = async (method, args) => {
+        if (method === "grid.update" && args.action === "install")
+          await new Promise((resolve) => { testGrid.finishInstall = resolve; });
+        if (method === "grid.update" && args.action === "status" && !testGrid.checkedOnce) {
+          testGrid.checkedOnce = true;
+          return { pendingUntil: Date.now() + 30000 };
+        }
+        return original(method, args);
+      };
+    });
+    await update.locator(".apply").click();
+    await page.waitForFunction(() => !!testGrid.finishInstall);
+    assert.ok(await input.evaluate(n => !!n.closest("[inert]")));
+    await page.evaluate(() => testGrid.finishInstall());
+    await update.getByText("설치 상태 확인 중…").waitFor();
+    assert.ok(await input.evaluate(n => !!n.closest("[inert]")));
     await update.waitFor({ state: "hidden" });
     assert.deepEqual(await actions(), [{ action: "install", version: "0.18.31" }]);
-    console.log("PASS update notice position, dismissal, draft guard and lost worker reply");
+    console.log("PASS update notice, hidden attachment and answer, input lock and lost worker reply");
+
+    await mount({ seen: true, release: "0.18.31" });
+    await update.waitFor();
+    await at('[data-slot="0"] .pick').click();
+    await at(".picker .result").filter({ hasText: "Second" }).click();
+    await input.fill("저장 확인");
+    await page.waitForFunction(() => Object.values(testGrid.backups).some(b => b.content));
+    await page.evaluate(() => {
+      const original = orca.plugin.request;
+      orca.plugin.request = async (method, args) => {
+        if (method === "grid.backup" && args.action === "clear" && !testGrid.retrySave)
+          throw Error("write failed");
+        if (method === "grid.update" && args.action === "install") {
+          testGrid.actions.push(args);
+          return { approval: true };
+        }
+        return original(method, args);
+      };
+    });
+    await input.fill("");
+    await update.locator(".apply").click();
+    await update.getByText(/저장하지 못해/).waitFor();
+    assert.deepEqual(await actions(), []);
+    assert.equal(await input.evaluate(n => !!n.closest("[inert]")), false);
+    await page.evaluate(() => { testGrid.retrySave = true; });
+    await input.fill("다시 저장");
+    await input.fill("");
+    await update.locator(".apply").click();
+    await update.getByText("명령 복사").waitFor();
+    assert.equal(await update.locator(".apply").isVisible(), false);
+    await page.evaluate(() => {
+      document.execCommand = (name) => {
+        if (name !== "copy") return false;
+        const clipboardData = new DataTransfer();
+        document.dispatchEvent(new ClipboardEvent("copy", { clipboardData, cancelable: true }));
+        testGrid.copied = clipboardData.getData("text/plain");
+        return true;
+      };
+    });
+    await update.getByText("명령 복사").click();
+    assert.equal(await page.evaluate(() => testGrid.copied), "orca plugin update dongkey777.workspace-grid");
+    assert.equal((await actions()).length, 1);
+    console.log("PASS failed backup restores editing and permission approval copies the CLI command");
 
     await mount();
     await start.waitFor();

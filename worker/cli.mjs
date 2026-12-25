@@ -88,7 +88,7 @@ function execute(args, signal) {
     cwd: home,
     shell: false,
     maxBuffer: 12 * 1024 * 1024,
-    timeout: updating ? 90000 : 12000,
+    timeout: updating ? 610000 : 12000,
     signal,
     env: {
       HOME: home,

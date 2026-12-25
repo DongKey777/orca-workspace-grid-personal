@@ -22,6 +22,7 @@ const read = (name, folder = root) => {
 const appVersion = "shared/app-lifecycle/identity/app-version";
 const outputs = {
   "worker/native-version.mjs": [
+    ["isSameGitRepository", "shared/plugins/catalog/plugin-git-repository-identity"],
     ["compareAppVersions", appVersion],
     ["isValidAppVersion", appVersion],
     ["isPrereleaseAppVersion", appVersion],
