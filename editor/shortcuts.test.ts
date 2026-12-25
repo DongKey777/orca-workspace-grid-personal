@@ -3,6 +3,7 @@ import { createHold, HOLD_MS } from "./shortcut-hints";
 import {
   type Action,
   ariaKeys,
+  gridKeysHeld,
   keyText,
   matchShortcut,
   sheetGroups,
@@ -89,6 +90,27 @@ test("composition and handled events are left alone, and a held key is only swal
   assert.equal(press("⌘⌥Minus", { repeat: true })?.repeat, true);
   assert.equal(press("⌃⌥KeyK", { repeat: true })?.repeat, true);
   assert.equal(press("⌃⌥ArrowLeft", { repeat: true })?.repeat, false);
+});
+
+test("the caller can say that a cancelled event is still free", () => {
+  const enter = { ...plain, code: "Enter", metaKey: true, altKey: true, defaultPrevented: true };
+  assert.equal(matchShortcut(enter), undefined);
+  assert.equal(matchShortcut(enter, false)?.action, "zoom");
+  assert.equal(matchShortcut({ ...enter, defaultPrevented: false }, true), undefined);
+  assert.equal(matchShortcut({ ...enter, isComposing: true }, false), undefined);
+});
+
+test("a plain key is told apart from one of Grid's", () => {
+  const held = (metaKey: boolean, ctrlKey: boolean, altKey: boolean) =>
+    gridKeysHeld({ metaKey, ctrlKey, altKey });
+  assert.deepEqual([held(true, false, true), held(false, true, true)], [true, true]);
+  for (const [meta, ctrl, alt] of [
+    [false, false, false],
+    [true, false, false],
+    [false, true, false],
+    [false, false, true],
+  ])
+    assert.equal(held(meta, ctrl, alt), false);
 });
 
 test("the keys of earlier versions still work", () => {

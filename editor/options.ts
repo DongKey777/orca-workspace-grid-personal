@@ -1,6 +1,7 @@
 import { glyph } from "./glyph";
 import { element as el } from "./markdown";
 import { button } from "./view";
+import { gridKeysHeld } from "./shortcuts";
 import { createModelPicker, type PickerActions, type PickerContext } from "./model-picker";
 type SpeedChoice = { value: string; label: string };
 
@@ -141,7 +142,7 @@ export function createOptions(actions: PickerActions & { reveal: () => Promise<v
     if (e.isTrusted) open();
   };
   permission.onkeydown = (e) => {
-    if (e.key === "ArrowDown" && !e.isComposing) {
+    if (e.key === "ArrowDown" && !gridKeysHeld(e) && !e.isComposing) {
       e.preventDefault();
       open();
     }

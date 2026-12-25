@@ -8,6 +8,7 @@ import { glyph, fileIcon } from "./glyph";
 import { copyText } from "./clipboard";
 import { openFileError } from "./file-links";
 import { fileRequest } from "./file-menu";
+import { gridKeysHeld } from "./shortcuts";
 import {
   loadSideFile,
   renderSideFile,
@@ -155,7 +156,7 @@ function resizePane(panel: HTMLElement, frame: HTMLElement) {
   };
   divider.ondblclick = () => size(initialWidth, true);
   divider.onkeydown = (e) => {
-    if (drag || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    if (drag || gridKeysHeld(e) || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
     e.preventDefault();
     e.stopPropagation();
     size((panel.offsetWidth * 100) / bounds.total + (e.key === "ArrowLeft" ? 2 : -2), true);

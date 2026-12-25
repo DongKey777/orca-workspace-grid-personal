@@ -165,6 +165,7 @@ export type ShortcutMatch = {
   repeat: boolean;
 };
 
+/** `claimed`: something inside Grid has used the event. */
 export function matchShortcut(
   event: Pick<
     KeyboardEvent,
@@ -178,8 +179,9 @@ export function matchShortcut(
     | "keyCode"
     | "defaultPrevented"
   >,
+  claimed = event.defaultPrevented,
 ): ShortcutMatch | undefined {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (claimed || event.isComposing || event.keyCode === 229) return;
   const { code, repeat } = event;
   const held =
     (event.metaKey ? "⌘" : "") +
@@ -196,10 +198,22 @@ export function matchShortcut(
   return action === "go-pane" ? { action, pane: Number(code.at(-1)), repeat } : { action, repeat };
 }
 
+/** Grid's modifiers are held. A plain key inside Grid, like Enter in a menu, must not react then. */
+export function gridKeysHeld({
+  metaKey,
+  ctrlKey,
+  altKey,
+}: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey">) {
+  return altKey && (metaKey || ctrlKey);
+}
+
+/** The two keys to hold, one entry per key cap. */
+export const heldCaps = ["⌘", "⌥"];
+
 /** One entry per key cap: ⌘, ⌥, ⇧ and the key. */
 export function keyCaps(action: Action) {
   const { shift, key } = shortcuts[action];
-  return ["⌘", "⌥", ...(shift ? ["⇧"] : []), key];
+  return [...heldCaps, ...(shift ? ["⇧"] : []), key];
 }
 
 /** "⌘⌥N", for running text. */

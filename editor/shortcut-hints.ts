@@ -2,6 +2,7 @@ import { element as el } from "./markdown";
 import {
   type Action,
   ariaKeys,
+  heldCaps,
   holdLine,
   keyCaps,
   matchShortcut,
@@ -60,11 +61,22 @@ export function createHold(allowed: () => boolean, toggle: (on: boolean) => void
   return { handle, clear };
 }
 
+function capGroup(caps: string[]) {
+  const group = el("span", "keys");
+  for (const cap of caps) group.append(el("kbd", "", cap));
+  return group;
+}
+
 /** The keys of an action as caps, for the sheet and for menu rows. */
 export function keys(action: Action) {
-  const group = el("span", "keys");
-  for (const cap of keyCaps(action)) group.append(el("kbd", "", cap));
-  return group;
+  return capGroup(keyCaps(action));
+}
+
+/** Says in an empty pane how to see the keys. */
+export function holdTip() {
+  const tip = el("div", "hold-tip");
+  tip.append(capGroup(heldCaps), "를 누르고 있으면 단축키가 보여요.");
+  return tip;
 }
 
 /** Names the key on a button: its tooltip, aria-keyshortcuts and the chip shown while ⌘⌥ is held. */
@@ -86,7 +98,7 @@ export function clearKey(host: HTMLElement) {
   delete host.dataset.hintKey;
 }
 
-function line(frame: HTMLElement) {
+function line(frame: HTMLElement, usable: (action: Action) => boolean) {
   const bar = el("div", "hold-line");
   bar.setAttribute("aria-hidden", "true");
   // A usable button that lost its place in a narrow header cannot carry its chip.
@@ -101,6 +113,7 @@ function line(frame: HTMLElement) {
   for (const action of new Set(crowded))
     if (!holdLine.flat().includes(action)) rows.splice(-1, 0, [action]);
   for (const row of rows) {
+    if (!usable(row[0])) continue;
     const item = el("span");
     const caps = row.map((action) => shortcuts[action].key).join(" ");
     item.append(el("kbd", "", caps), shortcuts[row[0]].short);
@@ -113,12 +126,17 @@ function line(frame: HTMLElement) {
  * Shows the keys while ⌘⌥ is held. `stage` is the area with the panes inside `frame`.
  * Returns a function that hides them.
  */
-export function registerHints(frame: HTMLElement, stage: HTMLElement, allowed: () => boolean) {
+export function registerHints(
+  frame: HTMLElement,
+  stage: HTMLElement,
+  allowed: () => boolean,
+  usable: (action: Action) => boolean,
+) {
   let bar: HTMLElement | undefined;
   const { handle, clear } = createHold(allowed, (on) => {
     bar?.remove();
     if (on) {
-      bar = line(frame);
+      bar = line(frame, usable);
       bar.style.left = stage.offsetLeft + stage.offsetWidth / 2 + "px";
       bar.style.maxWidth = stage.offsetWidth - 24 + "px";
       frame.append(bar);
@@ -194,6 +212,8 @@ ${hinted}[data-hint-at=start]::before{left:0;translate:0 -50%}
 .hinting .pane[data-number]::after{content:attr(data-number) / "";box-sizing:border-box;position:absolute;z-index:7;inset:36px 0 0;margin:auto;width:50px;height:50px;pointer-events:none;display:grid;place-items:center;border:1px solid var(--line);border-radius:13px;background:var(--orca-popover,var(--bg));color:var(--fg);box-shadow:0 4px 16px #0002;font:600 24px/1 var(--app-font)}
 .hinting .pane.selected[data-number]::after{border-color:transparent;background:var(--accent);color:var(--orca-primary-foreground,var(--bg))}
 .hold-line{position:absolute;z-index:20;bottom:12px;transform:translateX(-50%);width:max-content;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 12px;padding:8px 13px;pointer-events:none;border:1px solid var(--line);border-radius:11px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 8px 28px #0002;font-size:12px}
+.hold-tip{padding:0 10px;font-size:12px;line-height:20px;text-align:center;text-wrap:balance;word-break:keep-all}
+.hold-tip .keys{margin-right:3px}
 .hold-line span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .shortcut-sheet{width:min(620px,calc(100vw - 24px));max-height:calc(100vh - 24px);padding:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;outline:none;border:1px solid var(--line);border-radius:13px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 12px 40px #0002}
 .shortcut-sheet::backdrop{background:color-mix(in srgb,var(--bg) 60%,transparent)}

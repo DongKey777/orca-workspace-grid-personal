@@ -69,6 +69,7 @@ jobs:
           node tools/rail.test.cjs
           node tools/visible-workspaces.test.cjs
           node tools/plus.test.cjs
+          node tools/shortcuts.test.cjs
           node tools/arrangement.test.cjs
           node tools/motion.test.cjs
           node tools/session-tree.test.cjs

@@ -1,5 +1,6 @@
 import { element as el } from "./markdown";
 import { glyph } from "./glyph";
+import { gridKeysHeld } from "./shortcuts";
 
 type Mount = (node: HTMLElement, signal: AbortSignal) => void;
 
@@ -169,7 +170,8 @@ function controls(
       else if (mod && ["=", "+", "-", "0"].includes(e.key))
         zoom(e.key === "0" ? 0 : e.key === "-" ? -1 : 1);
       else if (!search.hidden && e.key === "Escape") hide();
-      else if (e.target === input && e.key === "Enter" && !e.isComposing) find(true, e.shiftKey);
+      else if (e.target === input && e.key === "Enter" && !gridKeysHeld(e) && !e.isComposing)
+        find(true, e.shiftKey);
       else return;
       e.preventDefault();
       e.stopPropagation();

@@ -187,7 +187,7 @@ export function style(extras: string) {
   .pane:not(.steady),.session-rail,.file-pane,.grid-drag-tab,[data-grid-drop]{animation:grid-appear 105ms ease-out}
  }
  .status{display:flex;align-items:center;gap:8px;justify-content:center}
- .status.calm{color:var(--muted)}
+ .status.passing{position:absolute;z-index:20;top:44px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);padding:6px 12px;pointer-events:none;border:1px solid var(--line);border-radius:9px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 4px 16px #0002;word-break:keep-all}
  .foot{max-width:var(--reader-width);padding:8px 0 10px}
  .compose{--composer-faint:light-dark(var(--muted),color-mix(in srgb,var(--muted) 83%,var(--chat-canvas)));background:light-dark(var(--chat-canvas),color-mix(in srgb,var(--fg) 4%,transparent));border:1px solid light-dark(color-mix(in srgb,var(--fg) 11%,transparent),color-mix(in srgb,var(--fg) 9%,transparent));border-radius:14px;box-shadow:0 1px 2px #0000000d;padding:6px;contain:paint}
  .compose textarea{padding:4px 8px;color:color-mix(in srgb,var(--fg) 98%,var(--chat-canvas));font-family:var(--chat-font);font-size:var(--chat-size);line-height:var(--chat-line);min-height:48px;max-height:min(30cqh,calc(8lh + 8px))}

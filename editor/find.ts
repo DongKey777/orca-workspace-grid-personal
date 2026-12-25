@@ -1,6 +1,7 @@
 import { element as el, markdown } from "./markdown";
 import { button } from "./view";
 import { glyph } from "./glyph";
+import { gridKeysHeld } from "./shortcuts";
 import type { Entry } from "./transcript";
 
 type SearchPage = {
@@ -436,7 +437,7 @@ export function createFind(
       e.preventDefault();
       e.stopPropagation();
       dismiss();
-    } else if (e.key === "Enter" && e.target === input) {
+    } else if (e.key === "Enter" && !gridKeysHeld(e) && e.target === input) {
       e.preventDefault();
       move(e.shiftKey ? -1 : 1);
     }

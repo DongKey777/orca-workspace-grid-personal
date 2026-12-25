@@ -53,8 +53,23 @@ import { offerStreamWelcome } from "./welcome";
 import { createOptions, optionsCss, type SessionOptions } from "./options";
 import { suggestionField, suggestionCss } from "./suggestion";
 import { registerGridShortcut } from "./grid-shortcut";
-import { openShortcuts, shortcutCss, showKey } from "./shortcut-hints";
-import { ariaKeys, keyText, tooltip } from "./shortcuts";
+import {
+  holdTip,
+  keys,
+  openShortcuts,
+  registerHints,
+  shortcutCss,
+  showKey,
+} from "./shortcut-hints";
+import {
+  type Action,
+  ariaKeys,
+  keyText,
+  matchShortcut,
+  type ShortcutMatch,
+  shortcuts,
+  tooltip,
+} from "./shortcuts";
 import { pageHidden, visibleWorkspaces } from "./visible-workspaces";
 import {
   type Session,
@@ -210,7 +225,7 @@ let menuClose: (() => void) | undefined;
 const focusKey = () => storageKey + ".focus";
 const menuOpen = () =>
   !!document.querySelector(
-    '.layout-menu,.picker,.session-options,.file-menu,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]',
+    '.layout-menu,.picker,.session-options,.file-menu,.pane-options,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]',
   );
 function filesPaneFocused() {
   return !!document.activeElement?.closest(".file-pane");
@@ -311,31 +326,29 @@ function showRail(open: boolean, interactive = true) {
 }
 let saveError = "",
   connectionError = "",
-  operationError = "",
-  removedNote = "";
-let removedTimer: ReturnType<typeof setTimeout> | undefined;
-function noteRemoved(count: number) {
-  clearTimeout(removedTimer);
-  removedNote = count
-    ? `채팅 ${count}개를 Grid에서 뺐어요. ${keyText("restore")}로 되돌릴 수 있어요.`
-    : "";
-  if (count) removedTimer = setTimeout(noteRemoved, 5000, 0);
+  passing = "";
+let passingTimer: ReturnType<typeof setTimeout> | undefined;
+/** One line that goes away by itself and leaves the layout alone. */
+function showNote(text: string) {
+  clearTimeout(passingTimer);
+  passing = text;
+  if (text) passingTimer = setTimeout(showNote, 5000, "");
   announce();
 }
 function announce() {
-  const error = saveError || connectionError || operationError;
-  const stale = !removedNote && cells.some((c) => c.stale);
-  const text =
+  const error = saveError || connectionError;
+  const stale = cells.some((c) => c.stale);
+  const lasting =
     error ||
-    removedNote ||
     (stale ? "일부 대화를 갱신하지 못했어요." : "") ||
     (!valid
       ? "잘못된 그리드 파일입니다. Source에서 내용을 확인하세요."
       : doc.readOnly
         ? "읽기 전용입니다. 변경하려면 편집 가능한 파일로 여세요."
         : "");
+  const text = error || passing || lasting;
   if (noticeText.textContent !== text) noticeText.textContent = text;
-  notice.classList.toggle("calm", !error && !!removedNote);
+  notice.classList.toggle("passing", !lasting);
   const hideSync = !(saveError || connectionError || stale);
   if (sync.hidden !== hideSync) sync.hidden = hideSync;
   if (notice.hidden !== !text) notice.hidden = !text;
@@ -401,10 +414,13 @@ function giveFocus(index: number) {
     position();
   }
   focus(index);
+  if (compact.matches && !rail.node.hidden) showRail(false);
   c.node.scrollIntoView({ block: "nearest", inline: "nearest" });
   wantFocus = undefined;
+  // A board that cannot be written and a chat that is sending have no composer to type in.
+  const spare = !c.change.disabled ? c.change : c.body.hidden ? c.layout : c.stream;
   if (!c.id || !lookup.has(c.id)) {
-    c.change.focus({ preventScroll: true });
+    spare.focus({ preventScroll: true });
     return;
   }
   if (c.questions.blocking()) {
@@ -417,7 +433,7 @@ function giveFocus(index: number) {
   }
   if (c.input.disabled) {
     wantFocus = c;
-    c.change.focus({ preventScroll: true });
+    spare.focus({ preventScroll: true });
     return;
   }
   c.input.focus({ preventScroll: true });
@@ -447,7 +463,7 @@ function goToTab(id: string) {
 }
 function stepTab(step: 1 | -1, index = active) {
   const tabs = tabsOf(board, index);
-  if (tabs.length < 2) return;
+  if (tabs.length < 2) return showNote("이 칸에는 다른 탭이 없어요.");
   const at = tabs.indexOf(board.slots[index]!) + step;
   goToTab(tabs[(at + tabs.length) % tabs.length]);
 }
@@ -458,15 +474,18 @@ function select(index: number, { id }: Session, add = false) {
   if (paneOf(board, id) >= 0) return goToTab(id);
   if (!writeable() || !cells[index] || !lookup.has(id)) return;
   const next = add ? addTab(board, index, id) : replaceTab(board, index, id);
-  if (!next) {
-    operationError = `탭은 ${MAX_TABS}개까지 열 수 있어요.`;
-    announce();
-  } else if (setBoard({ board: next, active: index })) giveFocus(index);
+  if (!next) noteTabLimit();
+  else if (setBoard({ board: next, active: index })) giveFocus(index);
+}
+function noteTabLimit() {
+  showNote(`탭은 ${MAX_TABS}개까지 열 수 있어요.`);
 }
 /** An empty pane has no tabs, so there this fills the pane. */
 function newTab(index = active) {
   const cell = cells[index];
-  if (cell) choose(index, cell.id ? cell.add : cell.change, !!cell.id);
+  if (!cell) return;
+  if (allTabs(board).length >= MAX_TABS) return noteTabLimit();
+  choose(index, cell.id ? cell.add : cell.change, !!cell.id);
 }
 function changeSession(index = active) {
   if (cells[index]) choose(index, cells[index].change);
@@ -501,11 +520,7 @@ function fillRecent() {
   if (!writeable()) return;
   const open = allTabs(board);
   const picks = recent(sessions, [...board.slots, ...open]).slice(0, MAX_TABS - open.length);
-  if (!picks.length) {
-    operationError = "더 불러올 채팅이 없어요. Orca에서 새 채팅을 열어 주세요.";
-    announce();
-    return;
-  }
+  if (!picks.length) return showNote("더 불러올 채팅이 없어요. Orca에서 새 채팅을 열어 주세요.");
   const slots = board.slots.map((id) => id ?? picks.shift()?.id ?? null);
   setBoard({ board: { ...board, slots }, active });
 }
@@ -517,13 +532,11 @@ function setBoard(change: Placement, kind?: "bulk" | "restore") {
   const open = new Set(allTabs(next));
   const leaving = allTabs(board).filter((id) => !open.has(id));
   if (leaving.some((id) => sending.has(id))) {
-    operationError = "전송 중인 채팅은 전송이 끝나면 뺄 수 있어요.";
-    announce();
+    showNote("전송 중인 채팅은 전송이 끝나면 뺄 수 있어요.");
     return false;
   }
   if (everyCell().some((c) => c.queue.editing() && c.id && leaving.includes(c.id))) {
-    operationError = "편집 중인 대기 메시지를 저장하거나 취소한 뒤 칸을 바꾸세요.";
-    announce();
+    showNote("편집 중인 대기 메시지를 저장하거나 취소한 뒤 칸을 바꾸세요.");
     return false;
   }
   const moved = prepareMove(cells);
@@ -531,11 +544,13 @@ function setBoard(change: Placement, kind?: "bulk" | "restore") {
   if (kind === "bulk" || index !== active || next.slots.length !== cells.length) zoomed = false;
   board = next;
   active = index;
-  operationError = "";
   draw();
   moved?.(cells);
-  if (leaving.length || kind === "restore")
-    noteRemoved(kind === "bulk" || (!kind && leaving.length > 1) ? leaving.length : 0);
+  if (kind === "bulk" ? leaving.length : leaving.length > 1)
+    showNote(
+      `채팅 ${leaving.length}개를 Grid에서 뺐어요. ${keyText("restore")}로 되돌릴 수 있어요.`,
+    );
+  else if (leaving.length || kind === "restore") showNote("");
   persist();
   rememberFocus();
   return true;
@@ -560,7 +575,7 @@ function takeOffPane(index: number) {
 function restoreRemoved() {
   if (!writeable()) return;
   const back = removals.restore({ board, active }, known);
-  if (!back) return;
+  if (!back) return showNote("되돌릴 채팅이 없어요.");
   if (setBoard(back, "restore")) giveFocus(active);
   else removals.record(back, board);
 }
@@ -568,7 +583,8 @@ function canAddPane() {
   return writeable() && board.slots.length < MAX_PANES;
 }
 function splitPane(axis: Axis, index = active) {
-  if (!canAddPane()) return;
+  if (!writeable()) return;
+  if (!canAddPane()) return showNote(`칸은 ${MAX_PANES}개까지 만들 수 있어요.`);
   const next = insertPane(board, index, axis, null);
   if (!setBoard(next)) return;
   giveFocus(next.active);
@@ -590,9 +606,7 @@ function toggleZoom(index: number) {
   zoomed = !zoomed;
   position();
   moved?.(cells);
-  const cell = cells[index];
-  cell.node.scrollIntoView({ block: "nearest", inline: "nearest" });
-  if (!cell.input.disabled) giveFocus(index);
+  giveFocus(index);
 }
 function layoutMenu(cell: Cell) {
   const trigger = cell.layout;
@@ -654,46 +668,78 @@ function layoutMenu(cell: Cell) {
     },
   });
 }
-document.addEventListener("keydown", (e) => {
-  if (frame.inert || e.isComposing || e.keyCode === 229 || !cells[active]) return;
-  const reopen =
-    e.isTrusted &&
-    e.metaKey &&
-    e.shiftKey &&
-    !e.altKey &&
-    !e.ctrlKey &&
-    e.code === "KeyT" &&
-    !e.repeat;
-  const navigate = e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey;
-  if (e.key !== "Escape" && !reopen && !navigate) return;
-  if (menuOpen() || root.matches(".dragging,.resizing")) return;
-  if (e.key === "Escape" && cells[active].reply.active() && !cells[active].input.disabled) {
-    e.preventDefault();
-    cells[active].reply.clear();
-    cells[active].input.focus({ preventScroll: true });
-    return;
+/** Keys that change the board do nothing on one that cannot be written. */
+function usable(action: Action) {
+  return writeable() || !shortcuts[action].edits;
+}
+function runShortcut({ action, pane, arrow }: ShortcutMatch) {
+  switch (action) {
+    case "new-tab":
+      return newTab();
+    case "previous-tab":
+      return stepTab(-1);
+    case "next-tab":
+      return stepTab(1);
+    case "remove-tab":
+      return takeOffTab();
+    case "restore":
+      return restoreRemoved();
+    case "change-session":
+      return changeSession();
+    case "split-right":
+      return splitPane("x");
+    case "split-down":
+      return splitPane("y");
+    case "go-pane":
+      return goToPane(pane! - 1);
+    case "go-neighbor": {
+      const { boxes } = geometry(boardTree(board), stage.clientWidth, stage.clientHeight);
+      return giveFocus(neighbor(boxes, active, arrow!));
+    }
+    case "remove-pane":
+      return takeOffPane(active);
+    case "zoom":
+      return toggleZoom(active);
+    case "session-list":
+      return toggleRail();
+    case "layout-menu":
+      return layoutMenu(cells[active]);
+    case "all-shortcuts":
+      return openShortcuts();
   }
-  if (e.key === "Escape" && zoomed) {
+}
+function keysBlocked() {
+  return frame.inert || !cells[active] || menuOpen() || root.matches(".dragging,.resizing");
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || keysBlocked()) return;
+  const { reply, input } = cells[active];
+  if (reply.active() && !input.disabled) {
+    e.preventDefault();
+    reply.clear();
+    input.focus({ preventScroll: true });
+  } else if (zoomed) {
     e.preventDefault();
     toggleZoom(active);
-    return;
   }
-  if (reopen && writeable() && !filesPaneFocused()) {
-    e.preventDefault();
-    restoreRemoved();
-    return;
+});
+// This listens last, so an editor or a file link inside Grid keeps the ⌘⌥ keys it uses itself.
+document.addEventListener("keydown", (e) => {
+  if (!e.isTrusted) return;
+  // The rich editor claims every Enter. The one it uses with ⌘⌥, on a link, does not get here.
+  const claimed =
+    e.defaultPrevented &&
+    !(e.key === "Enter" && e.target instanceof Element && e.target.closest(".ProseMirror"));
+  const match = matchShortcut(e, claimed);
+  if (!match || keysBlocked()) return;
+  if (match.action !== "go-neighbor") {
+    if (!usable(match.action)) return;
+    // ⌘⇧T was never Grid's in the file pane.
+    if (filesPaneFocused() && (shortcuts[match.action].chatOnly || e.code === "KeyT")) return;
   }
-  if (!navigate) return;
-  if (e.code.startsWith("Arrow")) {
-    const { boxes } = geometry(boardTree(board), stage.clientWidth, stage.clientHeight);
-    giveFocus(neighbor(boxes, active, e.code));
-  } else if (e.code === "KeyB") toggleRail();
-  else if (e.code === "Enter") toggleZoom(active);
-  else if (e.code === "KeyK") changeSession();
-  else if (e.code === "KeyL") layoutMenu(cells[active]);
-  else return;
   e.preventDefault();
   e.stopPropagation();
+  if (!match.repeat) runShortcut(match);
 });
 document.addEventListener(
   "pointerdown",
@@ -1154,6 +1200,7 @@ class Cell {
     this.remove.onclick = () => takeOffPane(this.index);
     this.pick.onclick = () => choose(this.index, this.pick);
     this.pick.prepend(icon("plus"));
+    this.pick.append(keys("new-tab"));
     this.head.append(
       this.strip.node,
       this.add,
@@ -1238,7 +1285,7 @@ class Cell {
     this.layout.setAttribute("aria-haspopup", "dialog");
     const inner = el("div", "empty-inner");
     this.recentButton.onclick = fillRecent;
-    inner.append(this.pick, this.recentButton);
+    inner.append(this.pick, this.recentButton, holdTip());
     this.empty.append(inner);
 
     this.historyStatus.setAttribute("role", "status");
@@ -1764,8 +1811,9 @@ class Cell {
     this.updateInput();
     if (wantFocus === this && !this.input.disabled) {
       wantFocus = undefined;
-      if (this.index === active && !menuOpen() && document.activeElement === this.change)
-        giveFocus(this.index);
+      const { activeElement } = document;
+      const waiting = activeElement === this.change || activeElement === this.stream;
+      if (this.index === active && !menuOpen() && waiting) giveFocus(this.index);
     }
     this.note.replaceChildren();
     const warning =
@@ -1873,7 +1921,6 @@ class Cell {
       if (!this.disposed && action !== "acquire" && action !== "renew") {
         this.queueRevision++;
         this.version = undefined;
-        if (!everyCell().some((c) => c.queue.editing())) operationError = "";
         void this.refresh(true);
       }
     }
@@ -2887,10 +2934,9 @@ async function load(text: string) {
   resting.clear();
   tabMemory = createTabMemory();
   removals = createHistory();
-  noteRemoved(0);
+  passing = "";
   quiet.update();
   saveError = "";
-  operationError = "";
   const seed = parseBoard(text);
   if (!seed) {
     controls();
@@ -2997,16 +3043,14 @@ sync.onclick = () => {
   }
   void poll(true);
 };
-registerGridShortcut((message) => {
-  operationError = message;
-  announce();
-  setTimeout(() => {
-    if (operationError === message) {
-      operationError = "";
-      announce();
-    }
-  }, 6000);
-});
+registerGridShortcut(showNote);
+registerHints(
+  frame,
+  stage,
+  // The file editor keeps some of the keys, so there the hints would promise too much.
+  () => !keysBlocked() && !filesPaneFocused(),
+  usable,
+);
 doc.onReplace((value) => void load(value));
 function syncVisibility() {
   const hidden = suspended();

@@ -1,7 +1,7 @@
 import { element as el } from "./markdown";
 import { button, icon, keepFocus } from "./view";
 import { keys } from "./shortcut-hints";
-import type { Action } from "./shortcuts";
+import { gridKeysHeld, type Action } from "./shortcuts";
 import { connectionDialog } from "./connection";
 import { readSnapshot, snapshot, type Board } from "./sync";
 import { boardTree } from "./board";
@@ -339,7 +339,8 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
   anchor.setAttribute("aria-expanded", "true");
   document.body.append(pop);
   place();
-  list.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus({ preventScroll: true });
+  const first = list.querySelector<HTMLButtonElement>("[aria-pressed=true]:enabled");
+  (first ?? pop.querySelector<HTMLButtonElement>("button:enabled"))?.focus({ preventScroll: true });
   void orca.storage
     .get(presetsKey)
     .then((raw) => {
@@ -382,7 +383,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
       e.preventDefault();
       close();
     }
-    if (e.target !== input && /^\d$/.test(e.key))
+    if (e.target !== input && !gridKeysHeld(e) && /^\d$/.test(e.key))
       list.querySelector<HTMLButtonElement>('[data-count="' + e.key + '"]')?.click();
   };
   window.addEventListener("resize", place, { signal });

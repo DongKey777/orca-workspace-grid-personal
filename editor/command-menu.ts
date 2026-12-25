@@ -21,6 +21,7 @@ import {
   startAgentSessionCommandMenuQuery,
 } from "./native-commands.mjs";
 import { mountSlashMenu } from "./native-picker.mjs";
+import { gridKeysHeld } from "./shortcuts";
 import { editedSkillMarks } from "./skill-marks";
 
 const slashOnly = { skillPrefix: "/" as const };
@@ -371,7 +372,7 @@ export function createCommandMenu(
   function keydown(e: KeyboardEvent) {
     // Let the IME commit the syllable. Grid must not handle that same Enter.
     if (composing || e.isComposing || e.keyCode === 229) return true;
-    if (!popup) return false;
+    if (!popup || gridKeysHeld(e)) return false;
     const pick = !e.shiftKey && (e.key === "Tab" || e.key === "Enter");
     if (!ready() || !sameTarget(popup.target, callbacks.target())) {
       close();
