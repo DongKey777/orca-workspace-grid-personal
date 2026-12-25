@@ -397,3 +397,27 @@ test("flags and writes stay on their original path and are never retried", async
     code: "not_permitted",
   });
 });
+
+test("a Grid update reports approval_required without retrying or approving", async (t) => {
+  const state = fixture(t);
+  state.execute = (finish) => finish(Error("denied"), JSON.stringify({
+    ok: false, error: { code: "approval_required" },
+  }));
+  const args = ["plugin", "update", "dongkey777.workspace-grid"];
+  await assert.rejects(runLocalOrca(args), { code: "approval_required" });
+  assert.deepEqual(state.commands, [[...args, "--json"]]);
+});
+
+test("a Grid update tells an answer from Orca apart from a lost one", async (t) => {
+  const state = fixture(t);
+  const args = ["plugin", "update", "dongkey777.workspace-grid"];
+  const outcome = async (code) => {
+    state.execute = (finish) =>
+      finish(Error("failed"), code ? JSON.stringify({ ok: false, error: { code } }) : "");
+    return runLocalOrca(args).then(() => "ok", (error) => error.code);
+  };
+  for (const code of ["plugin_install_failed", "plugin_invalid", "git_auth_failed", "runtime_error"])
+    assert.equal(await outcome(code), "update_failed", code);
+  for (const code of ["runtime_timeout", "runtime_unavailable", "invalid_runtime_response", ""])
+    assert.notEqual(await outcome(code), "update_failed", code);
+});

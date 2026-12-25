@@ -23,7 +23,7 @@ REQUIRED = {
     "editor/native-commands.mjs", "editor/native-commands.d.mts", "worker/native-commands.mjs",
     "editor/native-file-links.mjs", "editor/native-file-links.d.mts",
     "editor/native-visual.mjs", "editor/native-visual.d.mts",
-    "worker/file-policy.mjs", "worker/file-media.mjs",
+    "worker/file-policy.mjs", "worker/file-media.mjs", "worker/native-version.mjs",
     "editor/pdf-local.mjs", "editor/pdf-local.d.mts", "PDF-NOTICES.txt",
     "worker/entry.mjs", "editor/md-math.mjs", "editor/md-diagram.mjs", "MD-NOTICES.txt",
     "editor/md-math.d.mts", "editor/md-diagram.d.mts",

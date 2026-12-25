@@ -21,7 +21,7 @@ export type Draft = {
 export function createDraftStore() {
   const latest = new Map<string, Draft>();
   const conversations = new Map<string, Draft>();
-  return (id: string, scope?: string) => {
+  const get = (id: string, scope?: string) => {
     if (!scope) {
       const prior = latest.get(id);
       if (prior) return prior;
@@ -32,6 +32,12 @@ export function createDraftStore() {
     latest.set(id, draft);
     return draft;
   };
+  return Object.assign(get, {
+    pendingSession() {
+      for (const [id, draft] of latest) if (hasDraft(draft)) return id;
+    },
+    all: () => conversations.values(),
+  });
 }
 
 export function hasDraft(draft: Draft) {

@@ -133,9 +133,12 @@ export function backUpChat(draft: Draft, warning: (text: string) => void) {
     return JSON.stringify({ ...data, reattach: true });
   });
 }
-export async function flushChat(draft: Draft) {
+export async function flushChat(draft: Draft, requireSuccess = false) {
   const state = states.get(draft);
   if (!state) return;
-  await state.box.flush().catch(() => {});
+  if (requireSuccess) {
+    await state.ready;
+    await state.box.flush();
+  } else await state.box.flush().catch(() => {});
   await state.writing;
 }
