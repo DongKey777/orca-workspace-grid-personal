@@ -317,6 +317,8 @@ export const statusLabel = (s: string) =>
       done: "완료",
       failed: "실패",
       idle: "대기",
+      // Only Grid says this, about a tab that was out of sight.
+      finished: "작업이 끝났어요",
     } as Record<string, string>
   )[s] || "상태 확인 중";
 export function recent(sessions: Session[], slots: readonly (string | null)[]) {

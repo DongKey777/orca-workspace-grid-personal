@@ -10,6 +10,7 @@ const paths = {
   zoom: "M8 4H4v4 M16 4h4v4 M4 16v4h4 M20 16v4h-4",
   shrink: "M4 8h4V4 M20 8h-4V4 M4 16h4v4 M20 16h-4v4",
   panels: "M3 4h18v16H3z M12 4v16 M12 12h9",
+  split: "M3 5h18v14H3z M12 5v14 M16.5 10v4 M14.5 12h4",
   queued: "M4 5h16M4 11h10M4 17h6M17 13v8M13 17h8",
   reset: "M4 4h16v16H4z M12 4v16",
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -63,6 +64,22 @@ export function dot(state: string) {
   return n;
 }
 
+/** Puts exactly these children in this order and moves only what is out of place. */
+export function arrange(parent: HTMLElement, children: HTMLElement[]) {
+  const keep = new Set<Element>(children);
+  let child = parent.firstElementChild;
+  while (child) {
+    const next = child.nextElementSibling;
+    if (!keep.has(child)) child.remove();
+    child = next;
+  }
+  child = parent.firstElementChild;
+  for (const item of children) {
+    if (item === child) child = child.nextElementSibling;
+    else parent.insertBefore(item, child);
+  }
+}
+
 export function style(extras: string) {
   const css = el("style");
   css.textContent =
@@ -95,14 +112,14 @@ export function style(extras: string) {
  .grid{height:100%;position:relative}
  .pane{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;container-type:size}
  .pane-head{height:36px;flex:none;border-bottom:1px solid var(--line);font-size:12px}
- .choose{min-width:0;padding:4px 8px;color:var(--muted);margin-right:auto}
-
+ .choose{min-width:0;padding:4px 8px;color:var(--muted)}
  .choose svg{height:13px;width:13px;color:var(--muted)}
  .clip{white-space:nowrap;overflow:hidden;min-width:0;text-overflow:ellipsis;display:block}
  .dot{display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:var(--muted);opacity:.58}
  .dot[data-state=working]{background:var(--success);opacity:1}
  .dot[data-state=waiting],.dot[data-state=blocked]{background:light-dark(#ad6a09,#f4b961);opacity:1}
  .dot[data-state=failed]{background:var(--danger);opacity:1}
+ .dot[data-state=finished]{background:light-dark(#266ebb,#83bfff);opacity:1}
  .empty{display:grid;flex:1;place-items:center;color:var(--muted);min-height:0}
  .pick{padding:6px 12px;border:1px solid var(--line);font-size:12px}
  .pane{background:var(--chat-canvas)}
@@ -138,7 +155,7 @@ export function style(extras: string) {
  .note{font-size:11px;padding:0 4px 5px;color:var(--muted);max-height:48px;overflow:auto}
  .error{color:var(--danger)}
  .pane-head{padding:5px 7px;gap:2px;user-select:none}
- .choose{cursor:pointer;touch-action:none;height:26px;max-width:calc(100% - 94px);border:1px solid transparent;background:color-mix(in srgb,var(--fg) 3.5%,var(--bg));font-weight:500}
+ .choose{cursor:pointer;touch-action:none;height:26px;border:1px solid transparent;background:color-mix(in srgb,var(--fg) 3.5%,var(--bg));font-weight:500}
  .choose[aria-expanded=true],.selected .choose{background:color-mix(in srgb,var(--fg) 9%,var(--bg));color:var(--fg)}
  .choose:active{cursor:grabbing}
  .pane-head .icon{width:24px;height:24px;opacity:.72}
@@ -146,7 +163,6 @@ export function style(extras: string) {
  .pane-head .maximize{opacity:0}
  .pane-head:hover .maximize,.pane-head:focus-within .maximize,.zoomed .maximize{opacity:1}
  .pane-head .layout-trigger svg{width:16px;height:16px}
- .pane-head .grid-toggle:not([hidden])+.choose{max-width:calc(100% - 115px)}
  .pane-head .close svg{width:14px;height:14px}
  .empty-inner{display:flex;flex-direction:column;align-items:center;gap:6px}
  .empty .recent{font-size:11px;color:var(--muted)}
@@ -182,7 +198,6 @@ export function style(extras: string) {
  .ack{font-size:11px;text-decoration:underline}
  @container(max-width:340px){.compose :is(.stop,.send){width:26px;height:26px}.compose .meta{min-height:26px}}
  @container(max-width:300px){.pane-head{padding-inline:5px}.compose{padding-bottom:4px}}
- @container(max-width:239px){.pane-head:has(.add-pane){gap:1px}.pane-head:has(.add-pane) .icon{width:19px}.pane-head:has(.add-pane) .choose{padding-inline:3px;gap:2px}}
  @container(max-height:265px){.foot{padding-block:2px 5px}.compose{padding:4px 7px}.compose .meta{margin:0}}
  ` +
     transcriptCss +

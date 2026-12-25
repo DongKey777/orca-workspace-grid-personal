@@ -6,14 +6,14 @@ import { createFind, findCss } from "./find";
 import { restoreChat, backUpChat, flushChat } from "./chat-recovery";
 import { visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
 import { closeQuestions, createQuestions, pendingQuestionSession, questionCss, type QuestionPrompt } from "./questions";
-import { MAX_PANES } from "./tiling";
+import { MAX_PANES, type Axis } from "./tiling";
 import { layoutGrid, corner, geometry, minimum } from "./layout";
 import { neighbor } from "./geometry";
 import {
-  addColumn,
   balance,
   boardTree,
   closePane,
+  insertPane,
   movePane,
   saveTree,
   type Placement,
@@ -31,6 +31,7 @@ import {
   tabsOf,
 } from "./tabs";
 import { createTabMemory, surplus } from "./tab-state";
+import { createTabStrip, tabStripCss, type Tab } from "./tab-strip";
 import { element as el, markdownCss } from "./markdown";
 import { openFileError } from "./file-links";
 import { createLatest, limiter, readWithRetry, requestSlot, errorCode } from "./requests";
@@ -57,7 +58,8 @@ import { offerStreamWelcome } from "./welcome";
 import { createOptions, optionsCss, type SessionOptions } from "./options";
 import { suggestionField, suggestionCss } from "./suggestion";
 import { registerGridShortcut } from "./grid-shortcut";
-import { keyText } from "./shortcuts";
+import { showKey } from "./shortcut-hints";
+import { ariaKeys, keyText, tooltip } from "./shortcuts";
 import { pageHidden, visibleWorkspaces } from "./visible-workspaces";
 import {
   type Session,
@@ -118,7 +120,8 @@ style(
     connectionCss +
     replyCss +
     suggestionCss +
-    optionsCss,
+    optionsCss +
+    tabStripCss,
 );
 void appearance();
 void loadFilePreference();
@@ -133,7 +136,6 @@ const stage = el("div", "stage");
 const root = el("main", "grid");
 const frame = el("div", "grid-frame");
 const railButton = button("그리드 세션 목록 열기", "icon grid-toggle", "grid");
-const addPaneButton = button("분할 추가", "icon add-pane", "plus");
 const nativeInputSizing = CSS.supports("field-sizing", "content");
 const compact = matchMedia("(max-width: 759px)");
 const railKey = "grid.rail.open.v1";
@@ -164,15 +166,12 @@ const rail = createRail(
 );
 rail.node.id = "grid-sessions";
 rail.node.hidden = true;
-railButton.title = "그리드 세션 목록 열기 (⌃⌥B)";
+showKey(railButton, "session-list");
 railButton.setAttribute("aria-controls", rail.node.id);
 railButton.setAttribute("aria-expanded", "false");
-for (const control of [railButton, addPaneButton]) {
-  control.onpointerdown = (e) => e.stopPropagation();
-  control.addEventListener("focusin", (e) => e.stopPropagation());
-}
+railButton.onpointerdown = (e) => e.stopPropagation();
+railButton.addEventListener("focusin", (e) => e.stopPropagation());
 railButton.onclick = () => showRail(true);
-addPaneButton.onclick = addPane;
 compact.addEventListener("change", () => {
   if (compact.matches && !rail.node.hidden) showRail(false, false);
 });
@@ -309,6 +308,7 @@ function showRail(open: boolean, interactive = true) {
   railButton.hidden = open;
   railButton.setAttribute("aria-expanded", String(open));
   updateRail();
+  for (const cell of cells) cell.strip.fit();
   if (!interactive) return;
   if (!compact.matches) void orca.storage.set(railKey, open).catch(() => {});
   if (open) rail.search.focus({ preventScroll: true });
@@ -350,8 +350,10 @@ function controls(previous?: ReadonlyMap<string, Session>) {
     if (previous && cell.id) {
       const before = previous.get(cell.id);
       const after = lookup.get(cell.id);
-      if (before && after && before.state === after.state && sameSessionLabels(before, after))
+      if (before && after && before.state === after.state && sameSessionLabels(before, after)) {
+        cell.updateTabs();
         continue;
+      }
     }
     cell.update();
   }
@@ -426,6 +428,20 @@ function giveFocus(index: number) {
   const pos = c.draft.position;
   if (pos) c.input.setSelectionRange(...pos);
 }
+function nameOf(id: string) {
+  const chat = lookup.get(id);
+  return chat ? title(chat) : lastList ? "세션 다시 선택" : "불러오는 중…";
+}
+function tabRow(id: string): Tab {
+  const chat = lookup.get(id);
+  return {
+    id,
+    name: nameOf(id),
+    detail: chat ? subtitle(chat) : "",
+    state: tabMemory.finished(id) ? "finished" : chat?.state,
+    locked: sending.has(id),
+  };
+}
 /** Shows an open chat, whichever pane or tab it is in. */
 function goToTab(id: string) {
   const pane = paneOf(board, id);
@@ -451,7 +467,12 @@ function select(index: number, { id }: Session, add = false) {
     announce();
   } else if (setBoard({ board: next, active: index })) giveFocus(index);
 }
-function choose(index: number, anchor: HTMLElement) {
+/** An empty pane has no tabs, so there this fills the pane. */
+function newTab(index = active) {
+  const cell = cells[index];
+  if (cell) choose(index, cell.id ? cell.add : cell.change, !!cell.id);
+}
+function choose(index: number, anchor: HTMLElement, add = false) {
   if (!writeable()) return;
   const toggle = anchor.getAttribute("aria-expanded") === "true";
   sessionPicker?.dismiss();
@@ -463,7 +484,7 @@ function choose(index: number, anchor: HTMLElement) {
     sessions,
     board.slots,
     (s) => {
-      if (gen === revision && writeable()) select(index, s);
+      if (gen === revision && writeable()) select(index, s, add);
     },
     anchor,
     partial,
@@ -539,9 +560,9 @@ function restoreRemoved() {
 function canAddPane() {
   return writeable() && board.slots.length < MAX_PANES;
 }
-function addPane() {
+function splitPane(axis: Axis, index = active) {
   if (!canAddPane()) return;
-  const next = addColumn(board);
+  const next = insertPane(board, index, axis, null);
   if (!setBoard(next)) return;
   giveFocus(next.active);
   choose(next.active, cells[next.active].change);
@@ -737,6 +758,9 @@ class Cell {
   submittedSuggestion?: string;
   head = el("div", "pane-head");
   change = button("세션 변경", "choose");
+  strip = createTabStrip(this.change, goToTab, takeOffTab);
+  add = button("새 탭으로 세션 추가", "icon new-tab", "plus");
+  split = button("오른쪽으로 나누기", "icon split", "split");
   zoom = button("확대", "icon maximize", "zoom");
   layout = button("분할 및 배치", "icon layout-trigger", "panels");
   recentButton = button("최근 채팅 열기", "recent");
@@ -1084,10 +1108,34 @@ class Cell {
     this.moveTo(index);
     this.node.onpointerdown = () => focus(this.index);
     this.node.addEventListener("focusin", () => focus(this.index));
-    this.change.onclick = () => choose(this.index, this.change);
+    this.change.onclick = (e) => {
+      // The first click of a double click on another tab brought this one under the pointer.
+      if (e.detail < 2 || !this.head.classList.contains("many")) choose(this.index, this.change);
+    };
+    this.add.onclick = () => newTab(this.index);
+    this.split.onclick = (e) => splitPane(e.shiftKey ? "y" : "x", this.index);
     this.remove.onclick = () => takeOffPane(this.index);
     this.pick.onclick = () => choose(this.index, this.pick);
     this.pick.prepend(icon("plus"));
+    this.head.append(
+      this.strip.node,
+      this.add,
+      this.finder.button,
+      this.zoom,
+      this.split,
+      this.layout,
+      this.remove,
+    );
+    this.strip.watch();
+    showKey(this.pick, "new-tab");
+    showKey(this.add, "new-tab");
+    showKey(this.split, "split-right");
+    this.split.title += "\n" + tooltip("⇧클릭하면 아래로 나누기", "split-down");
+    this.split.setAttribute("aria-keyshortcuts", ariaKeys("split-right", "split-down"));
+    showKey(this.zoom, "zoom");
+    showKey(this.layout, "layout-menu");
+    showKey(this.remove, "remove-tab");
+    for (const { dataset } of [this.pick, this.change]) dataset.hintAt = "start";
     let beforeDrag = index;
     this.head.addEventListener(
       "pointerdown",
@@ -1131,8 +1179,6 @@ class Cell {
     this.zoom.onclick = () => toggleZoom(this.index);
     this.layout.onclick = () => layoutMenu(this);
     this.layout.setAttribute("aria-haspopup", "dialog");
-    this.layout.title = "분할 및 배치 (⌃⌥L)";
-    this.head.append(this.change, this.finder.button, this.zoom, this.layout, this.remove);
     const inner = el("div", "empty-inner");
     this.recentButton.onclick = fillRecent;
     inner.append(this.pick, this.recentButton);
@@ -1486,8 +1532,13 @@ class Cell {
   /** Its pane on screen, or -1 behind another tab. */
   moveTo(index: number) {
     this.index = index;
-    if (index < 0) delete this.node.dataset.slot;
-    else this.node.dataset.slot = String(index);
+    if (index < 0) {
+      delete this.node.dataset.slot;
+      delete this.node.dataset.number;
+    } else {
+      this.node.dataset.slot = String(index);
+      this.node.dataset.number = String(index + 1);
+    }
   }
   /** In the middle of something that would be lost with this Cell. */
   busy() {
@@ -1531,19 +1582,33 @@ class Cell {
     if (wantFocus === this) wantFocus = undefined;
     this.disposed = true;
     this.observer.disconnect();
+    this.strip.dispose();
     this.node.remove();
+  }
+  updateTabs() {
+    if (this.index < 0) return;
+    const tabs = tabsOf(board, this.index);
+    const many = tabs.length > 1;
+    this.head.classList.toggle("many", many);
+    const unused = many || (board.slots.length === 1 && !this.id);
+    if (this.remove.hidden !== unused) this.remove.hidden = unused;
+    if (this.add.hidden === !!this.id) this.add.hidden = !this.id;
+    if (this.add.disabled === writeable()) this.add.disabled = !writeable();
+    this.strip.update(tabs.map(tabRow), tabs.indexOf(this.id!), this.index, writeable());
   }
   update() {
     const id = this.id;
     const s = id && lookup.get(id);
     const restoring = !!id && !s && !lastList;
-    const info = s ? title(s) : restoring ? "불러오는 중…" : id ? "세션 다시 선택" : "세션 선택";
+    const info = id ? nameOf(id) : "세션 선택";
     const label =
       info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
     const signature = label + (s ? s.state : "");
+    this.updateTabs();
     if (signature !== this.lastLabel) {
       this.lastLabel = signature;
-      this.change.title = label;
+      showKey(this.change, "change-session", id ? label + "\n세션 바꾸기" : info);
+      this.change.setAttribute("aria-label", id ? info + " · 세션 바꾸기" : info);
       this.change.replaceChildren(
         ...(s ? [dot(s.state)] : []),
         el("span", "clip", info),
@@ -1592,7 +1657,6 @@ class Cell {
       this.remove.disabled =
       this.pick.disabled =
         !writeable() || !!(id && sending.has(id));
-    this.remove.hidden = board.slots.length === 1 && !this.id;
     this.empty.hidden = !!s || restoring;
     this.body.hidden = this.foot.hidden = !s;
     const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
@@ -2631,11 +2695,11 @@ function position() {
     cell.node.classList.toggle("zoomed", zoomed && i === active);
     const single = cells.length === 1;
     if (cell.zoom.hidden !== single) cell.zoom.hidden = single;
+    if (cell.split.hidden !== !canAddPane()) cell.split.hidden = !canAddPane();
     const name = zoomed ? "원래 크기로 복원" : "확대";
-    const tooltip = name + " (⌃⌥Enter)";
-    if (cell.zoom.title === tooltip) return;
+    if (cell.zoom.getAttribute("aria-label") === name) return;
     cell.zoom.setAttribute("aria-label", name);
-    cell.zoom.title = tooltip;
+    showKey(cell.zoom, "zoom");
     cell.zoom.replaceChildren(icon(zoomed ? "shrink" : "zoom"));
   });
   const shown = cells.filter((c) => !c.node.hidden);
@@ -2646,9 +2710,6 @@ function position() {
   const tree = zoomed ? 0 : boardTree(board);
   const left = shown[corner(tree, "left")].head;
   if (railButton.parentElement !== left) left.prepend(railButton);
-  const rightLayout = shown[corner(tree, "right")].layout;
-  if (!canAddPane()) addPaneButton.remove();
-  else if (addPaneButton.nextElementSibling !== rightLayout) rightLayout.before(addPaneButton);
   const min = minimum(tree);
   root.style.minWidth = min.width + "px";
   root.style.minHeight = min.height + "px";
@@ -2667,6 +2728,7 @@ function position() {
       followLayoutChange,
     );
   }
+  for (const cell of shown) cell.strip.fit();
   followLayoutChange();
 }
 function draw() {
@@ -2677,6 +2739,7 @@ function draw() {
   const samePanes = cells.length === board.slots.length;
   const added: Cell[] = [];
   const woken: Cell[] = [];
+  let before: Cell | undefined;
   cells = board.slots.map((id, index) => {
     let cell = Array.from(previous).find((c) => c.id === id);
     if (cell) previous.delete(cell);
@@ -2685,11 +2748,13 @@ function draw() {
       woken.push(cell);
     } else {
       cell = new Cell(index, id);
-      root.append(cell.node);
+      // Next to its neighbour, so that the Tab key goes through the panes as they are on screen.
+      if (before) before.node.after(cell.node);
+      else root.prepend(cell.node);
       added.push(cell);
     }
     if (cell.index !== index) cell.moveTo(index);
-    return cell;
+    return (before = cell);
   });
   for (const cell of previous) {
     const { id } = cell;

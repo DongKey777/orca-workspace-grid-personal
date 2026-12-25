@@ -52,21 +52,11 @@ const icons = {
   open: "M14 3h7v7m0-7L10 14m0-9H4v16h15v-7",
 };
 
-export function sessionMenu(
-  anchor: HTMLElement,
-  session: Session,
-  events: {
-    canRun: () => boolean;
-    pin: () => Promise<void>;
-    refresh: (id?: string) => Promise<void>;
-    notify: (message: string) => void;
-  },
-) {
+/** A small menu in the top layer. Fill `dialog`, then call `open` to show it below `anchor`. */
+export function popupMenu(anchor: HTMLElement, label: string) {
   if (document.querySelector("dialog[open]")) return;
-  const id = session.id;
   const dialog = el("dialog", "session-menu");
-  dialog.setAttribute("aria-label", title(session) + " 세션 메뉴");
-  const rect = anchor.getBoundingClientRect();
+  dialog.setAttribute("aria-label", label);
   function dismiss() {
     dialog.close();
     if (anchor.isConnected) anchor.focus({ preventScroll: true });
@@ -93,6 +83,33 @@ export function sessionMenu(
       choices[(i + (e.key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length]?.focus();
     }
   });
+  function open() {
+    const rect = anchor.getBoundingClientRect();
+    document.body.append(dialog);
+    dialog.showModal();
+    const { offsetWidth: width, offsetHeight: height } = dialog;
+    const left = Math.min(rect.right - width, innerWidth - width - 6);
+    const below = rect.bottom + height + 8 <= innerHeight;
+    dialog.style.left = Math.max(6, left) + "px";
+    dialog.style.top = Math.max(6, below ? rect.bottom + 3 : rect.top - height - 3) + "px";
+  }
+  return { dialog, dismiss, open };
+}
+
+export function sessionMenu(
+  anchor: HTMLElement,
+  session: Session,
+  events: {
+    canRun: () => boolean;
+    pin: () => Promise<void>;
+    refresh: (id?: string) => Promise<void>;
+    notify: (message: string) => void;
+  },
+) {
+  const id = session.id;
+  const menu = popupMenu(anchor, title(session) + " 세션 메뉴");
+  if (!menu) return;
+  const { dialog, dismiss } = menu;
   let pending = false;
   async function perform(kind: "open" | "create" | "rename" | "pin", name?: string) {
     if (pending || !dialog.open) return;
@@ -199,14 +216,7 @@ export function sessionMenu(
   add("새 채팅 · " + session.agent, "new", () => void perform("create"));
   add("채팅 이름 변경", "edit", rename);
   add(pinned.has(id) ? "Grid 고정 해제" : "Grid에 고정", "pin", () => void perform("pin"));
-  document.body.append(dialog);
-  dialog.showModal();
-  const width = dialog.offsetWidth,
-    height = dialog.offsetHeight;
-  dialog.style.left = Math.max(6, Math.min(rect.right - width, innerWidth - width - 6)) + "px";
-  dialog.style.top =
-    Math.max(6, rect.bottom + height + 8 <= innerHeight ? rect.bottom + 3 : rect.top - height - 3) +
-    "px";
+  menu.open();
 }
 
 export const sessionCss = `

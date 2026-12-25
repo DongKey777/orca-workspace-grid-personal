@@ -54,10 +54,11 @@ async function run() {
       await page.locator(".grid .pane").first().waitFor();
     };
     const pane = (i) => page.locator(`.grid .pane[data-slot="${i}"]`);
-    const plus = page.getByRole("button", { name: "분할 추가", exact: true });
+    const split = page.getByRole("button", { name: "오른쪽으로 나누기", exact: true });
+    const last = split.last();
     const checkHeader = async () => {
-      const controls = await plus.evaluate((button) =>
-        Array.from(button.closest(".pane-head").querySelectorAll("button"))
+      const controls = await last.evaluate((button) =>
+        Array.from(button.closest(".pane-head").querySelectorAll(":scope>button"))
           .slice(-3)
           .map((el) => ({
             label: el.getAttribute("aria-label"),
@@ -66,19 +67,19 @@ async function run() {
       );
       assert.deepEqual(
         controls.map((item) => item.label),
-        ["분할 추가", "분할 및 배치", "분할에서 빼기"],
+        ["오른쪽으로 나누기", "분할 및 배치", "분할에서 빼기"],
       );
       const [add, layout, close] = controls.map((item) => item.rect);
       assert.ok(add.right <= layout.left && (!close.width || layout.right <= close.left));
-      const last = close.width ? close : layout;
+      const end = close.width ? close : layout;
       const grid = await page.locator(".grid").boundingBox();
-      const right = grid.x + grid.width - last.right;
+      const right = grid.x + grid.width - end.right;
       const top = add.top - grid.y;
-      assert.ok(right >= 0 && right < last.width && top >= 0 && top < add.height);
+      assert.ok(right >= 0 && right < end.width && top >= 0 && top < add.height);
     };
     const add = async () => {
       await checkHeader();
-      await plus.click();
+      await last.click();
       await page.locator(".picker input:focus").waitFor();
     };
     const readLayout = () => page.evaluate((key) => JSON.parse(testGrid.storage[key]), key);
@@ -92,21 +93,24 @@ async function run() {
     await pane(2).locator(".compose textarea:focus").waitFor();
     assert.deepEqual((await readLayout()).slots, [...chats, "example-chat-2"]);
 
+    await page.setViewportSize({ width: 2200, height: 650 });
     await checkHeader();
     await pane(0).locator(".maximize").click();
+    assert.equal(await split.count(), 1);
+    await page.keyboard.press("Escape");
     for (let count = 3; count < 8; ++count) {
-      assert.equal(await plus.count(), 1, "add at " + count + " panes");
+      assert.equal(await split.count(), count, "every pane splits at " + count + " panes");
       await add();
       assert.equal(await page.locator(".grid .pane:visible").count(), count + 1);
       await page.keyboard.press("Escape");
       assert.equal(await pane(count).locator(".choose:focus").count(), 1);
     }
-    assert.equal(await plus.count(), 0);
+    assert.equal(await split.count(), 0);
     const full = [...chats, "example-chat-2", ...Array(5).fill(null)];
     assert.deepEqual((await readLayout()).slots, full);
     await pane(7).locator(".close").click();
     assert.deepEqual((await readLayout()).slots, full.slice(0, 7));
-    assert.equal(await plus.count(), 1);
+    assert.equal(await split.count(), 7);
     await checkHeader();
     assert.equal(await draft.inputValue(), "작성 중인 초안");
 
@@ -131,11 +135,13 @@ async function run() {
     assert.equal(await choices.count(), 8);
     await page.keyboard.press("8");
     assert.deepEqual((await readLayout()).slots, full);
-    assert.equal(await plus.count(), 0);
+    // The header has no room for the button at this width, but the board still decides.
+    const room = page.locator(".split:not([hidden])");
+    assert.equal(await room.count(), 0);
     await pane(7).locator(".layout-trigger").click();
     await page.keyboard.press("7");
     assert.deepEqual((await readLayout()).slots, full.slice(0, 7));
-    assert.equal(await plus.count(), 1);
+    assert.equal(await room.count(), 7);
     await pane(6).locator(".layout-trigger").click();
     await choices.last().click();
     assert.deepEqual((await readLayout()).slots, full);
@@ -144,8 +150,16 @@ async function run() {
     await mount([null]);
     await add();
     assert.deepEqual((await readLayout()).slots, [null, null]);
+    await page.setViewportSize({ width: 900, height: 650 });
+    await mount(chats);
+    await pane(0).locator(".maximize").click();
+    await split.click({ modifiers: ["Shift"] });
+    await page.keyboard.press("Escape");
+    assert.deepEqual((await readLayout()).slots, [chats[0], null, chats[1]]);
+    const [above, below, right] = await Promise.all([0, 1, 2].map((i) => pane(i).boundingBox()));
+    assert.ok(below.x === above.x && below.y > above.y && right.height > above.height);
     await mount([null], true);
-    assert.equal(await plus.count(), 0);
+    assert.equal(await split.count(), 0);
     assert.deepEqual(errors, []);
     console.log("PASS add a pane, keep existing chats and drafts, pick or cancel, respect limits");
   } finally {

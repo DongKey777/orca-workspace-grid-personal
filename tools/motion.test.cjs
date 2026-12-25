@@ -381,7 +381,7 @@ async function run() {
       last.querySelector(".maximize").click();
       last.querySelector(".maximize").click();
       last.querySelector(".close").click();
-      document.querySelector(".add-pane").click();
+      document.querySelector('.pane[data-slot="6"] .split').click();
       [...document.querySelectorAll(".picker .result")]
         .find((row) => row.querySelector(".picker-name").textContent === "Session 7")
         .click();

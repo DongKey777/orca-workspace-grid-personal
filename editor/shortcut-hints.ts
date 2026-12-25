@@ -79,6 +79,13 @@ export function showKey(
   host.dataset.hintKey = shortcuts[action].key;
 }
 
+/** Undoes `showKey` for a button that lost its key to another. The caller sets the tooltip. */
+export function clearKey(host: HTMLElement) {
+  host.removeAttribute("aria-keyshortcuts");
+  delete host.dataset.hint;
+  delete host.dataset.hintKey;
+}
+
 function line(frame: HTMLElement) {
   const bar = el("div", "hold-line");
   bar.setAttribute("aria-hidden", "true");

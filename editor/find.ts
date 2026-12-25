@@ -494,5 +494,5 @@ export const findCss = `
 .find-focus{outline:1px solid var(--accent);outline-offset:1px}
 ::highlight(grid-find-hit){background-color:light-dark(#fef1b4,#59481a)}
 ::highlight(grid-find-active){background-color:light-dark(#ffbc66,#965723);text-decoration:underline}
-@container(max-width:310px){.pane-head .find-trigger,.find-bar .icon{width:19px}}
+@container(max-width:310px){.find-bar .icon{width:19px}}
 `;

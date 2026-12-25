@@ -25,7 +25,7 @@ import { sessionTree, sortSidebarChats, type Project } from "./session-tree";
 import { showKey } from "./shortcut-hints";
 import type { Board } from "./sync";
 import { placeNames } from "./tabs";
-import { button, icon, sameSessionLabels, subtitle, title } from "./view";
+import { arrange, button, icon, sameSessionLabels, subtitle, title } from "./view";
 
 export function createRail(
   pick: (s: Session) => void,
@@ -287,21 +287,6 @@ export function createRail(
     dirty = false;
   }
 
-  function reconcile(parent: HTMLElement, children: HTMLElement[]) {
-    const keep = new Set<Element>(children);
-    let child = parent.firstElementChild;
-    while (child) {
-      const next = child.nextElementSibling;
-      if (!keep.has(child)) child.remove();
-      child = next;
-    }
-    child = parent.firstElementChild;
-    for (const item of children) {
-      if (item === child) child = child.nextElementSibling;
-      else parent.insertBefore(item, child);
-    }
-  }
-
   function flatSections(terms: string[]) {
     const sections = new Map<HTMLElement, Session[]>();
     for (const s of byPin(sessions, pinned)) {
@@ -329,10 +314,10 @@ export function createRail(
         show(item);
         elements.push(item.wrap);
       }
-      reconcile(group, elements);
+      arrange(group, elements);
     }
     for (const group of groups.values()) {
-      if (!sections.has(group)) reconcile(group, [group.firstElementChild as HTMLElement]);
+      if (!sections.has(group)) arrange(group, [group.firstElementChild as HTMLElement]);
     }
     return [...sections.keys()];
   }
@@ -393,7 +378,7 @@ export function createRail(
       const message = sessions.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
       if (empty.textContent !== message) empty.textContent = message;
     }
-    reconcile(list, sections.length ? sections : [empty]);
+    arrange(list, sections.length ? sections : [empty]);
     markSlots(true);
     list.scrollTop = top;
     if (focused && document.activeElement !== focused) {

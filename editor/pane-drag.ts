@@ -104,7 +104,7 @@ function showDrag(
     },
   );
   const tab = handle.getBoundingClientRect();
-  const offsetX = down.target === handle.parentElement ? tab.width / 2 : down.clientX - tab.left;
+  const offsetX = handle.contains(down.target as Node) ? down.clientX - tab.left : tab.width / 2;
   const offsetY = down.clientY - tab.top;
   const ghost = document.createElement("div");
   ghost.className = "grid-drag-tab";
@@ -205,10 +205,11 @@ function showDrag(
 }
 
 export function dragTitle(handle: HTMLButtonElement, owner: HTMLElement, actions: Actions) {
+  const head = handle.closest(".pane-head")!;
   let cancelPress: (() => void) | undefined;
   let ignoreClick = false;
   function afterDrag(event: MouseEvent) {
-    if (ignoreClick && event.detail && handle.parentElement?.contains(event.target as Node)) {
+    if (ignoreClick && event.detail && head.contains(event.target as Node)) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -220,7 +221,6 @@ export function dragTitle(handle: HTMLButtonElement, owner: HTMLElement, actions
     (down) => {
       if (cancelPress || !down.isPrimary || down.button !== 0) return;
       ignoreClick = false;
-      const head = handle.parentElement;
       const grab =
         down.target === head ? head : handle.contains(down.target as Node) ? handle : null;
       const root = owner.parentElement,

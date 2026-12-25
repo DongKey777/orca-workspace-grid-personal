@@ -230,14 +230,18 @@ async function run() {
     near((await area(3)).width, 1440);
     near((await area(3)).y, 450);
     await snap("whole-row");
-    assert.equal(await pane(2).locator(".add-pane").count(), 1);
     await move(0, 3, 0.45, 0.54, "center");
     near((await area(0)).width, 1440);
     near((await area(3)).x, 0);
-    await pane(2).locator(".add-pane").click();
+    await pane(2).locator(".split").click();
     await page.locator(".picker input:focus").waitFor();
     await page.keyboard.press("Escape");
-    near((await page.locator('.grid .pane[data-slot="4"]').boundingBox()).height, 900);
+    // The new pane joins the row of the one it was split from, and that row stays even.
+    const added = await page.locator(".grid .pane:has(.choose:focus)").boundingBox();
+    near(added.height, 450);
+    near(added.x, (await area(2)).x + (await area(2)).width);
+    near(added.width, 1440 / 4);
+    near((await area(2)).width, 1440 / 4);
     near((await area(0)).height, 450);
     await row(0);
     near((await area(0)).height, 900);
