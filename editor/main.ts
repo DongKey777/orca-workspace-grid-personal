@@ -1160,8 +1160,8 @@ class Cell {
     this.head.append(
       this.strip.node,
       this.add,
-      this.finder.button,
       this.zoom,
+      this.finder.button,
       this.split,
       this.layout,
       this.remove,
