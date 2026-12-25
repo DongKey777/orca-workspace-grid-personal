@@ -26,6 +26,45 @@ export function createPacer(now = () => performance.now(), sleep = pause) {
 }
 export const requestSlot = createPacer();
 
+/** For messages outside that pace: `burst` at once, then one per `interval` ms. */
+export function limiter(burst: number, interval: number) {
+  let spent = 0;
+  // Returns 0 when `count` messages may go out now and leave `keep`, else how long to wait.
+  return (count = 1, keep = 0) => {
+    const now = performance.now();
+    const next = Math.max(spent, now) + count * interval;
+    const wait = Math.max(0, next + (keep - burst) * interval - now);
+    if (!wait) spent = next;
+    return wait;
+  };
+}
+
+/**
+ * For reports that can change faster than Orca takes them. What `spare` lets through goes out at
+ * once. Otherwise the newest one waits for a slot, ahead of any read asked for later.
+ */
+export function createLatest(spare?: () => number, slot: () => Promise<void> = requestSlot) {
+  let next: (() => void) | undefined;
+  function run() {
+    const newest = next;
+    next = undefined;
+    newest?.();
+  }
+  return {
+    send(report: () => void) {
+      const waiting = !!next;
+      next = report;
+      if (waiting) return;
+      if (spare?.() === 0) run();
+      else void slot().then(run);
+    },
+    now(report: () => void) {
+      next = report;
+      run();
+    },
+  };
+}
+
 export function errorCode(error: unknown) {
   const failure = error as { code?: string; message?: string } | undefined;
   // Orca wraps worker codes outside its panel allowlist in action_failed.

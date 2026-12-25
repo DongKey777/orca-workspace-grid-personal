@@ -1,5 +1,5 @@
 import { assert, test } from "orca/testing";
-import { createPacer, errorCode, readWithRetry } from "./requests";
+import { createLatest, createPacer, errorCode, readWithRetry } from "./requests";
 import { describeError } from "./protocol";
 
 test("six busy chats leave room for file and send actions in every 10-second window", async () => {
@@ -148,4 +148,33 @@ test("unrelated failures do not report a CLI outage", () => {
     { code: "rate_limited" },
   ])
     assert.ok(!/CLI|연결할 수/.test(describeError(e)));
+});
+
+test("only the newest of a quick series of reports goes out, and leaving the screen does not wait", async () => {
+  const admit: (() => void)[] = [];
+  const slot = () => new Promise<void>((resolve) => admit.push(resolve));
+  const latest = createLatest(undefined, slot);
+  const sent: string[] = [];
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  for (const id of ["a", "b", "c"]) latest.send(() => sent.push(id));
+  assert.equal(admit.length, 1);
+  admit[0]();
+  await settle();
+  assert.deepEqual(sent, ["c"]);
+
+  latest.send(() => sent.push("late"));
+  latest.now(() => sent.push("gone"));
+  latest.send(() => sent.push("back"));
+  admit.slice(1).forEach((open) => open());
+  await settle();
+  assert.deepEqual(sent, ["c", "gone", "back"]);
+
+  const waits = [0, 500];
+  const first = createLatest(() => waits.shift()!, slot);
+  first.send(() => sent.push("at once"));
+  first.send(() => sent.push("too soon"));
+  assert.equal(sent.at(-1), "at once");
+  admit.at(-1)!();
+  await settle();
+  assert.equal(sent.at(-1), "too soon");
 });

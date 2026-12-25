@@ -22,6 +22,9 @@ import { element as el } from "./markdown";
 import { label } from "./picker";
 import { statusLabel, type Session, type WorkspaceInfo } from "./protocol";
 import { sessionTree, sortSidebarChats, type Project } from "./session-tree";
+import { showKey } from "./shortcut-hints";
+import type { Board } from "./sync";
+import { placeNames } from "./tabs";
 import { button, icon, sameSessionLabels, subtitle, title } from "./view";
 
 export function createRail(
@@ -29,6 +32,7 @@ export function createRail(
   close: () => void,
   refresh: (id?: string) => Promise<void>,
   sessionFor: (id: string) => Session | undefined,
+  removed: { available: () => boolean; restore: () => void },
 ) {
   const node = el("aside", "session-rail");
   node.setAttribute("aria-label", "그리드 세션");
@@ -38,12 +42,14 @@ export function createRail(
   const targetText = document.createTextNode("");
   target.append(targetText);
   const collapse = button("세션 목록 접기", "icon", "close");
+  showKey(collapse, "session-list");
   collapse.onclick = close;
-  const reopenButton = button("최근에 뺀 채팅 다시 열기 (⌘⇧T)", "icon rail-reopen");
+  const reopenButton = button("최근에 뺀 채팅 다시 열기", "icon rail-reopen");
+  showKey(reopenButton, "restore");
   reopenButton.replaceChildren(glyph("M3 12a9 9 0 1 1 3 7M3 5v7h6M12 7v5l4 2"));
   reopenButton.hidden = true;
   reopenButton.onclick = (e) => {
-    if (e.isTrusted) reopen();
+    if (e.isTrusted) removed.restore();
   };
   header.append(icon("grid"), el("span", "", "그리드"), target, reopenButton, collapse);
   const field = el("div", "rail-search");
@@ -75,7 +81,7 @@ export function createRail(
   const ages = new Map<string, HTMLElement>();
   const collapsed = branchFolds();
   const temporary = new Set<string>();
-  let slots: (string | null)[] = [];
+  let board: Board = { version: 1, slots: [], splits: {} };
   let active = 0;
   let writable = false;
   type Row = ReturnType<typeof makeRow>;
@@ -93,30 +99,9 @@ export function createRail(
   let dirty = true;
   let loadingPins = true;
   let pinning = Promise.resolve();
-  const removed: string[] = [];
-  function remember(id: string) {
-    const index = removed.indexOf(id);
-    if (index >= 0) removed.splice(index, 1);
-    removed.unshift(id);
-    if (removed.length > 32) removed.pop();
-  }
-  function recoverable() {
-    for (const id of removed) {
-      if (!slots.includes(id)) {
-        const s = sessionFor(id);
-        if (s) return s;
-      }
-    }
-  }
   function busy() {
-    const id = slots[active];
+    const id = board.slots[active];
     return !!id && sending.has(id);
-  }
-  function reopen() {
-    const s = recoverable();
-    if (!s || !writable || busy()) return false;
-    pick(s);
-    return true;
   }
   function refreshPins(value: unknown) {
     pinned.clear();
@@ -149,18 +134,17 @@ export function createRail(
   function markSlots(redraw = false) {
     const text = active + 1 + "번 칸";
     if (targetText.data !== text) targetText.data = text;
-    const unavailable = !recoverable();
+    const unavailable = !removed.available();
     const blocked = busy();
     if (reopenButton.hidden !== unavailable) reopenButton.hidden = unavailable;
-    const locked = !writable || blocked;
-    if (reopenButton.disabled !== locked) reopenButton.disabled = locked;
+    if (reopenButton.disabled !== !writable) reopenButton.disabled = !writable;
+    const places = placeNames(board, active);
     function markRow({ id, row, mark, markText, more }: Row) {
-      const index = slots.indexOf(id);
-      const unassigned = index < 0;
-      const current = !unassigned && index === active;
+      const marker = places.get(id) ?? "";
+      const unassigned = !marker;
+      const current = id === board.slots[active];
       const disabled = !writable || (blocked && unassigned);
       const menuDisabled = !writable || sending.has(id);
-      const marker = unassigned ? "" : current ? "현재" : index + 1 + "번 칸";
       if (row.ariaCurrent !== String(current)) row.ariaCurrent = String(current);
       if (row.disabled !== disabled) row.disabled = disabled;
       if (more.disabled !== menuDisabled) more.disabled = menuDisabled;
@@ -168,8 +152,7 @@ export function createRail(
       if (markText.data !== marker) markText.data = marker;
     }
 
-    const next = new Set(sending);
-    for (const id of slots) if (id) next.add(id);
+    const next = new Set([...sending, ...places.keys()]);
     const nextMode = !writable ? "readonly" : blocked ? "busy" : "ready";
     if (redraw || mode !== nextMode) visible.forEach(markRow);
     else {
@@ -207,7 +190,7 @@ export function createRail(
       if (!s || !writable || sending.has(id)) return;
       const key = workspaceGroup(s);
       const index = active,
-        prior = slots[active];
+        prior = board.slots[active];
       const canRun = () => {
         const next = sessionFor(id);
         return (
@@ -228,9 +211,9 @@ export function createRail(
         },
         notify,
         refresh: async (created) => {
-          const replace = created && index === active && slots[active] === prior && !busy();
+          const replace = created && index === active && board.slots[active] === prior && !busy();
           await refresh(replace ? created : undefined);
-          if (created && !slots.includes(created))
+          if (created && !placeNames(board, active).has(created))
             notify("새 채팅을 만들었어요. 세션 목록에서 선택하세요.");
         },
       });
@@ -462,7 +445,7 @@ export function createRail(
 
   function update(
     next: Session[],
-    selected: (string | null)[],
+    open: Board,
     index: number,
     enabled: boolean,
     incomplete = false,
@@ -505,14 +488,14 @@ export function createRail(
     }
     worktrees = catalogue;
     sessions = next;
-    slots = selected;
+    board = open;
     active = index;
     writable = enabled;
     if (node.hidden) return;
     if (dirty) draw(false, projected);
     else markSlots();
   }
-  return { node, search, update, remember, reopen };
+  return { node, search, update };
 }
 
 export const railCss =

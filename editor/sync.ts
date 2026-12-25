@@ -1,5 +1,6 @@
 import { legacyRows, validSplits } from "./layout";
 import { boardTree, weights, type Board, type Slot } from "./board";
+import { limiter } from "./requests";
 import { normalize } from "./tabs";
 import { MAX_PANES, readTile, type Tile, type Part } from "./tiling";
 export type { Board, Slot } from "./board";
@@ -143,29 +144,15 @@ type Link = {
 const links = new WeakMap<object, Link>();
 function linkOf(store: object) {
   let link = links.get(store);
-  if (!link) links.set(store, (link = { known: new Map(), hold: limiter() }));
+  // requests.ts leaves 28 of Orca's 120 frame messages per 10 s for storage and interaction. The
+  // layout takes at most 26 of them.
+  if (!link) links.set(store, (link = { known: new Map(), hold: limiter(16, 1000) }));
   return link;
 }
 function learn({ known }: Link, key: string, raw: unknown, tabs: unknown) {
   known.set(key, String(raw));
   if (readTabs(tabs)) known.set(tabsKey(key), String(tabs));
   else known.delete(tabsKey(key));
-}
-
-// requests.ts leaves 28 of Orca's 120 frame messages per 10 s for storage and interaction. The
-// layout takes at most 26 of them: sixteen at once, then one per second.
-function limiter() {
-  const burst = 16;
-  const interval = 1000;
-  let spent = 0;
-  // Returns 0 when `count` messages may go out now and leave `keep`, else how long to wait.
-  return (count: number, keep = 0) => {
-    const now = performance.now();
-    const next = Math.max(spent, now) + count * interval;
-    const wait = Math.max(0, next + (keep - burst) * interval - now);
-    if (!wait) spent = next;
-    return wait;
-  };
 }
 
 export function followLayout(

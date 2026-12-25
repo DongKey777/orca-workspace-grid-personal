@@ -133,7 +133,7 @@ async function openInventory(page, source) {
   assert.deepEqual(await counts(), [2, 1, 8]);
   await page.clock.runFor(1100);
   await page.evaluate(() => {
-    document.querySelector('.rail-head button[title="세션 목록 접기"]').click();
+    document.querySelector('.rail-head button[aria-label="세션 목록 접기"]').click();
     choices.hold = true;
     choices.sessions[0].title = "Renamed";
     document.querySelector(".grid-toggle").click();

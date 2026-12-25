@@ -52,7 +52,8 @@ async function run() {
         actions = [],
         sending = new Set();
       let pins = "",
-        closed = 0;
+        closed = 0,
+        taken = false;
       window.orca = {
         storage: {
           get: async () => pins,
@@ -72,6 +73,7 @@ async function run() {
         () => closed++,
         async () => {},
         (id) => sessions.find((s) => s.id === id),
+        { available: () => taken, restore: () => actions.push("restore") },
       );
       document.body.append(rail.node);
       const sessions = Array.from({ length: 12 }, (_, i) => ({
@@ -87,7 +89,15 @@ async function run() {
       }));
       const slots = [sessions[0].id, sessions[1].id];
       const update = (active = 0, enabled = true, partial = false) =>
-        rail.update(sessions.slice(), slots, active, enabled, partial, sending);
+        rail.update(
+          sessions.slice(),
+          { version: 1, slots, splits: {}, groups: testRail?.groups },
+          active,
+          enabled,
+          partial,
+          sending,
+        );
+      window.testRail = undefined;
       update();
       await new Promise((resolve) => setTimeout(resolve, 0));
       const rows = () => Array.from(document.querySelectorAll(".rail-session"));
@@ -121,6 +131,7 @@ async function run() {
         more,
         changes,
         closed: () => closed,
+        take: () => (taken = true),
       };
     });
     const unchanged = await page.evaluate(() => {
@@ -183,16 +194,31 @@ async function run() {
         !initial[2].disabled && !more(1).disabled && !document.querySelector(".rail-notice").hidden,
         "writable and partial",
       );
-      rail.remember(slots.pop());
+      const reopen = document.querySelector(".rail-reopen");
+      check(reopen.hidden, "nothing to bring back yet");
+      testRail.groups = [["session-3", slots[1], "session-4"]];
       update();
-      check(initial[1].querySelector(".rail-mark").hidden, "removed slot mark");
       check(
-        rail.reopen() &&
-          picks.at(-1).id === "session-1" &&
-          document.querySelector(".rail-notice").hidden,
-        "reopen and partial reset",
+        initial[3].querySelector(".rail-mark").textContent === "2번 칸 탭" &&
+          initial[1].querySelector(".rail-mark").textContent === "2번 칸" &&
+          initial[3].ariaCurrent === "false",
+        "tabs behind the shown one",
       );
+      sending.add(slots[0]);
+      update();
+      check(!initial[3].disabled && initial[5].disabled, "a tab opens while another chat sends");
+      sending.clear();
+      slots.pop();
+      testRail.take();
+      update();
+      check(
+        [1, 3, 4].every((i) => initial[i].querySelector(".rail-mark").hidden),
+        "removed slot marks",
+      );
+      check(!reopen.hidden && document.querySelector(".rail-notice").hidden, "partial reset");
     });
+    await page.getByRole("button", { name: "최근에 뺀 채팅 다시 열기" }).click();
+    assert.deepEqual(await page.evaluate(() => testRail.actions.splice(0)), ["restore"]);
     const search = page.getByRole("textbox");
     await search.fill("beta 8");
     assert.equal(await page.locator(".rail-session").count(), 1);
@@ -328,7 +354,15 @@ async function run() {
         });
       slots[0] = "session-build";
       testRail.render = () =>
-        rail.update(sessions.slice(), slots, 0, true, false, sending, testRail.worktrees);
+        rail.update(
+          sessions.slice(),
+          { version: 1, slots, splits: {} },
+          0,
+          true,
+          false,
+          sending,
+          testRail.worktrees,
+        );
       testRail.render();
     });
     const childToggle = page.getByRole("button", { name: /^하위 워크스페이스 1개/ });
