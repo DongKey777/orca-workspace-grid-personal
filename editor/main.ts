@@ -2765,14 +2765,14 @@ function syncVisibility() {
   }
 }
 function updateBlockReason() {
-  const cell = cells.find((c) => hasDraft(c.draft) || c.input.value);
-  const id = pendingQuestionSession() ?? draftFor.pendingSession() ?? cell?.id;
-  if (id) {
-    const chat = lookup.get(id);
-    return (chat ? title(chat) : id) + " 채팅에 보내지 않은 내용이 있어요.";
-  }
+  // Grid hides the composer of a chat that left the list, so nothing in it can be sent, cleared or finished.
+  // Its text is backed up before the update; attachments and question answers are not. A failed poll keeps the last list.
+  const listed = (id: string | null) => !!id && lookup.has(id);
+  const cell = cells.find((c) => listed(c.id) && (hasDraft(c.draft) || c.input.value));
+  const chat = lookup.get(pendingQuestionSession(listed) ?? draftFor.pendingSession(listed) ?? cell?.id ?? "");
+  if (chat) return title(chat) + " 채팅에 보내지 않은 내용이 있어요.";
   if (filesPane.hasPendingChanges()) return "편집 중인 파일을 먼저 저장해 주세요.";
-  if (cell || !canReceiveLayout() || cells.some((c) =>
+  if (!canReceiveLayout() || cells.some((c) => listed(c.id) &&
     (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
     return "진행 중인 작업을 먼저 마쳐 주세요.";
 }

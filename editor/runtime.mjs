@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 8d97a011148754ba1fb5acd7c300fae28f7c6890c4d5f9ade036888b0b487300
-// Payload SHA-256 bd2750604b226d0ce93f6014c32032204761f6d040508186dc605d2fb470c7a3
+// Sources SHA-256 61a1c35b719c03a6c604edc3e2c948c6cb9be8beb285f5da3991da0709fc1c60
+// Payload SHA-256 fc1fc8f528e1efc89b74735c768829ede7fab3dad1410dee6760b68fa1127a42
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -6827,8 +6827,8 @@ function createDraftStore() {
     return draft;
   };
   return Object.assign(get, {
-    pendingSession() {
-      for (const [id, draft] of latest) if (hasDraft(draft)) return id;
+    pendingSession(listed) {
+      for (const [id, draft] of latest) if (hasDraft(draft) && listed(id)) return id;
     },
     all: () => conversations.values()
   });
@@ -7609,8 +7609,8 @@ function answerValues(form, questions) {
 function hasUnsentAnswer(form) {
   return !form.closed && form.choices.some((choice, index) => choice.text !== form.initial[index] || choice.selected.length || choice.files?.length);
 }
-function pendingQuestionSession() {
-  for (const form of draftForms.values()) if (hasUnsentAnswer(form)) return form.owner;
+function pendingQuestionSession(listed) {
+  for (const form of draftForms.values()) if (hasUnsentAnswer(form) && listed(form.owner)) return form.owner;
 }
 function closeQuestions(owner, activeKey) {
   for (const [key2, form] of draftForms) {
@@ -16040,14 +16040,12 @@ function syncVisibility() {
   }
 }
 function updateBlockReason() {
-  const cell = cells2.find((c) => hasDraft(c.draft) || c.input.value);
-  const id = pendingQuestionSession() ?? draftFor.pendingSession() ?? cell?.id;
-  if (id) {
-    const chat = lookup.get(id);
-    return (chat ? title(chat) : id) + " 채팅에 보내지 않은 내용이 있어요.";
-  }
+  const listed = (id) => !!id && lookup.has(id);
+  const cell = cells2.find((c) => listed(c.id) && (hasDraft(c.draft) || c.input.value));
+  const chat = lookup.get(pendingQuestionSession(listed) ?? draftFor.pendingSession(listed) ?? cell?.id ?? "");
+  if (chat) return title(chat) + " 채팅에 보내지 않은 내용이 있어요.";
   if (filesPane.hasPendingChanges()) return "편집 중인 파일을 먼저 저장해 주세요.";
-  if (cell || !canReceiveLayout() || cells2.some((c) => (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
+  if (!canReceiveLayout() || cells2.some((c) => listed(c.id) && (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
     return "진행 중인 작업을 먼저 마쳐 주세요.";
 }
 var checkUpdate = updateNotice(frame, updateBlockReason, async () => {

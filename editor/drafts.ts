@@ -33,8 +33,8 @@ export function createDraftStore() {
     return draft;
   };
   return Object.assign(get, {
-    pendingSession() {
-      for (const [id, draft] of latest) if (hasDraft(draft)) return id;
+    pendingSession(listed: (id: string) => boolean) {
+      for (const [id, draft] of latest) if (hasDraft(draft) && listed(id)) return id;
     },
     all: () => conversations.values(),
   });

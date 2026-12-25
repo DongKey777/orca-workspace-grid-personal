@@ -1820,6 +1820,42 @@ async function run() {
     assert.deepEqual(await actions(), [{ action: "install", version: "0.18.31" }]);
     console.log("PASS update notice, hidden attachment and answer, input lock and lost worker reply");
 
+    // A paired server keeps Orca's list partial for good, so a partial list must not hold the update either.
+    for (const left of ["draft", "work"]) {
+      await mount({ seen: true, release: "0.18.31" });
+      await update.waitFor();
+      await page.evaluate((working) => {
+        testGrid.working = working;
+        const original = orca.plugin.request;
+        orca.plugin.request = async (method, args) => {
+          const result = await original(method, args);
+          if (method !== "grid.list") return result;
+          if (testGrid.offline) throw Error("offline");
+          const sessions = result.sessions.filter((s) => !testGrid.closed || s.title !== "Second");
+          return { sessions, partial: true };
+        };
+      }, left === "work");
+      await at('[data-slot="0"] .pick').click();
+      await at(".picker .result").filter({ hasText: "Second" }).click();
+      if (left === "draft") await input.fill("닫힌 채팅의 초안");
+      else await updatePane.getByText("README 초안").waitFor();
+      const blocked = left === "draft" ? /Second 채팅에 보내지 않은 내용/ : /진행 중인 작업/;
+      await page.evaluate(() => { testGrid.offline = true; });
+      await at(".status .icon").waitFor({ timeout: 10000 });
+      await update.locator(".apply").click();
+      assert.match(await update.textContent(), blocked);
+      await page.evaluate(() => { testGrid.offline = false; testGrid.closed = true; });
+      await at(".status .icon").click();
+      await input.waitFor({ state: "hidden" });
+      await update.locator(".apply").click();
+      await update.waitFor({ state: "hidden" });
+      assert.deepEqual(await actions(), [{ action: "install", version: "0.18.31" }]);
+      if (left === "draft")
+        assert.ok(await page.evaluate(() => Object.values(testGrid.backups).some((b) =>
+          b.content && new TextDecoder().decode(Uint8Array.from(atob(b.content), (c) => c.charCodeAt(0))).includes("닫힌 채팅의 초안"))));
+    }
+    console.log("PASS a closed chat's draft or unfinished turn does not hold the update");
+
     await mount({ seen: true, release: "0.18.31" });
     await update.waitFor();
     await at('[data-slot="0"] .pick').click();

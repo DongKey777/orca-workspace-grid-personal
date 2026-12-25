@@ -56,8 +56,8 @@ function hasUnsentAnswer(form: Form) {
     choice.text !== form.initial[index] || choice.selected.length || choice.files?.length);
 }
 
-export function pendingQuestionSession() {
-  for (const form of draftForms.values()) if (hasUnsentAnswer(form)) return form.owner;
+export function pendingQuestionSession(listed: (id: string | null) => boolean) {
+  for (const form of draftForms.values()) if (hasUnsentAnswer(form) && listed(form.owner)) return form.owner;
 }
 
 // Keep the answer. A late rejection can bring the same question back.
