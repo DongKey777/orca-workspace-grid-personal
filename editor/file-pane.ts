@@ -243,8 +243,8 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     })();
     return loading;
   }
-  async function flush() {
-    await Promise.all(documents.map((tab) => tab.flush()));
+  async function flush(requireSuccess = false) {
+    await Promise.all(documents.map((tab) => tab.flush(requireSuccess)));
   }
   function resume(id: string, scope: string) {
     scopes.set(id, scope);
@@ -848,6 +848,7 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
     restore,
     resume,
     flush,
+    hasPendingChanges: () => documents.some((tab) => dirty(tab) || busy(tab)),
     dispose() {
       disposed = true;
       mountController?.abort();

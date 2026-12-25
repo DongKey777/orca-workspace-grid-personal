@@ -155,13 +155,14 @@ export class FileRecovery {
     }
   }
 
-  async flush() {
+  async flush(requireSuccess = false) {
     if (!this.available) return;
     const seq = this.sequence;
     try {
       await this.box.flush();
     } catch (err) {
       this.failed(seq, err);
+      if (requireSuccess) throw err;
     }
   }
 }

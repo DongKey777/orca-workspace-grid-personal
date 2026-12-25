@@ -20,6 +20,14 @@ function installedCli(home) {
   throw failure("unavailable");
 }
 
+// These codes, like a missing reply, leave open whether Orca is still installing.
+const unansweredUpdate = ["runtime_timeout", "runtime_unavailable", "invalid_runtime_response"];
+
+function updateError(error, code) {
+  if (code === "approval_required") return code;
+  return !code || unansweredUpdate.includes(code) ? cliError(error, code) : "update_failed";
+}
+
 function cliError(error, code) {
   if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "too_large";
   if (error?.killed || code === "runtime_timeout") return "timeout";
@@ -83,11 +91,12 @@ function execute(args, signal) {
   const profile = process.env.ORCA_USER_DATA_PATH;
   if (!profile || !isAbsolute(profile) || !isAbsolute(home)) throw failure("unavailable");
   const file = installedCli(home);
+  const updating = args[0] === "plugin" && args[1] === "update";
   const options = {
     cwd: home,
     shell: false,
     maxBuffer: 12 * 1024 * 1024,
-    timeout: 12000,
+    timeout: updating ? 610000 : 12000,
     signal,
     env: {
       HOME: home,
@@ -114,7 +123,8 @@ function execute(args, signal) {
         error?.code === 2 &&
         response?.result?.status === "timed_out";
       if ((error && !pendingTurn) || response?.ok !== true || !response.result) {
-        reject(failure(cliError(error, response?.error?.code)));
+        const code = response?.error?.code;
+        reject(failure((updating ? updateError : cliError)(error, code)));
       } else {
         resolve(
           args[0] === "agent" && args[1] === "list"

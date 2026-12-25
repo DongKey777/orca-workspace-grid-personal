@@ -7,6 +7,7 @@ import { createQuiet, quietJournal } from "./quiet.mjs";
 import { readWorktrees, runCLI, runLocalOrca } from "./cli.mjs";
 import { createWorktreeCatalog } from "./worktree-catalog.mjs";
 import { createLive } from "./stream.mjs";
+import { createUpdates } from "./update.mjs";
 import { createNavigation } from "./navigation.mjs";
 let live;
 let navigation;
@@ -34,6 +35,7 @@ export default function activate(orca) {
   orca.panels.handle("grid.imageCache", retention.request);
   navigation = createNavigation(orca);
   navigation.register();
+  orca.panels.handle("grid.update", createUpdates(orca.storage));
   live = createLive(orca);
   const grid = createGrid(
     runCLI,
