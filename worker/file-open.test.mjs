@@ -36,6 +36,13 @@ const leaf = [
   h.slice(20, 32),
 ].join("-");
 
+async function workspaceChunk(root, selector, args) {
+  assert.equal(args.worktree, selector);
+  const data = await readFile(join(root, args.relativePath));
+  const part = data.subarray(args.offset, args.offset + args.length);
+  return { contentBase64: part.toString("base64"), bytesRead: part.length, eof: args.offset + part.length >= data.length };
+}
+
 async function fixture(run, mode = "git") {
   const base = await realpath(await mkdtemp(join(tmpdir(), "grid-files-")));
   try {
@@ -61,6 +68,11 @@ async function fixture(run, mode = "git") {
     const result = { opened: true, worktree: worktreeId, browserPageId: "page-a" };
     const native = async (owner, method, args) => {
       assert.equal(owner, "runtime");
+      if (method === "files.readChunk") {
+        const selector = worktree.identity ? "identity:" + worktree.identity.key : "id:" + worktree.id;
+        const chunk = await workspaceChunk(root, selector, args);
+        return result.onReadChunk ? result.onReadChunk(chunk, args) : chunk;
+      }
       if (method === "files.writeIfUnchanged") {
         calls.push(["write", args]);
         return result.write(args);
@@ -609,6 +621,38 @@ test("side previews return UTF-8 text, relative path and position without openin
     assert.ok(calls.every(([command]) => command === "worktree"));
   }, "instance"));
 
+test("Orca 1.4.310 and 1.4.311 chunks preserve split Korean text, BOM and CRLF", () =>
+  fixture(async ({ root, open, result }) => {
+    const path = join(root, "two-parts.md");
+    const boundary = 192 * 1024;
+    const text = "x".repeat(boundary - 4) + "한글\r\n";
+    const original = "\uFEFF" + text;
+    await writeFile(path, original);
+    for (const metadata of [{}, { size: Buffer.byteLength(original), ctime: 10, mtime: 11 }]) {
+      const offsets = [];
+      result.onReadChunk = (chunk, args) => {
+        offsets.push(args.offset);
+        return { ...chunk, ...metadata };
+      };
+      assert.equal((await open("two-parts.md", { destination: "side" })).text, text);
+      assert.deepEqual(offsets, [0, boundary]);
+    }
+  }));
+
+test("a preview stops when a workspace file changes during a chunked read", () =>
+  fixture(async ({ root, open, result }) => {
+    const path = join(root, "changes.txt");
+    const size = 220000;
+    await writeFile(path, "a".repeat(size));
+    result.onReadChunk = async (chunk, { offset }) => {
+      if (offset === 0) await writeFile(path, "b".repeat(size));
+      return chunk;
+    };
+    await assert.rejects(open("changes.txt", { destination: "side" }), /file_unavailable/);
+    result.onReadChunk = (chunk, { offset }) => ({ ...chunk, size, mtime: offset, ctime: 42 });
+    await assert.rejects(open("changes.txt", { destination: "side" }), /file_unavailable/);
+  }));
+
 test("side preview identifies raster bytes, rejects binary and bounds decoded dimensions", () =>
   fixture(async ({ root, action, calls }) => {
     const content =
@@ -1027,6 +1071,7 @@ function outsideChange(run) {
     const native = async (_, method, args) => {
       if (method === "agentSession.history") return { ok: true, page };
       if (method === "agentSession.item") return { item: records.get(args.itemId) };
+      if (method === "files.readChunk") return workspaceChunk(folder, "id:" + owner.id, args);
       assert.equal(method, "files.writeIfUnchanged");
       assert.equal(args.worktree, "id:" + owner.id);
       assert.equal(args.relativePath, "설계 사례.md");
@@ -1244,6 +1289,7 @@ async function outsideLinks(run) {
       pdf = join(remote, "자료 (최종).pdf");
     const outside = join(base, "외부 파일.md");
     const neighbor = join(remote, "neighbor.md");
+    await writeFile(join(root, "자료 (최종).md"), "다른 워크트리의 같은 이름");
     await writeFile(doc, "# First");
     await writeFile(html, "<h1>Two</h1>" + " ".repeat(2800000));
     await writeFile(pdf, "%PDF-1.7\n");
@@ -1277,6 +1323,7 @@ async function outsideLinks(run) {
     const env = { owner, source: worktree, readonly: false };
     const native = async (_, method, args) => {
       calls.push(method);
+      if (method === "files.readChunk") return workspaceChunk(remote, "id:" + owner.id, args);
       if (method === "agentSession.history") return { ok: true, page };
       if (method === "agentSession.item")
         return { item: args.itemId === item.itemId ? item : undefined };
@@ -1426,6 +1473,38 @@ test("Markdown, large HTML and PDF in a chat resolve through Orca to their own w
       "%PDF-1.7\n",
     );
   }));
+
+test("a draft under .git opens for editing and launches like any other document", async () => {
+  const draft = ".git/local-drafts/PR 초안.md";
+  const write = async (root) => {
+    const path = join(root, draft);
+    await mkdir(join(root, ".git/local-drafts"), { recursive: true });
+    await writeFile(path, "# 초안");
+    return path;
+  };
+  await fixture(async ({ root, action, calls, grid, scope }) => {
+    const path = await write(root);
+    const side = (href) =>
+      grid.openFile({ id, scope, href, destination: "side" }, undefined, "panel");
+    const file = await side(draft);
+    assert.equal(file.text, "# 초안");
+    assert.ok(file.revision);
+    await action("system", draft);
+    assert.deepEqual(calls.at(-1), ["launch", path]);
+    await writeFile(join(root, ".git-credentials"), "private");
+    assert.equal((await side(".git-credentials")).reason, "private");
+  });
+  await outsideLinks(async ({ open, owner, item, grid, panel }) => {
+    const path = await write(owner.path);
+    item.revision++;
+    item.body.blocks[0].text = "[초안](" + path + ")";
+    await grid.read({ id }, undefined, panel);
+    const file = await open(path);
+    assert.equal(file.text, "# 초안");
+    assert.ok(file.revision);
+    assert.equal((await open(path, "info")).system, true);
+  });
+});
 
 test("a file outside all projects uses the host grant only inside the worker", () =>
   outsideLinks(async ({ open, outside, save, writes, env }) => {

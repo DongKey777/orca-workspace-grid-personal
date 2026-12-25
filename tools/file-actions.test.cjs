@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { existsSync } = require("node:fs");
-const { copyFile, realpath, writeFile, mkdir, mkdtemp, rm } = require("node:fs/promises");
+const { copyFile, readFile, realpath, writeFile, mkdir, mkdtemp, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { randomUUID } = require("node:crypto");
@@ -87,6 +87,16 @@ async function run() {
               blocks: [{ type: "text", text: entry.text }],
             },
           },
+        };
+      }
+      if (method === "files.readChunk") {
+        assert.equal(args.worktree, "id:" + worktreeId);
+        const file = await readFile(join(root, args.relativePath));
+        const part = file.subarray(args.offset, args.offset + args.length);
+        return {
+          contentBase64: part.toString("base64"),
+          bytesRead: part.length,
+          eof: args.offset + part.length >= file.length,
         };
       }
       if (method === "files.resolveTerminalPath") {

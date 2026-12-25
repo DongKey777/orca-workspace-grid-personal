@@ -535,7 +535,13 @@ export async function readChatSide(input, signal, targetFor, native, cli, caller
       selector,
       runtimeId,
     ];
-  const snapshot = await readSideFile(target, signal, grant).catch((error) => {
+  // Absolute artifacts have a separate host grant and no workspace-relative address.
+  const readChunk = artifact
+    ? undefined
+    : (offset, length) => native(
+        runtimeId, "files.readChunk", { worktree: selector, relativePath: name, offset, length }, signal,
+      );
+  const snapshot = await readSideFile(target, signal, grant, { readChunk }).catch((error) => {
     check(signal);
     fileError(error);
   });
