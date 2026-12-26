@@ -1434,7 +1434,7 @@ class Cell {
         if (top > this.previousTop) this.resumeFollowing();
         else this.following = !this.olderRequest;
       } else if (top < this.previousTop) this.following = false;
-      const atBottom = gap < 48 && this.unreadFrom === undefined;
+      const atBottom = gap < 48 && (this.following || this.unreadFrom === undefined);
       if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
       if (this.historyStatus.hidden && !this.following && top < this.previousTop && top < 600)
         void this.fetchOlder();
