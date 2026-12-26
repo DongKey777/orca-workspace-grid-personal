@@ -434,10 +434,8 @@ function giveFocus(index: number) {
   if (compact.matches && !rail.node.hidden) showRail(false);
   c.node.scrollIntoView({ block: "nearest", inline: "nearest" });
   wantFocus = undefined;
-  // A board that cannot be written and a chat that is sending have no composer to type in.
-  const spare = !c.change.disabled ? c.change : c.body.hidden ? c.layout : c.stream;
   if (!c.id || !lookup.has(c.id)) {
-    spare.focus({ preventScroll: true });
+    (c.change.disabled ? c.layout : c.change).focus({ preventScroll: true });
     return;
   }
   if (c.questions.blocking()) {
@@ -450,7 +448,8 @@ function giveFocus(index: number) {
   }
   if (c.input.disabled) {
     wantFocus = c;
-    spare.focus({ preventScroll: true });
+    // Not a button: what a person types before the chat is there must not press anything.
+    c.stream.focus({ preventScroll: true });
     return;
   }
   c.input.focus({ preventScroll: true });
@@ -1848,8 +1847,7 @@ class Cell {
     this.updateInput();
     if (wantFocus === this && !this.input.disabled) {
       wantFocus = undefined;
-      const { activeElement } = document;
-      const waiting = activeElement === this.change || activeElement === this.stream;
+      const waiting = document.activeElement === this.stream;
       if (this.index === active && !menuOpen() && waiting) giveFocus(this.index);
     }
     this.note.replaceChildren();
