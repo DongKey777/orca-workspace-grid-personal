@@ -71,7 +71,8 @@ export function plugin(values: Record<string, string> = {}) {
     function count(name: string, refusable = true) {
       const at = performance.now();
       const live = messages.filter((message) => message.at > at - 10_000);
-      if (refusable && live.length >= 120) {
+      if (live.length >= 120) {
+        if (!refusable) return;
         refused.push(name);
         throw {
           code: "rate_limited",
@@ -105,7 +106,7 @@ export function plugin(values: Record<string, string> = {}) {
         count(name);
         await later();
       },
-      /** The keys Orca posts itself. The page cannot stop them and Orca never refuses them. */
+      /** The keys Orca posts itself. The page cannot stop them or see a refusal. */
       press(keys: number) {
         for (let i = 0; i < keys * 2; i++) count("key", false);
       },

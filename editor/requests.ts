@@ -16,37 +16,51 @@ const WINDOW = 10_000;
 const READS = 92;
 // What a save or a report leaves free, at least enough for the next chord.
 const SPARE = 8;
+// Leave the same room for saves as a layout read does in followLayout.
+const SAVES = 6;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// A full window rejects the next message. Recording it would push the oldest accepted
+// message out early and keep a save waiting until a rejected key expired.
+function windowOf(limit: number) {
+  const times = new Float64Array(limit).fill(-Infinity);
+  let oldest = 0;
+  return {
+    wait(at: number, count = 1) {
+      return Math.max(0, times[(oldest + count - 1) % limit] + WINDOW - at);
+    },
+    add(at: number, count = 1) {
+      for (let i = 0; i < count && times[oldest] + WINDOW <= at; i++) {
+        times[oldest] = at;
+        oldest = (oldest + 1) % limit;
+      }
+    },
+  };
+}
 
 export function createBudget(now = () => performance.now(), sleep = pause) {
   const interval = 134;
   const burst = 24;
-  // When the last LIMIT messages went out. Orca refuses anything above that, so older ones never
-  // decide anything.
-  const sent = new Float64Array(LIMIT).fill(-Infinity);
-  // Those of `requestSlot` among them, so that keys and reports cannot take a read's place.
-  const reads = new Float64Array(READS).fill(-Infinity);
-  let oldest = 0;
-  let read = 0;
+  const sent = windowOf(LIMIT);
+  const calls = windowOf(LIMIT);
+  const reads = windowOf(READS);
   let pace = -Infinity;
   let pending = Promise.resolve();
   function record(at: number, count: number) {
-    for (let i = 0; i < count; i++) {
-      sent[oldest] = at;
-      oldest = (oldest + 1) % LIMIT;
-    }
+    sent.add(at, count);
+    calls.add(at, count);
   }
-  /** Ms until `count` more messages fit below `cap`, 0 when they fit now. */
-  function until(count: number, cap: number, at: number) {
-    const rank = Math.min(LIMIT, Math.max(1, cap - count + 1));
-    return Math.max(0, sent[(oldest - rank + LIMIT) % LIMIT] + WINDOW - at);
-  }
-  const acquire = async () => {
-    for (;;) {
+  const acquire = async (until: number, current?: () => boolean) => {
+    while (!current || current()) {
       const time = now();
-      // Keys are not a read's doing and a refused read costs nothing, so a read keeps its own pace
-      // and lets `readWithRetry` answer Orca when the keyboard has filled the window.
-      const wait = Math.max(pace - time, reads[read] + WINDOW - time);
+      // Key messages are estimates. A busy keyboard cannot keep the first read of a chat
+      // waiting indefinitely. For actual calls the full limit always holds.
+      const wait = Math.max(
+        pace - time,
+        reads.wait(time),
+        calls.wait(time, SPARE + SAVES + 1),
+        Math.min(sent.wait(time, SPARE + SAVES + 1), until - time),
+      );
       // Check the time again after sleep. A suspended tab must not flush its entire backlog when
       // macOS wakes up, and anything else may have spent meanwhile.
       if (wait > 0) {
@@ -54,13 +68,12 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
         continue;
       }
       record(time, 1);
-      reads[read] = time;
-      read = (read + 1) % READS;
+      reads.add(time);
       pace = Math.max(pace, time - (burst - 1) * interval) + interval;
       return;
     }
   };
-  /** Records messages that left without waiting, the keys Orca posts included. */
+  /** Records calls that left without waiting. */
   const spend = (count = 1) => record(now(), count);
 
   /**
@@ -68,14 +81,14 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
    * and never into the room the budget keeps for everything else. Returns 0 when `count` more may
    * go out now and leave `keep` of both, and reserves them for the caller. Otherwise the ms to wait.
    */
-  function limiter(burst: number, interval: number) {
+  function limiter(burst: number, interval: number, spare = SPARE) {
     let spent = 0;
     return (count = 1, keep = 0) => {
       const at = now();
       const next = Math.max(spent, at) + count * interval;
       const wait = Math.max(
         next + (keep - burst) * interval - at,
-        until(count, LIMIT - SPARE - keep, at),
+        sent.wait(at, count + spare + keep),
       );
       if (wait > 0) return wait;
       spent = next;
@@ -86,10 +99,10 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
 
   /**
    * For a report or save whose newest value is the only one that matters. It leaves as soon as
-   * `rate` allows, never behind a read: a few at once, then about twice a second. A refusal costs
+   * `rate` allows, never behind a read: a few at once, then once a second. A refusal costs
    * nothing, so the newest value goes again.
    */
-  function createLatest(rate = limiter(4, 500)) {
+  function createLatest(rate = limiter(3, 1000, SPARE + SAVES)) {
     let newest: (() => Promise<unknown>) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
@@ -112,11 +125,11 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
         return;
       }
       const report = newest;
-      const sent = generation;
+      const ticket = generation;
       newest = undefined;
       void report().catch((error) => {
         const again = retryAfter(error);
-        if (again === undefined || sent !== generation || ++refusals > 2) return;
+        if (again === undefined || ticket !== generation || ++refusals > 2) return;
         newest = report;
         timer = setTimeout(run, again);
       });
@@ -141,14 +154,19 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
 
   return {
     // Serialize admission only. A slow session never holds up other responses.
-    requestSlot: () => (pending = pending.then(acquire)),
+    requestSlot(current?: () => boolean) {
+      const until = now() + 1000;
+      return (pending = pending.then(() => acquire(until, current)));
+    },
+    canPoll: () => !sent.wait(now(), LIMIT - READS + 1),
+    key: () => sent.add(now(), 2),
     spend,
     limiter,
     createLatest,
   };
 }
 export const frameBudget = createBudget();
-export const { requestSlot, spend, createLatest } = frameBudget;
+export const { requestSlot, createLatest } = frameBudget;
 
 export function errorCode(error: unknown) {
   const failure = error as { code?: string; message?: string } | undefined;

@@ -208,3 +208,37 @@ test("a late refusal cannot bring back an older report", async () => {
     assert.deepEqual(sent, ["old", "new"]);
   }
 });
+
+test("keys alone cannot stall a read or move the next save past the first opening", async () => {
+  let now = 0;
+  const budget = createBudget(
+    () => now,
+    async (ms) => {
+      now += ms;
+    },
+  );
+  const save = budget.limiter(16, 1000);
+  for (let i = 0; i < 60; i++) budget.key();
+  now += 2000;
+  for (let i = 0; i < 60; i++) budget.key();
+  await budget.requestSlot();
+  assert.ok(now <= 3000);
+  now = 10_000;
+  assert.equal(save(), 0);
+});
+
+test("queued reads of tabs that went out of sight leave their places free", async () => {
+  let now = 0;
+  const budget = createBudget(
+    () => now,
+    async (ms) => {
+      now += ms;
+    },
+  );
+  let shown = true;
+  const queued = Array.from({ length: 40 }, () => budget.requestSlot(() => shown));
+  shown = false;
+  await Promise.all(queued);
+  for (let i = 0; i < 24; i++) await budget.requestSlot();
+  assert.equal(now, 0);
+});

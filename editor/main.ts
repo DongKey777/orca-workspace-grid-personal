@@ -34,7 +34,7 @@ import {
   readWithRetry,
   requestSlot,
   retryAfter,
-  spend,
+  frameBudget,
   errorCode,
 } from "./requests";
 import {
@@ -734,12 +734,11 @@ function keysBlocked() {
   return frame.inert || !cells[active] || menuOpen() || root.matches(".dragging,.resizing");
 }
 // Orca posts two messages of its own for every keydown with ⌘ or ⌃, one from the frame shell and
-// one from the preload, and the page cannot stop them. So one ⌘⌥X costs six. Counting them keeps
-// the reads, saves and reports of the same seconds inside Orca's budget.
+// one from the preload. The page cannot stop them or see which ones Orca refused.
 window.addEventListener(
   "keydown",
   (e) => {
-    if (e.isTrusted && !e.repeat && (e.metaKey || e.ctrlKey)) spend(2);
+    if (e.isTrusted && !e.repeat && (e.metaKey || e.ctrlKey)) frameBudget.key();
   },
   { capture: true, passive: true },
 );
@@ -2063,42 +2062,39 @@ class Cell {
     else this.renderHistory();
     return true;
   }
-  private refreshOptions(id: string) {
-    if (
-      !this.changingOption &&
-      !this.options.picking() &&
-      !this.slash.busy() &&
-      Date.now() - this.optionsRead > 8000
-    ) {
-      this.optionsRead = Date.now();
-      const generation = ++this.optionRevision;
-      void requestSlot()
-        .then(() => {
-          if (this.disposed || generation !== this.optionRevision) return;
-          return orca.plugin.request("grid.options", { id, action: "get" });
-        })
-        .then(
-          (settings) => {
-            if (!this.disposed && generation === this.optionRevision) {
-              if (this.settings?.version === settings?.version) return;
-              this.settings = settings;
-              this.update();
-            }
-          },
-          () => {
-            if (!this.disposed && generation === this.optionRevision && this.settings) {
-              this.settings = undefined;
-              this.update();
-            }
-          },
-        );
+  private async refreshOptions(id: string) {
+    if (this.node.hidden || this.changingOption || this.options.picking() || this.slash.busy())
+      return;
+    const every = this.settings && !frameBudget.canPoll() ? 30_000 : 8000;
+    if (Date.now() - this.optionsRead <= every) return;
+    this.optionsRead = Date.now();
+    const generation = ++this.optionRevision;
+    const current = () => !this.disposed && generation === this.optionRevision;
+    const visible = () => current() && !this.node.hidden;
+    try {
+      const settings = await readWithRetry(async () => {
+        await requestSlot(visible);
+        if (!visible()) throw { code: "cancelled" };
+        return orca.plugin.request("grid.options", { id, action: "get" });
+      });
+      if (!current() || this.settings?.version === settings?.version) return;
+      this.settings = settings;
+    } catch (error) {
+      if (!current()) return;
+      if (errorCode(error) === "cancelled" || errorCode(error) === "rate_limited") {
+        this.optionsRead = 0;
+        return;
+      }
+      if (!this.settings) return;
+      this.settings = undefined;
     }
+    this.update();
   }
   async refresh(force = false) {
     const id = this.id;
     const s = id && lookup.get(id);
     if (!id || !s || this.disposed || !online || this.node.hidden) return;
-    if (this.loaded) this.refreshOptions(id);
+    if (this.loaded) void this.refreshOptions(id);
     if (this.readPending) {
       this.again = this.again || force;
       return;
@@ -2115,7 +2111,9 @@ class Cell {
           : this.queueView?.pause && this.queueView.cards.length
             ? 350
             : this.live
-              ? 5000
+              ? frameBudget.canPoll()
+                ? 5000
+                : 12500
               : s.state === "working" ||
                   this.observedState === "working" ||
                   this.queueView?.cards.length
@@ -2134,8 +2132,9 @@ class Cell {
     const revision = this.queueRevision;
     try {
       const data = await readWithRetry(async () => {
-        await requestSlot();
-        if (this.disposed || this.node.hidden || !lookup.has(id)) throw { code: "cancelled" };
+        const current = () => !this.disposed && !this.node.hidden && lookup.has(id);
+        await requestSlot(current);
+        if (!current()) throw { code: "cancelled" };
         // The queued read already covers all stream notifications seen before dispatch.
         this.again = false;
         this.readPending = [];
@@ -2285,7 +2284,7 @@ class Cell {
           this.unreadFrom === undefined &&
           this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
       }
-      if (first) this.refreshOptions(id);
+      if (first) void this.refreshOptions(id);
       received = data.liveRevision;
     } catch (e) {
       if (this.disposed) return;
@@ -3014,6 +3013,7 @@ async function load(text: string) {
   }
   try {
     const key = layoutKey(seed);
+    frameBudget.spend(3); // Layout, tabs and focus.
     const [restored, index] = await Promise.all([
       restore(orca.storage, seed),
       orca.storage.get(key + ".focus").catch(() => null),
@@ -3167,7 +3167,8 @@ function tick() {
       refreshWorkerClocks(c.body);
     }
     if (!listFlight) {
-      if (Date.now() - lastList >= (online ? 3500 : 12000)) void poll();
+      const every = !online ? 12000 : frameBudget.canPoll() ? 3500 : 7000;
+      if (Date.now() - lastList >= every) void poll();
       else for (const c of cells) void c.refresh();
     }
   }

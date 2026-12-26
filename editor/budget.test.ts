@@ -16,9 +16,15 @@ import {
 
 const focusName = layoutName + ".focus";
 
-async function activeGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typeof fakeClock>) {
+async function activeGrid(
+  host: ReturnType<typeof plugin>,
+  clock: ReturnType<typeof fakeClock>,
+  live = false,
+) {
   const grid = await openGrid(host, clock);
   const { budget, request, store } = grid;
+  budget.spend(3);
+  void store.get(focusName);
   const visibleReport = budget.createLatest();
   const quietReport = budget.createLatest();
   const focusWrite = budget.createLatest();
@@ -52,13 +58,15 @@ async function activeGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typ
     if (performance.now() - (seen.get(id) ?? -Infinity) < every) return;
     seen.set(id, performance.now());
     await readWithRetry(async () => {
-      await budget.requestSlot();
-      return request(name);
+      const shown = () => grid.board.slots.includes(id);
+      await budget.requestSlot(shown);
+      if (shown()) return request(name);
     });
   }
   const readChat = (id: string, force = false) =>
-    read("grid.read", id, chatRead, force ? 0 : 12_500);
-  const readOptions = (id: string) => read("grid.options", id, optionRead, 8000);
+    read("grid.read", id, chatRead, force ? 0 : live && budget.canPoll() ? 5000 : 12_500);
+  const readOptions = (id: string) =>
+    read("grid.options", id, optionRead, budget.canPoll() ? 8000 : 30_000);
   async function poll() {
     listAt = performance.now();
     reportVisible();
@@ -67,24 +75,23 @@ async function activeGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typ
       return request("grid.list");
     });
   }
-  /** main.ts' own 1.85 s tick, plus the 3 s heartbeat that renews the quiet report. */
   function tick() {
     const now = performance.now();
-    if (now - listAt >= 3500) void poll();
+    if (now - listAt >= (budget.canPoll() ? 3500 : 7000)) void poll();
     if (now - quietAt >= 3000) reportQuiet();
     for (const id of grid.board.slots) {
       if (!id) continue;
       void readChat(id);
       void readOptions(id);
     }
-    setTimeout(tick, 1850);
+    setTimeout(tick, live ? 450 : 1850);
   }
   return {
     frame: grid,
     /** A keydown with ⌘ or ⌃: Orca posts two messages and the ledger in requests.ts hears about them. */
     press(keys: number) {
       grid.press(keys);
-      budget.spend(2 * keys);
+      for (let i = 0; i < keys; i++) budget.key();
     },
     get board() {
       return grid.board;
@@ -153,6 +160,7 @@ test("a tab held down, then ten chords, stay inside Orca's message budget", asyn
     assert.ok(idle <= 24, `${idle} messages per idle 10 s`);
     // Coalescing may not swallow the reports, or a chat behind a tab would never stream or mute.
     const count = (name: string) => grid.frame.messages.filter((m) => m.name === name).length;
+    assert.equal(count("key"), (2 + 15 + 10 * 3) * 2);
     assert.ok(count("grid.visible") >= 15, `${count("grid.visible")} visible reports`);
     assert.ok(count("grid.quiet") >= 15, `${count("grid.quiet")} quiet reports`);
     assert.ok(perStep <= 6, `${perStep} calls per tab step`);
@@ -160,6 +168,41 @@ test("a tab held down, then ten chords, stay inside Orca's message budget", asyn
     clock.restore();
   }
 });
+
+for (const [input, count, gap] of [
+  ["click", 48, 250],
+  ["key", 40, 125],
+] as const)
+  test(`eight busy panes save the last of ${count} tab changes by ${input}`, async () => {
+    const clock = fakeClock();
+    try {
+      const slots = names(16);
+      const group = [slots[0], ...slots.slice(8)];
+      const host = plugin({
+        [layoutName]: snapshot({ ...blank, slots: slots.slice(0, 8) }),
+        [tabsName]: grouped(group),
+      });
+      const grid = await activeGrid(host, clock, true);
+      grid.start();
+      // Opening the Grid also reads preferences and the workspace list.
+      for (let i = 0; i < 6; i++) void grid.frame.request("startup");
+      await clock.advance(4000);
+      if (input === "key") grid.press(2);
+      for (let i = 0; i < count; i++) {
+        if (input === "key") grid.press(1);
+        grid.step();
+        await clock.advance(gap);
+      }
+      await clock.advance(2000);
+      assert.equal(JSON.parse(host.values[layoutName]).slots[0], group[count % group.length]);
+      assert.ok(grid.frame.messages.filter((m) => m.name === "grid.read").length > 8);
+      assert.ok(grid.frame.messages.filter((m) => m.name === "set " + layoutName).length > 1);
+      if (input === "click") assert.deepEqual(grid.frame.refused, []);
+      else assert.ok(grid.frame.refused.every((name) => name === "grid.read"));
+    } finally {
+      clock.restore();
+    }
+  });
 
 test("a stream of reports never puts a read behind it", async () => {
   const clock = fakeClock();
