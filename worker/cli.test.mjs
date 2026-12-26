@@ -5,7 +5,8 @@ import childProcess from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import { readWorktrees, runCLI, runLocalOrca } from "./cli.mjs";
-import { callNative, callProfile, openGridEditor } from "./local.mjs";
+import { callNative, callProfile, openGridEditor, readSidebarView } from "./local.mjs";
+import { createWorktreeCatalog } from "./worktree-catalog.mjs";
 
 const profile = "/private/synthetic-orca";
 const endpoint = profile + "/runtime.sock";
@@ -160,6 +161,70 @@ test("an unavailable worktree.ps falls back once to the same-profile one-shot CL
   state.execute = (finish) => finish(null, JSON.stringify({ ok: true, result: { worktrees: [] } }));
   assert.deepEqual(await readWorktrees(), { worktrees: [] });
   assert.deepEqual(state.commands, [["worktree", "ps", "--limit", "10000", "--json"]]);
+});
+
+test("following recent projects retains the manual order for a Grid override", async (t) => {
+  const host = fixture(t);
+  const replies = {
+    "ui.get": {
+      ui: {
+        sortBy: "smart",
+        groupBy: "workspace-status",
+        projectOrderBy: "recent",
+        collapsedGroups: ["lineage:local|repo::/private/work"],
+        activeWorktreeId: "private",
+      },
+    },
+    "repo.list": { repos: [{ id: "private" }, { id: "repo", path: "/private" }] },
+    "worktree.ps": {
+      worktrees: [
+        { worktreeId: "repo::/private/work", hostId: "local" },
+        { worktreeId: "private::/private/other", hostId: "local" },
+      ],
+    },
+  };
+  host.respond = (socket, { id, method }) => {
+    const reply = { id, _meta: { runtimeId: host.runtimeId }, ok: true, result: replies[method] };
+    socket.push(JSON.stringify(reply) + "\n");
+  };
+  const read = createWorktreeCatalog(readWorktrees, readSidebarView);
+  const result = await read();
+  assert.deepEqual(result.view, {
+    sortBy: "smart",
+    groupBy: "workspace-status",
+    projectOrderBy: "recent",
+  });
+  assert.deepEqual(result.worktrees.map((w) => w.projectRank), [1, 0]);
+  assert.equal(result.worktrees[0].collapsed, true);
+  assert.doesNotMatch(JSON.stringify(result), /private|lineage:|activeWorktreeId/);
+  assert.deepEqual(host.requests, [
+    { method: "worktree.ps", params: { limit: 10000 } },
+    { method: "ui.get", params: {} },
+    { method: "repo.list", params: { deferInlineIcons: true } },
+  ]);
+  await assert.rejects(callProfile("repo.list", {}), { code: "not_permitted" });
+  await assert.rejects(callNative(host.runtimeId, "ui.get", {}), { code: "not_permitted" });
+  await assert.rejects(readSidebarView(AbortSignal.abort()), { code: "cancelled" });
+  assert.equal(host.requests.length, 3);
+  assert.deepEqual(host.commands, []);
+});
+
+test("an older host without repo.list still supplies its sidebar preferences", async (t) => {
+  const host = fixture(t);
+  host.respond = (socket, { id, method }) => {
+    const reply =
+      method === "ui.get"
+        ? { ok: true, result: { ui: { sortBy: "name", projectOrderBy: "manual" } } }
+        : { ok: false, error: { code: "method_not_found" } };
+    socket.push(JSON.stringify({ id, _meta: { runtimeId: host.runtimeId }, ...reply }) + "\n");
+  };
+  const read = createWorktreeCatalog(async () => ({ worktrees: [] }), readSidebarView);
+  assert.deepEqual(await read(), {
+    worktrees: [],
+    view: { sortBy: "name", projectOrderBy: "manual" },
+  });
+  assert.deepEqual(host.requests.map((r) => r.method), ["ui.get", "repo.list"]);
+  assert.deepEqual(host.commands, []);
 });
 
 test("fresh reads follow a rotated runtime and reject old replies or revoked permissions", async (t) => {

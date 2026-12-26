@@ -163,6 +163,28 @@ test("unavailable optional sidebar preferences never take down the catalogue", a
   assert.deepEqual(result, await catalog(worktrees));
 });
 
+test("only known view values leave the worker, independently of one another", async () => {
+  const read = (preferences) =>
+    createWorktreeCatalog(async () => ({ worktrees: [row("root")] }), async () => preferences)();
+  const invalid = {
+    worktreeOrder: "other",
+    groupBy: ["repo"],
+    projectOrderBy: "/private",
+    projectIds: {},
+    folds: "private",
+    pinnedInGroups: "true",
+  };
+  assert.deepEqual(await read(invalid), await catalog([row("root")]));
+  for (const sortBy of ["manual", "recent", "smart", "name", "repo"]) {
+    const result = await read({ ...invalid, worktreeOrder: sortBy });
+    assert.deepEqual(result.view, { sortBy });
+  }
+  for (const groupBy of ["none", "workspace-status", "pr-status", "repo"]) {
+    const result = await read({ ...invalid, groupBy });
+    assert.deepEqual(result.view, { groupBy });
+  }
+});
+
 test("worktree.ps preserves empty ancestors, siblings and cross-project labels without exposing host data", async () => {
   const root = row("root", {
     hostId: "local",

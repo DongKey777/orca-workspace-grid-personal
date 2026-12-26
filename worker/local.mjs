@@ -165,14 +165,20 @@ export async function openGridEditor({ pluginKey, filePath }, signal, fallback) 
 
 // Keep personal settings, checkout paths and credentials inside the worker.
 export async function readSidebarView(signal) {
+  if (signal.aborted) throw failure("cancelled");
   const target = profileConnection();
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(1800)]);
   const { ui } = await request(target, "ui.get", {}, deadline);
-  const view = { worktreeOrder: ui?.sortBy, folds: ui?.collapsedGroups };
-  if (ui?.projectOrderBy === "manual") {
+  const view = {
+    worktreeOrder: ui?.sortBy,
+    groupBy: ui?.groupBy,
+    projectOrderBy: ui?.projectOrderBy,
+    folds: ui?.collapsedGroups,
+  };
+  if (!deadline.aborted && ["manual", "recent"].includes(view.projectOrderBy)) {
     try {
       const { repos } = await request(target, "repo.list", { deferInlineIcons: true }, deadline);
-      view.projectIds = repos.map((r) => r.id);
+      if (Array.isArray(repos)) view.projectIds = repos.map((r) => r?.id);
     } catch {
       // Older Orca runtimes can still supply worktree order and collapsed branches.
     }

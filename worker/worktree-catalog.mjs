@@ -87,8 +87,19 @@ function sortLabel(row) {
   return (row.path.startsWith("/") ? posix : win32).basename(row.path).trim() || row.worktreeId;
 }
 
+function sidebarView(preferences) {
+  if (!preferences) return;
+  const { worktreeOrder, groupBy, projectOrderBy } = preferences;
+  const view = {};
+  if (["manual", "recent", "name", "repo", "smart"].includes(worktreeOrder))
+    view.sortBy = worktreeOrder;
+  if (["none", "workspace-status", "pr-status", "repo"].includes(groupBy)) view.groupBy = groupBy;
+  if (["manual", "recent"].includes(projectOrderBy)) view.projectOrderBy = projectOrderBy;
+  if (Object.keys(view).length) return view;
+}
+
 function sidebarRanks(rows, parents, order) {
-  if (!["manual", "recent", "name", "repo", "smart"].includes(order)) return;
+  if (!order) return;
   const now = Date.now();
   const sorted = [];
   for (const [id, row] of rows) {
@@ -132,7 +143,7 @@ function sidebarRanks(rows, parents, order) {
   return ranks;
 }
 
-function project(data, view) {
+function project(data, preferences) {
   if (!Array.isArray(data?.worktrees)) throw failure("action_failed");
   if (data.worktrees.length > WORKTREE_LIMIT) throw failure("too_large");
   const rows = new Map();
@@ -166,12 +177,13 @@ function project(data, view) {
     if (parent) parents.set(id, parent);
   }
   removeCycles(parents);
-  const ranks = sidebarRanks(rows, parents, view?.worktreeOrder);
+  const view = sidebarView(preferences);
+  const ranks = sidebarRanks(rows, parents, view?.sortBy);
 
   const worktrees = [];
-  const collapsed = new Set(Array.isArray(view?.folds) ? view.folds : []);
+  const collapsed = new Set(Array.isArray(preferences?.folds) ? preferences.folds : []);
   const projects = new Map();
-  for (const id of view?.projectIds ?? []) {
+  for (const id of Array.isArray(preferences?.projectIds) ? preferences.projectIds : []) {
     if (validId(id) && !projects.has(id)) projects.set(id, projects.size);
   }
   for (const [workspaceId, row] of rows) {
@@ -202,13 +214,14 @@ function project(data, view) {
       ...(collapsed.has("lineage:" + nativeKey) ? { collapsed: true } : {}),
       ...(projects.has(repo) ? { projectRank: projects.get(repo) } : {}),
       ...(ranks ? { sidebarRank: ranks.get(workspaceId) } : {}),
-      ...(view?.worktreeOrder === "manual" && Number.isFinite(rank) ? { manualRank: rank } : {}),
+      ...(view?.sortBy === "manual" && Number.isFinite(rank) ? { manualRank: rank } : {}),
       ...(Number.isFinite(row.sortOrder) ? { sortOrder: row.sortOrder } : {}),
       ...(Number.isFinite(row.lastActivityAt) ? { lastActivityAt: row.lastActivityAt } : {}),
     });
   }
-  if (Buffer.byteLength(JSON.stringify(worktrees)) > MAX_RESPONSE) throw failure("too_large");
-  return { worktrees, ...(partial ? { partial } : {}) };
+  const result = { worktrees, ...(view ? { view } : {}), ...(partial ? { partial } : {}) };
+  if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESPONSE) throw failure("too_large");
+  return result;
 }
 
 async function fetchCatalog(load, readView) {
