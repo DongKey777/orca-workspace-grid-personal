@@ -1,12 +1,20 @@
 // Orca refuses a frame's messages above 120 per sliding 10 s with `rate_limited`. Every request,
 // storage call and cancel counts, and so do two messages per keydown with ⌘ or ⌃ that Orca posts
-// itself. One ledger per frame counts them all.
+// itself.
+//
+// One ledger per frame records what comes often: all that waits in `requestSlot` (chat and list
+// reads, uploads, backups), layout reads and saves, reports and those keys. It does not record what
+// a person starts now and then (send, stop, options, files, menus) nor cancels. LIMIT - READS and
+// SPARE leave room for that.
+//
+// Orca keeps a second count of 120, of calls without keys, per plugin over all its windows. This
+// ledger cannot see it, so with two busy windows a call can be refused while there is room here.
+// Reads, saves and reports then go again when Orca says.
 const LIMIT = 120;
 const WINDOW = 10_000;
-// How many of them may be chat reads, so that saves, reports and what a person starts keep room
-// of their own.
+// How many of them may go through `requestSlot`.
 const READS = 92;
-// Left for the chord a person is about to press, so a save or a report cannot take its place.
+// What a save or a report leaves free, at least enough for the next chord.
 const SPARE = 8;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -16,7 +24,7 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
   // When the last LIMIT messages went out. Orca refuses anything above that, so older ones never
   // decide anything.
   const sent = new Float64Array(LIMIT).fill(-Infinity);
-  // The chat reads among them, so that keys and reports cannot take a read's place.
+  // Those of `requestSlot` among them, so that keys and reports cannot take a read's place.
   const reads = new Float64Array(READS).fill(-Infinity);
   let oldest = 0;
   let read = 0;
