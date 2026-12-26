@@ -48,6 +48,16 @@ test("new work clears the mark, and a failure or a question is not an end", () =
   assert.equal(memory.finished("a"), false);
 });
 
+test("a question or failure supersedes a finished mark even between polls", () => {
+  for (const state of ["waiting", "blocked", "failed"]) {
+    const memory = createTabMemory();
+    memory.observe("a", row("working"));
+    memory.observe("a", row("done", 2));
+    memory.observe("a", row(state, 3));
+    assert.equal(memory.finished("a"), false, state);
+  }
+});
+
 test("a failed send marks a background tab until it is shown, whatever the chat does", () => {
   const memory = createTabMemory();
   memory.fail("a");

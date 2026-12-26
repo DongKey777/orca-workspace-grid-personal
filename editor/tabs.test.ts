@@ -351,6 +351,19 @@ test("undo after other changes puts tabs back beside their old neighbours", () =
   assert.deepEqual(restore(["a", "b", "c"], 0, grid("a"), ["a* x"], 0), ["a* x", "b", "c", 2]);
 });
 
+test("undo keeps the rest of a pane when only one tab fits", () => {
+  const other = Array.from({ length: MAX_TABS - 3 }, (_, i) => "s" + i).join(" ");
+  const history = createHistory();
+  history.record({ board: grid("a b* c", other), active: 0 }, grid(other));
+  const full = history.restore({ board: grid(other + " x y"), active: 0 }, all)!;
+  assert.equal(allTabs(full.board).length, MAX_TABS);
+  assert.equal(history.available(full, all), false);
+  const room = { board: grid(other, "a"), active: 1 };
+  assert.ok(history.available(room, all));
+  assert.deepEqual(panes(history.restore(room, all)!.board), panes(grid(other, "a b* c")));
+  assert.equal(history.available(room, all), false);
+});
+
 test("undo skips what cannot come back and never opens a session twice", () => {
   const history = createHistory();
   const board = grid("a b* c", "d");
