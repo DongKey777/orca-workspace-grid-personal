@@ -8,7 +8,7 @@ const LIMIT = 120;
 const WINDOW = 10_000;
 const READS = 92;
 // Occasional actions such as sending, opening files and cancelling do not queue here.
-const SPARE = 8;
+const SPARE = 12;
 export const SAVE_RESERVE = 6;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -89,10 +89,10 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
 
   /**
    * For a report or save whose newest value is the only one that matters. It leaves as soon as
-   * `rate` allows, never behind a read: a few at once, then once a second. A refusal costs
+   * `rate` allows, never behind a read: two at once, then one per 1.2 seconds. A refusal costs
    * nothing, so the newest value goes again.
    */
-  function createLatest(rate = limiter(3, 1000, SPARE + SAVE_RESERVE)) {
+  function createLatest(rate = limiter(2, 1200, LIMIT - READS)) {
     let newest: (() => Promise<unknown>) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
