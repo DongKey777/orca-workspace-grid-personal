@@ -43,7 +43,7 @@ export function updateTypography(t: Typography) {
 }
 
 const dark = () => document.documentElement.classList.contains("dark");
-let themeInitialized = false;
+let initialized = false;
 async function codeSurface(
   copy: WorkingCopy,
   name: string,
@@ -64,9 +64,9 @@ async function codeSurface(
     if (source.head === "untracked") notice = "HEAD에 없는 새 파일입니다.";
     else if (baseline === copy.text) notice = "마지막 커밋과 내용이 같습니다.";
   }
-  const { editor, languages } = await import("./monaco-local.mjs");
+  const { editor, languages, KeyCode, KeyMod } = await import("./monaco-local.mjs");
   signal.throwIfAborted();
-  if (!themeInitialized) {
+  if (!initialized) {
     const apply = () => {
       const styles = getComputedStyle(document.documentElement);
       const rgb = styles.getPropertyValue("--bg").trim();
@@ -85,7 +85,13 @@ async function codeSurface(
       attributes: true,
       attributeFilter: ["class"],
     });
-    themeInitialized = true;
+    // "Find in selection" takes ⌘⌥L even while the find box is closed. Then it is Grid's.
+    editor.addKeybindingRule({
+      keybinding: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyL,
+      command: null,
+      when: "!findWidgetVisible",
+    });
+    initialized = true;
   }
   const node = el("div", "file-code-editor");
   const lower = name.toLowerCase();
