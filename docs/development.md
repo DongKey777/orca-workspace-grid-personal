@@ -10,6 +10,7 @@ orca plugin validate .
 orca plugin check .
 orca plugin test .
 node tools/vendor/verify.mjs
+node tools/vendor/commands.mjs --check
 node tools/vendor/monaco.mjs
 node tools/vendor/rich.mjs
 node tools/vendor/md-verify.mjs
@@ -20,6 +21,12 @@ python3 -B tools/release.py --check
 [스트리밍 코드](vendor.md), [Monaco](monaco.md), [Markdown 편집기](rich.md) 문서에서 원본 버전과 빌드 방법을 확인할 수 있습니다. `.orca/` 안의 타입 정의는 Orca가 생성하며 저장소에 포함하지 않습니다.
 
 [워커 재빌드](worker.md) 절차에 따라 소스와 실행 파일이 일치하는지 확인하세요.
+
+## 세션 정렬
+
+Orca 1.4.311의 이름 비교, 최근 활동 보정, 에이전트 활동 우선순위, PR 그룹과 수동 이동 함수는 `tools/vendor/commands.mjs`로 가져옵니다. [기준 소스](vendor.md)와 그 의존성을 준비한 뒤 `node tools/vendor/commands.mjs ../orca`로 원본과 비교하세요. 생성물을 바꿀 때만 `--write`를 붙이고 워커와 편집기를 다시 빌드하세요.
+
+`node tools/session-order.test.cjs`는 패키지에 들어가는 편집기를 사용합니다. `GRID_SOURCE=1`을 지정하면 소스에서 바로 빌드합니다. 변경·추가·빈 칸과 왼쪽 목록에서 같은 입력의 순서를 비교하고, 다른 창에서 설정이 바뀌는 경우와 검색 결과에서 수동으로 옮기는 경우도 검사합니다.
 
 ## 화면 테스트
 

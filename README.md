@@ -51,6 +51,8 @@ Hold <kbd>⌘</kbd> <kbd>⌥</kbd> to see the keys on screen, for example <kbd>N
 
 Click a pane's title to switch chats. The picker and the left sidebar show nested worktrees, including parents with no chats of their own. Click the count under a worktree to fold its children. Search looks inside folded branches.
 
+The button beside search opens **정렬 기준**. Both lists follow Orca's sidebar settings until you change them in Grid. Turn on **작업 중 먼저** to see running chats across all projects at the top. Choose **수동** to drag rows within a group. **Orca 설정 따르기** clears Grid's overrides. See [sorting and grouping](docs/guide.md#세션-정렬).
+
 Grid starts with the chat order Orca reports for each worktree. Grid remembers the order across plugin updates while Orca is running. After an Orca restart, a restored chat can move on its first new turn. Chats you pin in Grid stay at the top. **최근 채팅 열기** still picks chats by recent activity.
 
 Drag a title to the edge of another pane to split it, or to the center to swap places. To give a chat the full width below the others, drag its title straight down to the bottom of its own pane. If the pane has several tabs, hold <kbd>⌥</kbd> as you drag. The blue preview shows where it will land. Press Esc to cancel.
