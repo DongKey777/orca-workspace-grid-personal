@@ -793,3 +793,30 @@ for (const count of [14, 17, 18, 20]) {
     }
   });
 }
+
+test("replacing a session keeps a peer's column widths and tab selection", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c, d, e, f, g] = names(7);
+    const host = plugin({ [layoutName]: saved([a, b, c, d, e]), [tabsName]: grouped([b, f]) });
+    const left = await openGrid(host, clock);
+    const right = await openGrid(host, clock);
+    const tree: Board["tree"] = {
+      axis: "x",
+      parts: [17, 16, 18, 24, 25].map((width, i) => [width, i]),
+    };
+    right.busy = true;
+    left.set({ ...showTab(left.board, 1, f), tree });
+    await clock.advance(100);
+    right.set(replaceTab(right.board, 0, g)!);
+    right.busy = false;
+    await clock.advance(1000);
+    for (const { board } of [left, right, await openGrid(host, clock)]) {
+      assert.deepEqual(board.tree, tree);
+      assert.deepEqual(board.slots, [g, f, c, d, e]);
+      assert.deepEqual(board.groups, [[b, f]]);
+    }
+  } finally {
+    clock.restore();
+  }
+});
