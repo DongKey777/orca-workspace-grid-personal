@@ -9,6 +9,7 @@ export function createTabMemory() {
   // Background tabs that were working, with their row in the session list at that time.
   const working = new Map<string, Row | undefined>();
   const finished = new Set<string>();
+  const failed = new Set<string>();
   return {
     show(ids: Iterable<string>) {
       for (const id of ids) {
@@ -16,7 +17,12 @@ export function createTabMemory() {
         shown.add(id);
         working.delete(id);
         finished.delete(id);
+        failed.delete(id);
       }
+    },
+    /** A message from a tab out of sight did not get through. */
+    fail(id: string) {
+      failed.add(id);
     },
     /** A tab that was still working left the screen. */
     leaveWorking(id: string, row?: Row) {
@@ -37,6 +43,7 @@ export function createTabMemory() {
       if (row.state === "done" || row.state === "idle") finished.add(id);
     },
     finished: (id: string) => finished.has(id),
+    failed: (id: string) => failed.has(id),
     /** The one of these that was on screen last. */
     latest(ids: readonly string[]) {
       let last: string | undefined;

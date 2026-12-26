@@ -48,6 +48,17 @@ test("new work clears the mark, and a failure or a question is not an end", () =
   assert.equal(memory.finished("a"), false);
 });
 
+test("a failed send marks a background tab until it is shown, whatever the chat does", () => {
+  const memory = createTabMemory();
+  memory.fail("a");
+  memory.observe("a", row("working"));
+  memory.observe("a", row("done", 2));
+  memory.show(["b"]);
+  assert.equal(memory.failed("a"), true);
+  memory.show(["a"]);
+  assert.equal(memory.failed("a"), false);
+});
+
 test("work that the pane saw before the list did still counts once", () => {
   const memory = createTabMemory();
   memory.leaveWorking("a", row("done", 1));

@@ -467,7 +467,7 @@ function tabRow(id: string): Tab {
     id,
     name: nameOf(id),
     detail: chat ? subtitle(chat) : "",
-    state: tabMemory.finished(id) ? "finished" : chat?.state,
+    state: tabMemory.failed(id) ? "failed" : tabMemory.finished(id) ? "finished" : chat?.state,
     locked: sending.has(id),
   };
 }
@@ -2752,6 +2752,8 @@ class Cell {
         this.backup(owner);
         owner.note = "전송 여부가 불확실해요. 기록을 확인한 후 다시 보내세요. ";
       }
+      if (this.index < 0) tabMemory.fail(id);
+      if (this.node.hidden) showNote(nameOf(id) + " 채팅 · " + owner.note);
     } finally {
       sending.delete(id);
       controls();
