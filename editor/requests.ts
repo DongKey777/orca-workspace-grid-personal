@@ -3,9 +3,10 @@
 // itself. One ledger per frame counts them all.
 const LIMIT = 120;
 const WINDOW = 10_000;
-// What chat reads may take of it. The rest carries saves, reports, keys and what the user starts.
+// How many of them may be chat reads, so that saves, reports and what the user starts keep room
+// of their own. Keys eat into the rest first and into this only through `SPARE`.
 const READS = 92;
-// Left for the chord the user is about to press and the action it starts.
+// Left for the chord the user is about to press, whoever asks.
 const SPARE = 8;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -15,7 +16,10 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
   // When the last LIMIT messages went out. Orca refuses anything above that, so older ones never
   // decide anything.
   const sent = new Float64Array(LIMIT).fill(-Infinity);
+  // The chat reads among them, so that keys and reports cannot take a read's place.
+  const reads = new Float64Array(READS).fill(-Infinity);
   let oldest = 0;
+  let read = 0;
   let pace = -Infinity;
   let pending = Promise.resolve();
   function record(at: number, count: number) {
@@ -32,7 +36,9 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
   const acquire = async () => {
     for (;;) {
       const time = now();
-      const wait = Math.max(pace - time, until(1, READS, time));
+      // Keys are not a read's doing and a refused read costs nothing, so a read keeps its own pace
+      // and lets `readWithRetry` answer Orca when the keyboard has filled the window.
+      const wait = Math.max(pace - time, reads[read] + WINDOW - time);
       // Check the time again after sleep. A suspended tab must not flush its entire backlog when
       // macOS wakes up, and anything else may have spent meanwhile.
       if (wait > 0) {
@@ -40,6 +46,8 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
         continue;
       }
       record(time, 1);
+      reads[read] = time;
+      read = (read + 1) % READS;
       pace = Math.max(pace, time - (burst - 1) * interval) + interval;
       return;
     }
