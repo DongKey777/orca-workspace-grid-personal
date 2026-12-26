@@ -16,34 +16,37 @@ export type Tab = {
   locked: boolean;
 };
 
-// The least room, in px, of the shown tab, another tab and the `+N` button.
+// The least room, in px, of the shown tab and of another one: a dot and two Korean syllables.
 const SHOWN = 84;
-const OTHER = 64;
-const MORE = 44;
+const OTHER = 60;
 const GAP = 2;
 
-/** The run of tabs that fits in `room`: the shown one and its nearest neighbours. */
+// Every chat has a strip of its own, so the run a pane showed last is kept here for the next one.
+const runs: { start: number; room: number }[] = [];
+
+/**
+ * The run of tabs that fits in `room` next to a `+N` button that is `more` wide: the one that
+ * started at `before` as long as the shown tab is in it, else the shown tab and its neighbours.
+ */
 export function tabsInView(
   count: number,
   shown: number,
   room: number,
+  more: number,
+  before?: number,
 ): [start: number, end: number] {
   const step = OTHER + GAP;
-  let spare = room - SHOWN;
+  const spare = room - SHOWN;
   if ((count - 1) * step <= spare) return [0, count];
-  let start = shown;
-  let end = shown + 1;
-  for (spare -= MORE + GAP; spare >= step; spare -= step) {
-    const rightIsNearer = end - shown <= shown - start + 1;
-    if (end < count && (rightIsNearer || !start)) end++;
-    else start--;
-  }
-  return [start, end];
+  const size = 1 + Math.max(0, Math.floor((spare - more - GAP) / step));
+  const stays = before !== undefined && before <= shown && shown < before + size;
+  const start = stays ? before : shown - Math.floor((size - 1) / 2);
+  const first = Math.max(0, Math.min(start, count - size));
+  return [first, first + size];
 }
 
-function waits({ state }: Tab) {
-  return state === "waiting" || state === "blocked";
-}
+// What a folded tab can tell on the `+N` button, the most urgent first.
+const signs = ["waiting", "blocked", "failed", "finished"];
 
 function describe({ name, detail, state }: Tab) {
   return [name, [detail, state && statusLabel(state)].filter(Boolean).join(" · ")]
@@ -114,6 +117,7 @@ export function createTabStrip(
   const views = new Map<string, ReturnType<typeof tabView>>();
   let tabs: readonly Tab[] = [];
   let shown = 0;
+  let pane = 0;
   let folded: readonly Tab[] = [];
 
   /** Hides what has no room. The owner calls this when something else in the header changed. */
@@ -126,32 +130,44 @@ export function createTabStrip(
       const width = item === node ? 0 : (item as HTMLElement).offsetWidth;
       if (width) room -= width + GAP;
     }
-    const [start, end] = tabsInView(tabs.length, shown, room);
-    folded = tabs.filter((_, i) => i < start || i >= end);
+    const last = runs[pane];
+    const before = last?.room === room ? last.start : undefined;
+    let start = 0;
+    let end = 0;
+    // How wide `+N` is depends on what folds, so this goes on until its real width has room.
+    for (let width = 0; ; width = more.offsetWidth) {
+      [start, end] = tabsInView(tabs.length, shown, room, width, before);
+      folded = tabs.filter((_, i) => i < start || i >= end);
+      markMore();
+      if (more.offsetWidth <= width) break;
+    }
+    runs[pane] = { start, room };
     tabs.forEach(({ id }, i) => {
       const view = views.get(id);
       const hidden = i < start || i >= end;
       if (view && view.node.hidden !== hidden) view.node.hidden = hidden;
     });
     node.classList.toggle("tight", end - start === 1);
-    markMore();
   }
+  /** Returns whether the button changed, and with it maybe its width. */
   function markMore() {
     if (more.hidden !== !folded.length) more.hidden = !folded.length;
-    const waiting = folded.find(waits);
-    const label =
-      `가려진 탭 ${folded.length}개 보기` + (waiting ? " · " + statusLabel(waiting.state!) : "");
-    if (more.title === label) return;
+    const sign = signs.find((state) => folded.some((tab) => tab.state === state));
+    const label = `가려진 탭 ${folded.length}개 보기` + (sign ? " · " + statusLabel(sign) : "");
+    if (more.title === label) return false;
     more.title = label;
     more.setAttribute("aria-label", label);
-    more.replaceChildren(...(waiting ? [dot(waiting.state!)] : []), "+" + folded.length);
+    more.replaceChildren(...(sign ? [dot(sign)] : []), "+" + folded.length);
+    return true;
   }
   function openMore() {
     const menu = popupMenu(more, "가려진 탭");
     if (!menu) return;
-    for (const { id, name, state } of folded) {
+    for (const tab of folded) {
+      const { id, name, state } = tab;
       const row = el("button");
       row.type = "button";
+      row.title = describe(tab);
       row.append(el("span", "clip", name));
       if (state) {
         row.prepend(dot(state));
@@ -166,11 +182,12 @@ export function createTabStrip(
     menu.open();
   }
 
-  function update(next: readonly Tab[], at: number, pane: number, enabled: boolean) {
+  function update(next: readonly Tab[], at: number, index: number, enabled: boolean) {
     const many = next.length > 1;
     const moved = next.length !== tabs.length || next.some(({ id }, i) => id !== tabs[i].id);
     tabs = next;
     shown = at;
+    pane = index;
     if (moved) {
       own.dataset.tab = next[at].id;
       for (const id of views.keys()) if (!next.some((tab) => tab.id === id)) views.delete(id);
@@ -209,8 +226,7 @@ export function createTabStrip(
       });
     }
     folded = folded.flatMap(({ id }) => next.find((tab) => tab.id === id) ?? []);
-    if (moved) fit();
-    else markMore();
+    if (markMore() || moved) fit();
   }
 
   const sizes = new ResizeObserver(fit);
@@ -224,10 +240,12 @@ export function createTabStrip(
   };
 }
 
+// A single title takes all the room it needs, so `.extras` holds what is left between it and the
+// buttons that always stay. Splitting gives way first, then zooming. Finding is in no menu and stays.
 export const tabStripCss = `
 .tab-strip{display:flex;align-items:center;gap:${GAP}px;min-width:0;flex:0 1 auto}
 .tab-strip:has(+[hidden]),.new-tab{margin-right:auto}
-.tab{position:relative;display:flex;min-width:${OTHER}px;max-width:180px;flex:0 4 auto;align-items:center;border-radius:6px;color:var(--muted)}
+.tab{position:relative;display:flex;min-width:${OTHER}px;max-width:180px;flex:0 99999 auto;align-items:center;border-radius:6px;color:var(--muted)}
 .tab.on{--tab:color-mix(in srgb,var(--fg) 3.5%,var(--bg));min-width:0;max-width:none;flex-shrink:1}
 .many .tab.on{min-width:${SHOWN}px;max-width:180px;background:var(--tab)}
 .many .tight .tab.on{min-width:0}
@@ -247,13 +265,19 @@ export const tabStripCss = `
 .tab-more{position:relative;flex:none;height:22px;padding:0 6px;font-size:11px;color:var(--muted);background:color-mix(in srgb,var(--fg) 5%,transparent)}
 :is(.tab,.tab-more,.session-menu) .dot:is([data-state=waiting],[data-state=blocked]){box-shadow:0 0 0 3px color-mix(in srgb,light-dark(#ad6a09,#f4b961) 28%,transparent)}
 .session-menu .tab-state{margin-left:auto;padding-left:12px;font-size:12px;color:var(--muted)}
-@container(max-width:470px){.many .find-trigger{display:none}}
-@container(max-width:430px){.many .maximize{display:none}}
-@container(max-width:400px){.many .split{display:none}}
-@container(max-width:285px){.pane-head .find-trigger{display:none}}
-@container(max-width:260px){.pane-head .maximize{display:none}}
-@container(max-width:239px){
- .pane-head .split{display:none}
+.extras{display:flex;justify-content:flex-end;gap:${GAP}px;flex:1;min-width:24px;container:extras/inline-size;pointer-events:none}
+.extras>*{pointer-events:auto}
+@container extras (max-width:75px){.split{display:none}}
+@container extras (max-width:49px){.maximize{display:none}}
+.many .extras{flex:none;min-width:0;container:none}
+@container pane (max-width:470px){.many .find-trigger{display:none}}
+@container pane (max-width:430px){.many .maximize{display:none}}
+@container pane (max-width:400px){.many .extras{display:none}}
+@container pane (max-width:310px){.extras{min-width:19px}.pane-head .find-trigger{width:19px}}
+@container pane (max-width:239px){
+ .pane-head:not(.many) .choose{padding-inline:3px;gap:2px}
+ .pane-head:not(.many):has(.grid-toggle:not([hidden])){gap:1px}
+ .pane-head:not(.many):has(.grid-toggle:not([hidden])) .icon{width:19px}
  .many .choose{padding-inline:6px}
  .on>.tab-close{position:absolute;right:0;margin:0 4px;background:var(--tab);box-shadow:-4px 0 3px var(--tab)}
  .on:not(:hover)>.tab-close:not(:focus-visible){opacity:0;pointer-events:none}

@@ -783,6 +783,25 @@ document.addEventListener(
   },
   true,
 );
+/** The parts of a header where a quick second click counts: a × of either kind and the empty part. */
+function repeatable(target: Element) {
+  if (target.matches(".pane-head")) return "header";
+  if (target.closest(".tab-close")) return "tab";
+  if (target.closest(".pane-head>.close")) return "pane";
+}
+// The first click can bring another tab, pane or button under the pointer. So a quick second one
+// counts only where it meets the same part again.
+let firstClick: ReturnType<typeof repeatable>;
+document.addEventListener(
+  "click",
+  (e) => {
+    const target = e.target as Element;
+    const part = repeatable(target);
+    if (e.detail < 2) firstClick = part;
+    else if (target.closest(".pane-head") && (!part || part !== firstClick)) e.stopPropagation();
+  },
+  true,
+);
 
 class Cell {
   node = el("section", "pane");
@@ -1233,24 +1252,10 @@ class Cell {
     this.pick.onclick = () => choose(this.index, this.pick);
     this.pick.prepend(icon("plus"));
     this.pick.append(keys("new-tab"));
-    this.head.append(
-      this.strip.node,
-      this.add,
-      this.zoom,
-      this.finder.button,
-      this.split,
-      this.layout,
-      this.remove,
-    );
+    const extras = el("div", "extras");
+    extras.append(this.zoom, this.finder.button, this.split);
+    this.head.append(this.strip.node, this.add, extras, this.layout, this.remove);
     this.strip.watch();
-    // Showing a tab can bring another button under the pointer. A double click must not press it.
-    this.head.addEventListener(
-      "click",
-      (e) => {
-        if (e.detail > 1 && !(e.target as Element).closest(".tab-close")) e.stopPropagation();
-      },
-      true,
-    );
     showKey(this.pick, "new-tab");
     showKey(this.add, "new-tab");
     showKey(this.split, "split-right");
@@ -1310,7 +1315,7 @@ class Cell {
     this.head.title =
       "탭을 다른 제목 줄로 끌어 옮기거나 가장자리로 끌어 분할\n빈 곳을 끌어 칸 전체 이동 · 두 번 클릭해 확대 또는 복원";
     this.head.ondblclick = (e) => {
-      if (e.target === this.head) toggleZoom(this.index);
+      if (e.target === this.head && firstClick === "header") toggleZoom(this.index);
     };
     this.zoom.onclick = () => toggleZoom(this.index);
     this.layout.onclick = () => layoutMenu(this);
@@ -2891,7 +2896,10 @@ function position() {
       followLayoutChange,
     );
   }
-  for (const cell of shown) cell.strip.fit();
+  for (const cell of shown) {
+    cell.updateTabs();
+    cell.strip.fit();
+  }
   followLayoutChange();
 }
 function draw() {
