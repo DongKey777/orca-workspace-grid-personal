@@ -753,3 +753,29 @@ test("repeated focus during tab switches does not reread unchanged tab groups", 
     clock.restore();
   }
 });
+
+test("a returning window reads peer edits even when background polling must wait", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c, d, e] = names(5);
+    const host = plugin({ [layoutName]: saved([a, b]), [tabsName]: grouped([b, c]) });
+    const left = await openGrid(host, clock);
+    const right = await openGrid(host, clock);
+    right.budget.spend(102);
+    right.busy = true;
+    right.leave();
+    left.set(replaceTab(left.board, 1, d)!);
+    await clock.advance(400);
+    right.busy = false;
+    right.enter();
+    await clock.advance(300);
+    right.set(addTab(right.board, 0, e)!);
+    await clock.advance(12_000);
+    for (const { board } of [left, right, await openGrid(host, clock)]) {
+      assert.deepEqual(board.slots, [e, d]);
+      assert.deepEqual(tabsOf(board, 1), [d, c]);
+    }
+  } finally {
+    clock.restore();
+  }
+});
