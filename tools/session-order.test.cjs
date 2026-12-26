@@ -119,7 +119,10 @@ async function run() {
     const now = Date.now();
     await page.clock.install({ time: new Date(now) });
     await page.clock.pauseAt(new Date(now + 1000));
-    const load = async (order, { missing = false, expires = false, filtered = false } = {}) => {
+    const load = async (
+      order,
+      { missing = false, expires = false, filtered = false, holdOrder = false } = {},
+    ) => {
       await page.goto("data:text/html,<!doctype html><body></body>");
       await page.evaluate(mockOrca, {
         saved: {
@@ -132,8 +135,20 @@ async function run() {
       });
       await page.evaluate(inventory);
       await page.evaluate(
-        ({ missing, expires, filtered }) => {
+        ({ missing, expires, filtered, holdOrder, orderKey }) => {
           inventory.missing = missing;
+          if (holdOrder) {
+            const get = orca.storage.get;
+            orca.storage.get = async (key) => {
+              if (key !== orderKey) return get(key);
+              orca.storage.get = get;
+              const saved = await get(key);
+              await new Promise((resolve) => {
+                inventory.releaseOrder = resolve;
+              });
+              return saved;
+            };
+          }
           if (filtered) {
             const chats = inventory.sessions;
             chats[0].title = "빨강";
@@ -150,7 +165,7 @@ async function run() {
             inventory.sessions[2].updatedAt = Date.now() - 1_800_000 + 24000;
           }
         },
-        { missing, expires, filtered },
+        { missing, expires, filtered, holdOrder, orderKey },
       );
       await page.evaluate(async (source) => {
         const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -392,6 +407,27 @@ async function run() {
     console.log(
       "PASS reopen, host-only settings refresh, outside click and picking the intended new tab",
     );
+
+    const custom = {
+      ...follow,
+      sortBy: "manual",
+      groupBy: "none",
+      projectOrderBy: "recent",
+      manual: { chats: ["choice-chat-1", "choice-chat-0"] },
+    };
+    await load(JSON.stringify(custom), { holdOrder: true });
+    await pane.locator(".choose").click();
+    await trigger(box).click();
+    await working.click();
+    assert.equal(await working.getAttribute("aria-checked"), "true");
+    await page.evaluate(() => inventory.releaseOrder());
+    await page.clock.runFor(20);
+    assert.deepEqual(JSON.parse(await stored(orderKey)), { ...custom, workingFirst: true });
+    assert.equal(await sort("수동").getAttribute("aria-checked"), "true");
+    assert.equal(await group("없음").getAttribute("aria-checked"), "true");
+    await working.click();
+    await expectBoth(["검색", "정리 2", "정리 10", "문서", "빌드"]);
+    console.log("PASS a toggle during startup preserves saved manual positions and grouping");
 
     await load(JSON.stringify({ ...follow, groupBy: "none", sortBy: "recent" }), { expires: true });
     await pane.locator(".choose").click();
