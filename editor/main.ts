@@ -2460,8 +2460,12 @@ class Cell {
   }
   receipt?: string;
   waitNotice = "";
+  private followed?: string;
   async followTurn(id: string, requestId: string) {
     this.receipt = requestId;
+    // After a short look at another tab the last request can still be open. It goes on by itself.
+    if (this.followed === requestId) return;
+    this.followed = requestId;
     try {
       while (
         !this.disposed &&
@@ -2508,6 +2512,7 @@ class Cell {
     } catch {
       // Older hosts and expired receipts fall back to the ordinary snapshot loop.
     } finally {
+      if (this.followed === requestId) this.followed = undefined;
       if (!this.disposed && (!this.receipt || this.receipt === requestId)) {
         this.waitNotice = "";
         this.update();
@@ -2851,7 +2856,11 @@ function position() {
   const shown = cells.filter((c) => !c.node.hidden);
   quiet.update();
   reportVisible();
-  for (const cell of woken) void cell.refresh(true);
+  for (const cell of woken) {
+    void cell.refresh(true);
+    // Its turn may have ended out of sight.
+    if (cell.id && cell.receipt) void cell.followTurn(cell.id, cell.receipt);
+  }
   if (!shown.length) return disposeLayout();
   const tree = zoomed ? 0 : boardTree(board);
   const left = shown[corner(tree, "left")].head;
