@@ -327,7 +327,7 @@ export function picker(
           chat.setAttribute("aria-level", String(depth + 3));
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
-          const start = mode === "add" ? target < 0 && !places.has(s.id) : s.id === current;
+          const start = mode === "change" ? s.id === current : target < 0 && !places.has(s.id);
           if (!query.length && start) target = chatIndex;
           card.group.append(chat);
         }
