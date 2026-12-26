@@ -43,7 +43,7 @@ Review the requested permissions and run the approval command Orca prints. Both 
 
 Click **⊞ Grid** in the status bar or press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>G</kbd>. Choose a chat in each pane or open your recent chats. Press the shortcut again to return to your previous workspace.
 
-Click **+** next to a title to open another chat as a tab in the same pane. The split button adds a pane to the right, or below if you Shift-click it. If the panes no longer fit, scroll sideways to reach them.
+Click **+** next to a title to open another chat as a tab in the same pane. The split button adds a pane to the right, or below if you Shift-click it. In narrow panes, open **분할 및 배치** to split or zoom. If the panes no longer fit, scroll sideways to reach them.
 
 Removing a tab or a pane never deletes the chat. Press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>Z</kbd> to put it back.
 
