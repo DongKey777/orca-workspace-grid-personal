@@ -316,13 +316,19 @@ async function run() {
     await release();
     console.log("PASS a read-only board only moves around");
 
-    await mount([first], { groups: [[first, second]], delayList: true });
+    await page.setViewportSize({ width: 992, height: 640 });
+    const loading = [first, second, "other-chat-1", "other-chat-2", "other-chat-3"];
+    await mount([first, third], { groups: [loading], delayList: true });
     await press("Period");
     await page.keyboard.press("Space");
     assert.equal(await page.locator(".picker").count(), 0);
     await page.evaluate(() => testGrid.resumeList());
     await focused(composer(0));
-    assert.deepEqual(await tabs(0), ["First", "*Second"]);
+    assert.equal((await tabs(0))[1], "*Second");
+    const add = await pane(0).locator(".new-tab").boundingBox();
+    const last = await pane(0).locator(".tab:visible").last().boundingBox();
+    assert.ok(last.x + last.width <= add.x, "the find button pushes a tab over the add button");
+    await page.setViewportSize({ width: 1280, height: 720 });
     console.log("PASS typing while the first session list loads cannot open the picker");
 
     // The chat that pane 2 shows was closed in Orca.
