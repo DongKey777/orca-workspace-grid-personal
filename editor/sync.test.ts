@@ -857,3 +857,26 @@ test("replacing a session keeps a peer's column widths and tab selection", async
     clock.restore();
   }
 });
+
+test("replacing a session after a peer moved its pane takes no other chat off the Grid", async () => {
+  for (const slots of [[1, 2, 3, 0], [3, 1, 2, 0]]) {
+    const clock = fakeClock();
+    try {
+      const chats = names(5);
+      const host = plugin({ [layoutName]: saved(chats.slice(0, 4)) });
+      const left = await openGrid(host, clock);
+      const right = await openGrid(host, clock);
+      right.busy = true;
+      left.set({ ...left.board, slots: slots.map((i) => chats[i]) });
+      await clock.advance(100);
+      const local = replaceTab(right.board, 0, chats[4])!;
+      right.set(local);
+      right.busy = false;
+      await clock.advance(1000);
+      for (const { board } of [left, right, await openGrid(host, clock)])
+        assert.deepEqual(board.slots, local.slots);
+    } finally {
+      clock.restore();
+    }
+  }
+});

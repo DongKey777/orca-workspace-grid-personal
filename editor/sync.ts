@@ -347,8 +347,15 @@ export function createWriter(store: Store, budget = frameBudget) {
       }
       return snapshot(board);
     }
-    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout)
-      return (await mergePanes(key, { layout, tabs })).layout;
+    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout) {
+      const merged = (await mergePanes(key, { layout, tabs })).layout;
+      const shown = readSnapshot(merged)!.slots;
+      const local = { ...next, groups: readTabs(tabs) };
+      // A chat taken off here is back when panes changed places in the other window. Merging them
+      // by position would then lose a third chat.
+      const moved = before.slots.some((id) => id && paneOf(local, id) < 0 && shown.includes(id));
+      return moved ? layout : merged;
+    }
     const board = await latestBoard(key);
     if (!board) return;
     const updated = replay(board);
