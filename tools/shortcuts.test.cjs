@@ -223,6 +223,19 @@ async function run() {
     console.log("PASS a syllable in the making keeps every key");
 
     // Chrome on a Mac says 229 for a key that goes to the input method first.
+    // Both events of a real press carry the same time. Chrome works it out anew for every event a
+    // test sends, and the two can come out 0.1 ms apart.
+    await page.evaluate(() => {
+      const { get } = Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp");
+      let last = 0;
+      Object.defineProperty(KeyboardEvent.prototype, "timeStamp", {
+        get() {
+          const time = get.call(this);
+          if (Math.abs(time - last) > 0.15) last = time;
+          return last;
+        },
+      });
+    });
     const composing = async (code, commits, keyCode) => {
       const press = { type: "rawKeyDown", code, modifiers: 5, timestamp: Date.now() / 1000 };
       const down = (windowsVirtualKeyCode) =>
