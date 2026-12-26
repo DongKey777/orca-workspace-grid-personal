@@ -573,9 +573,10 @@ export const railCss =
 .rail-list:has(.rail-project){scroll-padding-top:34px}
 .rail-project-heading{position:sticky;top:0;z-index:1;display:flex;height:34px;width:100%;margin-bottom:3px;padding:0 8px 0 10px;gap:6px;border-radius:6px;font:600 13px/16px var(--app-font);letter-spacing:.01rem;background:var(--tree-bg)}
 .rail-project-heading .clip{flex:1;text-align:start}
-.rail-project-heading svg{width:12px;height:12px;opacity:.6}
-.rail-project-heading[aria-expanded=true]:not(:hover,:focus-visible) svg{visibility:hidden}
-.rail-project-heading[aria-expanded=false] svg{transform:rotate(-90deg)}
+.rail-project-heading>svg:first-child{width:16px;height:16px;flex:none}
+.rail-project-heading>svg:last-child{width:12px;height:12px;opacity:.6}
+.rail-project-heading[aria-expanded=true]:not(:hover,:focus-visible)>svg:last-child{visibility:hidden}
+.rail-project-heading[aria-expanded=false]>svg:last-child{transform:rotate(-90deg)}
 .lineage-chats .rail-session{min-height:24px;font-size:11px;padding:0 4px;gap:4px}
 .lineage-chats .rail-mark{font-size:10px}
 @container (width < 120px){.lineage-chats .rail-row:is(:hover,:focus-within) .rail-mark{display:none}}
