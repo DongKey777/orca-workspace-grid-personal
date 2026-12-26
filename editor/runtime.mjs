@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 4f259d9ad3a1b09192c72cf9559616c9cd54582cf85e81b2b43775766f793d54
-// Payload SHA-256 79ee3882939c27c3d8b4b479f8f79bb84840073823a0d271ebb79d3fa7b9da5d
+// Sources SHA-256 5e3249ca47663d889b7e05b31c61f919fd5215409851c575e4bc8e2e532cd99d
+// Payload SHA-256 99a7062055ab83d411215c47007ebcfd4b2cc843f152e0e07b7515ee58a40a1f
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -3216,12 +3216,12 @@ function selectColumns(board2, count, keep, remembered) {
     widths2.splice(index, 1);
   }
   const next = { ...board2, slots, tree: void 0 };
-  if (count === 1 || count <= 3 && board2.splits[count]) return next;
-  if (remembered) return saveTree(next, remembered);
-  if (!widths2.length) return next;
+  if (count === 1) return next;
+  if (remembered) return { ...next, tree: remembered };
+  if (!widths2.length || count <= 3 && board2.splits[count]) return next;
   let tree = columns(widths2.length, widths2);
   for (let i = widths2.length; i < count; i++) tree = appendTile(tree, i);
-  return saveTree(next, tree);
+  return { ...next, tree };
 }
 function balance(board2) {
   const tree = boardTree(board2);
@@ -3718,8 +3718,13 @@ function createWriter(store2, budget = frameBudget) {
       }
       return snapshot(board3);
     }
-    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout2)
-      return (await mergePanes(key2, { layout: layout2, tabs })).layout;
+    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout2) {
+      const merged = (await mergePanes(key2, { layout: layout2, tabs })).layout;
+      const shown = readSnapshot(merged).slots;
+      const local = { ...next, groups: readTabs(tabs) };
+      const moved = before.slots.some((id) => id && paneOf(local, id) < 0 && shown.includes(id));
+      return moved ? layout2 : merged;
+    }
     const board2 = await latestBoard(key2);
     if (!board2) return;
     const updated = replay(board2);
@@ -8866,6 +8871,7 @@ var questionCss = `
 
 // editor/column-widths.ts
 var widthKey = (layout2, count) => layout2 + ".widths." + count;
+var tooLate = () => new Promise((_, reject) => setTimeout(reject, 1e3, Error("Widths took too long")));
 function columnWidths(store2, budget = frameBudget) {
   const pending = /* @__PURE__ */ new Map();
   async function remember(layout2, before, next) {
@@ -8905,12 +8911,15 @@ function columnWidths(store2, budget = frameBudget) {
   }
   async function read2(layout2, count) {
     const key2 = widthKey(layout2, count);
-    const widths2 = pending.get(key2)?.widths ?? await readWithRetry(() => {
+    const widths2 = pending.get(key2)?.widths ?? await Promise.race([stored(key2), tooLate()]);
+    if (!Array.isArray(widths2) || widths2.length !== count) return;
+    return readTile({ axis: "x", parts: widths2.map((width, i) => [width, i]) }, count);
+  }
+  function stored(key2) {
+    return readWithRetry(() => {
       budget.spend();
       return store2.get(key2);
     });
-    if (!Array.isArray(widths2) || widths2.length !== count) return;
-    return readTile({ axis: "x", parts: widths2.map((width, i) => [width, i]) }, count);
   }
   function flush() {
     return Promise.allSettled(Array.from(pending.values(), (save) => save.writing));
@@ -16679,23 +16688,23 @@ function splitPane(axis, index = active2) {
 }
 async function changeCount(count) {
   const before = board;
-  const focused = active2;
   const menu = menuClose;
-  const current = () => menu === menuClose && board === before && active2 === focused && writeable() && !muted && !keysBlocked();
   let remembered;
-  if (count > 1 && (count > 3 || !board.splits[count])) {
+  let missed = false;
+  if (count > 1) {
     try {
       remembered = await widths.read(storageKey, count);
     } catch {
-      if (current()) showNote("저장한 칸 너비를 읽지 못했어요. 다시 시도하세요.");
-      return;
+      missed = true;
     }
-    if (!current()) return;
+    if (menu !== menuClose || board !== before || !writeable() || muted || keysBlocked()) return;
   }
   const next = selectColumns(board, count, active2, remembered);
   const selected = board.slots[active2];
   const index = selected ? next.slots.indexOf(selected) : active2;
-  if (setBoard({ board: next, active: index }, "bulk")) giveFocus(active2);
+  if (!setBoard({ board: next, active: index }, "bulk")) return;
+  giveFocus(active2);
+  if (missed && count >= before.slots.length) showNote("저장한 칸 너비를 읽지 못했어요.");
 }
 function toggleZoom(index) {
   if (cells2.length < 2) return;
