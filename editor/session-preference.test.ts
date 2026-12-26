@@ -205,3 +205,140 @@ test("a new drag propagates even when the sort mode did not change, and reset cl
   local.dispose();
   peer.dispose();
 });
+
+const arranged: SessionOrder = {
+  sortBy: "manual",
+  groupBy: "none",
+  projectOrderBy: "manual",
+  workingFirst: false,
+  manual: { chats: ["session-b", "session-a"] },
+};
+
+function delayRead(host: ReturnType<typeof storage>) {
+  const get = host.get;
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  host.get = async (key) => {
+    host.get = get;
+    const value = await get(key);
+    await wait;
+    return value;
+  };
+  return release;
+}
+
+function observe(host: ReturnType<typeof storage>) {
+  let shown = followOrca;
+  let failures = 0;
+  const pref = sessionPreference(host, (value) => (shown = value), () => failures++, createBudget());
+  return {
+    ...pref,
+    shown: () => shown,
+    failures: () => failures,
+    saved: async () => readSessionOrder(await host.get(orderKey)),
+  };
+}
+
+test("a click during startup changes only that field of the saved manual order", async () => {
+  const host = storage();
+  await host.set(orderKey, JSON.stringify(arranged));
+  const release = delayRead(host);
+  const pref = observe(host);
+  pref.change({ ...followOrca, workingFirst: true });
+  assert.equal(pref.shown().workingFirst, true);
+  release();
+  await settle();
+  const expected = { ...arranged, workingFirst: true };
+  assert.deepEqual(await pref.saved(), expected);
+  assert.deepEqual(pref.shown(), expected);
+  pref.dispose();
+});
+
+test("early toggles keep the user's last choice and merge just the manual category moved", async () => {
+  const host = storage();
+  await host.set(orderKey, JSON.stringify({ ...arranged, workingFirst: true }));
+  const release = delayRead(host);
+  const pref = observe(host);
+  const projects = ["a".repeat(24), "b".repeat(24)];
+  pref.change({ ...followOrca, workingFirst: true });
+  pref.change({ ...pref.shown(), workingFirst: false });
+  pref.change({ ...pref.shown(), projectOrderBy: "manual", manual: { projects } });
+  release();
+  await settle();
+  const expected = { ...arranged, manual: { ...arranged.manual, projects } };
+  assert.deepEqual(await pref.saved(), expected);
+  assert.deepEqual(pref.shown(), expected);
+  pref.dispose();
+});
+
+test("reset before startup completes also clears hidden ranks before the next edit", async () => {
+  const host = storage();
+  await host.set(orderKey, JSON.stringify(arranged));
+  const release = delayRead(host);
+  const pref = observe(host);
+  pref.change(followOrca);
+  pref.change({ ...followOrca, sortBy: "recent" });
+  release();
+  await settle();
+  assert.deepEqual(await pref.saved(), { ...followOrca, sortBy: "recent" });
+  pref.dispose();
+});
+
+test("a peer's order replaces a refused sort before retry, preserving unrelated local clicks", async () => {
+  const clock = fakeClock();
+  try {
+    const host = storage();
+    const local = observe(host);
+    const peer = observe(host);
+    await settle();
+    const set = host.set;
+    host.set = async () => {
+      host.set = set;
+      throw { code: "rate_limited", retryAfterMs: 60 };
+    };
+    local.change({ ...followOrca, sortBy: "name", workingFirst: true });
+    await clock.advance(10);
+    peer.change(arranged);
+    await clock.advance(120);
+    const expected = { ...arranged, workingFirst: true };
+    assert.deepEqual(await local.saved(), expected);
+    assert.deepEqual(local.shown(), expected);
+    assert.deepEqual(peer.shown(), expected);
+    assert.equal(local.failures(), 0);
+    local.dispose();
+    peer.dispose();
+  } finally {
+    clock.restore();
+  }
+});
+
+test("a click after a peer notification wins while the refreshed order is loading", async () => {
+  const host = storage();
+  const local = observe(host);
+  await settle();
+  const release = delayRead(host);
+  await host.set(orderKey, JSON.stringify(arranged));
+  local.change({ ...local.shown(), sortBy: "recent" });
+  release();
+  await settle();
+  const expected = { ...arranged, sortBy: "recent" };
+  assert.deepEqual(await local.saved(), expected);
+  assert.deepEqual(local.shown(), expected);
+  local.dispose();
+});
+
+test("an unavailable first read never destroys saved positions on the next edit", async () => {
+  const host = storage();
+  await host.set(orderKey, JSON.stringify(arranged));
+  const get = host.get;
+  host.get = async () => {
+    host.get = get;
+    throw Error("offline");
+  };
+  const local = observe(host);
+  await settle();
+  local.change({ ...followOrca, workingFirst: true });
+  await settle();
+  assert.deepEqual(await local.saved(), { ...arranged, workingFirst: true });
+  local.dispose();
+});
