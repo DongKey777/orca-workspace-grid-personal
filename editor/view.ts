@@ -119,8 +119,8 @@ export function style(extras: string) {
  .grid-frame{display:flex;position:relative;flex:1;min-height:0}
  .stage{min-height:0;min-width:0;flex:1;overflow:auto}
  @media(max-width:759px){.grid-frame .session-rail{position:absolute;inset:0 auto 0 0;z-index:12;max-width:100%;box-shadow:3px 0 14px color-mix(in srgb,var(--fg) 7%,transparent)}}
- .grid{height:100%;position:relative}
- .pane{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;container-type:size}
+ .grid{height:100%;position:relative;reading-flow:source-order}
+ .pane{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;container:pane/size}
  .pane-head{height:36px;flex:none;border-bottom:1px solid var(--line);font-size:12px}
  .choose{min-width:0;padding:4px 8px;color:var(--muted)}
  .choose svg{height:13px;width:13px;color:var(--muted)}

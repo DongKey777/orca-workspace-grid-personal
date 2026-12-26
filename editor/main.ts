@@ -495,12 +495,13 @@ function select(index: number, { id }: Session, add = false) {
 function noteTabLimit() {
   showNote(`탭은 ${MAX_TABS}개까지 열 수 있어요.`);
 }
-/** An empty pane has no tabs, so there this fills the pane. */
+/** A vacant pane has no tab to keep, so there this fills the pane. */
 function newTab(index = active) {
   const cell = cells[index];
   if (!cell) return;
   if (allTabs(board).length >= MAX_TABS) return noteTabLimit();
-  choose(index, cell.id ? cell.add : cell.change, !!cell.id);
+  const add = !cell.vacant();
+  choose(index, add ? cell.add : cell.change, add);
 }
 function changeSession(index = active) {
   if (cells[index]) choose(index, cells[index].change);
@@ -516,7 +517,7 @@ function choose(index: number, anchor: HTMLElement, add = false) {
   sessionPicker = picker(
     sessions,
     {
-      mode: add ? "add" : board.slots[index] ? "change" : "fill",
+      mode: add ? "add" : cells[index].vacant() ? "fill" : "change",
       current: board.slots[index],
       places: placeNames(board, index),
     },
@@ -1673,7 +1674,13 @@ class Cell {
     } else {
       this.node.dataset.slot = String(index);
       this.node.dataset.number = String(index + 1);
+      // Before the dividers, and not where switching tabs left it in the DOM.
+      this.node.style.setProperty("reading-order", String(index - MAX_PANES));
     }
+  }
+  /** Has no chat, or one that was closed in Orca. The pane then offers "세션 선택" in its middle. */
+  vacant() {
+    return !this.id || (!!lastList && !known(this.id));
   }
   /** A message or an answer is on its way, or the queue is being emptied. That ends with the Cell. */
   delivering() {
@@ -1731,14 +1738,16 @@ class Cell {
     this.head.classList.toggle("many", many);
     const unused = many || (board.slots.length === 1 && !this.id);
     if (this.remove.hidden !== unused) this.remove.hidden = unused;
-    if (this.add.hidden === !!this.id) this.add.hidden = !this.id;
     if (this.add.disabled === writeable()) this.add.disabled = !writeable();
     this.strip.update(tabs.map(tabRow), tabs.indexOf(this.id!), this.index, writeable());
+    if (this.add.hidden !== this.vacant()) {
+      this.add.hidden = this.vacant();
+      this.strip.fit();
+    }
   }
   update() {
     const id = this.id;
     const s = id && lookup.get(id);
-    const restoring = !!id && !s && !lastList;
     const info = id ? nameOf(id) : "세션 선택";
     const label =
       info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
@@ -1796,7 +1805,7 @@ class Cell {
       this.remove.disabled =
       this.pick.disabled =
         !writeable() || !!(id && sending.has(id));
-    this.empty.hidden = !!s || restoring;
+    this.empty.hidden = !this.vacant();
     this.body.hidden = this.foot.hidden = !s;
     const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
     this.questions.update(
