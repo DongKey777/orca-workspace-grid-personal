@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 5c4be08907cb7abe5b2a1d9e6266063c48777d7e0073ef973d82bba8653bf8d9
-// Payload SHA-256 bc314ea846b155433692acbb08c30d4ee2a5851f20d1c37a7b4d5f389ba5acf9
+// Sources SHA-256 c36da9f930d7a3c86e1efeef42e4e89e1a20ab70ec75aa9ef0c54751e6ef21c8
+// Payload SHA-256 d3f3c85a9da43ddae8b6e669f7ea13e647fdd9fbe05dc6522e3c204648aa2bb5
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -2846,35 +2846,53 @@ function geometry(root2, width, height) {
     const edges = [box[axis]];
     parts.forEach(([weight], i) => edges.push(edges[i] + Math.max(minima[i], weight * scale)));
     edges[parts.length] = box[axis] + box[size];
+    const slack = Math.max(0, box[size] - minima.reduce((sum, value) => sum + value, 0));
+    const length = (index) => edges[index + 1] - edges[index];
+    let minimumEdge = box[axis];
     parts.forEach(([weight, child], i) => {
+      minimumEdge += minima[i];
       const start2 = edges[i], at = edges[i + 1];
       if (i + 1 < parts.length) {
-        const end = edges[i + 2];
-        const min2 = start2 + minima[i], max = Math.max(min2, end - minima[i + 1]);
+        const pairSpan = edges[i + 2] - start2;
+        const min2 = minimumEdge, max = min2 + slack;
         dividers.push({
           axis,
-          start: start2,
-          end,
+          start: box[axis],
+          end: box[axis] + box[size],
+          pairSpan,
           at,
           min: min2,
           max,
           cross: alongX ? box.y : box.x,
           span: alongX ? box.height : box.width,
           resize(position2) {
-            const [other, sibling] = parts[i + 1];
             const next = parts.slice();
             if (position2 === "equal") {
+              const [other, sibling] = parts[i + 1];
               if (weight === other) return root2;
-              const half = (end - start2) / 2;
-              const available = Math.min(half, end - min2, max - start2) / scale;
-              const equal = max - min2 < epsilon ? Math.min((weight + other) / 2, available) : available;
+              const largerMin = Math.max(minima[i], minima[i + 1]);
+              const available = Math.min(pairSpan / 2, pairSpan - largerMin) / scale;
+              const fixed = pairSpan - minima[i] - minima[i + 1] < epsilon;
+              const equal = fixed ? Math.min((weight + other) / 2, available) : available;
               next[i] = [equal, child];
               next[i + 1] = [equal, sibling];
             } else {
-              const value = Math.max(min2, Math.min(position2, max));
-              if (Math.abs(value - at) < epsilon) return root2;
-              next[i] = [(value - start2) / scale, child];
-              next[i + 1] = [(end - value) / scale, sibling];
+              const delta = Math.max(min2, Math.min(position2, max)) - at;
+              const distance = Math.abs(delta);
+              if (distance <= epsilon) return root2;
+              const step = delta > 0 ? 1 : -1;
+              const grow = delta > 0 ? i : i + 1;
+              let moved = 0;
+              for (let j = grow + step; j >= 0 && j < parts.length; j += step) {
+                const extent = length(j);
+                const take = Math.min(distance - moved, extent - minima[j]);
+                if (take <= epsilon) continue;
+                next[j] = [(extent - take) / scale, parts[j][1]];
+                moved += take;
+                if (distance - moved <= epsilon) break;
+              }
+              if (!moved) return root2;
+              next[grow] = [(length(grow) + moved) / scale, parts[grow][1]];
             }
             return rebuild({ axis, parts: normalizeParts(next) });
           }
@@ -2987,8 +3005,8 @@ function layoutGrid(root2, cells3, tile, commit, settled) {
     h.setAttribute("role", "separator");
     h.setAttribute("aria-label", (horizontal ? "행 높이 조절 " : "열 너비 조절 ") + (i + 1));
     h.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
-    const instructions = "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
-    const limit = horizontal ? "두 칸 모두 최소 높이입니다." : "두 칸 모두 최소 너비입니다.";
+    const instructions = "드래그 또는 방향키로 가까운 칸부터 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
+    const limit = horizontal ? "이 열의 모든 칸이 최소 높이입니다." : "이 행의 모든 칸이 최소 너비입니다.";
     function availability(fixed) {
       h.title = fixed ? limit + " 공간을 넓히거나 더블클릭으로 비율을 초기화하세요." : instructions;
       if (fixed) h.setAttribute("aria-valuetext", limit);
@@ -3059,8 +3077,8 @@ function layoutGrid(root2, cells3, tile, commit, settled) {
     };
     h.onkeydown = (e) => {
       if (drag || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
-      const { at, start: start2, end, min, max } = view.dividers[i];
-      const step = (end - start2) * (e.shiftKey ? 0.1 : 0.02);
+      const { at, pairSpan, min, max } = view.dividers[i];
+      const step = pairSpan * (e.shiftKey ? 0.1 : 0.02);
       let value;
       if (e.key === "Home") value = min;
       else if (e.key === "End") value = max;
