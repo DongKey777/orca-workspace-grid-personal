@@ -3090,7 +3090,7 @@ function syncVisibility() {
   parked = hidden;
   reportVisible();
   if (parked) {
-    void flushDrafts();
+    void flushAll();
   } else if (valid) {
     sharedLayout?.refresh();
     void poll(true);
@@ -3143,15 +3143,14 @@ function tick() {
           : 1850,
     );
 }
-async function flushDrafts() {
-  await Promise.allSettled([filesPane.flush(), ...everyCell().map((c) => flushChat(c.draft))]);
-}
-const draftFlush = orca.on?.("editor.flush", () => {
+/** Sends what waits, for when the person or the frame goes away. */
+async function flushAll() {
   write.flush();
   focusWrite.flush();
-  return flushDrafts();
-});
-window.addEventListener("blur", () => void flushDrafts());
+  await Promise.allSettled([filesPane.flush(), ...everyCell().map((c) => flushChat(c.draft))]);
+}
+const draftFlush = orca.on?.("editor.flush", flushAll);
+window.addEventListener("blur", () => void flushAll());
 document.addEventListener("visibilitychange", syncVisibility);
 window.addEventListener("focus", () => {
   if (parked) syncVisibility();
@@ -3160,9 +3159,7 @@ window.addEventListener("focus", () => {
 window.addEventListener(
   "pagehide",
   () => {
-    write.flush();
-    focusWrite.flush();
-    void flushDrafts();
+    void flushAll();
     draftFlush?.dispose();
     muted = true;
     sharedLayout?.dispose();

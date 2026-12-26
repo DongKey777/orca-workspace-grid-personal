@@ -179,20 +179,21 @@ export function followLayout(
   const link = linkOf(store, budget);
   const names = [key, tabsKey(key)];
   const changed = new Set<string>();
+  // Reads before this time do not wait for room.
+  let eager = 0;
   let reading = false,
     disposed = false,
     generation = 0;
   async function flush() {
-    // Saves go first. A read that is held back happens at one of the next calls to `resume`.
     if (!changed.size || reading || disposed || !ready()) return;
     // A key the store did not report keeps the value this window last saw, so a tab step
     // reads one of the two.
     const wanted = names.filter((name) => changed.has(name) || !link.known.has(name));
-    if (!wanted.length) {
-      changed.clear();
-      return;
-    }
-    if (link.hold(wanted.length, 6)) return;
+    const now = performance.now();
+    // Saves go first. A read that is held back happens at one of the next calls to `resume`.
+    if (now < eager) link.spend(wanted.length);
+    else if (link.hold(wanted.length, 6)) return;
+    eager = Math.min(eager, now + 1000);
     reading = true;
     const request = generation;
     const written = link.writes;
@@ -220,13 +221,19 @@ export function followLayout(
     void flush().catch(() => {});
   }
   /** An answer already on its way predates this change, so it no longer counts. */
-  function hear(name: string) {
+  function hear(...keys: string[]) {
     generation++;
-    changed.add(name);
+    for (const name of keys) changed.add(name);
     resume();
   }
+  /**
+   * For when a person comes to this window. A change made here on an old board would undo what
+   * another window did, so this read does not wait, and neither do those of the next second: the
+   * window they left sends its last save at the same moment.
+   */
   function refresh() {
-    for (const name of names) hear(name);
+    eager = Infinity;
+    hear(...names);
   }
   const subscription = store.onDidChange((change) => {
     if (names.includes(change.key)) hear(change.key);
@@ -266,13 +273,15 @@ type Save = { layout: string; tabs: string };
 const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Start the first write immediately. While one is in flight or held back, only the newest board of
-// a layout waits. `flush` sends that one at once, for when the frame goes away.
+// a layout waits. `flush` sends that one at once, for when the person or the frame goes away.
 export function createWriter(store: Store, budget = frameBudget) {
   const link = linkOf(store, budget);
   const { known, hold } = link;
+  const newest = new Map<string, Save>();
   const running = new Map<string, Promise<void>>();
-  const waiting = new Map<string, { save: Save; done: Promise<void> }>();
-  function changes(key: string, { layout, tabs }: Save) {
+  const waiting = new Map<string, { done: Promise<void>; send: () => void }>();
+  function changes(key: string) {
+    const { layout, tabs } = newest.get(key)!;
     const list: [key: string, value: string][] = [];
     // Tabs go first, so whoever hears about the new layout finds both.
     if (tabs !== (known.get(tabsKey(key)) ?? noTabs)) list.push([tabsKey(key), tabs]);
@@ -280,27 +289,29 @@ export function createWriter(store: Store, budget = frameBudget) {
     return list;
   }
   // Orca refusing a save means "not now", and a refused message never counted, so the room held
-  // for it still stands. It waits as long as Orca asks and goes again.
-  async function put(key: string, name: string, value: string) {
+  // for it still stands. It waits as long as Orca asks and goes again. Other windows can take the
+  // place again and again, so it gives up late.
+  async function put(name: string, value: string, current: () => boolean) {
     for (let attempt = 0; ; attempt++) {
       try {
         await store.set(name, value);
         return true;
       } catch (error) {
         const again = retryAfter(error);
-        if (again === undefined || attempt >= 2) throw error;
-        await later(again);
-        // The newest board is on its way already, so this value has nothing left to say.
-        if (waiting.has(key)) return false;
+        if (again === undefined || attempt >= 9) throw error;
+        await later(again || 1000);
+        // A newer board may be saved already, and this value must not replace it.
+        if (!current()) return false;
       }
     }
   }
-  function start(key: string, save: Save) {
+  function start(key: string) {
     link.writes++;
-    const writes = changes(key, save).map(async ([name, value]) => {
+    const save = newest.get(key);
+    const writes = changes(key).map(async ([name, value]) => {
       // Matches no value, so the next save repeats a write that failed.
       known.set(name, "");
-      if (await put(key, name, value)) known.set(name, value);
+      if (await put(name, value, () => newest.get(key) === save)) known.set(name, value);
     });
     const done = Promise.allSettled(writes).then((results) => {
       for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -313,29 +324,35 @@ export function createWriter(store: Store, budget = frameBudget) {
     return done;
   }
   function write(key: string, board: Board): Promise<void> {
-    const save = { layout: snapshot(board), tabs: tabsValue(board.groups) };
+    newest.set(key, { layout: snapshot(board), tabs: tabsValue(board.groups) });
     const queued = waiting.get(key);
-    if (queued) {
-      queued.save = save;
-      return queued.done;
-    }
+    if (queued) return queued.done;
     const before = running.get(key);
-    if (!before && !hold(changes(key, save).length)) return start(key, save);
-    const next = { save, done: Promise.resolve() };
+    if (!before && !hold(changes(key).length)) return start(key);
+    let send = () => {};
+    const done = new Promise<void>((resolve) => {
+      send = () => {
+        waiting.delete(key);
+        resolve(start(key));
+      };
+    });
+    const next = { done, send };
     waiting.set(key, next);
-    next.done = (async () => {
+    void (async () => {
       await before?.catch(() => {});
-      let wait: number;
-      while ((wait = hold(changes(key, next.save).length))) await later(wait);
-      waiting.delete(key);
-      await start(key, next.save);
+      // Until `flush` has sent it.
+      while (waiting.get(key) === next) {
+        const wait = hold(changes(key).length);
+        if (wait) await later(wait);
+        else send();
+      }
     })();
-    return next.done;
+    return done;
   }
   function flush() {
-    for (const [key, { save }] of waiting) {
-      link.spend(changes(key, save).length);
-      start(key, save).catch(() => {});
+    for (const [key, { send }] of waiting) {
+      link.spend(changes(key).length);
+      send();
     }
   }
   return Object.assign(write, { flush });

@@ -12,7 +12,16 @@ import {
   snapshot,
   tabsKey,
 } from "./sync";
-import { addTab, allTabs, moveTab, normalize, removeTab, showTab, tabsOf } from "./tabs";
+import {
+  addTab,
+  allTabs,
+  moveTab,
+  normalize,
+  removeTab,
+  replaceTab,
+  showTab,
+  tabsOf,
+} from "./tabs";
 import { createBudget } from "./requests";
 // Each simulated window counts its messages against its own frame budget.
 const frame = () => createBudget();
@@ -326,6 +335,9 @@ async function openGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typeo
     get board() {
       return board;
     },
+    /** The person goes to another window, or comes here. */
+    leave: write.flush,
+    enter: () => follower.refresh(),
     set(next: Board) {
       board = normalize(next);
       saving = true;
@@ -574,6 +586,81 @@ test("a save held back by the message limit goes out when the Grid closes", asyn
     const sent = messages.length;
     await clock.advance(5000);
     assert.equal(messages.length, sent);
+  } finally {
+    clock.restore();
+  }
+});
+
+test("a person who changes windows after quick changes goes on from there", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c, d, e, f] = names(6);
+    const host = plugin({ [layoutName]: saved([a, d]), [tabsName]: grouped([a, b, c], [e, d]) });
+    const left = await openGrid(host, clock);
+    const right = await openGrid(host, clock);
+    for (let i = 1; i <= 24; i++) {
+      right.set(showTab(right.board, 0, [a, b, c][i % 3]));
+      await clock.advance(40);
+    }
+    right.set(showTab(right.board, 0, b));
+    // The last save and the read cross on their way.
+    left.enter();
+    right.leave();
+    await clock.advance(20);
+    assert.equal(left.board.slots[0], b);
+    left.set(replaceTab(left.board, 1, f));
+    left.leave();
+    right.enter();
+    await clock.advance(20);
+    assert.equal(right.board.slots[1], f);
+    right.set(showTab(right.board, 0, c));
+    await clock.advance(9000);
+    for (const { board } of [left, right]) {
+      assert.deepEqual(board.slots, [c, f]);
+      assert.deepEqual(board.groups, [
+        [a, b, c],
+        [e, f],
+      ]);
+    }
+    const sent = left.messages.length;
+    left.enter();
+    await clock.advance(1000);
+    assert.deepEqual(
+      left.messages.slice(sent).map((m) => m.name),
+      ["get " + layoutName, "get " + tabsName],
+    );
+  } finally {
+    clock.restore();
+  }
+});
+
+test("a save Orca refused goes again, but never over a newer one", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b] = names(2);
+    const host = plugin();
+    const { store, messages } = host.connect();
+    let refusals = 1;
+    const set = store.set;
+    store.set = async (key, value) => {
+      if (refusals-- > 0) throw { code: "rate_limited", retryAfterMs: 400 };
+      return set(key, value);
+    };
+    const write = createWriter(store, frame());
+    const board = (id: string): Board => ({ ...blank, slots: [id] });
+    const first = write(layoutName, board(a));
+    await clock.advance(500);
+    await first;
+    assert.equal(host.values[layoutName], saved([a]));
+
+    refusals = 1;
+    const refused = write(layoutName, board(b));
+    const newest = write(layoutName, board(a));
+    write.flush();
+    await clock.advance(2000);
+    await Promise.all([refused, newest]);
+    assert.equal(host.values[layoutName], saved([a]));
+    assert.equal(messages.length, 2);
   } finally {
     clock.restore();
   }
