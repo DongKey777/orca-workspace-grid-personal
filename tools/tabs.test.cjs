@@ -200,6 +200,28 @@ async function run() {
     const note = page.locator("body>.status");
     const noted = (text) => settles(async () => assert.equal(await note.textContent(), text));
 
+    await mount(["One* Two", "Three Four*"]);
+    await composer(0).fill("전송 중인 채팅");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => testGrid.finish);
+    const peer = parse(["One* Two", "Three Five*"]);
+    save({
+      [key]: JSON.stringify({ version: 2, slots: peer.slots, splits: {} }),
+      [tabsKey]: JSON.stringify({ version: 1, groups: peer.groups }),
+    });
+    await shows("One* Two", "Three Five*");
+    await press("KeyE");
+    const six = page.locator(".rail-session").filter({ hasText: "Six" });
+    await six.click();
+    await noted("전송 중인 채팅은 전송이 끝나면 뺄 수 있어요.");
+    await shows("One* Two", "Three Five*");
+    await six.click({ modifiers: ["Meta"] });
+    await typing("Six");
+    await saved("One Six* Two", "Three Five*");
+    await page.evaluate(() => testGrid.finish());
+    await tab("One").locator(".tab-close:enabled").waitFor({ state: "attached" });
+    console.log("PASS a send blocks replacement but allows new tabs and another pane's updates");
+
     await mount(["One*", "Four*"]);
     await composer(0).fill("첫 초안");
     await pane(0).locator(".new-tab").click();
