@@ -30,16 +30,23 @@ npm ci --prefix tools/browser --ignore-scripts --no-audit --no-fund
 export NODE_PATH="$PWD/tools/browser/node_modules"
 node tools/browser/node_modules/playwright/cli.js install chromium
 node tools/file-actions.test.cjs
+node tools/image-recovery.test.cjs
 node tools/file-preview.test.cjs
 node tools/composer-input.test.cjs
 node tools/transcript.test.cjs
+node tools/visual.test.cjs
+node tools/rail.test.cjs
+node tools/visible-workspaces.test.cjs
+node tools/plus.test.cjs
+node tools/tabs.test.cjs
+node tools/shortcuts.test.cjs
 node tools/arrangement.test.cjs
 node tools/motion.test.cjs
 node tools/session-tree.test.cjs
-node tools/rail.test.cjs
-node tools/visible-workspaces.test.cjs
 node tools/ui-smoke.cjs
 ```
+
+`tools/tabs.test.cjs`는 초안과 전송 상태, 탭 이동과 복원, 창 사이의 동기화를 확인합니다. 탭을 키보드로 전환한 뒤에는 캐시에서 빠진 채팅의 입력창이 메모리에서 해제되는지도 검사합니다. `tools/shortcuts.test.cjs`는 한글 조합을 모사해 마지막 글자가 원래 채팅에 남는지 확인합니다.
 
 이미 Chromium이 설치돼 있다면 `CHROME_PATH`에 실행 파일을 지정할 수 있습니다. 실제 Orca에서 확인할 때는 빈 테스트 프로필과 테스트용 세션을 사용하세요. 프로젝트별로 같은 이름의 파일을 만들고 각 칸에서 올바른 파일과 줄이 열리는지, Grid로 돌아온 뒤 배치가 유지되는지 확인하세요.
 
@@ -49,7 +56,7 @@ node tools/ui-smoke.cjs
 
 ```sh
 baseline="$(mktemp -d)"
-git archive v0.18.12 | tar -x -C "$baseline"
+git archive v0.18.30 | tar -x -C "$baseline"
 GRID_RESULTS=test-results/mixed GRID_COUNTS=1,2,6 node tools/browser/benchmark.cjs "$baseline" . 5
 ```
 
