@@ -276,6 +276,11 @@ async function run() {
     await mount();
     await input.click();
     await update({ text: "이전 답변입니다.\n\n".repeat(70) });
+    // Scrolling up only counts once the pane has followed the long answer to its end.
+    await page.waitForFunction(
+      (node) => node.scrollTop > 0 && node.scrollHeight - node.clientHeight - node.scrollTop <= 4,
+      await stream.elementHandle(),
+    );
     await stream.evaluate((node) => {
       node.scrollTop = Math.round(node.scrollHeight / 3);
       node.dispatchEvent(new Event("scroll"));
