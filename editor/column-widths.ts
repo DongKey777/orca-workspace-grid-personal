@@ -10,7 +10,7 @@ type Store = {
 const widthKey = (layout: string, count: number) => layout + ".widths." + count;
 
 export function columnWidths(store: Store, budget = frameBudget) {
-  const pending = new Map<string, { widths: number[]; writing: boolean }>();
+  const pending = new Map<string, { widths: number[]; writing?: Promise<void> }>();
 
   async function remember(layout: string, before: Board, next: Board) {
     const count = before.slots.length;
@@ -18,9 +18,20 @@ export function columnWidths(store: Store, budget = frameBudget) {
     const row = boardTree(before);
     if (typeof row === "number" || !flat(row)) return;
     const key = widthKey(layout, count);
-    const writing = pending.get(key)?.writing;
-    pending.set(key, { widths: row.parts.map(([width]) => width), writing: true });
-    if (writing) return;
+    const widths = row.parts.map(([width]) => width);
+    const save = { widths, writing: pending.get(key)?.writing };
+    pending.set(key, save);
+    if (save.writing) return;
+    save.writing = send(key);
+    try {
+      await save.writing;
+    } finally {
+      const last = pending.get(key);
+      if (last?.writing === save.writing) last.writing = undefined;
+    }
+  }
+
+  async function send(key: string) {
     let retries = 0;
     while (pending.has(key)) {
       const save = pending.get(key)!;
@@ -30,10 +41,7 @@ export function columnWidths(store: Store, budget = frameBudget) {
       } catch (error) {
         if (save !== pending.get(key)) continue;
         const wait = retryAfter(error);
-        if (wait === undefined || retries++ >= 2) {
-          save.writing = false;
-          throw error;
-        }
+        if (wait === undefined || retries++ >= 2) throw error;
         await new Promise((resolve) => setTimeout(resolve, wait || 500));
         continue;
       }
@@ -53,5 +61,9 @@ export function columnWidths(store: Store, budget = frameBudget) {
     return readTile({ axis: "x", parts: widths.map((width, i) => [width, i]) }, count);
   }
 
-  return { remember, read };
+  function flush() {
+    return Promise.allSettled(Array.from(pending.values(), (save) => save.writing));
+  }
+
+  return { remember, read, flush };
 }

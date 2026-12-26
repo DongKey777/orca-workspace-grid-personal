@@ -3249,7 +3249,12 @@ function tick() {
 async function flushAll() {
   const layout = write.flush();
   focusWrite.flush();
-  await Promise.allSettled([layout, filesPane.flush(), ...everyCell().map((c) => flushChat(c.draft))]);
+  await Promise.allSettled([
+    layout,
+    widths.flush(),
+    filesPane.flush(),
+    ...everyCell().map((c) => flushChat(c.draft)),
+  ]);
 }
 const draftFlush = orca.on?.("editor.flush", flushAll);
 window.addEventListener("blur", () => void flushAll());
