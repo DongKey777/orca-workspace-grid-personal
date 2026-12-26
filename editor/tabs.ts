@@ -189,7 +189,7 @@ export function applyDrop(
   if (placed && layoutOf(normalize(placed.board)) !== layoutOf(board)) return placed;
 }
 
-type Removal = { before: Placement; after: string; removed: string[] };
+type Removal = { before: Placement; after?: string; removed: string[] };
 type Known = (id: string) => boolean;
 const layoutOf = (board: Board) =>
   JSON.stringify([board.slots, boardTree(board), board.groups ?? []]);
@@ -244,7 +244,10 @@ export function createHistory(limit = 32) {
       for (const [index, removal] of removals.entries()) {
         const next = putBack(current, removal, known);
         if (!next) continue;
-        removals.splice(index, 1);
+        const open = new Set(allTabs(next.board));
+        const left = removal.removed.filter((id) => known(id) && !open.has(id));
+        if (left.length) removals[index] = { before: removal.before, removed: left };
+        else removals.splice(index, 1);
         return next;
       }
     },

@@ -362,6 +362,11 @@ test("undo keeps the rest of a pane when only one tab fits", () => {
   assert.ok(history.available(room, all));
   assert.deepEqual(panes(history.restore(room, all)!.board), panes(grid(other, "a b* c")));
   assert.equal(history.available(room, all), false);
+
+  history.record({ board: grid("a b* c", other), active: 0 }, grid(other));
+  history.restore({ board: grid(other + " x y"), active: 0 }, all);
+  const rest = history.restore({ board: grid(other), active: 0 }, (id) => id !== "a");
+  assert.deepEqual(panes(rest!.board), panes(grid(other, "b* c")));
 });
 
 test("undo skips what cannot come back and never opens a session twice", () => {

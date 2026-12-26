@@ -30,9 +30,10 @@ export function createTabMemory() {
     },
     /** The session list has a new row for a background tab. */
     observe(id: string, row: Row) {
+      const ended = row.state === "done" || row.state === "idle";
+      if (!ended) finished.delete(id);
       if (row.state === "working") {
         working.set(id, row);
-        finished.delete(id);
         return;
       }
       if (!working.has(id)) return;
@@ -40,7 +41,7 @@ export function createTabMemory() {
       // The pane knew about the work earlier than the list does.
       if (before && before.state !== "working" && before.updatedAt === row.updatedAt) return;
       working.delete(id);
-      if (row.state === "done" || row.state === "idle") finished.add(id);
+      if (ended) finished.add(id);
     },
     finished: (id: string) => finished.has(id),
     failed: (id: string) => failed.has(id),
