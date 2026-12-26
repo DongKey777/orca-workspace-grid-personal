@@ -276,7 +276,7 @@ let choicesAfter = -Infinity;
 let cells: Cell[] = [];
 // The Cells of tabs behind the shown one, the one longest out of sight first.
 const resting = new Map<string, Cell>();
-const MAX_RESTING = 6;
+const MAX_RESTING = 12;
 const everyCell = () => [...cells, ...resting.values()];
 let tabMemory = createTabMemory();
 let removals = createHistory();

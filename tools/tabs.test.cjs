@@ -380,11 +380,7 @@ async function run() {
     assert.deepEqual(await waits(), [turn, turn]);
     console.log("PASS an evicted chat resumes its turn and keeps a failure received while hidden");
 
-    // More tabs than Grid keeps alive in the background.
-    await mount(["One* Two Three Four Five Six Seven Eight", "Nine*"], {
-      Seven: "failed",
-      Eight: "waiting",
-    });
+    await mount(["One* " + names.slice(1).join(" ")]);
     await composer(0).fill("보내는 중");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => testGrid.finish);
@@ -408,8 +404,7 @@ async function run() {
     await pane(0).locator(".queue-edit").click();
     const edit = pane(0).locator(".queue-editor textarea:not([readonly])");
     await edit.fill("고친 대기 메시지");
-    await press(...Array(7).fill("Period"));
-    await typing("Eight");
+    await nextTabs(names.slice(1));
     await press("Shift+Minus");
     await noted("편집 중인 대기 메시지를 저장하거나 취소한 뒤 칸을 바꾸세요.");
     await press("Period");
@@ -423,6 +418,10 @@ async function run() {
     assert.deepEqual(sends, [[id("One"), "보내는 중"]]);
     console.log("PASS a message on its way and an open edit survive switching");
 
+    await mount(["One Two* Three Four Five Six Seven Eight", "Nine*"], {
+      Seven: "failed",
+      Eight: "waiting",
+    });
     const visibleTabs = () => pane(0).locator(".tab:visible").count();
     assert.equal(await visibleTabs(), 8);
     const overlaps = () =>
