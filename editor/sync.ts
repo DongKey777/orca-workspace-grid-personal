@@ -259,17 +259,22 @@ export function followLayout(
 
 export async function restore(store: Store, seed: Board, budget = frameBudget): Promise<Board> {
   const key = layoutKey(seed);
-  const [raw, tabs] = await Promise.all([store.get(key), store.get(tabsKey(key))]);
+  const link = linkOf(store, budget);
+  const [raw, tabs] = await Promise.all([
+    read(store, key, link),
+    read(store, tabsKey(key), link),
+  ]);
   if (raw !== null) {
     const parsed = readSnapshot(raw);
     if (!parsed) throw Error("Invalid saved layout");
-    learn(linkOf(store, budget), key, raw, tabs);
+    learn(link, key, raw, tabs);
     return normalize({ ...parsed, groups: readTabs(tabs) });
   }
   const seen = new Set<string>();
   const slots: Slot[] = [];
   for (const ref of seed.slots) {
-    const id = ref && (await store.get("grid.slot." + ref));
+    if (ref) link.spend();
+    const id = ref && (await read(store, "grid.slot." + ref, link));
     if (isChatId(id) && !seen.has(id)) {
       seen.add(id);
       slots.push(id);
@@ -440,6 +445,7 @@ export function createWriter(store: Store, budget = frameBudget) {
       link.spend(changes(key).length);
       send();
     }
+    return Promise.allSettled(running.values());
   }
   return Object.assign(write, { flush });
 }

@@ -3247,9 +3247,9 @@ function tick() {
 }
 /** Sends what waits, for when the person or the frame goes away. */
 async function flushAll() {
-  write.flush();
+  const layout = write.flush();
   focusWrite.flush();
-  await Promise.allSettled([filesPane.flush(), ...everyCell().map((c) => flushChat(c.draft))]);
+  await Promise.allSettled([layout, filesPane.flush(), ...everyCell().map((c) => flushChat(c.draft))]);
 }
 const draftFlush = orca.on?.("editor.flush", flushAll);
 window.addEventListener("blur", () => void flushAll());
