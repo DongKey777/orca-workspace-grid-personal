@@ -44,7 +44,7 @@ export function createRail(
   const collapse = button("세션 목록 접기", "icon", "close");
   showKey(collapse, "session-list");
   collapse.onclick = close;
-  const reopenButton = button("최근에 뺀 채팅 다시 열기", "icon rail-reopen");
+  const reopenButton = button("방금 뺀 것 되돌리기", "icon rail-reopen");
   showKey(reopenButton, "restore");
   reopenButton.replaceChildren(glyph("M3 12a9 9 0 1 1 3 7M3 5v7h6M12 7v5l4 2"));
   reopenButton.hidden = true;
@@ -183,7 +183,7 @@ export function createRail(
     more.replaceChildren(glyph("M5 12h.01M12 12h.01M19 12h.01"));
     more.setAttribute("aria-haspopup", "dialog");
     const add = button("", "icon rail-add", "plus");
-    wrap.append(row, more, add);
+    wrap.append(row, add, more);
     function open(newTab: boolean) {
       const s = sessionFor(id);
       if (s && writable) pick(s, newTab);
@@ -536,7 +536,7 @@ export const railCss =
 .rail-row .rail-more svg{stroke-width:4;stroke-linecap:round}
 .rail-row:is(:hover,:focus-within)>.icon{opacity:1;pointer-events:auto}
 .rail-row:is(:hover,:focus-within) .rail-session{padding-right:24px}
-.rail-row:has(.rail-add:not([hidden])) .rail-more{right:24px}
+.rail-row .rail-add{right:24px}
 .rail-row:has(.rail-add:not([hidden])):is(:hover,:focus-within) .rail-session{padding-right:46px}
 .rail-row .rail-pin{width:12px;height:12px;color:var(--muted);flex:none}
 .rail-notice{font-size:11px;color:var(--muted);padding:6px 9px;border-top:1px solid var(--line);overflow-wrap:anywhere}

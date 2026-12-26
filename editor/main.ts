@@ -1139,7 +1139,7 @@ class Cell {
   recalled?: { items: string[]; index: number };
   unreadFrom?: number;
   editing = false;
-  remove = button("분할에서 빼기", "icon close", "close");
+  remove = button("칸 빼기", "icon close", "close");
   pick = button("세션 선택", "pick");
   empty = el("div", "empty");
   body = el("div", "body");

@@ -89,7 +89,7 @@ const table = {
     chatOnly: true,
   },
   zoom: {
-    label: "칸 확대 / 되돌리기",
+    label: "칸 확대 / 복원",
     short: "확대",
     key: "↩",
     codes: ["Enter", "NumpadEnter"],
@@ -102,7 +102,7 @@ const table = {
     old: "⌃⌥KeyB",
   },
   "layout-menu": {
-    label: "배치 메뉴",
+    label: "분할 및 배치",
     key: "L",
     codes: ["KeyL"],
     old: "⌃⌥KeyL",
