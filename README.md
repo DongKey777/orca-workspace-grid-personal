@@ -61,6 +61,8 @@ Drag a tab along its header to reorder it, or drop it on another header to move 
 
 Drag a divider to grow a pane. Once its neighbor reaches the minimum size, the next pane in that direction shrinks. This works across a row and down a column. Double-click to balance just the two adjacent panes. **분할 및 배치 → 한 줄로 펼치기** puts all chats back in one row.
 
+Grid remembers the column widths for each pane count. If you switch from five panes to six and back in **분할 및 배치**, you get your five original widths back. Use **균등하게 나누기** to make the panes equal.
+
 Type `/` in a chat to see its commands and skills. In Codex, `$` lists just the skills. Press Tab to complete a name. Pressing Enter on a command can run it immediately. Grid asks before opening the original chat for commands that need Orca's own controls.
 
 To switch models, click the model name next to the send button. Search for a model and press Enter to select it. The change applies to the next message in that chat. Your draft stays in the composer.
