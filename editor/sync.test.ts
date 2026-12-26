@@ -634,3 +634,56 @@ test("a Grid that never had tabs never writes the tabs key", async () => {
     clock.restore();
   }
 });
+
+test("switching a tab while another window's replacement is deferred keeps the replacement", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c, d, e, f] = names(6);
+    const host = plugin({ [layoutName]: saved([a, d]), [tabsName]: grouped([a, b, c], [e, d]) });
+    const left = await openGrid(host, clock);
+    const right = await openGrid(host, clock);
+    right.busy = true;
+    left.set(replaceTab(left.board, 1, f)!);
+    await clock.advance(1000);
+    right.enter();
+    await clock.advance(400);
+    right.set(showTab(right.board, 0, b));
+    await clock.advance(400);
+    right.busy = false;
+    await clock.advance(10_000);
+    for (const { board } of [left, right, await openGrid(host, clock)]) {
+      assert.deepEqual(board.slots, [b, f]);
+      assert.deepEqual(board.groups, [[a, b, c], [e, f]]);
+    }
+  } finally {
+    clock.restore();
+  }
+});
+
+test("a refused tab switch cannot overwrite a newer layout saved in a different window", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c, d, e, f] = names(6);
+    const host = plugin({ [layoutName]: saved([a, d]), [tabsName]: grouped([a, b, c], [e, d]) });
+    const left = await openGrid(host, clock);
+    const right = await openGrid(host, clock);
+    const set = right.store.set;
+    right.store.set = async () => {
+      right.store.set = set;
+      throw { code: "rate_limited", retryAfterMs: 1000 };
+    };
+    right.set(showTab(right.board, 0, b));
+    await clock.advance(100);
+    right.leave();
+    left.enter();
+    await clock.advance(400);
+    left.set(replaceTab(left.board, 1, f)!);
+    await clock.advance(10_000);
+    for (const { board } of [left, right, await openGrid(host, clock)]) {
+      assert.deepEqual(board.slots, [a, f]);
+      assert.deepEqual(board.groups, [[a, b, c], [e, f]]);
+    }
+  } finally {
+    clock.restore();
+  }
+});
