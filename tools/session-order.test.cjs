@@ -69,6 +69,10 @@ function inventory() {
   };
   orca.storage.set = async (key, value) => {
     state.writes.push(key);
+    if (state.refuse === key) {
+      state.refuse = undefined;
+      throw { code: "rate_limited", retryAfterMs: 90 };
+    }
     state.peer(key, value);
   };
   const request = orca.plugin.request;
@@ -429,6 +433,22 @@ async function run() {
     await working.click();
     await expectBoth(["검색", "정리 2", "정리 10", "문서", "빌드"]);
     console.log("PASS a toggle during startup preserves saved manual positions and grouping");
+
+    await reset.click();
+    await page.evaluate((key) => {
+      inventory.refuse = key;
+    }, orderKey);
+    await sort("이름").click();
+    assert.equal(await sort("이름").getAttribute("aria-checked"), "true");
+    await page.evaluate(
+      ([key, order]) => inventory.peer(key, JSON.stringify(order)),
+      [orderKey, custom],
+    );
+    await page.clock.runFor(850);
+    assert.deepEqual(JSON.parse(await stored(orderKey)), custom);
+    assert.equal(await sort("수동").getAttribute("aria-checked"), "true");
+    await expectBoth(["검색", "정리 2", "정리 10", "문서", "빌드"]);
+    console.log("PASS a refused write does not undo a newer manual order from a peer");
 
     await load(JSON.stringify({ ...follow, groupBy: "none", sortBy: "recent" }), { expires: true });
     await pane.locator(".choose").click();
