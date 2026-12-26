@@ -204,6 +204,45 @@ for (const [input, count, gap] of [
     }
   });
 
+test("refocusing the window for each chord leaves room to open the layout menu", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c, d, e] = names(5);
+    const host = plugin({
+      [layoutName]: snapshot({ ...blank, slots: [a, b, c] }),
+      [tabsName]: grouped([a, d, e]),
+    });
+    const grid = await activeGrid(host, clock);
+    const { frame } = grid;
+    grid.start();
+    await clock.advance(12_000);
+    for (let i = 0; i < 10; i++) {
+      frame.enter();
+      await clock.advance(20);
+      grid.press(3);
+      grid.step();
+      await clock.advance(15);
+      frame.leave();
+      await clock.advance(365);
+    }
+    frame.enter();
+    await clock.advance(20);
+    grid.press(3);
+    const reads = ["presets", "quiet", "imageCache"].map(async (name) => {
+      await frame.budget.requestSlot();
+      return frame.request(name);
+    });
+    await clock.advance(15);
+    frame.leave();
+    await clock.advance(5000);
+    await Promise.all(reads);
+    assert.deepEqual(frame.refused, []);
+    assert.deepEqual(JSON.parse(host.values[layoutName]).slots, [d, b, c]);
+  } finally {
+    clock.restore();
+  }
+});
+
 test("a stream of reports never puts a read behind it", async () => {
   const clock = fakeClock();
   try {
