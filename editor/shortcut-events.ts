@@ -1,46 +1,55 @@
-const SOON = 100;
+const COMMIT_WINDOW_MS = 100;
 
 /**
- * Listens for shortcuts. `find` says what a key does here and now, `run` does it.
- *
- * On macOS a key pressed in the middle of a syllable goes to the input method first. The page hears
- * of it as part of the composition, then gets the finished syllable, and after a ⌘⌥ key nothing
- * more. Acting on the key at once would drop the syllable into the next field, so the action waits
- * for the syllable. If none comes, the input method used the key.
+ * On macOS a shortcut can arrive as key code 229, followed by the committed syllable.
+ * Moving focus before compositionend would insert that syllable into the next chat.
  */
 export function onShortcut<T extends object>(
   find: (event: KeyboardEvent) => T | undefined,
   run: (found: T) => void,
 ) {
-  let forget = () => {};
+  let pending: AbortController | undefined;
   let finish: (() => void) | undefined;
-  let finished: number | undefined;
+  let finished: { code: string; timeStamp: number } | undefined;
+
   function wait(event: KeyboardEvent, found: T) {
+    const target = event.target as Element & { editContext?: EventTarget };
+    const field = target.editContext ?? target;
+    const focus = document.activeElement;
     const life = new AbortController();
-    forget = () => life.abort();
-    setTimeout(forget, SOON);
-    // The code editor keeps its composition out of the document.
-    const field = (event.target as { editContext?: EventTarget }).editContext ?? document;
-    field.addEventListener(
-      "compositionend",
-      () => {
-        finish = () => {
-          finish = undefined;
-          finished = event.timeStamp;
-          run(found);
-        };
-        // The syllable is in its field once this event is over.
-        setTimeout(() => finish?.());
-      },
-      { once: true, signal: life.signal },
-    );
+    pending = life;
+    const options = { once: true, signal: life.signal };
+    const cancel = () => life.abort();
+    setTimeout(cancel, COMMIT_WINDOW_MS);
+    window.addEventListener("pointerdown", cancel, { ...options, capture: true });
+    window.addEventListener("blur", cancel, options);
+    // Chromium also sends a final compositionupdate in the same task as compositionend.
+    field.addEventListener("compositionupdate", () => {
+      setTimeout(() => {
+        if (!finish) cancel();
+      });
+    }, options);
+    field.addEventListener("compositionend", () => {
+      const commit = () => {
+        if (finish !== commit) return;
+        finish = undefined;
+        if (life.signal.aborted || document.activeElement !== focus) return;
+        cancel();
+        finished = { code: event.code, timeStamp: event.timeStamp };
+        run(found);
+      };
+      finish = commit;
+      setTimeout(commit);
+    }, options);
   }
+
   document.addEventListener("keydown", (event) => {
     if (!event.isTrusted) return;
-    forget();
     finish?.();
-    // Some keys come again after the syllable. It is the same press, so it has the same time.
-    const again = event.timeStamp === finished;
+    pending?.abort();
+    pending = undefined;
+    const again = finished?.code === event.code && finished.timeStamp === event.timeStamp;
+    finished = undefined;
     const found = again ? undefined : find(event);
     if (found && (event.isComposing || event.keyCode === 229)) {
       if (!event.repeat) wait(event, found);
