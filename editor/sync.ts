@@ -353,7 +353,8 @@ export function createWriter(store: Store, budget = frameBudget) {
       }
       return snapshot(board);
     }
-    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout) return layout;
+    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout)
+      return (await mergePanes(key, { layout, tabs })).layout;
     const board = await latestBoard(key);
     if (!board) return;
     const updated = replay(board);
