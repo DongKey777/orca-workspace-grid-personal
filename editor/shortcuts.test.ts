@@ -26,7 +26,8 @@ function press(chord: string, more: Partial<typeof plain> = {}) {
   const [, held, code] = /^([⌘⌃⌥⇧]*)(\w+)$/u.exec(chord)!;
   const event = { ...plain, code };
   for (const sign of held) event[names[sign as keyof typeof names]] = true;
-  return matchShortcut({ ...event, ...more });
+  const match = matchShortcut({ ...event, ...more });
+  return match && { action: match.action, repeat: match.repeat };
 }
 const actions = Object.keys(shortcuts) as Action[];
 
@@ -53,7 +54,7 @@ test("every key does the action of the approved table", () => {
     assert.deepEqual(press(chord), { action, repeat: false }, chord);
   for (const row of ["Digit", "Numpad"]) {
     for (let pane = 1; pane <= MAX_PANES; pane++)
-      assert.deepEqual(press("⌘⌥" + row + pane), { action: "go-pane", pane, repeat: false });
+      assert.deepEqual(press("⌘⌥" + row + pane), { action: "go-pane", repeat: false });
     for (const other of [0, 9]) assert.equal(press("⌘⌥" + row + other), undefined);
   }
 });
@@ -109,7 +110,6 @@ test("a plain key is told apart from one of Grid's", () => {
 
 test("the keys of earlier versions still work", () => {
   const old: [string, Action][] = [
-    ["⌘⇧KeyT", "restore"],
     ["⌃⌥KeyK", "change-session"],
     ["⌃⌥Enter", "zoom"],
     ["⌃⌥KeyB", "session-list"],
@@ -117,7 +117,7 @@ test("the keys of earlier versions still work", () => {
   ];
   for (const [chord, action] of old) assert.deepEqual(press(chord), { action, repeat: false });
   for (const arrow of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
-    assert.deepEqual(press("⌃⌥" + arrow), { action: "go-neighbor", arrow, repeat: false });
+    assert.deepEqual(press("⌃⌥" + arrow), { action: "go-neighbor", repeat: false });
     assert.equal(press("⌃⌥⇧" + arrow), undefined);
   }
   assert.equal(press("⌃⌥KeyN"), undefined);

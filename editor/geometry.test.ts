@@ -1,5 +1,5 @@
 import { assert, test } from "orca/testing";
-import { corner, geometry, minimum, neighbor } from "./geometry";
+import { geometry, minimum, neighbor } from "./geometry";
 import { columns, type Tile } from "./tiling";
 
 const split: Tile = {
@@ -28,7 +28,7 @@ const split: Tile = {
   ],
 };
 
-test("a nested strip places cells by slot and reports its two top corners", () => {
+test("a nested strip places cells by slot", () => {
   assert.deepEqual(minimum(split), { width: 570, height: 370 });
   assert.deepEqual(geometry(split, 1200, 900).boxes, [
     { x: 0, y: 0, width: 480, height: 900 },
@@ -36,8 +36,6 @@ test("a nested strip places cells by slot and reports its two top corners", () =
     { x: 840, y: 0, width: 360, height: 300 },
     { x: 480, y: 300, width: 720, height: 600 },
   ]);
-  assert.equal(corner(split, "left"), 0);
-  assert.equal(corner(split, "right"), 2);
   const moved: Tile = {
     axis: "y",
     parts: [
@@ -45,8 +43,6 @@ test("a nested strip places cells by slot and reports its two top corners", () =
       [3, 0],
     ],
   };
-  assert.equal(corner(moved, "left"), 1);
-  assert.equal(corner(moved, "right"), 1);
   assert.equal(geometry(moved, 960, 500).boxes[1].y, 0);
 });
 

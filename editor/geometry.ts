@@ -27,12 +27,6 @@ export function minimum(tile: Tile): Size {
   };
 }
 
-export function corner(tile: Tile, side: "left" | "right"): number {
-  if (typeof tile === "number") return tile;
-  const last = tile.axis === "x" && side === "right";
-  return corner(tile.parts[last ? tile.parts.length - 1 : 0][1], side);
-}
-
 function pixelsPerWeight(parts: Part[], minima: number[], extent: number) {
   const flexible = parts.map(([weight], i) => ({ weight, min: minima[i] }));
   while (flexible.length) {

@@ -6,8 +6,8 @@ import { createFind, findCss } from "./find";
 import { restoreChat, backUpChat, flushChat } from "./chat-recovery";
 import { visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
 import { closeQuestions, createQuestions, pendingQuestionSession, questionCss, type QuestionPrompt } from "./questions";
-import { MAX_PANES, type Axis } from "./tiling";
-import { layoutGrid, corner, geometry, minimum } from "./layout";
+import { leaves, MAX_PANES, type Axis } from "./tiling";
+import { layoutGrid, geometry, minimum } from "./layout";
 import { neighbor } from "./geometry";
 import { balance, boardTree, closePane, insertPane, saveTree, type Placement } from "./board";
 import {
@@ -479,14 +479,11 @@ function goToTab(id: string) {
   if (board.slots[pane] === id || setBoard({ board: showTab(board, pane, id), active: pane }))
     giveFocus(pane);
 }
-function stepTab(step: 1 | -1, index = active) {
-  const tabs = tabsOf(board, index);
+function stepTab(step: 1 | -1) {
+  const tabs = tabsOf(board, active);
   if (tabs.length < 2) return showNote("이 칸에는 다른 탭이 없어요.");
-  const at = tabs.indexOf(board.slots[index]!) + step;
+  const at = tabs.indexOf(board.slots[active]!) + step;
   goToTab(tabs[(at + tabs.length) % tabs.length]);
-}
-function goToPane(index: number) {
-  if (cells[index]) giveFocus(index);
 }
 function select(index: number, { id }: Session, add = false) {
   if (paneOf(board, id) >= 0) return goToTab(id);
@@ -696,7 +693,7 @@ function layoutMenu(cell: Cell) {
 function usable(action: Action) {
   return writeable() || !shortcuts[action].edits;
 }
-function runShortcut({ action, pane, arrow }: ShortcutMatch) {
+function runShortcut({ action, code }: ShortcutMatch) {
   switch (action) {
     case "new-tab":
       return newTab();
@@ -715,10 +712,10 @@ function runShortcut({ action, pane, arrow }: ShortcutMatch) {
     case "split-down":
       return splitPane("y");
     case "go-pane":
-      return goToPane(pane! - 1);
+      return giveFocus(Number(code.at(-1)) - 1);
     case "go-neighbor": {
       const { boxes } = geometry(boardTree(board), stage.clientWidth, stage.clientHeight);
-      return giveFocus(neighbor(boxes, active, arrow!));
+      return giveFocus(neighbor(boxes, active, code));
     }
     case "remove-pane":
       return takeOffPane(active);
@@ -768,8 +765,7 @@ onShortcut(
     if (!match || keysBlocked()) return;
     if (match.action !== "go-neighbor") {
       if (!usable(match.action)) return;
-      // ⌘⇧T was never Grid's in the file pane.
-      if (filesPaneFocused() && (shortcuts[match.action].chatOnly || e.code === "KeyT")) return;
+      if (filesPaneFocused() && shortcuts[match.action].chatOnly) return;
     }
     return match;
   },
@@ -1210,7 +1206,7 @@ class Cell {
   live = false;
   observedState?: string;
   note = el("div", "note");
-  index: number;
+  index = -1;
   stale = "";
   stamp = "";
   lastRead = 0;
@@ -1226,7 +1222,6 @@ class Cell {
     index: number,
     readonly id: Slot,
   ) {
-    this.index = index;
     this.moveTo(index);
     this.node.onpointerdown = () => focus(this.index);
     this.node.addEventListener("focusin", () => focus(this.index));
@@ -2867,7 +2862,7 @@ function position() {
   }
   if (!shown.length) return disposeLayout();
   const tree = zoomed ? 0 : boardTree(board);
-  const left = shown[corner(tree, "left")].head;
+  const left = shown[leaves(tree)[0]].head;
   if (railButton.parentElement !== left) left.prepend(railButton);
   const min = minimum(tree);
   root.style.minWidth = min.width + "px";

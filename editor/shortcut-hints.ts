@@ -116,7 +116,7 @@ function line(frame: HTMLElement, usable: (action: Action) => boolean) {
     if (!usable(row[0])) continue;
     const item = el("span");
     const caps = row.map((action) => shortcuts[action].key).join(" ");
-    item.append(el("kbd", "", caps), shortcuts[row[0]].short);
+    item.append(el("kbd", "", caps), shortcuts[row[0]].short ?? "");
     bar.append(item);
   }
   return bar;
@@ -124,7 +124,6 @@ function line(frame: HTMLElement, usable: (action: Action) => boolean) {
 
 /**
  * Shows the keys while ⌘⌥ is held. `stage` is the area with the panes inside `frame`.
- * Returns a function that hides them.
  */
 export function registerHints(
   frame: HTMLElement,
@@ -133,7 +132,7 @@ export function registerHints(
   usable: (action: Action) => boolean,
 ) {
   let bar: HTMLElement | undefined;
-  const { handle, clear } = createHold(allowed, (on) => {
+  const { handle } = createHold(allowed, (on) => {
     bar?.remove();
     if (on) {
       bar = line(frame, usable);
@@ -149,7 +148,6 @@ export function registerHints(
   // ⌘⌥B toggles Orca's sidebar without telling Grid about the key, but it does resize the frame.
   for (const type of ["blur", "resize"] as const) window.addEventListener(type, handle);
   document.addEventListener("visibilitychange", handle);
-  return clear;
 }
 
 /** Opens the sheet with every key. Focus goes back by itself when it closes. */

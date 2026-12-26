@@ -140,7 +140,7 @@ async function run() {
     await press("Shift+Minus");
     assert.equal(await panes(), 1);
     await press("KeyZ");
-    await page.keyboard.press("Meta+Shift+KeyT");
+    await press("KeyZ");
     assert.deepEqual([await tabs(0), await tabs(1)], [["*First", "Second"], ["*Third"]]);
     await press("KeyZ");
     assert.equal(await note.textContent(), "되돌릴 채팅이 없어요.");

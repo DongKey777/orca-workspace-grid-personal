@@ -1,6 +1,6 @@
 import { geometry } from "./geometry";
 import type { Tile } from "./tiling";
-export { corner, geometry, minimum, type Box } from "./geometry";
+export { geometry, minimum, type Box } from "./geometry";
 
 export const legacyRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]] as const;
 const epsilon = 1e-8;

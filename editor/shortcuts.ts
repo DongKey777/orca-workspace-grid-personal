@@ -1,8 +1,8 @@
 export type Shortcut = {
   /** Name in the shortcut sheet and in menus. */
   label: string;
-  /** Name in the line shown while ⌘⌥ is held. */
-  short: string;
+  /** Name in the line shown while ⌘⌥ is held, for the actions that can be in it. */
+  short?: string;
   /** The key as people see it, without the modifiers. */
   key: string;
   /** Physical keys, so that a Korean layout or ⌥ characters make no difference. */
@@ -33,7 +33,6 @@ const table = {
   },
   "next-tab": {
     label: "다음 탭",
-    short: "탭 이동",
     key: ".",
     codes: ["Period"],
     edits: true,
@@ -51,12 +50,10 @@ const table = {
     short: "되돌리기",
     key: "Z",
     codes: ["KeyZ"],
-    old: "⌘⇧KeyT",
     edits: true,
   },
   "change-session": {
     label: "현재 탭의 세션 바꾸기",
-    short: "세션 바꾸기",
     key: "K",
     codes: ["KeyK"],
     old: "⌃⌥KeyK",
@@ -71,7 +68,6 @@ const table = {
   },
   "split-down": {
     label: "아래로 나누기",
-    short: "아래로 나누기",
     key: "S",
     codes: ["KeyS"],
     shift: true,
@@ -86,7 +82,6 @@ const table = {
   },
   "remove-pane": {
     label: "칸 전체 빼기",
-    short: "칸 빼기",
     key: "-",
     codes: ["Minus", "NumpadSubtract"],
     shift: true,
@@ -102,14 +97,12 @@ const table = {
   },
   "session-list": {
     label: "세션 목록",
-    short: "세션 목록",
     key: "E",
     codes: ["KeyE"],
     old: "⌃⌥KeyB",
   },
   "layout-menu": {
     label: "배치 메뉴",
-    short: "배치",
     key: "L",
     codes: ["KeyL"],
     old: "⌃⌥KeyL",
@@ -123,7 +116,6 @@ const table = {
   // grid-shortcut.ts handles this one, so there is no code to match here.
   "toggle-grid": {
     label: "Grid 열기 / 돌아가기",
-    short: "Grid",
     key: "G",
     codes: [],
   },
@@ -157,10 +149,7 @@ export const holdLine: Action[][] = [
 
 export type ShortcutMatch = {
   action: Action | "go-neighbor";
-  /** 1 to 8, with go-pane. */
-  pane?: number;
-  /** ArrowLeft, ArrowRight, ArrowUp or ArrowDown, with go-neighbor. */
-  arrow?: string;
+  code: string;
   /** The key is being held down: swallow the event, but do not act again. */
   repeat: boolean;
 };
@@ -187,13 +176,12 @@ export function matchShortcut(
     (event.altKey ? "⌥" : "") +
     (event.shiftKey ? "⇧" : "");
   if (held === "⌃⌥" && code.startsWith("Arrow"))
-    return { action: "go-neighbor", arrow: code, repeat: false };
+    return { action: "go-neighbor", code, repeat: false };
   const action = actions.find((name) => {
     const { codes, shift, old } = shortcuts[name];
     return held + code === old || (held === (shift ? "⌘⌥⇧" : "⌘⌥") && codes.includes(code));
   });
-  if (!action) return;
-  return action === "go-pane" ? { action, pane: Number(code.at(-1)), repeat } : { action, repeat };
+  return action && { action, code, repeat };
 }
 
 /** Grid's modifiers are held. A plain key inside Grid, like Enter in a menu, must not react then. */
