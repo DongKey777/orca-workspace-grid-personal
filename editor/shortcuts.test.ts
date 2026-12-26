@@ -1,4 +1,5 @@
 import { assert, test } from "orca/testing";
+import { fakeClock } from "./test-grid";
 import { createHold, HOLD_MS } from "./shortcut-hints";
 import {
   type Action,
@@ -147,12 +148,11 @@ test("labels name the key, and the sheet lists every action once", () => {
   assert.equal(ariaKeys("remove-pane"), "Meta+Alt+Shift+-");
   assert.equal(ariaKeys("go-pane").split(" ").length, MAX_PANES);
   const listed = sheetGroups.flatMap(([, rows]) => rows.flat());
-  assert.deepEqual(listed.toSorted(), actions.toSorted());
+  assert.deepEqual(listed.sort(), [...actions].sort());
 });
 
 const both = { metaKey: true, altKey: true };
-function holding(t: { mock: typeof import("node:test").mock }) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+function holding(clock: ReturnType<typeof fakeClock>) {
   const state = { allowed: true, shown: false, changes: 0 };
   const hold = createHold(
     () => state.allowed,
@@ -165,16 +165,26 @@ function holding(t: { mock: typeof import("node:test").mock }) {
     hold.handle({ type: "keydown", key: "Meta", metaKey: true });
     hold.handle({ type: "keydown", key: "Alt", ...both });
   };
-  const wait = (ms = HOLD_MS) => t.mock.timers.tick(ms);
+  const wait = (ms = HOLD_MS) => clock.advance(ms);
   return { ...hold, state, start, wait };
 }
 
-test("the hints appear after ⌘⌥ is held for a moment, in either order", (t) => {
-  const { handle, state, start, wait } = holding(t);
+function testHold(name: string, run: (keys: ReturnType<typeof holding>) => Promise<void>) {
+  test(name, async () => {
+    const clock = fakeClock();
+    try {
+      await run(holding(clock));
+    } finally {
+      clock.restore();
+    }
+  });
+}
+
+testHold("the hints appear after ⌘⌥ is held for a moment, in either order", async ({ handle, state, start, wait }) => {
   start();
-  wait(HOLD_MS - 1);
+  await wait(HOLD_MS - 1);
   assert.equal(state.shown, false);
-  wait(1);
+  await wait(1);
   assert.equal(state.shown, true);
   handle({ type: "keydown", key: "Alt", ...both });
   handle({ type: "pointermove", ...both });
@@ -186,12 +196,11 @@ test("the hints appear after ⌘⌥ is held for a moment, in either order", (t) 
 
   handle({ type: "keydown", key: "Alt", altKey: true });
   handle({ type: "keydown", key: "Meta", ...both });
-  wait();
+  await wait();
   assert.equal(state.shown, true);
 });
 
-test("anything but holding ⌘⌥ hides the hints or keeps them from appearing", (t) => {
-  const { clear, handle, state, start, wait } = holding(t);
+testHold("anything but holding ⌘⌥ hides the hints or keeps them from appearing", async ({ clear, handle, state, start, wait }) => {
   const ends = [
     { type: "keyup", key: "Meta", altKey: true },
     { type: "keyup", key: "Alt", metaKey: true },
@@ -210,27 +219,26 @@ test("anything but holding ⌘⌥ hides the hints or keeps them from appearing",
   ];
   for (const event of ends) {
     start();
-    wait();
+    await wait();
     assert.equal(state.shown, true);
     handle(event);
     assert.equal(state.shown, false, "shown: " + JSON.stringify(event));
-    wait(HOLD_MS * 3);
+    await wait(HOLD_MS * 3);
     assert.equal(state.shown, false, "stays away: " + JSON.stringify(event));
 
     start();
-    wait(HOLD_MS / 2);
+    await wait(HOLD_MS / 2);
     handle(event);
-    wait(HOLD_MS * 3);
+    await wait(HOLD_MS * 3);
     assert.equal(state.shown, false, "waiting: " + JSON.stringify(event));
   }
   start();
-  wait();
+  await wait();
   clear();
   assert.equal(state.shown, false);
 });
 
-test("no hints while composing, with other modifiers, or while a menu is open", (t) => {
-  const { clear, handle, state, start, wait } = holding(t);
+testHold("no hints while composing, with other modifiers, or while a menu is open", async ({ clear, handle, state, start, wait }) => {
   for (const more of [
     { isComposing: true },
     { keyCode: 229 },
@@ -238,19 +246,19 @@ test("no hints while composing, with other modifiers, or while a menu is open", 
     { shiftKey: true },
   ]) {
     handle({ type: "keydown", key: "Alt", ...both, ...more });
-    wait();
+    await wait();
     assert.equal(state.shown, false, JSON.stringify(more));
   }
   state.allowed = false;
   start();
-  wait();
+  await wait();
   assert.equal(state.shown, false);
 
   // A menu that opened in the meantime also wins.
   state.allowed = true;
   start();
   state.allowed = false;
-  wait();
+  await wait();
   assert.equal(state.shown, false);
   clear();
   assert.equal(state.changes, 0);
