@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 5d96ae4604760439c9eb22dace25f487c9fb3638440c58416fbf3842b85881fe
-// Payload SHA-256 6982d787a17a84f800df47b9a061890d32bc7671580832a74ff4f865a9fc396d
+// Sources SHA-256 23de8ff6ef077b6e7b1dc5ba01456144ee224fc0c0d178ee5156b2a741ea1d65
+// Payload SHA-256 b51191bb16f8c13841f18f5e6ebe09f2e3af17f7fa822e9956d4b1af15744b41
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1139,50 +1139,63 @@ var LIMIT = 120;
 var WINDOW = 1e4;
 var READS = 92;
 var SPARE = 8;
+var SAVE_RESERVE = 6;
 var pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function windowOf(limit) {
+  const times = new Float64Array(limit).fill(-Infinity);
+  let oldest = 0;
+  return {
+    wait(at, count = 1) {
+      return Math.max(0, times[(oldest + count - 1) % limit] + WINDOW - at);
+    },
+    add(at, count = 1) {
+      for (let i = 0; i < count && times[oldest] + WINDOW <= at; i++) {
+        times[oldest] = at;
+        oldest = (oldest + 1) % limit;
+      }
+    }
+  };
+}
 function createBudget(now = () => performance.now(), sleep = pause) {
   const interval = 134;
   const burst = 24;
-  const sent = new Float64Array(LIMIT).fill(-Infinity);
-  const reads = new Float64Array(READS).fill(-Infinity);
-  let oldest = 0;
-  let read = 0;
+  const sent = windowOf(LIMIT);
+  const calls = windowOf(LIMIT);
+  const reads = windowOf(READS);
   let pace = -Infinity;
   let pending = Promise.resolve();
   function record(at, count) {
-    for (let i = 0; i < count; i++) {
-      sent[oldest] = at;
-      oldest = (oldest + 1) % LIMIT;
-    }
+    sent.add(at, count);
+    calls.add(at, count);
   }
-  function until(count, cap, at) {
-    const rank = Math.min(LIMIT, Math.max(1, cap - count + 1));
-    return Math.max(0, sent[(oldest - rank + LIMIT) % LIMIT] + WINDOW - at);
-  }
-  const acquire = async () => {
-    for (; ; ) {
+  const acquire = async (until, current) => {
+    while (!current || current()) {
       const time2 = now();
-      const wait = Math.max(pace - time2, reads[read] + WINDOW - time2);
+      const wait = Math.max(
+        pace - time2,
+        reads.wait(time2),
+        calls.wait(time2, SPARE + SAVE_RESERVE + 1),
+        Math.min(sent.wait(time2, SPARE + SAVE_RESERVE + 1), until - time2)
+      );
       if (wait > 0) {
         await sleep(wait);
         continue;
       }
       record(time2, 1);
-      reads[read] = time2;
-      read = (read + 1) % READS;
+      reads.add(time2);
       pace = Math.max(pace, time2 - (burst - 1) * interval) + interval;
       return;
     }
   };
-  const spend2 = (count = 1) => record(now(), count);
-  function limiter(burst2, interval2) {
+  const spend = (count = 1) => record(now(), count);
+  function limiter(burst2, interval2, spare = SPARE) {
     let spent = 0;
     return (count = 1, keep = 0) => {
       const at = now();
       const next = Math.max(spent, at) + count * interval2;
       const wait = Math.max(
         next + (keep - burst2) * interval2 - at,
-        until(count, LIMIT - SPARE - keep, at)
+        sent.wait(at, count + spare + keep)
       );
       if (wait > 0) return wait;
       spent = next;
@@ -1190,9 +1203,10 @@ function createBudget(now = () => performance.now(), sleep = pause) {
       return 0;
     };
   }
-  function createLatest2(rate = limiter(4, 500)) {
+  function createLatest2(rate = limiter(3, 1e3, SPARE + SAVE_RESERVE)) {
     let newest;
     let timer;
+    let generation = 0;
     let refusals = 0;
     function flush() {
       const report = newest;
@@ -1200,7 +1214,7 @@ function createBudget(now = () => performance.now(), sleep = pause) {
       clearTimeout(timer);
       timer = void 0;
       newest = void 0;
-      spend2();
+      spend();
       void report().catch(() => {
       });
     }
@@ -1213,16 +1227,18 @@ function createBudget(now = () => performance.now(), sleep = pause) {
         return;
       }
       const report = newest;
+      const ticket = generation;
       newest = void 0;
       void report().catch((error) => {
         const again = retryAfter(error);
-        if (again === void 0 || newest || timer !== void 0 || ++refusals > 2) return;
+        if (again === void 0 || ticket !== generation || ++refusals > 2) return;
         newest = report;
         timer = setTimeout(run, again);
       });
     }
     return {
       send(report) {
+        generation++;
         newest = report;
         refusals = 0;
         if (timer === void 0) run();
@@ -1231,6 +1247,7 @@ function createBudget(now = () => performance.now(), sleep = pause) {
       flush,
       /** Replaces what waits and sends it at once. */
       now(report) {
+        generation++;
         newest = report;
         flush();
       }
@@ -1238,14 +1255,19 @@ function createBudget(now = () => performance.now(), sleep = pause) {
   }
   return {
     // Serialize admission only. A slow session never holds up other responses.
-    requestSlot: () => pending = pending.then(acquire),
-    spend: spend2,
+    requestSlot(current) {
+      const until = now() + 1e3;
+      return pending = pending.then(() => acquire(until, current));
+    },
+    canPoll: () => !sent.wait(now(), LIMIT - READS + 1),
+    key: () => sent.add(now(), 2),
+    spend,
     limiter,
     createLatest: createLatest2
   };
 }
 var frameBudget = createBudget();
-var { requestSlot, spend, createLatest } = frameBudget;
+var { requestSlot, createLatest } = frameBudget;
 function errorCode(error) {
   const failure = error;
   if (failure?.code === "action_failed" && failure.message === "stale_skill") return "stale_skill";
@@ -1291,7 +1313,6 @@ var table = {
   },
   "next-tab": {
     label: "다음 탭",
-    short: "탭 이동",
     key: ".",
     codes: ["Period"],
     edits: true
@@ -1309,12 +1330,10 @@ var table = {
     short: "되돌리기",
     key: "Z",
     codes: ["KeyZ"],
-    old: "⌘⇧KeyT",
     edits: true
   },
   "change-session": {
     label: "현재 탭의 세션 바꾸기",
-    short: "세션 바꾸기",
     key: "K",
     codes: ["KeyK"],
     old: "⌃⌥KeyK",
@@ -1329,7 +1348,6 @@ var table = {
   },
   "split-down": {
     label: "아래로 나누기",
-    short: "아래로 나누기",
     key: "S",
     codes: ["KeyS"],
     shift: true,
@@ -1344,7 +1362,6 @@ var table = {
   },
   "remove-pane": {
     label: "칸 전체 빼기",
-    short: "칸 빼기",
     key: "-",
     codes: ["Minus", "NumpadSubtract"],
     shift: true,
@@ -1352,7 +1369,7 @@ var table = {
     chatOnly: true
   },
   zoom: {
-    label: "칸 확대 / 되돌리기",
+    label: "칸 확대 / 복원",
     short: "확대",
     key: "↩",
     codes: ["Enter", "NumpadEnter"],
@@ -1360,14 +1377,12 @@ var table = {
   },
   "session-list": {
     label: "세션 목록",
-    short: "세션 목록",
     key: "E",
     codes: ["KeyE"],
     old: "⌃⌥KeyB"
   },
   "layout-menu": {
-    label: "배치 메뉴",
-    short: "배치",
+    label: "분할 및 배치",
     key: "L",
     codes: ["KeyL"],
     old: "⌃⌥KeyL"
@@ -1381,7 +1396,6 @@ var table = {
   // grid-shortcut.ts handles this one, so there is no code to match here.
   "toggle-grid": {
     label: "Grid 열기 / 돌아가기",
-    short: "Grid",
     key: "G",
     codes: []
   }
@@ -1407,17 +1421,16 @@ var holdLine = [
   ["all-shortcuts"]
 ];
 function matchShortcut(event, claimed = event.defaultPrevented) {
-  if (claimed || event.isComposing || event.keyCode === 229) return;
+  if (claimed) return;
   const { code, repeat } = event;
   const held = (event.metaKey ? "⌘" : "") + (event.ctrlKey ? "⌃" : "") + (event.altKey ? "⌥" : "") + (event.shiftKey ? "⇧" : "");
   if (held === "⌃⌥" && code.startsWith("Arrow"))
-    return { action: "go-neighbor", arrow: code, repeat: false };
+    return { action: "go-neighbor", code, repeat: false };
   const action2 = actions.find((name2) => {
     const { codes, shift, old } = shortcuts[name2];
     return held + code === old || held === (shift ? "⌘⌥⇧" : "⌘⌥") && codes.includes(code);
   });
-  if (!action2) return;
-  return action2 === "go-pane" ? { action: action2, pane: Number(code.at(-1)), repeat } : { action: action2, repeat };
+  return action2 && { action: action2, code, repeat };
 }
 function gridKeysHeld({
   metaKey,
@@ -2617,7 +2630,7 @@ function isGroupRecord(node) {
 function readTile(value, count) {
   if (!Number.isInteger(count) || count < 1 || count > MAX_PANES) return;
   let slot = 0;
-  function read(node, parent2, depth = 0) {
+  function read2(node, parent2, depth = 0) {
     if (typeof node === "number") return Object.is(node, slot) && slot < count ? slot++ : void 0;
     if (depth >= count - 1 || !isGroupRecord(node)) return;
     const { axis, parts } = node;
@@ -2626,13 +2639,13 @@ function readTile(value, count) {
     const children = [];
     for (const part of parts) {
       if (!isList(part) || part.length !== 2 || !validWeight(part[0])) return;
-      const child = read(part[1], axis, depth + 1);
+      const child = read2(part[1], axis, depth + 1);
       if (child === void 0) return;
       children.push([part[0], child]);
     }
     return { axis, parts: children };
   }
-  const tile = read(value);
+  const tile = read2(value);
   return slot === count ? tile : void 0;
 }
 function columns(n, weights2) {
@@ -2794,11 +2807,6 @@ function minimum(tile) {
     width: tile.axis === "x" ? width.reduce((a, b) => a + b) : Math.max(...width),
     height: tile.axis === "y" ? height.reduce((a, b) => a + b) : Math.max(...height)
   };
-}
-function corner(tile, side) {
-  if (typeof tile === "number") return tile;
-  const last = tile.axis === "x" && side === "right";
-  return corner(tile.parts[last ? tile.parts.length - 1 : 0][1], side);
 }
 function pixelsPerWeight(parts, minima, extent) {
   const flexible = parts.map(([weight], i) => ({ weight, min: minima[i] }));
@@ -3385,7 +3393,10 @@ function createHistory(limit = 32) {
       for (const [index, removal] of removals2.entries()) {
         const next = putBack(current, removal, known2);
         if (!next) continue;
-        removals2.splice(index, 1);
+        const open = new Set(allTabs(next.board));
+        const left = removal.removed.filter((id) => known2(id) && !open.has(id));
+        if (left.length) removals2[index] = { before: removal.before, removed: left };
+        else removals2.splice(index, 1);
         return next;
       }
     },
@@ -3500,6 +3511,7 @@ function linkOf(store2, budget) {
       store2,
       link = {
         known: /* @__PURE__ */ new Map(),
+        unseen: /* @__PURE__ */ new Map(),
         hold: budget.limiter(16, 1e3),
         spend: budget.spend,
         writes: 0
@@ -3507,28 +3519,37 @@ function linkOf(store2, budget) {
     );
   return link;
 }
-function learn({ known: known2 }, key2, raw, tabs) {
+function learn({ known: known2, unseen }, key2, raw, tabs) {
+  unseen.delete(key2);
+  unseen.delete(tabsKey(key2));
   known2.set(key2, String(raw));
   if (readTabs(tabs)) known2.set(tabsKey(key2), String(tabs));
   else known2.delete(tabsKey(key2));
+}
+function read(store2, name2, link) {
+  let attempt = 0;
+  return readWithRetry(() => {
+    if (attempt++) link.spend();
+    return store2.get(name2);
+  });
 }
 function followLayout(store2, key2, ready, current, apply, budget = frameBudget) {
   const link = linkOf(store2, budget);
   const names = [key2, tabsKey(key2)];
   const changed = /* @__PURE__ */ new Set();
+  let eager = 0;
   let reading = false, disposed = false, generation = 0;
   async function flush() {
     if (!changed.size || reading || disposed || !ready()) return;
     const wanted = names.filter((name2) => changed.has(name2) || !link.known.has(name2));
-    if (!wanted.length) {
-      changed.clear();
-      return;
-    }
-    if (link.hold(wanted.length, 6)) return;
+    const now = performance.now();
+    if (now < eager) link.spend(wanted.length);
+    else if (link.hold(wanted.length, SAVE_RESERVE)) return;
+    eager = Math.min(eager, now + 1e3);
     reading = true;
     const request2 = generation;
     const written = link.writes;
-    const value = (name2) => wanted.includes(name2) ? readWithRetry(() => store2.get(name2)) : Promise.resolve(link.known.get(name2) ?? null);
+    const value = (name2) => wanted.includes(name2) ? read(store2, name2, link) : Promise.resolve(link.known.get(name2) ?? null);
     try {
       const [raw, tabs] = await Promise.all([value(key2), value(tabsKey(key2))]);
       if (disposed || request2 !== generation || written !== link.writes || !ready()) return;
@@ -3549,16 +3570,19 @@ function followLayout(store2, key2, ready, current, apply, budget = frameBudget)
     void flush().catch(() => {
     });
   }
-  function hear(name2) {
+  function hear(...keys2) {
     generation++;
-    changed.add(name2);
+    for (const name2 of keys2) changed.add(name2);
     resume();
   }
   function refresh() {
-    for (const name2 of names) hear(name2);
+    eager = Infinity;
+    hear(...names);
   }
   const subscription = store2.onDidChange((change) => {
-    if (names.includes(change.key)) hear(change.key);
+    if (!names.includes(change.key)) return;
+    link.unseen.set(change.key, /* @__PURE__ */ Symbol());
+    hear(change.key);
   });
   return {
     refresh,
@@ -3592,33 +3616,75 @@ async function restore(store2, seed, budget = frameBudget) {
 var later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function createWriter(store2, budget = frameBudget) {
   const link = linkOf(store2, budget);
-  const { known: known2, hold } = link;
+  const { known: known2, hold, unseen } = link;
+  const newest = /* @__PURE__ */ new Map();
   const running = /* @__PURE__ */ new Map();
   const waiting2 = /* @__PURE__ */ new Map();
-  function changes(key2, { layout: layout2, tabs }) {
+  function changes(key2) {
+    const { layout: layout2, tabs } = newest.get(key2);
     const list = [];
     if (tabs !== (known2.get(tabsKey(key2)) ?? noTabs)) list.push([tabsKey(key2), tabs]);
     if (layout2 !== known2.get(key2)) list.push([key2, layout2]);
     return list;
   }
-  async function put(key2, name2, value) {
+  async function switchOnLatest(key2, { layout: layout2, tabs }) {
+    const before = readSnapshot(known2.get(key2));
+    const next = readSnapshot(layout2);
+    if (!before || !next) return layout2;
+    const ids = next.slots.flatMap((id, i) => id && id !== before.slots[i] ? [id] : []);
+    function replay(board3) {
+      for (const id of ids) {
+        const pane = paneOf(board3, id);
+        if (pane >= 0) board3 = showTab(board3, pane, id);
+      }
+      return snapshot(board3);
+    }
+    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout2) return layout2;
+    link.spend(2);
+    const [raw, groups] = await Promise.all([
+      read(store2, key2, link),
+      read(store2, tabsKey(key2), link)
+    ]);
+    const latest = readSnapshot(raw);
+    if (!latest) return;
+    const board2 = normalize({ ...latest, groups: readTabs(groups) });
+    const updated = replay(board2);
+    if (updated !== raw) return updated;
+  }
+  async function put(name2, value, current) {
     for (let attempt = 0; ; attempt++) {
       try {
         await store2.set(name2, value);
         return true;
       } catch (error) {
         const again = retryAfter(error);
-        if (again === void 0 || attempt >= 2) throw error;
-        await later(again);
-        if (waiting2.has(key2)) return false;
+        if (again === void 0 || attempt >= 9) throw error;
+        await later(again || 1e3);
+        if (!current()) return false;
+        link.spend();
       }
     }
   }
-  function start2(key2, save) {
+  function start2(key2) {
     link.writes++;
-    const writes = changes(key2, save).map(async ([name2, value]) => {
+    const save = newest.get(key2);
+    const list = changes(key2);
+    const writes = list.map(async ([name2, value]) => {
+      const other = name2 === key2 ? tabsKey(key2) : key2;
+      const version = unseen.get(name2);
+      const paired = unseen.get(other);
+      const current = () => newest.get(key2) === save && unseen.get(name2) === version && (list.length > 1 || unseen.get(other) === paired);
+      const outgoing = list.length === 1 && name2 === key2 && (version || paired) ? await switchOnLatest(key2, save) : value;
+      if (outgoing === void 0 || !current()) return;
+      const previous = known2.get(name2);
       known2.set(name2, "");
-      if (await put(key2, name2, value)) known2.set(name2, value);
+      if (await put(name2, outgoing, current)) {
+        known2.set(name2, value);
+        if (value === outgoing) unseen.delete(name2);
+      } else if (known2.get(name2) === "") {
+        if (previous === void 0) known2.delete(name2);
+        else known2.set(name2, previous);
+      }
     });
     const done = Promise.allSettled(writes).then((results) => {
       for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -3631,31 +3697,36 @@ function createWriter(store2, budget = frameBudget) {
     return done;
   }
   function write2(key2, board2) {
-    const save = { layout: snapshot(board2), tabs: tabsValue(board2.groups) };
+    newest.set(key2, { layout: snapshot(board2), tabs: tabsValue(board2.groups) });
     const queued = waiting2.get(key2);
-    if (queued) {
-      queued.save = save;
-      return queued.done;
-    }
+    if (queued) return queued.done;
     const before = running.get(key2);
-    if (!before && !hold(changes(key2, save).length)) return start2(key2, save);
-    const next = { save, done: Promise.resolve() };
+    if (!before && !hold(changes(key2).length)) return start2(key2);
+    let send = () => {
+    };
+    const done = new Promise((resolve) => {
+      send = () => {
+        waiting2.delete(key2);
+        resolve(start2(key2));
+      };
+    });
+    const next = { done, send };
     waiting2.set(key2, next);
-    next.done = (async () => {
+    void (async () => {
       await before?.catch(() => {
       });
-      let wait;
-      while (wait = hold(changes(key2, next.save).length)) await later(wait);
-      waiting2.delete(key2);
-      await start2(key2, next.save);
+      while (waiting2.get(key2) === next) {
+        const wait = hold(changes(key2).length);
+        if (wait) await later(wait);
+        else send();
+      }
     })();
-    return next.done;
+    return done;
   }
   function flush() {
-    for (const [key2, { save }] of waiting2) {
-      link.spend(changes(key2, save).length);
-      start2(key2, save).catch(() => {
-      });
+    for (const [key2, { send }] of waiting2) {
+      link.spend(changes(key2).length);
+      send();
     }
   }
   return Object.assign(write2, { flush });
@@ -4730,10 +4801,10 @@ function attach(strip) {
     b.onclick = () => {
       tile.failure = void 0;
       unload(tile);
-      void read(tile, true);
+      void read2(tile, true);
     };
   }
-  async function read(tile, fresh = false) {
+  async function read2(tile, fresh = false) {
     if (!load || disposed || !strip.isConnected || document.hidden || tile.release) return;
     if (tile.failure && performance.now() < tile.failure.until)
       return showIssue(tile, tile.failure.text);
@@ -4800,7 +4871,7 @@ function attach(strip) {
     for (const entry of entries) {
       const tile = tiles.find((t) => t.button === entry.target);
       if (!tile) continue;
-      if (entry.isIntersecting && !document.hidden) void read(tile);
+      if (entry.isIntersecting && !document.hidden) void read2(tile);
       else unload(tile);
     }
   });
@@ -6754,8 +6825,8 @@ function style(extras) {
  .grid-frame{display:flex;position:relative;flex:1;min-height:0}
  .stage{min-height:0;min-width:0;flex:1;overflow:auto}
  @media(max-width:759px){.grid-frame .session-rail{position:absolute;inset:0 auto 0 0;z-index:12;max-width:100%;box-shadow:3px 0 14px color-mix(in srgb,var(--fg) 7%,transparent)}}
- .grid{height:100%;position:relative}
- .pane{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;container-type:size}
+ .grid{height:100%;position:relative;reading-flow:source-order}
+ .pane{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;container:pane/size}
  .pane-head{height:36px;flex:none;border-bottom:1px solid var(--line);font-size:12px}
  .choose{min-width:0;padding:4px 8px;color:var(--muted)}
  .choose svg{height:13px;width:13px;color:var(--muted)}
@@ -6958,7 +7029,7 @@ function center(range, root2, viewport) {
     if (parent2 === viewport) break;
   }
 }
-function createFind(stream, read, leaveBottom, showLoadedHistory) {
+function createFind(stream, read2, leaveBottom, showLoadedHistory) {
   const trigger = button("대화 찾기 (⌘F)", "icon find-trigger", "search");
   const bar = element("div", "find-dock");
   const line2 = element("div", "find-bar");
@@ -7086,7 +7157,7 @@ function createFind(stream, read, leaveBottom, showLoadedHistory) {
         ...request2,
         ...index === void 0 ? {} : { index }
       });
-      if (token !== seq || read().scope !== scope || bar.hidden) return;
+      if (token !== seq || read2().scope !== scope || bar.hidden) return;
       before = answer.count;
       partial2 = false;
       pending = false;
@@ -7116,7 +7187,7 @@ function createFind(stream, read, leaveBottom, showLoadedHistory) {
   }
   function update(reset = false) {
     if (bar.hidden) return;
-    const state = read();
+    const state = read2();
     if (!state.id || scope !== state.scope) {
       input.value = "";
       dismiss(false);
@@ -7152,13 +7223,13 @@ function createFind(stream, read, leaveBottom, showLoadedHistory) {
     label2();
   }
   function open() {
-    if (!read().id) return;
+    if (!read2().id) return;
     if (bar.hidden) {
       showLoadedHistory();
-      if (scope !== read().scope) input.value = "";
+      if (scope !== read2().scope) input.value = "";
       prior = document.activeElement instanceof HTMLElement ? document.activeElement : void 0;
       bar.hidden = false;
-      scope = read().scope;
+      scope = read2().scope;
       trigger.setAttribute("aria-expanded", "true");
       const selected = document.getSelection();
       if (selected?.anchorNode && stream.contains(selected.anchorNode) && selected.toString().trim())
@@ -7178,7 +7249,7 @@ function createFind(stream, read, leaveBottom, showLoadedHistory) {
     trigger.setAttribute("aria-expanded", "false");
     hits = [];
     request2 = void 0;
-    if (restore2 && read().active)
+    if (restore2 && read2().active)
       (prior?.isConnected ? prior : stream).focus({ preventScroll: true });
     prior = void 0;
   }
@@ -7205,7 +7276,7 @@ function createFind(stream, read, leaveBottom, showLoadedHistory) {
   document.addEventListener(
     "keydown",
     (e) => {
-      if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey) || e.code !== "KeyF" || !read().active)
+      if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey) || e.code !== "KeyF" || !read2().active)
         return;
       if (e.target instanceof Element && e.target.closest(".file-pane,.session-rail") || document.querySelector("dialog[open],.picker,.layout-menu,.file-menu"))
         return;
@@ -8665,6 +8736,8 @@ function createQuestions(current, send, refresh, session = () => null) {
       }
     },
     blocking: () => !!prompt && !node.hidden && prompt.kind === "blocking",
+    /** An answer is on its way, its files included. */
+    busy: () => busy,
     dispose() {
       disposed = true;
       attachments?.dispose();
@@ -8712,6 +8785,7 @@ function createTabMemory() {
   const shown = /* @__PURE__ */ new Set();
   const working = /* @__PURE__ */ new Map();
   const finished = /* @__PURE__ */ new Set();
+  const failed = /* @__PURE__ */ new Set();
   return {
     show(ids) {
       for (const id of ids) {
@@ -8719,7 +8793,12 @@ function createTabMemory() {
         shown.add(id);
         working.delete(id);
         finished.delete(id);
+        failed.delete(id);
       }
+    },
+    /** A message from a tab out of sight did not get through. */
+    fail(id) {
+      failed.add(id);
     },
     /** A tab that was still working left the screen. */
     leaveWorking(id, row) {
@@ -8727,18 +8806,20 @@ function createTabMemory() {
     },
     /** The session list has a new row for a background tab. */
     observe(id, row) {
+      const ended = row.state === "done" || row.state === "idle";
+      if (!ended) finished.delete(id);
       if (row.state === "working") {
         working.set(id, row);
-        finished.delete(id);
         return;
       }
       if (!working.has(id)) return;
       const before = working.get(id);
       if (before && before.state !== "working" && before.updatedAt === row.updatedAt) return;
       working.delete(id);
-      if (row.state === "done" || row.state === "idle") finished.add(id);
+      if (ended) finished.add(id);
     },
     finished: (id) => finished.has(id),
+    failed: (id) => failed.has(id),
     /** The one of these that was on screen last. */
     latest(ids) {
       let last;
@@ -9008,14 +9089,14 @@ function line(frame2, usable2) {
     if (!usable2(row[0])) continue;
     const item = element("span");
     const caps = row.map((action2) => shortcuts[action2].key).join(" ");
-    item.append(element("kbd", "", caps), shortcuts[row[0]].short);
+    item.append(element("kbd", "", caps), shortcuts[row[0]].short ?? "");
     bar.append(item);
   }
   return bar;
 }
 function registerHints(frame2, stage3, allowed, usable2) {
   let bar;
-  const { handle, clear } = createHold(allowed, (on) => {
+  const { handle } = createHold(allowed, (on) => {
     bar?.remove();
     if (on) {
       bar = line(frame2, usable2);
@@ -9030,7 +9111,6 @@ function registerHints(frame2, stage3, allowed, usable2) {
     window.addEventListener(type, handle, options);
   for (const type of ["blur", "resize"]) window.addEventListener(type, handle);
   document.addEventListener("visibilitychange", handle);
-  return clear;
 }
 function openShortcuts() {
   if (document.querySelector("dialog[open]")) return;
@@ -9109,25 +9189,20 @@ ${hinted}[data-hint-at=start]::before{left:0;translate:0 -50%}
 
 // editor/tab-strip.ts
 var SHOWN = 84;
-var OTHER = 64;
-var MORE = 44;
+var OTHER = 60;
 var GAP = 2;
-function tabsInView(count, shown, room) {
+var runs = [];
+function tabsInView(count, shown, room, more, before) {
   const step = OTHER + GAP;
-  let spare = room - SHOWN;
+  const spare = room - SHOWN;
   if ((count - 1) * step <= spare) return [0, count];
-  let start2 = shown;
-  let end = shown + 1;
-  for (spare -= MORE + GAP; spare >= step; spare -= step) {
-    const rightIsNearer = end - shown <= shown - start2 + 1;
-    if (end < count && (rightIsNearer || !start2)) end++;
-    else start2--;
-  }
-  return [start2, end];
+  const size = 1 + Math.max(0, Math.floor((spare - more - GAP) / step));
+  const stays = before !== void 0 && before <= shown && shown < before + size;
+  const start2 = stays ? before : shown - Math.floor((size - 1) / 2);
+  const first = Math.max(0, Math.min(start2, count - size));
+  return [first, first + size];
 }
-function waits({ state }) {
-  return state === "waiting" || state === "blocked";
-}
+var signs = ["waiting", "blocked", "failed", "finished"];
 function describe({ name: name2, detail, state }) {
   return [name2, [detail, state && statusLabel(state)].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
 }
@@ -9188,6 +9263,7 @@ function createTabStrip(change, go, remove) {
   const views = /* @__PURE__ */ new Map();
   let tabs = [];
   let shown = 0;
+  let pane = 0;
   let folded = [];
   function fit() {
     const head = node.parentElement;
@@ -9198,31 +9274,42 @@ function createTabStrip(change, go, remove) {
       const width = item === node ? 0 : item.offsetWidth;
       if (width) room -= width + GAP;
     }
-    const [start2, end] = tabsInView(tabs.length, shown, room);
-    folded = tabs.filter((_, i) => i < start2 || i >= end);
+    const last = runs[pane];
+    const before = last?.room === room ? last.start : void 0;
+    let start2 = 0;
+    let end = 0;
+    for (let width = 0; ; width = more.offsetWidth) {
+      [start2, end] = tabsInView(tabs.length, shown, room, width, before);
+      folded = tabs.filter((_, i) => i < start2 || i >= end);
+      markMore();
+      if (more.offsetWidth <= width) break;
+    }
+    runs[pane] = { start: start2, room };
     tabs.forEach(({ id }, i) => {
       const view = views.get(id);
       const hidden = i < start2 || i >= end;
       if (view && view.node.hidden !== hidden) view.node.hidden = hidden;
     });
     node.classList.toggle("tight", end - start2 === 1);
-    markMore();
   }
   function markMore() {
     if (more.hidden !== !folded.length) more.hidden = !folded.length;
-    const waiting2 = folded.find(waits);
-    const label2 = `가려진 탭 ${folded.length}개 보기` + (waiting2 ? " · " + statusLabel(waiting2.state) : "");
-    if (more.title === label2) return;
+    const sign = signs.find((state) => folded.some((tab) => tab.state === state));
+    const label2 = `가려진 탭 ${folded.length}개 보기` + (sign ? " · " + statusLabel(sign) : "");
+    if (more.title === label2) return false;
     more.title = label2;
     more.setAttribute("aria-label", label2);
-    more.replaceChildren(...waiting2 ? [dot(waiting2.state)] : [], "+" + folded.length);
+    more.replaceChildren(...sign ? [dot(sign)] : [], "+" + folded.length);
+    return true;
   }
   function openMore() {
     const menu = popupMenu(more, "가려진 탭");
     if (!menu) return;
-    for (const { id, name: name2, state } of folded) {
+    for (const tab of folded) {
+      const { id, name: name2, state } = tab;
       const row = element("button");
       row.type = "button";
+      row.title = describe(tab);
       row.append(element("span", "clip", name2));
       if (state) {
         row.prepend(dot(state));
@@ -9236,11 +9323,12 @@ function createTabStrip(change, go, remove) {
     }
     menu.open();
   }
-  function update(next, at, pane, enabled) {
+  function update(next, at, index, enabled) {
     const many = next.length > 1;
     const moved = next.length !== tabs.length || next.some(({ id }, i) => id !== tabs[i].id);
     tabs = next;
     shown = at;
+    pane = index;
     if (moved) {
       own.dataset.tab = next[at].id;
       for (const id of views.keys()) if (!next.some((tab) => tab.id === id)) views.delete(id);
@@ -9278,8 +9366,7 @@ function createTabStrip(change, go, remove) {
       });
     }
     folded = folded.flatMap(({ id }) => next.find((tab) => tab.id === id) ?? []);
-    if (moved) fit();
-    else markMore();
+    if (markMore() || moved) fit();
   }
   const sizes = new ResizeObserver(fit);
   return {
@@ -9294,7 +9381,7 @@ function createTabStrip(change, go, remove) {
 var tabStripCss = `
 .tab-strip{display:flex;align-items:center;gap:${GAP}px;min-width:0;flex:0 1 auto}
 .tab-strip:has(+[hidden]),.new-tab{margin-right:auto}
-.tab{position:relative;display:flex;min-width:${OTHER}px;max-width:180px;flex:0 4 auto;align-items:center;border-radius:6px;color:var(--muted)}
+.tab{position:relative;display:flex;min-width:${OTHER}px;max-width:180px;flex:0 99999 auto;align-items:center;border-radius:6px;color:var(--muted)}
 .tab.on{--tab:color-mix(in srgb,var(--fg) 3.5%,var(--bg));min-width:0;max-width:none;flex-shrink:1}
 .many .tab.on{min-width:${SHOWN}px;max-width:180px;background:var(--tab)}
 .many .tight .tab.on{min-width:0}
@@ -9314,13 +9401,19 @@ var tabStripCss = `
 .tab-more{position:relative;flex:none;height:22px;padding:0 6px;font-size:11px;color:var(--muted);background:color-mix(in srgb,var(--fg) 5%,transparent)}
 :is(.tab,.tab-more,.session-menu) .dot:is([data-state=waiting],[data-state=blocked]){box-shadow:0 0 0 3px color-mix(in srgb,light-dark(#ad6a09,#f4b961) 28%,transparent)}
 .session-menu .tab-state{margin-left:auto;padding-left:12px;font-size:12px;color:var(--muted)}
-@container(max-width:470px){.many .find-trigger{display:none}}
-@container(max-width:430px){.many .maximize{display:none}}
-@container(max-width:400px){.many .split{display:none}}
-@container(max-width:285px){.pane-head .find-trigger{display:none}}
-@container(max-width:260px){.pane-head .maximize{display:none}}
-@container(max-width:239px){
- .pane-head .split{display:none}
+.extras{display:flex;justify-content:flex-end;gap:${GAP}px;flex:1;min-width:24px;container:extras/inline-size;pointer-events:none}
+.extras>*{pointer-events:auto}
+@container extras (max-width:75px){.split{display:none}}
+@container extras (max-width:49px){.maximize{display:none}}
+.many .extras{flex:none;min-width:0;container:none}
+@container pane (max-width:470px){.many .find-trigger{display:none}}
+@container pane (max-width:430px){.many .maximize{display:none}}
+@container pane (max-width:400px){.many .extras{display:none}}
+@container pane (max-width:310px){.extras{min-width:19px}.pane-head .find-trigger{width:19px}}
+@container pane (max-width:239px){
+ .pane-head:not(.many) .choose{padding-inline:3px;gap:2px}
+ .pane-head:not(.many):has(.grid-toggle:not([hidden])){gap:1px}
+ .pane-head:not(.many):has(.grid-toggle:not([hidden])) .icon{width:19px}
  .many .choose{padding-inline:6px}
  .on>.tab-close{position:absolute;right:0;margin:0 4px;background:var(--tab);box-shadow:-4px 0 3px var(--tab)}
  .on:not(:hover)>.tab-close:not(:focus-visible){opacity:0;pointer-events:none}
@@ -9699,7 +9792,7 @@ function updateTypography(t) {
   for (const apply of listeners) apply();
 }
 var dark = () => document.documentElement.classList.contains("dark");
-var themeInitialized = false;
+var initialized = false;
 async function codeSurface(copy2, name2, mode, signal) {
   let baseline = copy2.conflict?.text ?? copy2.base.text;
   let notice2;
@@ -9715,9 +9808,9 @@ async function codeSurface(copy2, name2, mode, signal) {
     if (source.head === "untracked") notice2 = "HEAD에 없는 새 파일입니다.";
     else if (baseline === copy2.text) notice2 = "마지막 커밋과 내용이 같습니다.";
   }
-  const { editor, languages: languages2 } = await import("./monaco-local.mjs");
+  const { editor, languages: languages2, KeyCode, KeyMod } = await import("./monaco-local.mjs");
   signal.throwIfAborted();
-  if (!themeInitialized) {
+  if (!initialized) {
     const apply2 = () => {
       const styles = getComputedStyle(document.documentElement);
       const rgb = styles.getPropertyValue("--bg").trim();
@@ -9736,7 +9829,12 @@ async function codeSurface(copy2, name2, mode, signal) {
       attributes: true,
       attributeFilter: ["class"]
     });
-    themeInitialized = true;
+    editor.addKeybindingRule({
+      keybinding: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyL,
+      command: null,
+      when: "!findWidgetVisible"
+    });
+    initialized = true;
   }
   const node = element("div", "file-code-editor");
   const lower = name2.toLowerCase();
@@ -10059,7 +10157,7 @@ function resizePane(panel, frame2) {
   };
   divider.ondblclick = () => size(initialWidth, true);
   divider.onkeydown = (e) => {
-    if (drag || gridKeysHeld(e) || e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    if (drag || e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     e.stopPropagation();
     size(panel.offsetWidth * 100 / bounds.total + (e.key === "ArrowLeft" ? 2 : -2), true);
@@ -10071,7 +10169,7 @@ function resizePane(panel, frame2) {
     cancel();
   };
 }
-function createFilePane(frame2, reveal, writable) {
+function createFilePane(frame2, reveal, writable, leave) {
   const panel = element("aside", "file-pane");
   panel.setAttribute("aria-label", "파일 편집기");
   panel.hidden = true;
@@ -10282,7 +10380,8 @@ function createFilePane(frame2, reveal, writable) {
       tabs.replaceChildren();
       path.textContent = path.title = "";
       panel.hidden = true;
-      if (owner?.isConnected) owner.focus({ preventScroll: true });
+      if (owner?.checkVisibility()) owner.focus({ preventScroll: true });
+      else leave();
       owner = void 0;
     } finally {
       closing = false;
@@ -11664,7 +11763,7 @@ function createQueue(act, focus2, target) {
     }
     edit = void 0;
   }
-  return { node, update, dispose, editing: () => !!edit };
+  return { node, update, dispose, editing: () => !!edit, removing: () => !!removing };
 }
 var queueCss = `
 .queue .queue-header{flex-wrap:wrap;row-gap:3px}
@@ -12568,7 +12667,7 @@ function createOptions(actions2) {
     if (e.isTrusted) open();
   };
   permission.onkeydown = (e) => {
-    if (e.key === "ArrowDown" && !gridKeysHeld(e) && !e.isComposing) {
+    if (e.key === "ArrowDown" && !e.isComposing) {
       e.preventDefault();
       open();
     }
@@ -12688,28 +12787,81 @@ var suggestionCss = `
 .compose .suggestion-tab:enabled:hover{opacity:1}
 `;
 
+// editor/shortcut-events.ts
+var COMMIT_WINDOW_MS = 100;
+function onShortcut(find, run) {
+  let pending;
+  let finish;
+  let finished;
+  function wait(event, found) {
+    const target = event.target;
+    const field = target.editContext ?? target;
+    const focus2 = document.activeElement;
+    const life = new AbortController();
+    pending = life;
+    const options = { once: true, signal: life.signal };
+    const cancel = () => life.abort();
+    setTimeout(cancel, COMMIT_WINDOW_MS);
+    window.addEventListener("pointerdown", cancel, { ...options, capture: true });
+    window.addEventListener("blur", cancel, options);
+    field.addEventListener("compositionupdate", () => {
+      setTimeout(() => {
+        if (!finish) cancel();
+      });
+    }, options);
+    field.addEventListener("compositionend", () => {
+      const commit = () => {
+        if (finish !== commit) return;
+        finish = void 0;
+        if (life.signal.aborted || document.activeElement !== focus2) return;
+        cancel();
+        finished = { code: event.code, timeStamp: event.timeStamp };
+        run(found);
+      };
+      finish = commit;
+      setTimeout(commit);
+    }, options);
+  }
+  document.addEventListener("keydown", (event) => {
+    if (!event.isTrusted) return;
+    finish?.();
+    pending?.abort();
+    pending = void 0;
+    const again = finished?.code === event.code && finished.timeStamp === event.timeStamp;
+    finished = void 0;
+    const found = again ? void 0 : find(event);
+    if (found && (event.isComposing || event.keyCode === 229)) {
+      if (!event.repeat) wait(event, found);
+    } else if (again || found) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (found) run(found);
+    }
+  });
+}
+
 // editor/grid-shortcut.ts
 function isGridShortcut(event) {
-  return event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey && event.code === "KeyG" && !event.isComposing && event.keyCode !== 229;
+  return event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey && event.code === "KeyG";
 }
 function registerGridShortcut(onError) {
   let pending = false;
-  document.addEventListener("keydown", async (event) => {
-    if (!event.isTrusted || event.defaultPrevented || !isGridShortcut(event) || document.hidden || document.querySelector("dialog[open],.picker,.layout-menu,.session-options,.file-menu"))
-      return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.repeat || pending) return;
-    pending = true;
-    try {
-      const { outcome } = await orca.plugin.request("grid.toggle", {}, { timeoutMs: 3e4 });
-      if (!["opened", "returned", "busy"].includes(outcome)) onError(outcome);
-    } catch {
-      if (!document.hidden) onError("Grid 전환을 확인할 수 없어요. 하단 Grid 버튼을 확인하세요.");
-    } finally {
-      pending = false;
+  onShortcut(
+    (event) => event.defaultPrevented || !isGridShortcut(event) || document.hidden || document.querySelector("dialog[open],.picker,.layout-menu,.session-options,.file-menu") ? void 0 : event,
+    async ({ repeat }) => {
+      if (repeat || pending) return;
+      pending = true;
+      try {
+        const { outcome } = await orca.plugin.request("grid.toggle", {}, { timeoutMs: 3e4 });
+        if (!["opened", "returned", "busy"].includes(outcome)) onError(outcome);
+      } catch {
+        if (!document.hidden)
+          onError("Grid 전환을 확인할 수 없어요. 하단 Grid 버튼을 확인하세요.");
+      } finally {
+        pending = false;
+      }
     }
-  });
+  );
 }
 
 // editor/visible-workspaces.ts
@@ -13582,7 +13734,7 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
           chat.setAttribute("aria-level", String(depth + 3));
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
-          const start2 = mode === "add" ? target < 0 && !places.has(s.id) : s.id === current;
+          const start2 = mode === "change" ? s.id === current : target < 0 && !places.has(s.id);
           if (!query.length && start2) target = chatIndex;
           card.group.append(chat);
         }
@@ -13739,7 +13891,7 @@ function createRail(pick, close, refresh, sessionFor, removed) {
   const collapse = button("세션 목록 접기", "icon", "close");
   showKey(collapse, "session-list");
   collapse.onclick = close;
-  const reopenButton = button("최근에 뺀 채팅 다시 열기", "icon rail-reopen");
+  const reopenButton = button("방금 뺀 것 되돌리기", "icon rail-reopen");
   showKey(reopenButton, "restore");
   reopenButton.replaceChildren(glyph("M3 12a9 9 0 1 1 3 7M3 5v7h6M12 7v5l4 2"));
   reopenButton.hidden = true;
@@ -13819,12 +13971,11 @@ function createRail(pick, close, refresh, sessionFor, removed) {
     refreshPins(data);
   }
   let marked = /* @__PURE__ */ new Set();
-  let mode = "readonly";
+  let markedWritable = false;
   function markSlots(redraw = false) {
     const text = active3 + 1 + "번 칸";
     if (targetText.data !== text) targetText.data = text;
     const unavailable = !removed.available();
-    const blocked = busy();
     if (reopenButton.hidden !== unavailable) reopenButton.hidden = unavailable;
     if (reopenButton.disabled !== !writable) reopenButton.disabled = !writable;
     const places = placeNames(board2, active3);
@@ -13832,10 +13983,9 @@ function createRail(pick, close, refresh, sessionFor, removed) {
       const marker = places.get(id) ?? "";
       const unassigned = !marker;
       const current = id === board2.slots[active3];
-      const disabled = !writable || blocked && unassigned;
       const menuDisabled = !writable || sending2.has(id);
       if (row.ariaCurrent !== String(current)) row.ariaCurrent = String(current);
-      if (row.disabled !== disabled) row.disabled = disabled;
+      if (row.disabled !== !writable) row.disabled = !writable;
       if (more.disabled !== menuDisabled) more.disabled = menuDisabled;
       if (add.hidden === unassigned) add.hidden = !unassigned;
       if (add.disabled !== !writable) add.disabled = !writable;
@@ -13843,8 +13993,7 @@ function createRail(pick, close, refresh, sessionFor, removed) {
       if (markText.data !== marker) markText.data = marker;
     }
     const next = /* @__PURE__ */ new Set([...sending2, ...places.keys()]);
-    const nextMode = !writable ? "readonly" : blocked ? "busy" : "ready";
-    if (redraw || mode !== nextMode) visible2.forEach(markRow);
+    if (redraw || markedWritable !== writable) visible2.forEach(markRow);
     else {
       for (const id of next) marked.add(id);
       for (const id of marked) {
@@ -13853,7 +14002,7 @@ function createRail(pick, close, refresh, sessionFor, removed) {
       }
     }
     marked = next;
-    mode = nextMode;
+    markedWritable = writable;
   }
   function makeRow(id) {
     const wrap = element("div", "rail-row");
@@ -13870,7 +14019,7 @@ function createRail(pick, close, refresh, sessionFor, removed) {
     more.replaceChildren(glyph("M5 12h.01M12 12h.01M19 12h.01"));
     more.setAttribute("aria-haspopup", "dialog");
     const add = button("", "icon rail-add", "plus");
-    wrap.append(row, more, add);
+    wrap.append(row, add, more);
     function open(newTab2) {
       const s = sessionFor(id);
       if (s && writable) pick(s, newTab2);
@@ -14189,7 +14338,7 @@ var railCss = lineageCss + sessionCss + `
 .rail-row .rail-more svg{stroke-width:4;stroke-linecap:round}
 .rail-row:is(:hover,:focus-within)>.icon{opacity:1;pointer-events:auto}
 .rail-row:is(:hover,:focus-within) .rail-session{padding-right:24px}
-.rail-row:has(.rail-add:not([hidden])) .rail-more{right:24px}
+.rail-row .rail-add{right:24px}
 .rail-row:has(.rail-add:not([hidden])):is(:hover,:focus-within) .rail-session{padding-right:46px}
 .rail-row .rail-pin{width:12px;height:12px;color:var(--muted);flex:none}
 .rail-notice{font-size:11px;color:var(--muted);padding:6px 9px;border-top:1px solid var(--line);overflow-wrap:anywhere}
@@ -15013,7 +15162,8 @@ var filesPane = createFilePane(
       () => cells2[active2]?.node.scrollIntoView({ block: "nearest", inline: "nearest" })
     );
   },
-  () => valid2 && !doc.readOnly && !muted
+  () => valid2 && !doc.readOnly && !muted,
+  () => giveFocus(active2)
 );
 var [doc, railOpen] = await Promise.all([
   start(),
@@ -15077,7 +15227,7 @@ var readingChoices = false;
 var choicesAfter = -Infinity;
 var cells2 = [];
 var resting = /* @__PURE__ */ new Map();
-var MAX_RESTING = 6;
+var MAX_RESTING = 12;
 var everyCell = () => [...cells2, ...resting.values()];
 var tabMemory = createTabMemory();
 var removals = createHistory();
@@ -15225,9 +15375,8 @@ function giveFocus(index) {
   if (compact.matches && !rail.node.hidden) showRail(false);
   c.node.scrollIntoView({ block: "nearest", inline: "nearest" });
   wantFocus = void 0;
-  const spare = !c.change.disabled ? c.change : c.body.hidden ? c.layout : c.stream;
-  if (!c.id || !lookup.has(c.id)) {
-    spare.focus({ preventScroll: true });
+  if (c.vacant()) {
+    (c.change.disabled ? c.layout : c.change).focus({ preventScroll: true });
     return;
   }
   if (c.questions.blocking()) {
@@ -15240,7 +15389,7 @@ function giveFocus(index) {
   }
   if (c.input.disabled) {
     wantFocus = c;
-    spare.focus({ preventScroll: true });
+    c.stream.focus({ preventScroll: true });
     return;
   }
   c.input.focus({ preventScroll: true });
@@ -15257,7 +15406,7 @@ function tabRow(id) {
     id,
     name: nameOf(id),
     detail: chat ? subtitle(chat) : "",
-    state: tabMemory.finished(id) ? "finished" : chat?.state,
+    state: tabMemory.failed(id) ? "failed" : tabMemory.finished(id) ? "finished" : chat?.state,
     locked: sending.has(id)
   };
 }
@@ -15267,14 +15416,11 @@ function goToTab(id) {
   if (board.slots[pane] === id || setBoard({ board: showTab(board, pane, id), active: pane }))
     giveFocus(pane);
 }
-function stepTab(step, index = active2) {
-  const tabs = tabsOf(board, index);
+function stepTab(step) {
+  const tabs = tabsOf(board, active2);
   if (tabs.length < 2) return showNote("이 칸에는 다른 탭이 없어요.");
-  const at = tabs.indexOf(board.slots[index]) + step;
+  const at = tabs.indexOf(board.slots[active2]) + step;
   goToTab(tabs[(at + tabs.length) % tabs.length]);
-}
-function goToPane(index) {
-  if (cells2[index]) giveFocus(index);
 }
 function select(index, { id }, add = false) {
   if (paneOf(board, id) >= 0) return goToTab(id);
@@ -15289,8 +15435,9 @@ function noteTabLimit() {
 function newTab(index = active2) {
   const cell = cells2[index];
   if (!cell) return;
-  if (allTabs(board).length >= MAX_TABS) return noteTabLimit();
-  choose(index, cell.id ? cell.add : cell.change, !!cell.id);
+  const add = !cell.vacant();
+  if ((add || !cell.id) && allTabs(board).length >= MAX_TABS) return noteTabLimit();
+  choose(index, add ? cell.add : cell.change, add);
 }
 function changeSession(index = active2) {
   if (cells2[index]) choose(index, cells2[index].change);
@@ -15306,7 +15453,7 @@ function choose(index, anchor, add = false) {
   sessionPicker = picker(
     sessions2,
     {
-      mode: add ? "add" : board.slots[index] ? "change" : "fill",
+      mode: add ? "add" : cells2[index].vacant() ? "fill" : "change",
       current: board.slots[index],
       places: placeNames(board, index)
     },
@@ -15327,7 +15474,11 @@ function fillRecent() {
   const picks = recent(sessions2, [...board.slots, ...open]).slice(0, MAX_TABS - open.length);
   if (!picks.length) return showNote("더 불러올 채팅이 없어요. Orca에서 새 채팅을 열어 주세요.");
   const slots = board.slots.map((id) => id ?? picks.shift()?.id ?? null);
-  setBoard({ board: { ...board, slots }, active: active2 });
+  if (setBoard({ board: { ...board, slots }, active: active2 })) giveFocus(active2);
+}
+function leavingCells(next) {
+  const open = new Set(allTabs(next));
+  return everyCell().filter(({ id }) => id && !open.has(id));
 }
 function setBoard(change, kind) {
   if (!writeable()) return false;
@@ -15335,11 +15486,12 @@ function setBoard(change, kind) {
   const index = Math.max(0, Math.min(change.active, next.slots.length - 1));
   const open = new Set(allTabs(next));
   const leaving = allTabs(board).filter((id) => !open.has(id));
-  if (leaving.some((id) => sending.has(id))) {
+  const going = leavingCells(next);
+  if (leaving.some((id) => sending.has(id)) || going.some((c) => c.delivering())) {
     showNote("전송 중인 채팅은 전송이 끝나면 뺄 수 있어요.");
     return false;
   }
-  if (everyCell().some((c) => c.queue.editing() && c.id && leaving.includes(c.id))) {
+  if (going.some((c) => c.queue.editing())) {
     showNote("편집 중인 대기 메시지를 저장하거나 취소한 뒤 칸을 바꾸세요.");
     return false;
   }
@@ -15473,7 +15625,7 @@ function layoutMenu(cell) {
 function usable(action2) {
   return writeable() || !shortcuts[action2].edits;
 }
-function runShortcut({ action: action2, pane, arrow }) {
+function runShortcut({ action: action2, code }) {
   switch (action2) {
     case "new-tab":
       return newTab();
@@ -15492,10 +15644,10 @@ function runShortcut({ action: action2, pane, arrow }) {
     case "split-down":
       return splitPane("y");
     case "go-pane":
-      return goToPane(pane - 1);
+      return giveFocus(Number(code.at(-1)) - 1);
     case "go-neighbor": {
       const { boxes } = geometry(boardTree(board), stage2.clientWidth, stage2.clientHeight);
-      return giveFocus(neighbor(boxes, active2, arrow));
+      return giveFocus(neighbor(boxes, active2, code));
     }
     case "remove-pane":
       return takeOffPane(active2);
@@ -15515,7 +15667,7 @@ function keysBlocked() {
 window.addEventListener(
   "keydown",
   (e) => {
-    if (e.isTrusted && !e.repeat && (e.metaKey || e.ctrlKey)) spend(2);
+    if (e.isTrusted && !e.repeat && (e.metaKey || e.ctrlKey)) frameBudget.key();
   },
   { capture: true, passive: true }
 );
@@ -15531,19 +15683,21 @@ document.addEventListener("keydown", (e) => {
     toggleZoom(active2);
   }
 });
-document.addEventListener("keydown", (e) => {
-  if (!e.isTrusted) return;
-  const claimed = e.defaultPrevented && !(e.key === "Enter" && e.target instanceof Element && e.target.closest(".ProseMirror"));
-  const match = matchShortcut(e, claimed);
-  if (!match || keysBlocked()) return;
-  if (match.action !== "go-neighbor") {
-    if (!usable(match.action)) return;
-    if (filesPaneFocused() && (shortcuts[match.action].chatOnly || e.code === "KeyT")) return;
+onShortcut(
+  (e) => {
+    const claimed = e.defaultPrevented && !(e.key === "Enter" && e.target instanceof Element && e.target.closest(".ProseMirror"));
+    const match = matchShortcut(e, claimed);
+    if (!match || keysBlocked()) return;
+    if (match.action !== "go-neighbor") {
+      if (!usable(match.action)) return;
+      if (filesPaneFocused() && shortcuts[match.action].chatOnly) return;
+    }
+    return match;
+  },
+  (match) => {
+    if (!match.repeat) runShortcut(match);
   }
-  e.preventDefault();
-  e.stopPropagation();
-  if (!match.repeat) runShortcut(match);
-});
+);
 document.addEventListener(
   "pointerdown",
   (e) => {
@@ -15553,10 +15707,25 @@ document.addEventListener(
   },
   true
 );
+function repeatable(target) {
+  if (target.matches(".pane-head")) return "header";
+  if (target.closest(".tab-close")) return "tab";
+  if (target.closest(".pane-head>.close")) return "pane";
+}
+var firstClick;
+document.addEventListener(
+  "click",
+  (e) => {
+    const target = e.target;
+    const part = repeatable(target);
+    if (e.detail < 2) firstClick = part;
+    else if (target.closest(".pane-head") && (!part || part !== firstClick)) e.stopPropagation();
+  },
+  true
+);
 var Cell = class {
   constructor(index, id) {
     this.id = id;
-    this.index = index;
     this.moveTo(index);
     this.node.onpointerdown = () => focus(this.index);
     this.node.addEventListener("focusin", () => focus(this.index));
@@ -15567,23 +15736,10 @@ var Cell = class {
     this.pick.onclick = () => choose(this.index, this.pick);
     this.pick.prepend(icon("plus"));
     this.pick.append(keys("new-tab"));
-    this.head.append(
-      this.strip.node,
-      this.add,
-      this.zoom,
-      this.finder.button,
-      this.split,
-      this.layout,
-      this.remove
-    );
+    const extras = element("div", "extras");
+    extras.append(this.zoom, this.finder.button, this.split);
+    this.head.append(this.strip.node, this.add, extras, this.layout, this.remove);
     this.strip.watch();
-    this.head.addEventListener(
-      "click",
-      (e) => {
-        if (e.detail > 1 && !e.target.closest(".tab-close")) e.stopPropagation();
-      },
-      true
-    );
     showKey(this.pick, "new-tab");
     showKey(this.add, "new-tab");
     showKey(this.split, "split-right");
@@ -15594,7 +15750,8 @@ var Cell = class {
     showKey(this.remove, "remove-tab");
     for (const { dataset } of [this.pick, this.change]) dataset.hintAt = "start";
     let beforeDrag = index;
-    let restoreFocus = keepFocus();
+    let restoreFocus = () => {
+    };
     this.head.addEventListener(
       "pointerdown",
       () => {
@@ -15631,7 +15788,7 @@ var Cell = class {
     });
     this.head.title = "탭을 다른 제목 줄로 끌어 옮기거나 가장자리로 끌어 분할\n빈 곳을 끌어 칸 전체 이동 · 두 번 클릭해 확대 또는 복원";
     this.head.ondblclick = (e) => {
-      if (e.target === this.head) toggleZoom(this.index);
+      if (e.target === this.head && firstClick === "header") toggleZoom(this.index);
     };
     this.zoom.onclick = () => toggleZoom(this.index);
     this.layout.onclick = () => layoutMenu(this);
@@ -16130,7 +16287,7 @@ var Cell = class {
   recalled;
   unreadFrom;
   editing = false;
-  remove = button("분할에서 빼기", "icon close", "close");
+  remove = button("칸 빼기", "icon close", "close");
   pick = button("세션 선택", "pick");
   empty = element("div", "empty");
   body = element("div", "body");
@@ -16196,7 +16353,7 @@ var Cell = class {
   live = false;
   observedState;
   note = element("div", "note");
-  index;
+  index = -1;
   stale = "";
   stamp = "";
   lastRead = 0;
@@ -16283,11 +16440,20 @@ var Cell = class {
     } else {
       this.node.dataset.slot = String(index);
       this.node.dataset.number = String(index + 1);
+      this.node.style.setProperty("reading-order", String(index - MAX_PANES));
     }
+  }
+  /** Has no chat, or one that was closed in Orca. The pane then offers "세션 선택" in its middle. */
+  vacant() {
+    return !this.id || !!lastList && !known(this.id);
+  }
+  /** A message or an answer is on its way, or the queue is being emptied. That ends with the Cell. */
+  delivering() {
+    return !!this.id && sending.has(this.id) || this.questions.busy() || this.queue.removing();
   }
   /** In the middle of something that would be lost with this Cell. */
   busy() {
-    return !!this.id && sending.has(this.id) || this.editing || this.changingOption || this.steering || this.stopping || this.slash.busy() || this.queue.editing() || !!this.node.querySelector("[data-opening-file]");
+    return this.delivering() || this.editing || this.changingOption || this.steering || this.stopping || this.slash.busy() || this.queue.editing() || !!this.node.querySelector("[data-opening-file]");
   }
   /** Goes behind another tab with everything in place. It neither reads nor reports until then. */
   rest() {
@@ -16328,14 +16494,19 @@ var Cell = class {
     this.head.classList.toggle("many", many);
     const unused = many || board.slots.length === 1 && !this.id;
     if (this.remove.hidden !== unused) this.remove.hidden = unused;
-    if (this.add.hidden === !!this.id) this.add.hidden = !this.id;
     if (this.add.disabled === writeable()) this.add.disabled = !writeable();
     this.strip.update(tabs.map(tabRow), tabs.indexOf(this.id), this.index, writeable());
+    const vacant = this.vacant();
+    const hideFind = !this.id || !known(this.id);
+    if (this.add.hidden !== vacant || this.finder.button.hidden !== hideFind) {
+      this.add.hidden = vacant;
+      this.finder.button.hidden = hideFind;
+      this.strip.fit();
+    }
   }
   update() {
     const id = this.id;
     const s = id && lookup.get(id);
-    const restoring = !!id && !s && !lastList;
     const info = id ? nameOf(id) : "세션 선택";
     const label2 = info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
     const signature = label2 + (s ? s.state : "");
@@ -16375,10 +16546,10 @@ var Cell = class {
       this.send.setAttribute("aria-label", working ? "대기열에 추가" : "메시지 전송");
       this.send.replaceChildren(icon("send"));
     }
-    this.finder.button.hidden = !s;
     this.change.disabled = this.remove.disabled = this.pick.disabled = !writeable() || !!(id && sending.has(id));
-    this.empty.hidden = !!s || restoring;
-    this.body.hidden = this.foot.hidden = !s;
+    this.empty.hidden = !this.vacant();
+    this.body.hidden = !this.empty.hidden;
+    this.foot.hidden = !s;
     const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
     this.questions.update(
       this.question,
@@ -16424,12 +16595,11 @@ var Cell = class {
     this.updateInput();
     if (wantFocus === this && !this.input.disabled) {
       wantFocus = void 0;
-      const { activeElement } = document;
-      const waiting2 = activeElement === this.change || activeElement === this.stream;
+      const waiting2 = document.activeElement === this.stream;
       if (this.index === active2 && !menuOpen() && waiting2) giveFocus(this.index);
     }
     this.note.replaceChildren();
-    const warning = this.stale || this.draft.uncertain && this.draft.note || this.backupWarning || this.fileNotice || this.draft.note || (this.queueOffline && this.draft.scope ? "대화 연결을 확인 중이에요. 초안은 그대로 유지돼요." : this.queueOffline ? "기본 대화 모드 · 대기열 연결 중" : "") || (this.queueView?.cards.length ? "" : this.waitNotice) || "";
+    const warning = this.stale || this.draft.uncertain && this.draft.note || this.backupWarning || this.fileNotice || this.draft.note || (this.queueOffline && this.draft.scope ? "대화 연결을 확인 중이에요. 초안은 그대로 유지돼요." : this.queueOffline ? "기본 대화 모드 · 대기열 연결 중" : "") || (this.queueView?.cards.length ? "" : this.draft.turn?.notice) || "";
     if (this.note.hidden !== !warning) this.note.hidden = !warning;
     this.note.classList.toggle("error", !!this.stale || !!this.draft.uncertain);
     if (warning) this.note.textContent = warning;
@@ -16553,42 +16723,46 @@ var Cell = class {
     else this.renderHistory();
     return true;
   }
-  refreshOptions(id) {
-    if (!this.changingOption && !this.options.picking() && !this.slash.busy() && Date.now() - this.optionsRead > 8e3) {
-      this.optionsRead = Date.now();
-      const generation = ++this.optionRevision;
-      void requestSlot().then(() => {
-        if (this.disposed || generation !== this.optionRevision) return;
+  async refreshOptions(id) {
+    if (this.node.hidden || this.changingOption || this.options.picking() || this.slash.busy())
+      return;
+    const every = this.settings && !frameBudget.canPoll() ? 3e4 : 8e3;
+    if (Date.now() - this.optionsRead <= every) return;
+    this.optionsRead = Date.now();
+    const generation = ++this.optionRevision;
+    const current = () => !this.disposed && generation === this.optionRevision;
+    const visible2 = () => current() && !this.node.hidden;
+    try {
+      const settings2 = await readWithRetry(async () => {
+        await requestSlot(visible2);
+        if (!visible2()) throw { code: "cancelled" };
         return orca.plugin.request("grid.options", { id, action: "get" });
-      }).then(
-        (settings2) => {
-          if (!this.disposed && generation === this.optionRevision) {
-            if (this.settings?.version === settings2?.version) return;
-            this.settings = settings2;
-            this.update();
-          }
-        },
-        () => {
-          if (!this.disposed && generation === this.optionRevision && this.settings) {
-            this.settings = void 0;
-            this.update();
-          }
-        }
-      );
+      });
+      if (!current() || this.settings?.version === settings2?.version) return;
+      this.settings = settings2;
+    } catch (error) {
+      if (!current()) return;
+      if (errorCode(error) === "cancelled" || errorCode(error) === "rate_limited") {
+        this.optionsRead = 0;
+        return;
+      }
+      if (!this.settings) return;
+      this.settings = void 0;
     }
+    this.update();
   }
   async refresh(force = false) {
     const id = this.id;
     const s = id && lookup.get(id);
     if (!id || !s || this.disposed || !online || this.node.hidden) return;
-    if (this.loaded) this.refreshOptions(id);
+    if (this.loaded) void this.refreshOptions(id);
     if (this.readPending) {
       this.again = this.again || force;
       return;
     }
     const stamp = s.updatedAt + "-" + s.state;
     const age = Date.now() - this.lastRead;
-    if (!force && this.loaded && stamp === this.stamp && age < (this.question?.pending ? 800 : this.queueView?.pause && this.queueView.cards.length ? 350 : this.live ? 5e3 : s.state === "working" || this.observedState === "working" || this.queueView?.cards.length ? 440 : this.queueOffline ? 5e3 : 12500))
+    if (!force && this.loaded && stamp === this.stamp && age < (this.question?.pending ? 800 : this.queueView?.pause && this.queueView.cards.length ? 350 : this.live ? frameBudget.canPoll() ? 5e3 : 12500 : s.state === "working" || this.observedState === "working" || this.queueView?.cards.length ? 440 : this.queueOffline ? 5e3 : 12500))
       return;
     if (!force && this.stale && age < 6500) return;
     this.readPending = "queued";
@@ -16599,8 +16773,9 @@ var Cell = class {
     const revision2 = this.queueRevision;
     try {
       const data = await readWithRetry(async () => {
-        await requestSlot();
-        if (this.disposed || this.node.hidden || !lookup.has(id)) throw { code: "cancelled" };
+        const current = () => !this.disposed && !this.node.hidden && lookup.has(id);
+        await requestSlot(current);
+        if (!current()) throw { code: "cancelled" };
         this.again = false;
         this.readPending = [];
         const trim = this.expandedHistory === "returned" && this.canTrimHistory();
@@ -16659,8 +16834,6 @@ var Cell = class {
         this.historyKey = data.historyKey;
       }
       if (first) {
-        this.receipt = void 0;
-        this.waitNotice = "";
         this.clearUnread();
         this.restoreDraft(nextDraft);
       }
@@ -16734,7 +16907,7 @@ var Cell = class {
         } else this.stream.scrollTop = first ? this.draft.scroll?.top ?? 0 : scroll;
         this.bottom.hidden = this.unreadFrom === void 0 && this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
       }
-      if (first) this.refreshOptions(id);
+      if (first) void this.refreshOptions(id);
       received2 = data.liveRevision;
     } catch (e) {
       if (this.disposed) return;
@@ -16753,6 +16926,7 @@ var Cell = class {
     } finally {
       this.finishRead(scope, received2);
       if (!this.disposed) {
+        if (!this.stale && this.draft.turn) void followTurn(id, this.draft);
         if (scope !== this.scope || wasReady !== (this.loaded && !this.stale)) quiet.update();
         if (redraw) {
           this.update();
@@ -16884,41 +17058,6 @@ var Cell = class {
       }
     }
   }
-  receipt;
-  waitNotice = "";
-  async followTurn(id, requestId) {
-    this.receipt = requestId;
-    try {
-      while (!this.disposed && !this.node.hidden && !document.hidden && this.receipt === requestId) {
-        const status2 = await orca.plugin.request(
-          "grid.wait",
-          { id, requestId },
-          { timeoutMs: 15e3 }
-        );
-        if (this.disposed || this.node.hidden || document.hidden || this.receipt !== requestId || status2.id !== id)
-          return;
-        if (status2.done) {
-          this.receipt = void 0;
-          if (!sending.has(id) && !this.draft.uncertain) {
-            this.draft.note = status2.outcome === "success" ? void 0 : status2.outcome === "failure" ? "작업 실패 · 원본 채팅을 확인하세요." : "작업이 취소됐어요.";
-          }
-          void this.refresh(true);
-          return;
-        }
-        if (!sending.has(id) && !this.draft.uncertain) {
-          const note = status2.blockedOn ? "원본 채팅에서 응답이 필요해요." : status2.stage === "queued" ? "대기열에서 기다리는 중" : "";
-          this.waitNotice = note;
-          this.update();
-        }
-      }
-    } catch {
-    } finally {
-      if (!this.disposed && (!this.receipt || this.receipt === requestId)) {
-        this.waitNotice = "";
-        this.update();
-      }
-    }
-  }
   steering = false;
   async steerHead() {
     const head = this.queueView?.cards[0];
@@ -17014,8 +17153,7 @@ var Cell = class {
       return;
     }
     const wasFocused = this.input === document.activeElement || this.send === document.activeElement;
-    this.receipt = void 0;
-    this.waitNotice = "";
+    owner.turn = void 0;
     sending.add(id);
     let dispatched = false;
     owner.note = files.length ? "첨부파일 업로드 중…" : "전송 중…";
@@ -17074,7 +17212,10 @@ var Cell = class {
       this.commands.reset();
       const receipt = response.delivery === "admitted_queued" ? steer && !pick ? "전달 요청됨" : "대기열에 추가했어요." : "전송됨";
       owner.note = receipt;
-      if (response.requestId) void this.followTurn(id, response.requestId);
+      if (response.requestId) {
+        owner.turn = { requestId: response.requestId };
+        void followTurn(id, owner);
+      }
       this.followLatest();
       setTimeout(() => {
         if (owner.note === receipt) {
@@ -17092,6 +17233,8 @@ var Cell = class {
         this.backup(owner);
         owner.note = "전송 여부가 불확실해요. 기록을 확인한 후 다시 보내세요. ";
       }
+      if (this.index < 0) tabMemory.fail(id);
+      if (this.node.hidden) showNote(nameOf(id) + " 채팅 · " + owner.note);
     } finally {
       sending.delete(id);
       controls2();
@@ -17112,6 +17255,38 @@ var Cell = class {
     }
   }
 };
+async function followTurn(id, draft) {
+  const turn = draft.turn;
+  if (!turn || turn.waiting) return;
+  const current = () => cells2.find((c) => c.draft === draft && !c.node.hidden && !c.disposed);
+  turn.waiting = true;
+  try {
+    while (!muted && !suspended() && current()) {
+      frameBudget.spend();
+      const status2 = await orca.plugin.request(
+        "grid.wait",
+        { id, requestId: turn.requestId },
+        { timeoutMs: 15e3 }
+      );
+      if (draft.turn !== turn || status2.id !== id) return;
+      if (status2.done) {
+        draft.turn = void 0;
+        if (!draft.uncertain)
+          draft.note = status2.outcome === "success" ? void 0 : status2.outcome === "failure" ? "작업 실패 · 원본 채팅을 확인하세요." : "작업이 취소됐어요.";
+        if (!muted && !suspended()) void current()?.refresh(true);
+        return;
+      }
+      turn.notice = status2.blockedOn ? "원본 채팅에서 응답이 필요해요." : status2.stage === "queued" ? "대기열에서 기다리는 중" : "";
+      current()?.update();
+    }
+  } catch (error) {
+    if (draft.turn === turn && errorCode(error) !== "rate_limited") draft.turn = void 0;
+  } finally {
+    turn.waiting = false;
+    turn.notice = void 0;
+    current()?.update();
+  }
+}
 var visibleKey;
 var visibleAt = 0;
 var visibleReport = createLatest();
@@ -17182,7 +17357,7 @@ function position() {
   for (const cell of woken) void cell.refresh(true);
   if (!shown.length) return disposeLayout();
   const tree = zoomed ? 0 : boardTree(board);
-  const left = shown[corner(tree, "left")].head;
+  const left = shown[leaves(tree)[0]].head;
   if (railButton.parentElement !== left) left.prepend(railButton);
   const min = minimum(tree);
   root.style.minWidth = min.width + "px";
@@ -17202,7 +17377,10 @@ function position() {
       followLayoutChange
     );
   }
-  for (const cell of shown) cell.strip.fit();
+  for (const cell of shown) {
+    cell.updateTabs();
+    cell.strip.fit();
+  }
   followLayoutChange();
 }
 function draw() {
@@ -17262,8 +17440,10 @@ function receiveLayout(next) {
   const selected = cells2[active2];
   const { id } = selected ?? {};
   const shown = id ? next.slots.indexOf(id) : -1;
-  if (shown < 0 && selected && document.hasFocus() && selected.input === document.activeElement)
-    return false;
+  const { activeElement } = document;
+  const typing = activeElement?.matches("textarea") && selected?.node.contains(activeElement);
+  if (shown < 0 && typing && document.hasFocus()) return false;
+  if (leavingCells(next).some((c) => c.queue.editing() || c.delivering())) return false;
   const index = shown < 0 && id ? paneOf(next, id) : shown;
   if (index < 0) zoomed = false;
   active2 = index >= 0 ? index : Math.min(active2, next.slots.length - 1);
@@ -17272,7 +17452,7 @@ function receiveLayout(next) {
   return true;
 }
 function canReceiveLayout() {
-  return valid2 && !muted && !saving && !saveError2 && !document.hidden && !sending.size && !menuOpen() && !root.matches(".dragging, .resizing") && !root.querySelector("[data-grid-divider]:active, .pane-head button:active") && !everyCell().some((c) => c.editing || c.queue.editing() || c.changingOption);
+  return valid2 && !muted && !saving && !saveError2 && !document.hidden && !menuOpen() && !root.matches(".dragging, .resizing") && !root.querySelector("[data-grid-divider]:active, .pane-head button:active") && !everyCell().some((c) => c.editing || c.changingOption);
 }
 async function load4(text) {
   const gen = ++revision;
@@ -17299,6 +17479,7 @@ async function load4(text) {
   }
   try {
     const key2 = layoutKey(seed);
+    frameBudget.spend(3);
     const [restored, index] = await Promise.all([
       restore(orca.storage, seed),
       orca.storage.get(key2 + ".focus").catch(() => null)
@@ -17401,7 +17582,7 @@ function syncVisibility() {
   parked = hidden;
   reportVisible();
   if (parked) {
-    void flushDrafts();
+    void flushAll();
   } else if (valid2) {
     sharedLayout?.refresh();
     void poll(true);
@@ -17412,8 +17593,10 @@ function updateBlockReason() {
   const cell = everyCell().find((c) => listed(c.id) && (hasDraft(c.draft) || c.input.value));
   const chat = lookup.get(pendingQuestionSession(listed) ?? draftFor.pendingSession(listed) ?? cell?.id ?? "");
   if (chat) return title(chat) + " 채팅에 보내지 않은 내용이 있어요.";
+  const edited = everyCell().find((c) => listed(c.id) && c.queue.editing());
+  if (edited) return nameOf(edited.id) + " 채팅에 편집 중인 대기 메시지가 있어요.";
   if (filesPane.hasPendingChanges()) return "편집 중인 파일을 먼저 저장해 주세요.";
-  if (!canReceiveLayout() || cells2.some((c) => listed(c.id) && (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
+  if (!canReceiveLayout() || sending.size || everyCell().some((c) => c.delivering()) || cells2.some((c) => listed(c.id) && (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
     return "진행 중인 작업을 먼저 마쳐 주세요.";
 }
 var checkUpdate = updateNotice(frame, updateBlockReason, async () => {
@@ -17431,7 +17614,8 @@ function tick() {
       refreshWorkerClocks(c.body);
     }
     if (!listFlight) {
-      if (Date.now() - lastList >= (online ? 3500 : 12e3)) void poll();
+      const every = !online ? 12e3 : frameBudget.canPoll() ? 3500 : 7e3;
+      if (Date.now() - lastList >= every) void poll();
       else for (const c of cells2) void c.refresh();
     }
   }
@@ -17443,15 +17627,13 @@ function tick() {
       ) ? 450 : 1850
     );
 }
-async function flushDrafts() {
-  await Promise.allSettled([filesPane.flush(), ...everyCell().map((c) => flushChat(c.draft))]);
-}
-var draftFlush = orca.on?.("editor.flush", () => {
+async function flushAll() {
   write.flush();
   focusWrite.flush();
-  return flushDrafts();
-});
-window.addEventListener("blur", () => void flushDrafts());
+  await Promise.allSettled([filesPane.flush(), ...everyCell().map((c) => flushChat(c.draft))]);
+}
+var draftFlush = orca.on?.("editor.flush", flushAll);
+window.addEventListener("blur", () => void flushAll());
 document.addEventListener("visibilitychange", syncVisibility);
 window.addEventListener("focus", () => {
   if (parked) syncVisibility();
@@ -17460,9 +17642,7 @@ window.addEventListener("focus", () => {
 window.addEventListener(
   "pagehide",
   () => {
-    write.flush();
-    focusWrite.flush();
-    void flushDrafts();
+    void flushAll();
     draftFlush?.dispose();
     muted = true;
     sharedLayout?.dispose();
