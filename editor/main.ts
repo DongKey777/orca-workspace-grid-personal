@@ -1744,8 +1744,11 @@ class Cell {
     if (this.remove.hidden !== unused) this.remove.hidden = unused;
     if (this.add.disabled === writeable()) this.add.disabled = !writeable();
     this.strip.update(tabs.map(tabRow), tabs.indexOf(this.id!), this.index, writeable());
-    if (this.add.hidden !== this.vacant()) {
-      this.add.hidden = this.vacant();
+    const vacant = this.vacant();
+    const hideFind = !this.id || !known(this.id);
+    if (this.add.hidden !== vacant || this.finder.button.hidden !== hideFind) {
+      this.add.hidden = vacant;
+      this.finder.button.hidden = hideFind;
       this.strip.fit();
     }
   }
@@ -1804,7 +1807,6 @@ class Cell {
       this.send.setAttribute("aria-label", working ? "대기열에 추가" : "메시지 전송");
       this.send.replaceChildren(icon("send"));
     }
-    this.finder.button.hidden = !s;
     this.change.disabled =
       this.remove.disabled =
       this.pick.disabled =
