@@ -728,3 +728,26 @@ test("two queued tab switches keep a peer's choice in the third pane", async () 
     clock.restore();
   }
 });
+
+test("repeated focus during tab switches does not reread unchanged tab groups", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c] = names(3);
+    const host = plugin({ [layoutName]: saved([a]), [tabsName]: grouped([a, b]) });
+    const grid = await openGrid(host, clock);
+    for (let i = 0; i < 10; i++) {
+      grid.enter();
+      grid.set(showTab(grid.board, 0, i % 2 ? a : b));
+      grid.leave();
+      await clock.advance(650);
+    }
+    const reads = grid.messages.filter((m) => m.name === "get " + tabsName);
+    assert.ok(reads.length <= 2, `${reads.length} reads of unchanged groups`);
+    host.put(tabsName, grouped([a, b, c]));
+    grid.enter();
+    await clock.advance(30);
+    assert.deepEqual(grid.board.groups, [[a, b, c]]);
+  } finally {
+    clock.restore();
+  }
+});
