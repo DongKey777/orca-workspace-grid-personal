@@ -2,22 +2,14 @@
 // storage call and cancel counts, and so do two messages per keydown with ⌘ or ⌃ that Orca posts
 // itself.
 //
-// One ledger per frame records what comes often: all that waits in `requestSlot` (chat and list
-// reads, uploads, backups), layout reads and saves, reports and those keys. It does not record what
-// a person starts now and then (send, stop, options, files, menus) nor cancels. LIMIT - READS and
-// SPARE leave room for that.
-//
 // Orca keeps a second count of 120, of calls without keys, per plugin over all its windows. This
 // ledger cannot see it, so with two busy windows a call can be refused while there is room here.
-// Reads, saves and reports then go again when Orca says.
 const LIMIT = 120;
 const WINDOW = 10_000;
-// How many of them may go through `requestSlot`.
 const READS = 92;
-// What a save or a report leaves free, at least enough for the next chord.
+// Occasional actions such as sending, opening files and cancelling do not queue here.
 const SPARE = 8;
-// Leave the same room for saves as a layout read does in followLayout.
-const SAVES = 6;
+export const SAVE_RESERVE = 6;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // A full window rejects the next message. Recording it would push the oldest accepted
@@ -53,13 +45,11 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
   const acquire = async (until: number, current?: () => boolean) => {
     while (!current || current()) {
       const time = now();
-      // Key messages are estimates. A busy keyboard cannot keep the first read of a chat
-      // waiting indefinitely. For actual calls the full limit always holds.
       const wait = Math.max(
         pace - time,
         reads.wait(time),
-        calls.wait(time, SPARE + SAVES + 1),
-        Math.min(sent.wait(time, SPARE + SAVES + 1), until - time),
+        calls.wait(time, SPARE + SAVE_RESERVE + 1),
+        Math.min(sent.wait(time, SPARE + SAVE_RESERVE + 1), until - time),
       );
       // Check the time again after sleep. A suspended tab must not flush its entire backlog when
       // macOS wakes up, and anything else may have spent meanwhile.
@@ -102,7 +92,7 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
    * `rate` allows, never behind a read: a few at once, then once a second. A refusal costs
    * nothing, so the newest value goes again.
    */
-  function createLatest(rate = limiter(3, 1000, SPARE + SAVES)) {
+  function createLatest(rate = limiter(3, 1000, SPARE + SAVE_RESERVE)) {
     let newest: (() => Promise<unknown>) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
@@ -155,6 +145,7 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
   return {
     // Serialize admission only. A slow session never holds up other responses.
     requestSlot(current?: () => boolean) {
+      // Bound the wait for estimated key traffic when the user opens an uncached chat.
       const until = now() + 1000;
       return (pending = pending.then(() => acquire(until, current)));
     },

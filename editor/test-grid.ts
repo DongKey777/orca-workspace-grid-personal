@@ -124,7 +124,6 @@ export function plugin(values: Record<string, string> = {}) {
   return { values, put, connect };
 }
 
-// The part of main.ts that loads, applies, saves and follows a board.
 export async function openGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typeof fakeClock>) {
   const frame = host.connect();
   const { store } = frame;

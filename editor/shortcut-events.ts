@@ -1,4 +1,3 @@
-// The end of a syllable follows its key at once. A person's next move takes longer than this, in ms.
 const SOON = 100;
 
 /**

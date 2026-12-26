@@ -1,6 +1,6 @@
 import { legacyRows, validSplits } from "./layout";
 import { boardTree, weights, type Board, type Slot } from "./board";
-import { frameBudget, readWithRetry, retryAfter } from "./requests";
+import { frameBudget, readWithRetry, retryAfter, SAVE_RESERVE } from "./requests";
 import { normalize, paneOf, showTab } from "./tabs";
 import { MAX_PANES, readTile, type Tile, type Part } from "./tiling";
 export type { Board, Slot } from "./board";
@@ -204,7 +204,7 @@ export function followLayout(
     const now = performance.now();
     // Saves go first. A read that is held back happens at one of the next calls to `resume`.
     if (now < eager) link.spend(wanted.length);
-    else if (link.hold(wanted.length, 6)) return;
+    else if (link.hold(wanted.length, SAVE_RESERVE)) return;
     eager = Math.min(eager, now + 1000);
     reading = true;
     const request = generation;

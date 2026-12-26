@@ -16,12 +16,10 @@ export type Tab = {
   locked: boolean;
 };
 
-// The least room, in px, of the shown tab and of another one: a dot and two Korean syllables.
 const SHOWN = 84;
 const OTHER = 60;
 const GAP = 2;
 
-// Every chat has a strip of its own, so the run a pane showed last is kept here for the next one.
 const runs: { start: number; room: number }[] = [];
 
 /**
@@ -45,7 +43,6 @@ export function tabsInView(
   return [first, first + size];
 }
 
-// What a folded tab can tell on the `+N` button, the most urgent first.
 const signs = ["waiting", "blocked", "failed", "finished"];
 
 function describe({ name, detail, state }: Tab) {
@@ -134,7 +131,6 @@ export function createTabStrip(
     const before = last?.room === room ? last.start : undefined;
     let start = 0;
     let end = 0;
-    // How wide `+N` is depends on what folds, so this goes on until its real width has room.
     for (let width = 0; ; width = more.offsetWidth) {
       [start, end] = tabsInView(tabs.length, shown, room, width, before);
       folded = tabs.filter((_, i) => i < start || i >= end);
@@ -149,7 +145,6 @@ export function createTabStrip(
     });
     node.classList.toggle("tight", end - start === 1);
   }
-  /** Returns whether the button changed, and with it maybe its width. */
   function markMore() {
     if (more.hidden !== !folded.length) more.hidden = !folded.length;
     const sign = signs.find((state) => folded.some((tab) => tab.state === state));
@@ -240,8 +235,6 @@ export function createTabStrip(
   };
 }
 
-// A single title takes all the room it needs, so `.extras` holds what is left between it and the
-// buttons that always stay. Splitting gives way first, then zooming. Finding is in no menu and stays.
 export const tabStripCss = `
 .tab-strip{display:flex;align-items:center;gap:${GAP}px;min-width:0;flex:0 1 auto}
 .tab-strip:has(+[hidden]),.new-tab{margin-right:auto}
