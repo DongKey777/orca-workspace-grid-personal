@@ -302,16 +302,20 @@ export function createWriter(store: Store, budget = frameBudget) {
     if (layout !== known.get(key)) list.push([key, layout]);
     return list;
   }
-  // A switch in a busy editor can pair its old slots with another window's new tab groups.
-  // Apply just the switch to the saved board until this editor can accept the new layout.
+  // A busy window can queue several tab switches before it sees another window's changes.
   async function switchOnLatest(key: string, { layout, tabs }: Save) {
     const before = readSnapshot(known.get(key));
     const next = readSnapshot(layout);
     if (!before || !next) return layout;
-    const index = next.slots.findIndex((id, i) => id !== before.slots[i]);
-    const id = next.slots[index];
-    if (!id || snapshot(showTab({ ...before, groups: readTabs(tabs) }, index, id)) !== layout)
-      return layout;
+    const ids = next.slots.flatMap((id, i) => (id && id !== before.slots[i] ? [id] : []));
+    function replay(board: Board) {
+      for (const id of ids) {
+        const pane = paneOf(board, id);
+        if (pane >= 0) board = showTab(board, pane, id);
+      }
+      return snapshot(board);
+    }
+    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout) return layout;
     link.spend(2);
     const [raw, groups] = await Promise.all([
       read(store, key, link),
@@ -320,8 +324,8 @@ export function createWriter(store: Store, budget = frameBudget) {
     const latest = readSnapshot(raw);
     if (!latest) return;
     const board = normalize({ ...latest, groups: readTabs(groups) });
-    const pane = paneOf(board, id);
-    if (pane >= 0) return snapshot(showTab(board, pane, id));
+    const updated = replay(board);
+    if (updated !== raw) return updated;
   }
   async function put(name: string, value: string, current: () => boolean) {
     for (let attempt = 0; ; attempt++) {
