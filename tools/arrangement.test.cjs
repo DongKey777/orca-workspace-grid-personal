@@ -183,6 +183,30 @@ async function run() {
       "PASS drag through three minimum panes, reverse, cancel, save, reopen and equalize just two",
     );
 
+    const chooseCount = async (count) => {
+      await page.locator(".grid .pane .layout-trigger").first().click();
+      await page.locator('.layout-list [data-count="' + count + '"]').click();
+      await page.waitForFunction(
+        ([key, n]) => JSON.parse(testGrid.storage[key]).slots.length === n,
+        [layoutKey, count],
+      );
+    };
+    const cuts = () =>
+      page.locator("[data-grid-divider]").evaluateAll((bars) =>
+        bars.map((bar) => Number(bar.getAttribute("aria-valuenow"))),
+      );
+    await mountStrip("x", [17, 16, 18, 24, 25]);
+    await chooseCount(6);
+    await chooseCount(5);
+    assert.deepEqual(await cuts(), [17, 33, 51, 75]);
+    assert.deepEqual(JSON.parse(await saved()).slots, ids.slice(0, 5));
+    await chooseCount(1);
+    await mount(1, await page.evaluate(() => testGrid.storage));
+    await chooseCount(5);
+    assert.deepEqual(await cuts(), [17, 33, 51, 75]);
+    assert.deepEqual(JSON.parse(await saved()).slots, [ids[0], null, null, null, null]);
+    console.log("PASS changing the pane count and reopening restores widths without reopening chats");
+
     await mountStrip("x", [190, 230, 190, 250, 596]);
     const borrow = await pullDivider(1, 30);
     await sizesAre("width", [220, 200, 190, 250, 596]);
