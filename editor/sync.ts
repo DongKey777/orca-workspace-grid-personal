@@ -378,10 +378,12 @@ export function createWriter(store: Store, budget = frameBudget) {
     link.writes++;
     const save = newest.get(key)!;
     const list = changes(key);
+    const tabs = tabsKey(key);
+    const peerChange = unseen.has(key) || unseen.has(tabs);
     const merged =
-      list.length > 1 && list.some(([name]) => unseen.has(name)) ? mergePanes(key, save) : undefined;
+      peerChange && list.some(([name]) => name === tabs) ? mergePanes(key, save) : undefined;
     const writes = list.map(async ([name, value]) => {
-      const other = name === key ? tabsKey(key) : key;
+      const other = name === key ? tabs : key;
       const version = unseen.get(name);
       const paired = unseen.get(other);
       // A two-key write also hears its own other half. A lone write has no such echo.

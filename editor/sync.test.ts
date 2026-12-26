@@ -754,8 +754,8 @@ test("repeated focus during tab switches does not reread unchanged tab groups", 
   }
 });
 
-for (const count of [14, 17, 18]) {
-  test(`a new tab preserves a peer edit after ${count} rapid shortcuts`, async () => {
+for (const count of [14, 17, 18, 20]) {
+  test(`editing tabs preserves a peer edit after ${count} rapid shortcuts`, async () => {
     const clock = fakeClock();
     try {
       const [a, b, c, d, e, f] = names(6);
@@ -779,13 +779,14 @@ for (const count of [14, 17, 18]) {
       right.enter();
       await clock.advance(300);
       if (count === 14) assert.equal(right.board.slots[1], e);
-      const first = addTab(right.board, 0, f)!;
-      right.set(first);
+      // Removing a background tab changes only the tab groups. Adding a tab changes both keys.
+      const local = count === 20 ? removeTab(right.board, 0, b) : addTab(right.board, 0, f)!;
+      right.set(local);
       await clock.advance(12_000);
       for (const { board } of [left, right, await openGrid(host, clock)]) {
-        assert.deepEqual(board.slots, [f, e]);
+        assert.deepEqual(board.slots, [local.slots[0], e]);
         assert.deepEqual(tabsOf(board, 1), [e, d]);
-        assert.deepEqual(tabsOf(board, 0), tabsOf(first, 0));
+        assert.deepEqual(tabsOf(board, 0), tabsOf(local, 0));
       }
     } finally {
       clock.restore();
