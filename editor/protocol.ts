@@ -14,7 +14,29 @@ export type PromptSuggestion = { id: string; text: string };
 export type QuietChat = { id: string; scope: string };
 export type QuietStatus = { enabled: boolean; issue?: "unavailable" | "restore" };
 export type StreamWelcome = { show: true; auto: boolean; canSave: boolean };
+export type SortBy = "name" | "smart" | "recent" | "repo" | "manual";
+export type GroupBy = "none" | "workspace-status" | "pr-status" | "repo";
+export type ProjectOrder = "manual" | "recent";
+export type SidebarView = {
+  sortBy?: SortBy;
+  groupBy?: GroupBy;
+  projectOrderBy?: ProjectOrder;
+  pinnedInGroups?: boolean;
+};
+export type SessionOrder = {
+  sortBy: SortBy | "orca";
+  groupBy: GroupBy | "orca";
+  projectOrderBy: ProjectOrder | "orca";
+  workingFirst: boolean;
+};
 export type WorkspaceInfo = {
+  createdAt?: number;
+  manualOrder?: number;
+  labelRank?: number;
+  attention?: { cls: number; attentionTimestamp: number; updatedAt: number };
+  statusGroup?: { id: string; label: string; rank: number };
+  prGroup?: "done" | "in-review" | "in-progress" | "closed";
+
   workspaceId: string;
   workspace: string;
   projectId?: string;
@@ -243,7 +265,7 @@ declare module "orca" {
     "grid.list": { input: { fresh?: boolean }; output: { sessions: Session[]; partial?: boolean } };
     "grid.worktrees": {
       input: { fresh?: boolean };
-      output: { worktrees: WorkspaceInfo[]; partial?: boolean };
+      output: { worktrees: WorkspaceInfo[]; partial?: boolean; view?: SidebarView };
     };
     "grid.read": {
       input: { id: string; limit: number; ifVersion?: string; retainHistory?: boolean };
