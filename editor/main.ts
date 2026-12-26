@@ -436,7 +436,7 @@ function giveFocus(index: number) {
   if (compact.matches && !rail.node.hidden) showRail(false);
   c.node.scrollIntoView({ block: "nearest", inline: "nearest" });
   wantFocus = undefined;
-  if (!c.id || !lookup.has(c.id)) {
+  if (c.vacant()) {
     (c.change.disabled ? c.layout : c.change).focus({ preventScroll: true });
     return;
   }
@@ -499,8 +499,8 @@ function noteTabLimit() {
 function newTab(index = active) {
   const cell = cells[index];
   if (!cell) return;
-  if (allTabs(board).length >= MAX_TABS) return noteTabLimit();
   const add = !cell.vacant();
+  if ((add || !cell.id) && allTabs(board).length >= MAX_TABS) return noteTabLimit();
   choose(index, add ? cell.add : cell.change, add);
 }
 function changeSession(index = active) {
@@ -1811,7 +1811,8 @@ class Cell {
       this.pick.disabled =
         !writeable() || !!(id && sending.has(id));
     this.empty.hidden = !this.vacant();
-    this.body.hidden = this.foot.hidden = !s;
+    this.body.hidden = !this.empty.hidden;
+    this.foot.hidden = !s;
     const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
     this.questions.update(
       this.question,
