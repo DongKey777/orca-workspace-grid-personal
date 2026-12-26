@@ -22,6 +22,7 @@ export type SidebarView = {
   groupBy?: GroupBy;
   projectOrderBy?: ProjectOrder;
   pinnedInGroups?: boolean;
+  liveActivity?: boolean;
 };
 export type SessionOrder = {
   sortBy: SortBy | "orca";

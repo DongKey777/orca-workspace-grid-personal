@@ -119,7 +119,7 @@ async function run() {
     const now = Date.now();
     await page.clock.install({ time: new Date(now) });
     await page.clock.pauseAt(new Date(now + 1000));
-    const load = async (order, missing = false) => {
+    const load = async (order, { missing = false, expires = false } = {}) => {
       await page.goto("data:text/html,<!doctype html><body></body>");
       await page.evaluate(mockOrca, {
         saved: {
@@ -131,9 +131,16 @@ async function run() {
         backups: {},
       });
       await page.evaluate(inventory);
-      await page.evaluate((missing) => {
-        inventory.missing = missing;
-      }, missing);
+      await page.evaluate(
+        ({ missing, expires }) => {
+          inventory.missing = missing;
+          if (expires) {
+            inventory.worktrees[0].createdAt = Date.now() - 300_000 + 9000;
+            inventory.sessions[2].updatedAt = Date.now() - 1_800_000 + 24000;
+          }
+        },
+        { missing, expires },
+      );
       await page.evaluate(async (source) => {
         const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
         try {
@@ -375,7 +382,19 @@ async function run() {
       "PASS reopen, host-only settings refresh, outside click and picking the intended new tab",
     );
 
-    await load(saved, true);
+    await load(JSON.stringify({ ...follow, groupBy: "none", sortBy: "recent" }), { expires: true });
+    await pane.locator(".choose").click();
+    await expectBoth(["정리 2", "정리 10", "빌드", "검색", "문서"]);
+    await page.clock.runFor(14000);
+    await expectBoth(["빌드", "검색", "문서", "정리 2", "정리 10"]);
+    await trigger(box).click();
+    await sort("에이전트 활동").click();
+    await expectBoth(["검색", "문서", "정리 10", "정리 2", "빌드"]);
+    await page.clock.runFor(14500);
+    await expectBoth(["검색", "정리 10", "정리 2", "빌드", "문서"]);
+    console.log("PASS grace and completion priority expire while the same menu stays open");
+
+    await load(saved, { missing: true });
     await pane.locator(".choose").click();
     assert.equal(await results.first().textContent(), "정리 10");
     assert.equal(await railRows.first().textContent(), "정리 10");

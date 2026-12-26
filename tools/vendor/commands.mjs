@@ -39,10 +39,15 @@ const sources = {
     ...rowSort,
     "workspace-view/workspace-pr-groups": ["getPRGroupKeyForState"],
     "sidebar-list/sorting/smart-attention": ["resolveAttention"],
+    "agent-status/contracts/agent-status-freshness": ["isAgentStatusFresh"],
   },
   [editor]: {
     ...shared,
-    ...rowSort,
+    "workspace-view/workspace-row-sort": [
+      ...rowSort["workspace-view/workspace-row-sort"],
+      "CREATE_GRACE_MS",
+    ],
+    "agent-status/contracts/agent-status-freshness": ["AGENT_STATUS_STALE_AFTER_MS"],
     "sidebar-list/sorting/text-order": ["createSidebarTextComparator", "compareCodePoints"],
     "native-chat/input/composer/native-chat-composer-autocomplete": [
       "deriveComposerAutocomplete",
@@ -124,7 +129,6 @@ if (!check) {
         {
           name: "pure-command-exports",
           setup(build) {
-            // Grid has no terminal titles. Keep only the dependencies of the pane scorer.
             build.onLoad({ filter: /\/smart-attention\.ts$/ }, ({ path }) => {
               const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest);
               const imports = new Set([

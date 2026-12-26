@@ -337,6 +337,7 @@ function resolveAttention(panes, now) {
 export {
   buildWorkspaceRowComparator,
   getPRGroupKeyForState,
+  isAgentStatusFresh,
   recentActivityWithCreateGrace,
   resolveAttention
 };

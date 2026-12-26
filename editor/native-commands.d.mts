@@ -72,6 +72,8 @@ export function prepareQueuedMessageEditText(
   opensMcpPanel?: boolean,
 ): (text: string) => boolean;
 
+export const CREATE_GRACE_MS: number;
+export const AGENT_STATUS_STALE_AFTER_MS: number;
 export function createSidebarTextComparator(): (left: string, right: string) => number;
 export function compareCodePoints(left: string, right: string): number;
 export function recentActivityWithCreateGrace(

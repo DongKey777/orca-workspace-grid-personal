@@ -104,6 +104,7 @@ import {
 } from "./sync";
 import { button, dot, icon, keepFocus, sameSessionLabels, style, subtitle, title } from "./view";
 import { picker, pickerCss } from "./picker";
+import { observeOrder } from "./session-order";
 import { sessionOrderCss } from "./session-order-menu";
 import { initialSettings, sessionPreference } from "./session-preference";
 import { createRail, railCss } from "./rail";
@@ -270,6 +271,8 @@ let sessionPicker: ReturnType<typeof picker> | undefined;
 let sessions: Session[] = [];
 let worktrees: readonly WorkspaceInfo[] = [];
 let settings = initialSettings;
+let sidebarView = initialSettings.view;
+const listOrder = observeOrder();
 let lastTreeRead = -Infinity;
 let readingTree = false;
 let lookup = new Map<string, Session>();
@@ -303,7 +306,8 @@ const writeable = () => valid && !doc.readOnly;
 function updateRail() {
   rail.update(sessions, board, active, writeable(), partial, sending, worktrees, settings);
 }
-function refreshLists() {
+function refreshLists(order = settings.order) {
+  settings = listOrder(order, sidebarView, sessions, worktrees);
   sessionPicker?.update(sessions, partial, worktrees, settings);
   updateRail();
 }
@@ -317,9 +321,9 @@ async function refreshWorktrees(fresh = false) {
     const next = await orca.plugin.request("grid.worktrees", { fresh }, { timeoutMs: 8500 });
     if (!Array.isArray(next?.worktrees) || muted || !valid) return;
     const view = next.view ?? {};
-    const sameView = JSON.stringify(view) === JSON.stringify(settings.view);
+    const sameView = JSON.stringify(view) === JSON.stringify(sidebarView);
     if (sameView && JSON.stringify(next.worktrees) === JSON.stringify(worktrees)) return;
-    if (!sameView) settings = { ...settings, view };
+    if (!sameView) sidebarView = view;
     worktrees = next.worktrees;
     refreshLists();
   } catch {
@@ -3078,6 +3082,7 @@ function poll(force = false, target?: Cell | "inventory"): Promise<void> {
         const row = lookup.get(id);
         if (row) tabMemory.observe(id, row);
       }
+      settings = listOrder(settings.order, sidebarView, sessions, worktrees);
       sessionPicker?.update(sessions, partial, worktrees, settings);
       if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
         void refreshWorktrees(force && !target);
@@ -3217,10 +3222,7 @@ window.addEventListener(
 );
 const preference = sessionPreference(
   orca.storage,
-  (order) => {
-    settings = { ...settings, order };
-    refreshLists();
-  },
+  refreshLists,
   () => showNote("세션 정렬 설정을 저장하지 못했어요. 이 창에서는 계속 사용할 수 있어요."),
 );
 if (!compact.matches && railOpen === true)

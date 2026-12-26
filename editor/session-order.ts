@@ -1,16 +1,18 @@
 import {
+  AGENT_STATUS_STALE_AFTER_MS,
+  CREATE_GRACE_MS,
   buildWorkspaceRowComparator,
   compareCodePoints,
   createSidebarTextComparator,
   recentActivityWithCreateGrace,
 } from "./native-commands.mjs";
 import type { Session, SessionOrder, SidebarView, WorkspaceInfo } from "./protocol";
+import { initialSettings } from "./session-preference";
 import type { Project, Worktree } from "./session-tree";
 import { title } from "./view";
 
 type Attention = Pick<NonNullable<WorkspaceInfo["attention"]>, "cls" | "attentionTimestamp">;
 const idle: Attention = { cls: 5, attentionTimestamp: 0 };
-const completionWindow = 30 * 60_000;
 
 function chatAttention(s: Session, now: number): Attention {
   const attentionTimestamp = s.updatedAt;
@@ -19,12 +21,55 @@ function chatAttention(s: Session, now: number): Attention {
   if (
     (s.state === "done" || s.state === "failed") &&
     s.updatedAt > 0 &&
-    now - s.updatedAt <= completionWindow
+    now - s.updatedAt <= AGENT_STATUS_STALE_AFTER_MS
   )
     return { cls: 2, attentionTimestamp };
   if (s.state === "working") return { cls: 3, attentionTimestamp };
   if (s.state === "unverifiable") return { cls: 4, attentionTimestamp };
   return idle;
+}
+
+export function observeOrder() {
+  let snapshot = initialSettings;
+  let source = snapshot.view;
+  let expires = Infinity;
+  let live = false;
+  return (
+    order: SessionOrder,
+    view: SidebarView,
+    sessions: readonly Session[],
+    worktrees: readonly WorkspaceInfo[],
+    now = Date.now(),
+  ) => {
+    const mode = order.sortBy === "orca" ? view.sortBy : order.sortBy;
+    const smart = mode === "smart";
+    const refresh = now >= expires || order !== snapshot.order || view !== source;
+    const cold = !live;
+    expires = Infinity;
+    function expireAt(time: number) {
+      if (time > now && time < expires) expires = time;
+    }
+    if (smart || mode === "recent") {
+      for (const tree of worktrees) {
+        if (tree.createdAt !== undefined) expireAt(tree.createdAt + CREATE_GRACE_MS);
+        if (smart && tree.attention?.cls === 2)
+          expireAt(tree.attention.attentionTimestamp + AGENT_STATUS_STALE_AFTER_MS + 1);
+      }
+    }
+    if (smart) {
+      live ||= !!view.liveActivity;
+      for (const s of sessions) {
+        live ||= chatAttention(s, now).cls < 5;
+        if (s.state === "done" || s.state === "failed")
+          expireAt(s.updatedAt + AGENT_STATUS_STALE_AFTER_MS + 1);
+      }
+    }
+    if (refresh || (cold && live)) {
+      source = view;
+      snapshot = { order, view: live ? { ...view, liveActivity: true } : view };
+    }
+    return snapshot;
+  };
 }
 
 function compareAttention(a: Attention, b: Attention) {
@@ -39,11 +84,12 @@ function activity(tree: Worktree, now: number) {
     const signal = chatAttention(chat, now);
     if (compareAttention(signal, attention) < 0) attention = signal;
   }
-  // The catalog knows about stopped turns and panes that aren't chats. A newer
-  // list event can arrive before the next catalog refresh.
   const known = tree.info?.attention;
   if (known && known.updatedAt >= latest) {
-    attention = known.cls === 2 && now - known.attentionTimestamp > completionWindow ? idle : known;
+    attention =
+      known.cls === 2 && now - known.attentionTimestamp > AGENT_STATUS_STALE_AFTER_MS
+        ? idle
+        : known;
   }
   const time = tree.info?.lastActivityAt ?? latest;
   return {
@@ -70,9 +116,7 @@ type Row = {
   empty: boolean;
 } & ReturnType<typeof activity>;
 
-// Only the freshly built tree is rearranged. Sessions, catalog rows and the
-// latest-first list used to fill empty panes remain untouched.
-export function orderProjects(
+export function reorderProjectsInPlace(
   projects: Project[],
   current: string | null,
   pins: ReadonlySet<string>,
@@ -125,7 +169,8 @@ export function orderProjects(
   }
 
   const rows: Row[] = [];
-  const remaining = new Set<Project | string>();
+  const projectsWithChats = new Set<Project>();
+  const projectIdsWithChats = new Set<string>();
   function add(tree: Worktree, project: Project, parent?: Row) {
     if (compareChat) {
       tree.children.sort(
@@ -148,9 +193,9 @@ export function orderProjects(
       );
     }
     if (tree.children.length) {
-      remaining.add(project);
+      projectsWithChats.add(project);
       const id = tree.info?.projectId || tree.children[0].projectId;
-      if (id) remaining.add(id);
+      if (id) projectIdsWithChats.add(id);
     }
     append(tree, where, parent);
 
@@ -176,12 +221,12 @@ export function orderProjects(
     row.tree.branches = [];
   }
 
-  // A lifted chat leaves no placeholder. Keep a folder if it still contains
-  // another chat, and keep catalog siblings in projects still showing chats.
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     row.visible ||=
-      row.empty && (remaining.has(row.project) || remaining.has(row.tree.info?.projectId ?? ""));
+      row.empty &&
+      (projectsWithChats.has(row.project) ||
+        projectIdsWithChats.has(row.tree.info?.projectId ?? ""));
     if (!row.visible) continue;
     const { section, tree, parent, time } = row;
     if (parent) {
@@ -193,14 +238,12 @@ export function orderProjects(
   }
 
   if (sort) {
-    const live = rows.some((r) => r.visible && r.attention.cls < 5);
-    const ranked = rows.every((r) => r.tree.info?.labelRank !== undefined);
+    const live = view.liveActivity || rows.some((r) => r.visible && r.attention.cls < 5);
+    const allLabelsRanked = rows.every((r) => r.tree.info?.labelRank !== undefined);
     rows.sort(
       buildWorkspaceRowComparator<Row>(sort, {
-        // The worker resolves private path labels and raw host ID ties. With a
-        // partial catalog retain the tie order but compare public names first.
         label: ({ tree }) =>
-          ranked ? "" : tree.info?.workspace || tree.children[0]?.workspace || tree.name,
+          allLabelsRanked ? "" : tree.info?.workspace || tree.children[0]?.workspace || tree.name,
         identity: ({ tree }) => tree.info?.labelRank?.toString().padStart(10, "0") ?? tree.key,
         repoLabel: (r) => r.source,
         manualRank: ({ tree: { info } }) =>

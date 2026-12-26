@@ -1,5 +1,5 @@
 import type { Session, SessionOrder, SidebarView, WorkspaceInfo } from "./protocol";
-import { orderProjects } from "./session-order";
+import { reorderProjectsInPlace } from "./session-order";
 import { byPin, workspaceGroup } from "./session-actions";
 
 export type Worktree = {
@@ -174,5 +174,5 @@ export function orderedTree(
   now = Date.now(),
 ): Project[] {
   const projects = sessionTree(sessions, current, pins, worktrees);
-  return orderProjects(projects, current, pins, order, view, now);
+  return reorderProjectsInPlace(projects, current, pins, order, view, now);
 }

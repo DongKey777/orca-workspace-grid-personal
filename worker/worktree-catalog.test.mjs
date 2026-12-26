@@ -117,17 +117,27 @@ test("switching modes keeps the host's private name ties, manual order and creat
       async () => ({ worktreeOrder }),
     )();
     const rows = result.worktrees;
-    assert.deepEqual(rows.map((w) => w.labelRank), [1, 0, 3, 2]);
-    assert.deepEqual(rows.map((w) => w.manualOrder), [-2, 7, undefined, undefined]);
-    assert.deepEqual(rows.map((w) => w.createdAt), [123, 111, undefined, undefined]);
+    assert.deepEqual(
+      rows.map((w) => w.labelRank),
+      [1, 0, 3, 2],
+    );
+    assert.deepEqual(
+      rows.map((w) => w.manualOrder),
+      [-2, 7, undefined, undefined],
+    );
+    assert.deepEqual(
+      rows.map((w) => w.createdAt),
+      [123, 111, undefined, undefined],
+    );
     assert.equal(rows[0].manualRank, worktreeOrder === "manual" ? -2 : undefined);
     assert.doesNotMatch(JSON.stringify(result), /private|instance-|path|w10/);
   }
 });
 
 test("workspace groups keep workflow order, translate defaults and preserve renamed statuses", async () => {
-  const worktrees = ["done-secret", "in-progress", "todo", "completed", "deleted", "in-review"]
-    .map((workspaceStatus, i) => row(String(i), { workspaceStatus }));
+  const worktrees = ["done-secret", "in-progress", "todo", "completed", "deleted", "in-review"].map(
+    (workspaceStatus, i) => row(String(i), { workspaceStatus }),
+  );
   const workspaceStatuses = [
     { id: "completed", label: "Done" },
     { id: "done-secret", label: "  내부   검토  ", color: "private" },
@@ -140,17 +150,22 @@ test("workspace groups keep workflow order, translate defaults and preserve rena
     async () => ({ workspaceStatuses }),
   )();
   const groups = result.worktrees.map((w) => w.statusGroup);
-  assert.deepEqual(groups.map((s) => s.label), [
-    "내부 검토", "진행 중", "할 일", "완료", "진행 중", "테스트",
-  ]);
-  assert.deepEqual(groups.map((s) => s.rank), [1, 2, 4, 0, 2, 3]);
+  assert.deepEqual(
+    groups.map((s) => s.label),
+    ["내부 검토", "진행 중", "할 일", "완료", "진행 중", "테스트"],
+  );
+  assert.deepEqual(
+    groups.map((s) => s.rank),
+    [1, 2, 4, 0, 2, 3],
+  );
   assert.equal(groups[1].id, "in-progress");
   assert.doesNotMatch(JSON.stringify(result), /private|done-secret|deleted|color/);
 });
 
 test("invalid status definitions fall back to default lanes without leaking paths", async () => {
-  const worktrees = ["todo", "in-progress", "in-review", "completed", "unknown", undefined]
-    .map((workspaceStatus, i) => row(String(i), { workspaceStatus }));
+  const worktrees = ["todo", "in-progress", "in-review", "completed", "unknown", undefined].map(
+    (workspaceStatus, i) => row(String(i), { workspaceStatus }),
+  );
   const workspaceStatuses = [
     null,
     { id: "todo", label: "file:///private/todo" },
@@ -164,28 +179,42 @@ test("invalid status definitions fall back to default lanes without leaking path
     async () => ({ worktrees }),
     async () => ({ workspaceStatuses }),
   )();
-  assert.deepEqual(result.worktrees.map((w) => w.statusGroup), [
-    { id: "todo", label: "할 일", rank: 0 },
-    undefined,
-    { id: "in-review", label: "검토 중", rank: 2 },
-    { id: "completed", label: "완료", rank: 3 },
-    undefined,
-    undefined,
-  ]);
+  assert.deepEqual(
+    result.worktrees.map((w) => w.statusGroup),
+    [
+      { id: "todo", label: "할 일", rank: 0 },
+      undefined,
+      { id: "in-review", label: "검토 중", rank: 2 },
+      { id: "completed", label: "완료", rank: 3 },
+      undefined,
+      undefined,
+    ],
+  );
   assert.doesNotMatch(JSON.stringify(result), /private|unknown/);
 });
 
 test("PR lanes use only cached review states and never return issue or PR details", async () => {
   const rows = ["OPEN", "draft", "closed", "merged", "unknown", undefined, {}, null].map(
-    (state, i) => row(String(i), {
-      linkedPR: state === null ? null : { state, number: 87654, title: "private", url: "/private" },
-    }),
+    (state, i) =>
+      row(String(i), {
+        linkedPR:
+          state === null ? null : { state, number: 87654, title: "private", url: "/private" },
+      }),
   );
   const result = await catalog(rows);
-  assert.deepEqual(result.worktrees.map((w) => w.prGroup ?? "in-progress"), [
-    "in-review", "in-progress", "closed", "done", "in-progress", "in-progress", "in-progress",
-    "in-progress",
-  ]);
+  assert.deepEqual(
+    result.worktrees.map((w) => w.prGroup ?? "in-progress"),
+    [
+      "in-review",
+      "in-progress",
+      "closed",
+      "done",
+      "in-progress",
+      "in-progress",
+      "in-progress",
+      "in-progress",
+    ],
+  );
   assert.doesNotMatch(JSON.stringify(result), /private|linkedPR|87654|title|url/);
 });
 
@@ -239,10 +268,14 @@ test("smart order scores the most demanding pane and keeps only aggregate clocks
     row("approval", { agents: [agent("blocked", now - 5)] }),
   ];
   const ordered = await sidebar("smart", rows);
-  assert.deepEqual(ordered.map((w) => w.workspace), [
-    "approval", "question", "failure", "running", "old", "idle",
-  ]);
-  assert.deepEqual(ordered.map((w) => w.attention?.cls), [1, 1, 2, 3, 4, undefined]);
+  assert.deepEqual(
+    ordered.map((w) => w.workspace),
+    ["approval", "question", "failure", "running", "old", "idle"],
+  );
+  assert.deepEqual(
+    ordered.map((w) => w.attention?.cls),
+    [1, 1, 2, 3, 4, undefined],
+  );
   assert.deepEqual(ordered[1].attention, { cls: 1, attentionTimestamp: now - 6, updatedAt: now });
   assert.doesNotMatch(JSON.stringify(ordered), /private|secret|paneKey|mainAgent|agent|prompt/);
   const other = await sidebar("name", rows);
@@ -290,13 +323,16 @@ test("only explicit permission or running status can stand in for missing agent 
     }),
     row("empty", { agents: "none", status: "inactive" }),
   ]);
-  assert.deepEqual(worktrees.map((w) => w.attention), [
-    { cls: 1, attentionTimestamp: 300, updatedAt: 123 },
-    { cls: 3, attentionTimestamp: 200, updatedAt: 200 },
-    undefined,
-    undefined,
-    undefined,
-  ]);
+  assert.deepEqual(
+    worktrees.map((w) => w.attention),
+    [
+      { cls: 1, attentionTimestamp: 300, updatedAt: 123 },
+      { cls: 3, attentionTimestamp: 200, updatedAt: 200 },
+      undefined,
+      undefined,
+      undefined,
+    ],
+  );
 });
 
 test("the local sidebar order and folds survive projection without exposing workspace keys", async () => {
@@ -343,7 +379,10 @@ test("unavailable optional sidebar preferences never take down the catalogue", a
 
 test("only known view values leave the worker, independently of one another", async () => {
   const read = (preferences) =>
-    createWorktreeCatalog(async () => ({ worktrees: [row("root")] }), async () => preferences)();
+    createWorktreeCatalog(
+      async () => ({ worktrees: [row("root")] }),
+      async () => preferences,
+    )();
   const invalid = {
     worktreeOrder: "other",
     groupBy: ["repo"],
@@ -623,4 +662,19 @@ test("extra sort data yields to the catalog byte limit before dropping any works
   assert.equal(active.statusGroup.label, "검토 중");
   assert.equal(active.prGroup, "in-review");
   await read(3500);
+});
+
+test("an attached terminal starts live activity sorting even when no chat needs attention", async () => {
+  const read = createWorktreeCatalog(
+    async () => ({
+      worktrees: [
+        row("earlier", { sortOrder: 2, lastActivityAt: 3 }),
+        row("later", { sortOrder: 1, lastActivityAt: 6, hasAttachedPty: true }),
+      ],
+    }),
+    async () => ({ worktreeOrder: "smart" }),
+  );
+  const first = await read();
+  assert.equal(first.view.liveActivity, true);
+  assert.equal(first.worktrees[1].sidebarRank, 0);
 });

@@ -52,9 +52,9 @@
     "src/shared/workspace-view/workspace-row-sort.ts": "16c574b674906710764372ad67b3eb07f4753c6adfd8ca27358fabadf76f988c"
   },
   "output": {
-    "tools/vendor/commands.mjs": "edbe9337e46dd4d4c6c90f8e040c55683774ba4b95625b8b3cbbaeda5e7a9b0a",
-    "editor/native-commands.mjs": "a03f204ff5d271eeee659c93c24bd3916b807c44d0b6fb4181a90c317f8bf23c",
+    "tools/vendor/commands.mjs": "d54df35ebbc48130a2e10bf86e82b6d09088ae1940ffe8aa0dc7057dd9a5f39b",
+    "editor/native-commands.mjs": "779a036ae8d18c5e1a959a7c58bd3f5bb09c18a68c5fb6b40f182db45d8aef00",
     "worker/native-commands.mjs": "7e5deb1e0a0e20f543ba25e2ef68b48aaf388ffd8e05eea613b9b7560777f7f4",
-    "worker/native-sidebar.mjs": "2faa9930ce085d068d3916252336374116ea74b878369b325983c81a398a65ae"
+    "worker/native-sidebar.mjs": "a4f2658db7f47256b6eea68a6e0225fca8c77b3487e006673532286c42b66877"
   }
 }

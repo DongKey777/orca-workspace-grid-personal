@@ -73,7 +73,6 @@ export function sessionPreference(
         apply(readSessionOrder(raw));
       }
     } catch {
-      // Keep the current list usable if the host is offline.
     }
   }
 

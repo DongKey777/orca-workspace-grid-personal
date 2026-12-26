@@ -3,6 +3,7 @@ import { posix, win32 } from "node:path";
 import {
   buildWorkspaceRowComparator,
   getPRGroupKeyForState,
+  isAgentStatusFresh,
   recentActivityWithCreateGrace,
   resolveAttention,
 } from "./native-sidebar.mjs";
@@ -194,7 +195,13 @@ function sidebarFacts(rows, parents, order) {
     if (!row) continue;
     const signal = workspaceAttention(row, now);
     if (signal) attention.set(id, signal);
-    if (signal?.cls < 5 || row.hasAttachedPty === true) live = true;
+    if (
+      signal?.cls < 5 ||
+      row.hasAttachedPty === true ||
+      (Array.isArray(row.agents) &&
+        row.agents.some((a) => validTime(a?.updatedAt) && isAgentStatusFresh(a, now)))
+    )
+      live = true;
     sorted.push({
       id,
       label: sortLabel(row),
@@ -228,9 +235,9 @@ function sidebarFacts(rows, parents, order) {
         w.label !== locationLabel(rows.get(w.id).displayName) ||
         w.label.normalize("NFC") === sorted[i - 1]?.label.normalize("NFC"),
     );
-  if (!needsLabels) return { attention };
+  if (!needsLabels) return { attention, live };
   const labels = new Map(sorted.map(({ id }, index) => [id, index]));
-  if (!order) return { attention, labels };
+  if (!order) return { attention, labels, live };
   if (order !== "name") sorted.sort(buildWorkspaceRowComparator(order, reads));
   // A child brings its whole path forward. Only siblings compare ranks.
   const ranks = new Map();
@@ -241,7 +248,7 @@ function sidebarFacts(rows, parents, order) {
       id = order === "manual" ? undefined : parents.get(id);
     }
   }
-  return { attention, labels, ranks };
+  return { attention, labels, ranks, live };
 }
 
 function project(data, preferences) {
@@ -279,7 +286,8 @@ function project(data, preferences) {
   }
   removeCycles(parents);
   const view = sidebarView(preferences);
-  const { attention, labels, ranks } = sidebarFacts(rows, parents, view?.sortBy);
+  const { attention, labels, ranks, live } = sidebarFacts(rows, parents, view?.sortBy);
+  if (view && live) view.liveActivity = true;
   const statusFor = workspaceGroups(preferences?.workspaceStatuses);
 
   const worktrees = [];

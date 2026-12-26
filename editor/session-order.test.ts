@@ -1,5 +1,6 @@
 import { assert, test } from "orca/testing";
 import type { Session, SessionOrder, SidebarView, WorkspaceInfo } from "./protocol";
+import { observeOrder } from "./session-order";
 import { orderedTree, sessionTree } from "./session-tree";
 
 const now = 10_000_000;
@@ -327,4 +328,52 @@ test("a deep active branch stays intact when regrouped and lifted without recurs
     [node] = node.branches;
   }
   assert.equal(node.children[0].id, idle.id);
+});
+
+test("Smart remembers activity after the last live pane disappears", () => {
+  const observer = observeOrder();
+  const mode: SessionOrder = { ...follow, sortBy: "smart" };
+  const view = {};
+  const catalog = [
+    { ...workspace("a"), sortOrder: 1, lastActivityAt: 9 },
+    { ...workspace("b"), sortOrder: 2, lastActivityAt: 3 },
+  ];
+  const list = [chat("a"), chat("b")];
+  const order = (sidebar: SidebarView) =>
+    roots(list, mode, catalog, observer(mode, sidebar, list, catalog, now).view);
+  assert.deepEqual(order(view), ["b", "a"]);
+  assert.deepEqual(order({ liveActivity: true }), ["a", "b"]);
+  assert.deepEqual(order(view), ["a", "b"]);
+  const other = observeOrder();
+  other(mode, view, [chat("b", "waiting")], catalog, now);
+  assert.deepEqual(roots(list, mode, catalog, other(mode, view, list, catalog, now).view), [
+    "a",
+    "b",
+  ]);
+});
+
+test("the two lists invalidate only when native grace or completion priority elapses", () => {
+  const observer = observeOrder();
+  const mode: SessionOrder = { ...follow, sortBy: "smart" };
+  const view = {};
+  const list = [chat("a", "done", now - 1_800_000 + 400)];
+  const catalog = [
+    { ...workspace("a"), createdAt: now - 300_000 + 100 },
+    {
+      ...workspace("b"),
+      attention: { cls: 2, attentionTimestamp: now - 1_800_000 + 200, updatedAt: now },
+    },
+  ];
+  const snapshot = (time: number) => observer(mode, view, list, catalog, now + time);
+  const before = snapshot(0);
+  assert.equal(before, snapshot(99));
+  const first = snapshot(100);
+  assert.notEqual(before, first);
+  assert.equal(first, snapshot(200));
+  const second = snapshot(201);
+  assert.notEqual(first, second);
+  assert.equal(second, snapshot(400));
+  const third = snapshot(401);
+  assert.notEqual(second, third);
+  assert.equal(third, snapshot(999_999));
 });

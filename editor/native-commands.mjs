@@ -545,6 +545,10 @@ function buildWorkspaceRowComparator(sortBy, read) {
   }
 }
 
+// src/shared/agent-status/contracts/agent-status-freshness.ts
+var AGENT_STATUS_STALE_AFTER_MS = 30 * 60 * 1e3;
+var AGENT_STATUS_HYDRATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
+
 // src/shared/file-access/wsl-paths.ts
 var SLASH_CHAR_CODE = "/".charCodeAt(0);
 var BACKSLASH_CHAR_CODE = "\\".charCodeAt(0);
@@ -1211,6 +1215,8 @@ function startAgentSessionCommandMenuQuery(read, accept, gaveUp = () => {
   };
 }
 export {
+  AGENT_STATUS_STALE_AFTER_MS,
+  CREATE_GRACE_MS,
   applyPickerSuggestion,
   buildWorkspaceRowComparator,
   compareCodePoints,
