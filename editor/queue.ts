@@ -976,7 +976,7 @@ export function createQueue(
     }
     edit = undefined;
   }
-  return { node, update, dispose, editing: () => !!edit };
+  return { node, update, dispose, editing: () => !!edit, removing: () => !!removing };
 }
 
 export const queueCss = `

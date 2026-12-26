@@ -541,6 +541,11 @@ function fillRecent() {
   const slots = board.slots.map((id) => id ?? picks.shift()?.id ?? null);
   setBoard({ board: { ...board, slots }, active });
 }
+/** The Cells that `next` takes off the Grid. */
+function leavingCells(next: Board) {
+  const open = new Set(allTabs(next));
+  return everyCell().filter(({ id }) => id && !open.has(id));
+}
 /** Every change of the board made here goes through this. "bulk" replaces the arrangement. */
 function setBoard(change: Placement, kind?: "bulk" | "restore") {
   if (!writeable()) return false;
@@ -548,11 +553,12 @@ function setBoard(change: Placement, kind?: "bulk" | "restore") {
   const index = Math.max(0, Math.min(change.active, next.slots.length - 1));
   const open = new Set(allTabs(next));
   const leaving = allTabs(board).filter((id) => !open.has(id));
-  if (leaving.some((id) => sending.has(id))) {
+  const going = leavingCells(next);
+  if (leaving.some((id) => sending.has(id)) || going.some((c) => c.delivering())) {
     showNote("전송 중인 채팅은 전송이 끝나면 뺄 수 있어요.");
     return false;
   }
-  if (everyCell().some((c) => c.queue.editing() && c.id && leaving.includes(c.id))) {
+  if (going.some((c) => c.queue.editing())) {
     showNote("편집 중인 대기 메시지를 저장하거나 취소한 뒤 칸을 바꾸세요.");
     return false;
   }
@@ -1671,10 +1677,14 @@ class Cell {
       this.node.dataset.number = String(index + 1);
     }
   }
+  /** A message or an answer is on its way, or the queue is being emptied. That ends with the Cell. */
+  delivering() {
+    return (!!this.id && sending.has(this.id)) || this.questions.busy() || this.queue.removing();
+  }
   /** In the middle of something that would be lost with this Cell. */
   busy() {
     return (
-      (!!this.id && sending.has(this.id)) ||
+      this.delivering() ||
       this.editing ||
       this.changingOption ||
       this.steering ||

@@ -583,6 +583,8 @@ export function createQuestions(
       }
     },
     blocking: () => !!prompt && !node.hidden && prompt.kind === "blocking",
+    /** An answer is on its way, its files included. */
+    busy: () => busy,
     dispose() {
       disposed = true;
       attachments?.dispose();
