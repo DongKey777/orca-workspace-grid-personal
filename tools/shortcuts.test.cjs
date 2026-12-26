@@ -204,8 +204,11 @@ async function run() {
 
     await mount([first, third], { groups: [[first, second]] });
     const cdp = await context.newCDPSession(page);
+    const compose = (text) =>
+      cdp.send("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+    const commit = (text) => cdp.send("Input.insertText", { text });
     await composer(0).click();
-    await cdp.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
+    await compose("하");
     await press("Period", "KeyN", "KeyS", "Minus", "Enter", "Digit2");
     await hold();
     await page.waitForTimeout(500);
@@ -213,9 +216,44 @@ async function run() {
     await release();
     assert.deepEqual([await tabs(0), await panes()], [["*First", "Second"], 2]);
     await focused(composer(0));
-    await cdp.send("Input.insertText", { text: "한" });
+    await commit("한");
     assert.equal(await composer(0).inputValue(), "한");
     console.log("PASS a syllable in the making keeps every key");
+
+    // Chrome on a Mac says 229 for a key that goes to the input method first.
+    const composing = async (code, commits, keyCode) => {
+      const press = { type: "rawKeyDown", code, modifiers: 5, timestamp: Date.now() / 1000 };
+      const down = (windowsVirtualKeyCode) =>
+        cdp.send("Input.dispatchKeyEvent", { ...press, windowsVirtualKeyCode });
+      await compose("글");
+      await down(229);
+      await (commits ? commit("글") : compose("그"));
+      if (keyCode) await down(keyCode);
+      await page.evaluate(() => new Promise((done) => setTimeout(done)));
+    };
+    await composing("Period", true);
+    await focused(composer(0));
+    assert.deepEqual(await tabs(0), ["First", "*Second"]);
+    assert.equal(await composer(0).inputValue(), "");
+    await composing("Period", true, 190);
+    await focused(composer(0));
+    assert.deepEqual(await tabs(0), ["*First", "Second"]);
+    assert.equal(await composer(0).inputValue(), "한글");
+    await composing("Digit2", true);
+    await focused(composer(1));
+    assert.deepEqual([await composer(0).inputValue(), await composer(1).inputValue()], ["한글글", ""]);
+    await composing("Digit1", false);
+    await page.waitForTimeout(150);
+    await commit("그");
+    await focused(composer(1));
+    assert.equal(await composer(1).inputValue(), "그");
+    await composing("KeyG", true, 71);
+    assert.equal(await page.evaluate(() => testGrid.toggles), 1);
+    await press("Period", "Digit1", "Period");
+    assert.equal(await composer(0).inputValue(), "글");
+    await press("Period");
+    await composer(0).fill("");
+    console.log("PASS a shortcut in the middle of a syllable runs once, after the syllable");
 
     const box = async () => JSON.stringify(await composer(1).boundingBox());
     const before = await box();
@@ -237,7 +275,7 @@ async function run() {
     await page.keyboard.up("KeyG");
     assert.equal(await hints.count(), 0);
     await release();
-    assert.equal(await page.evaluate(() => testGrid.toggles), 1);
+    assert.equal(await page.evaluate(() => testGrid.toggles), 2);
     await press("KeyL");
     await hold();
     await page.waitForTimeout(500);
