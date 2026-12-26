@@ -28,15 +28,22 @@ const copyKeys = {
 const editor = "editor/native-commands.mjs";
 const worker = "worker/native-commands.mjs";
 const sidebar = "worker/native-sidebar.mjs";
+const rowSort = {
+  "workspace-view/workspace-row-sort": [
+    "buildWorkspaceRowComparator",
+    "recentActivityWithCreateGrace",
+  ],
+};
 const sources = {
   [sidebar]: {
-    "workspace-view/workspace-row-sort": [
-      "buildWorkspaceRowComparator",
-      "recentActivityWithCreateGrace",
-    ],
+    ...rowSort,
+    "workspace-view/workspace-pr-groups": ["getPRGroupKeyForState"],
+    "sidebar-list/sorting/smart-attention": ["resolveAttention"],
   },
   [editor]: {
     ...shared,
+    ...rowSort,
+    "sidebar-list/sorting/text-order": ["createSidebarTextComparator", "compareCodePoints"],
     "native-chat/input/composer/native-chat-composer-autocomplete": [
       "deriveComposerAutocomplete",
       "isSkillPickerTriggered",
@@ -117,6 +124,26 @@ if (!check) {
         {
           name: "pure-command-exports",
           setup(build) {
+            // Grid has no terminal titles. Keep only the dependencies of the pane scorer.
+            build.onLoad({ filter: /\/smart-attention\.ts$/ }, ({ path }) => {
+              const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest);
+              const imports = new Set([
+                "agent-status-freshness",
+                "agent-completion-time",
+                "agent-main-agent-verdict",
+                "agent-row-decay-state",
+              ]);
+              const body = source.statements.filter((item) => {
+                if (ts.isImportDeclaration(item))
+                  return imports.has(item.moduleSpecifier.text.split("/").at(-1));
+                if (ts.isFunctionDeclaration(item))
+                  return ["resolveAttention", "mostRecentAttentionInHistory"].includes(item.name?.text);
+                return ts.isVariableStatement(item) &&
+                  item.declarationList.declarations[0]?.name.getText(source) === "IDLE";
+              });
+              assert.equal(body.length, imports.size + 3);
+              return { contents: body.map((item) => item.getText(source)).join("\n"), loader: "ts" };
+            });
             // These standalone helpers otherwise pull in schema and transcript initialization.
             for (const [file, names] of Object.entries({
               "structured-agent-session-message-params": ["MAX_SKILL_REFS"],

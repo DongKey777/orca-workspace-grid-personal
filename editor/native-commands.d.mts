@@ -71,3 +71,23 @@ export function prepareQueuedMessageEditText(
   hostSetsInteractionMode: boolean,
   opensMcpPanel?: boolean,
 ): (text: string) => boolean;
+
+export function createSidebarTextComparator(): (left: string, right: string) => number;
+export function compareCodePoints(left: string, right: string): number;
+export function recentActivityWithCreateGrace(
+  lastActivityAt: number,
+  createdAt: number | undefined,
+  now: number,
+): number;
+export function buildWorkspaceRowComparator<Row>(
+  sortBy: import("./protocol").SortBy,
+  read: {
+    label: (row: Row) => string;
+    identity: (row: Row) => string;
+    repoLabel: (row: Row) => string;
+    recentActivity: (row: Row) => number;
+    compareRecent?: (a: Row, b: Row) => number;
+    manualRank: (row: Row) => number | null;
+    compareSmart: (a: Row, b: Row) => number;
+  },
+): (a: Row, b: Row) => number;

@@ -159,7 +159,184 @@ function buildWorkspaceRowComparator(sortBy, read) {
       return (a, b) => compareManualRank(read.manualRank(a), read.manualRank(b)) || byLabel(a, b);
   }
 }
+
+// src/shared/workspace-view/workspace-pr-groups.ts
+function getPRGroupKeyForState(state) {
+  switch (state?.toLowerCase()) {
+    case void 0:
+    case "draft":
+      return "in-progress";
+    case "merged":
+      return "done";
+    case "closed":
+      return "closed";
+    default:
+      return "in-review";
+  }
+}
+
+// src/shared/agent-status/contracts/agent-status-freshness.ts
+var AGENT_STATUS_STALE_AFTER_MS = 30 * 60 * 1e3;
+var AGENT_STATUS_HYDRATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
+function agentStatusAuthorityObservedAt(entry) {
+  return entry.evidenceObservedAt ?? entry.updatedAt;
+}
+function agentStatusEvidenceObservedAt(entry) {
+  return entry.mirroredEvidenceReceivedAt ?? agentStatusAuthorityObservedAt(entry);
+}
+function isAgentStatusFresh(entry, now = Date.now(), staleAfterMs = AGENT_STATUS_STALE_AFTER_MS) {
+  return entry.restoredUnconfirmed !== true && (entry.structuredHostOwned === true || now - agentStatusEvidenceObservedAt(entry) <= staleAfterMs);
+}
+
+// src/shared/agent-status/lifecycle/agent-turn-outcome.ts
+var AGENT_JOURNAL_TURN_OUTCOMES = [
+  "success",
+  "failure",
+  "cancellation",
+  "superseded"
+];
+var AGENT_TURN_OUTCOMES = [
+  ...AGENT_JOURNAL_TURN_OUTCOMES,
+  "interruption",
+  "unconfirmed"
+];
+function isAgentTurnOutcome(value) {
+  return AGENT_TURN_OUTCOMES.some((known) => known === value);
+}
+
+// src/shared/agent-status/lifecycle/agent-main-agent-verdict.ts
+function agentMainAgentVerdict(row) {
+  if (row.mainAgent && row.mainAgent.state !== "done") {
+    return null;
+  }
+  const outcome = row.mainAgent?.outcome;
+  if (outcome !== void 0) {
+    return isAgentTurnOutcome(outcome) ? outcome : null;
+  }
+  return row.state === "done" && row.interrupted === true ? "cancellation" : null;
+}
+function agentTurnEndedOnPurpose(row) {
+  const verdict = agentMainAgentVerdict(row);
+  switch (verdict) {
+    case "cancellation":
+    case "superseded":
+      return true;
+    case "success":
+    case "failure":
+    case "interruption":
+    case "unconfirmed":
+    case null:
+      return false;
+  }
+}
+
+// src/shared/agent-status/lifecycle/agent-completion-time.ts
+function mostRecentCompletedTurnInHistory(history) {
+  let max = 0;
+  for (const row of history ?? []) {
+    if (row.state === "done" && !agentTurnEndedOnPurpose(row) && Number.isFinite(row.startedAt) && row.startedAt > max) {
+      max = row.startedAt;
+    }
+  }
+  return max > 0 ? max : null;
+}
+function agentEntryCompletionAt(entry) {
+  if (entry.state !== "done" || agentTurnEndedOnPurpose(entry)) {
+    return null;
+  }
+  if (entry.sessionBoundary === true) {
+    return mostRecentCompletedTurnInHistory(entry.stateHistory);
+  }
+  return Number.isFinite(entry.stateStartedAt) ? entry.stateStartedAt : null;
+}
+
+// src/shared/agent-status/presentation/agent-row-decay-state.ts
+function resolveDecayedAgentRowState(entry, hasLivePty) {
+  return hasLivePty && entry.state !== "done" && entry.restoredUnconfirmed !== true ? "unverifiable" : "idle";
+}
+
+// src/shared/sidebar-list/sorting/smart-attention.ts
+var IDLE = { cls: 5, attentionTimestamp: 0 };
+function mostRecentAttentionInHistory(history) {
+  let max = 0;
+  for (const h of history) {
+    if (h.state === "done" || h.state === "blocked" || h.state === "waiting") {
+      if (agentTurnEndedOnPurpose(h) || !Number.isFinite(h.startedAt)) {
+        continue;
+      }
+      if (h.startedAt > max) {
+        max = h.startedAt;
+      }
+    }
+  }
+  return max > 0 ? max : null;
+}
+function resolveAttention(panes, now) {
+  let bestCls = 5;
+  let bestTs = 0;
+  for (const pane of panes) {
+    let cls;
+    let ts;
+    if (pane.kind === "hook") {
+      const entry = pane.entry;
+      if (!isAgentStatusFresh(entry, now, AGENT_STATUS_STALE_AFTER_MS)) {
+        if (resolveDecayedAgentRowState(entry, pane.hasLivePty) === "unverifiable") {
+          const observedAt = agentStatusEvidenceObservedAt(entry);
+          if (Number.isFinite(observedAt) && (4 < bestCls || bestCls === 4 && observedAt > bestTs)) {
+            bestCls = 4;
+            bestTs = observedAt;
+          }
+        }
+        continue;
+      }
+      if (!Number.isFinite(entry.stateStartedAt)) {
+        continue;
+      }
+      if (entry.state === "blocked" || entry.state === "waiting") {
+        cls = 1;
+        ts = entry.stateStartedAt;
+      } else if (entry.state === "done") {
+        const completedAt = agentEntryCompletionAt(entry);
+        if (completedAt === null) {
+          continue;
+        }
+        if (now - completedAt > AGENT_STATUS_STALE_AFTER_MS) {
+          continue;
+        }
+        cls = 2;
+        ts = completedAt;
+      } else {
+        cls = 3;
+        const prior = mostRecentAttentionInHistory(entry.stateHistory);
+        if (prior === null) {
+          ts = entry.stateStartedAt;
+        } else if (entry.agentType === "command-code") {
+          ts = Math.max(prior, entry.stateStartedAt);
+        } else {
+          ts = prior;
+        }
+      }
+    } else {
+      if (pane.status === "permission") {
+        cls = 1;
+        ts = now;
+      } else if (pane.status === "working") {
+        cls = 3;
+        ts = pane.worktreeLastActivityAt;
+      } else {
+        continue;
+      }
+    }
+    if (cls < bestCls || cls === bestCls && ts > bestTs) {
+      bestCls = cls;
+      bestTs = ts;
+    }
+  }
+  return bestCls === 5 && bestTs === 0 ? IDLE : { cls: bestCls, attentionTimestamp: bestTs };
+}
 export {
   buildWorkspaceRowComparator,
-  recentActivityWithCreateGrace
+  getPRGroupKeyForState,
+  recentActivityWithCreateGrace,
+  resolveAttention
 };

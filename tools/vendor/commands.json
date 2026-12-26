@@ -10,6 +10,11 @@
     "src/shared/agent-session/requests/structured-agent-session-send-mutation.ts": "057289a7743e2685e02e4025005e62fee744e5657f8914d4b7c3d41134a858ec",
     "src/shared/agent-session/view/structured-agent-session-composer.ts": "4f0ec302eee911683ee35e7b19beb7edc8dc096019266df48f8fb9e9d2c5b153",
     "src/shared/agent-session/view/structured-agent-session-slash-menu.ts": "9771cfdfe1f0b632f527df28922baaeff60de4bf70128c7935f84cca58ea35e6",
+    "src/shared/agent-status/contracts/agent-status-freshness.ts": "01332ebe5af919110663dfa61fda406d36107c74c32b2dda662461d76e2d1c93",
+    "src/shared/agent-status/lifecycle/agent-completion-time.ts": "4218b9b9ce2d4efad96ac9152d4edf6169e7333855feabc2bf867ba103fbfcb4",
+    "src/shared/agent-status/lifecycle/agent-main-agent-verdict.ts": "74d10d7ec8cbdb386cf898d2eae70fa4463ea99f82380d8957bf42a9612f8772",
+    "src/shared/agent-status/lifecycle/agent-turn-outcome.ts": "c0a6d263e694bea6175adff201dc67e7da0e76c776558cb5629101c34366047b",
+    "src/shared/agent-status/presentation/agent-row-decay-state.ts": "b4821e58c617e42dcfaf45a2d7c14faa1ea8874eec9ffa4831e3cbbd53a780f9",
     "src/shared/clipboard/clipboard-text.ts": "f0e1c57b0c6c01a5524989890bc7bfe39904be6ad37f89863bb2482c8da56c66",
     "src/shared/concurrency/event-loop-yield.ts": "7ec005580342bf49b82c5eadfa5eb606dce97aba8382252a5695ddc92549bdf9",
     "src/shared/file-access/cross-platform-path.ts": "01eaa5cb09e49a3b274121c66a9e3a041a986c6e968c0d5f77401de5d8b055de",
@@ -36,18 +41,20 @@
     "src/shared/quick-open/quick-open-result-heap.ts": "2132e27fd6f0f788ae326894356ffe50dbd262fc23ce5bf95a8b72763407d4b3",
     "src/shared/quick-open/quick-open-separator-match.ts": "312c61aed2a0c7aaefbc5ac58a5049c4bdab67e8dc7db49e7fa15239e1626014",
     "src/shared/rpc-contract/structured-agent-session/structured-agent-session-message-params.ts": "5c4e153102a8282bc40d82529f2422797a8976fc0a8b516bb396a6b3fee0f09a",
+    "src/shared/sidebar-list/sorting/smart-attention.ts": "8b436821d589a1459f00270e7a9645a75daa331b2bd2adebcbca4bb703126b56",
     "src/shared/sidebar-list/sorting/text-order.ts": "2eca84f7ae0e4574ba4e8bc133de2af153d3ae295306810848660c4d70ba390a",
     "src/shared/skills/discovery/compact-skill-discovery.ts": "4c9f05b777babf67f5020685ad40496323d0f0b6babc338cc0cd93cb4a24e7ce",
     "src/shared/terminal/input/image-paste-following-text.ts": "b7977c489449b20c6f90c08abd3e6e6725727363dc235ee19639c244188c8706",
     "src/shared/text/display-text-safety.ts": "56eb76d1752260720b21af53368f85a3e9593fe573d128e45649f0da072962d2",
     "src/shared/text/surrogate-safe-text-slice.ts": "8f2dc586d10788ad99af9b55c1fbe7c1644004386d29f641ccc238fd8158a1bc",
     "src/shared/text/utf8-byte-limits.ts": "119247a404d74a4ba6a311cc4e1f6e1d9502e16926fc23d1f803baa282331fc6",
+    "src/shared/workspace-view/workspace-pr-groups.ts": "ae82d15ba18d0d302e9df91d5d93cebd4189262cb4cbde1685c378eaca9e3744",
     "src/shared/workspace-view/workspace-row-sort.ts": "16c574b674906710764372ad67b3eb07f4753c6adfd8ca27358fabadf76f988c"
   },
   "output": {
-    "tools/vendor/commands.mjs": "226a2bf465465885ec5552f0d5fd76260989108b7aef9803cb8e2522fe1a0725",
-    "editor/native-commands.mjs": "8e6fc761cef0e9041be7c0437ee979cedd2363c7667799f069f7aac16c461751",
+    "tools/vendor/commands.mjs": "edbe9337e46dd4d4c6c90f8e040c55683774ba4b95625b8b3cbbaeda5e7a9b0a",
+    "editor/native-commands.mjs": "a03f204ff5d271eeee659c93c24bd3916b807c44d0b6fb4181a90c317f8bf23c",
     "worker/native-commands.mjs": "7e5deb1e0a0e20f543ba25e2ef68b48aaf388ffd8e05eea613b9b7560777f7f4",
-    "worker/native-sidebar.mjs": "92d062b3fc0ca06f16148d9edbf7137030c73c189537bc5af26c6d93628e3b3f"
+    "worker/native-sidebar.mjs": "2faa9930ce085d068d3916252336374116ea74b878369b325983c81a398a65ae"
   }
 }
