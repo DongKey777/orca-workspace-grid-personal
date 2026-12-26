@@ -49,6 +49,7 @@ export function saveTree(board: Board, tree: Tile): Board {
   return { ...board, splits, tree };
 }
 
+/** `splits` keeps only what a person dragged, because closing or adding a pane goes back to it. */
 export function selectColumns(board: Board, count: number, keep: number, remembered?: Tile): Board {
   const slots = board.slots.slice();
   const current = boardTree(board);
@@ -64,12 +65,12 @@ export function selectColumns(board: Board, count: number, keep: number, remembe
   }
 
   const next = { ...board, slots, tree: undefined };
-  if (count === 1 || (count <= 3 && board.splits[count])) return next;
-  if (remembered) return saveTree(next, remembered);
-  if (!widths.length) return next;
+  if (count === 1) return next;
+  if (remembered) return { ...next, tree: remembered };
+  if (!widths.length || (count <= 3 && board.splits[count])) return next;
   let tree = columns(widths.length, widths);
   for (let i = widths.length; i < count; i++) tree = appendTile(tree, i);
-  return saveTree(next, tree);
+  return { ...next, tree };
 }
 
 export function balance(board: Board): Board {

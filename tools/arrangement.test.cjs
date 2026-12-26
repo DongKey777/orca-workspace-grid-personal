@@ -207,6 +207,22 @@ async function run() {
     assert.deepEqual(JSON.parse(await saved()).slots, [ids[0], null, null, null, null]);
     console.log("PASS changing the pane count and reopening restores widths without reopening chats");
 
+    await mount(4);
+    await chooseCount(3);
+    await chooseCount(4);
+    await page.locator(".grid .pane .layout-trigger").first().click();
+    await page.locator(".layout-menu [data-recent]").click();
+    for (const divider of [1, 3]) {
+      await pullDivider(divider, -150);
+      await page.mouse.up();
+    }
+    const kept = [(await area(0)).width, (await area(1)).width];
+    await pane(3).hover();
+    await pane(3).locator(".pane-head button.close:visible").click();
+    await page.waitForFunction(() => document.querySelectorAll(".grid .pane").length === 3);
+    await sizesAre("width", kept);
+    console.log("PASS closing a pane keeps the widths on screen after an earlier choice of three");
+
     await mountStrip("x", [190, 230, 190, 250, 596]);
     const borrow = await pullDivider(1, 30);
     await sizesAre("width", [220, 200, 190, 250, 596]);

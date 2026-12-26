@@ -92,6 +92,24 @@ test("selecting a known count restores its widths without reopening removed chat
   );
 });
 
+test("choosing two or three panes leaves the widths of later closes and splits alone", () => {
+  const four = selectColumns(selectColumns(initial(4), 3, 0), 4, 0);
+  const wide = restored(saveTree(four, columns(4, [13, 37, 13, 37])));
+  assert.deepEqual(boardTree(closePane(wide, 3, 3).board), columns(3, [13, 37, 50]));
+  const two = selectColumns(selectColumns(initial(4), 3, 0), 2, 0);
+  const narrow = restored(saveTree(two, columns(2, [32, 68])));
+  const plain = saveTree(initial(2), columns(2, [32, 68]));
+  assert.deepEqual(boxes(addColumn(narrow).board), boxes(addColumn(plain).board));
+});
+
+test("three panes come back with the row last used, not with an older drag", () => {
+  const dragged = saveTree(initial(3), columns(3, [50, 25, 25]));
+  const two = saveTree(closePane(dragged, 2, 2).board, columns(2, [18, 82]));
+  const last = insertPane(two, 0, "x", null).board;
+  const back = selectColumns(selectColumns(last, 2, 0), 3, 0, boardTree(last));
+  assert.deepEqual(boxes(restored(back)), boxes(last));
+});
+
 test("a narrow column keeps its width after reopening, adding and closing another pane", () => {
   for (const count of [2, 3]) {
     const board = initial(count);
