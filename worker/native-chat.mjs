@@ -434,6 +434,7 @@ export async function nativeHistory(
     .filter(Boolean);
   const turn = page.latestTurn?.turn;
   const working = page.working === true;
+  const failed = turn?.outcome === "failure" && turn.state !== "running";
   const question = await questions?.view(target, page);
   const promptSuggestion = !question && readSuggestion(livePage);
   const activeTurn = turn?.state === "running" ? owner(page.latestTurn.itemId) : undefined;
@@ -463,7 +464,7 @@ export async function nativeHistory(
     entries,
     workers: workerList(page, roster),
     limited: page.hasOlder,
-    state: prompts.size ? "waiting" : working ? "working" : "done",
+    state: prompts.size ? "waiting" : working ? "working" : failed ? "failed" : "done",
     ...(working && turn?.state === "running" && Number.isFinite(turn.startedAt)
       ? { startedAt: turn.startedAt }
       : {}),
