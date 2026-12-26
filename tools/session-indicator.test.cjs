@@ -171,6 +171,8 @@ async function run() {
     assert.equal(await marker.count(), 1);
     const green = await check("working", "작업 중");
     await show("working");
+    await stream.evaluate((node) => node.dispatchEvent(new Event("scroll")));
+    assert.ok(await latest.isHidden(), "an auto-following pane is already at the latest message");
     await page.emulateMedia({ reducedMotion: "reduce" });
     assert.equal(
       await header.locator(".dot").evaluate((dot) => getComputedStyle(dot).animationName),
