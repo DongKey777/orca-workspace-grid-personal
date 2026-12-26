@@ -85,7 +85,7 @@ export function showTab(board: Board, pane: number, id: string): Board {
   return tabs.includes(id) ? withTabs(board, pane, tabs.slice(), id) : board;
 }
 
-// Undefined in the same cases as `addTab`.
+// Undefined when the id is open already. An empty pane also needs room, as in `addTab`.
 export function replaceTab(board: Board, pane: number, id: string): Board | undefined {
   const old = board.slots[pane];
   if (old === null) return addTab(board, pane, id);
@@ -107,7 +107,8 @@ export function removeTab(board: Board, pane: number, id: string, next?: string)
   return withTabs(board, pane, rest, shown);
 }
 
-// `at` counts the gaps between the tabs on screen, so both gaps next to a tab leave it in place.
+// `at` counts the gaps between all tabs of the pane before the move, folded ones included, so both
+// gaps next to a tab leave it in place.
 // `next` is what the pane it leaves shows, as in `removeTab`.
 export function moveTab(
   board: Board,
