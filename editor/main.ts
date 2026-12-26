@@ -204,6 +204,7 @@ const filesPane = createFilePane(
     );
   },
   () => valid && !doc.readOnly && !muted,
+  () => giveFocus(active),
 );
 
 const [doc, railOpen] = await Promise.all([
@@ -538,7 +539,7 @@ function fillRecent() {
   const picks = recent(sessions, [...board.slots, ...open]).slice(0, MAX_TABS - open.length);
   if (!picks.length) return showNote("더 불러올 채팅이 없어요. Orca에서 새 채팅을 열어 주세요.");
   const slots = board.slots.map((id) => id ?? picks.shift()?.id ?? null);
-  setBoard({ board: { ...board, slots }, active });
+  if (setBoard({ board: { ...board, slots }, active })) giveFocus(active);
 }
 /** The Cells that `next` takes off the Grid. */
 function leavingCells(next: Board) {

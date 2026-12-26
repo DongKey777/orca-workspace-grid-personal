@@ -169,7 +169,12 @@ function resizePane(panel: HTMLElement, frame: HTMLElement) {
   };
 }
 
-export function createFilePane(frame: HTMLElement, reveal: () => void, writable: () => boolean) {
+export function createFilePane(
+  frame: HTMLElement,
+  reveal: () => void,
+  writable: () => boolean,
+  leave: () => void,
+) {
   const panel = el("aside", "file-pane");
   panel.setAttribute("aria-label", "파일 편집기");
   panel.hidden = true;
@@ -394,7 +399,9 @@ export function createFilePane(frame: HTMLElement, reveal: () => void, writable:
       tabs.replaceChildren();
       path.textContent = path.title = "";
       panel.hidden = true;
-      if (owner?.isConnected) owner.focus({ preventScroll: true });
+      // The link can be behind another tab by now.
+      if (owner?.checkVisibility()) owner.focus({ preventScroll: true });
+      else leave();
       owner = undefined;
     } finally {
       closing = false;
