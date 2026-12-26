@@ -24,6 +24,7 @@ import { label } from "./picker";
 import { statusLabel, type Session, type SessionOrder, type WorkspaceInfo } from "./protocol";
 import { sessionOrderMenu } from "./session-order-menu";
 import { initialSettings, type ListSettings } from "./session-preference";
+import { manualList } from "./session-reorder";
 import { orderedTree, sortSidebarChats, type Project } from "./session-tree";
 import { showKey } from "./shortcut-hints";
 import type { Board } from "./sync";
@@ -67,6 +68,7 @@ export function createRail(
   search.setAttribute("aria-controls", list.id);
   let settings = initialSettings;
   const sort = sessionOrderMenu(settings.order, settings.view, changeOrder, "rail");
+  const move = manualList(list, changeOrder, notify);
   field.append(icon("search"), search, sort.node);
   const notice = el("div", "rail-notice");
   notice.setAttribute("role", "status");
@@ -387,6 +389,7 @@ export function createRail(
         heading.dataset.key = project.key;
         heading.onclick = () => toggle(project.key);
         section.append(heading);
+        move.add(heading, "projects", project, tree);
         if (folded.has(project.key)) continue;
       }
       for (const line of lines) {
@@ -395,13 +398,16 @@ export function createRail(
         card.row.classList.add("rail-group");
         card.row.ariaLabel = line.name;
         card.heading.dataset.key = item.key;
+        if (line.count || chats.length)
+          move.add(card.heading, "workspaces", item, line.parent?.item.branches ?? project.children);
         if (card.badge) card.badge.dataset.key = branchKey;
         section.append(card.row);
         if (!card.expanded) continue;
         for (const chat of chats) {
-          const item = rows.get(chat.id)!;
-          show(item);
-          card.group.append(item.wrap);
+          const entry = rows.get(chat.id)!;
+          show(entry);
+          move.add(entry.row, "chats", chat, item.children);
+          card.group.append(entry.wrap);
         }
       }
     }
@@ -414,6 +420,7 @@ export function createRail(
     const top = reset ? 0 : list.scrollTop;
     if (dirty) indexSessions(projected);
     const query = terms(search.value);
+    move.start(settings.order);
     visible.length = 0;
     positions.clear();
     ages.clear();
@@ -441,6 +448,7 @@ export function createRail(
     draw(true);
   };
   node.onkeydown = (e) => {
+    if (e.target instanceof HTMLElement && move.keydown(e, e.target)) return;
     if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
       e.preventDefault();
@@ -487,7 +495,9 @@ export function createRail(
       notify();
     }
     sending = inFlight;
-    const reset = settings.order !== preferences.order;
+    const orderChanged = settings.order !== preferences.order;
+    const reset = orderChanged && settings.order.manual === preferences.order.manual;
+    if (orderChanged) dirty = true;
     const changed = settings !== preferences;
     if (changed) sort.update(preferences.order, preferences.view);
     settings = preferences;
@@ -530,12 +540,17 @@ export function createRail(
     writable = enabled;
     if (node.hidden) return;
     if (dirty) draw(reset, projected);
-    else {
-      if (reset) list.scrollTop = 0;
-      markSlots();
-    }
+    else markSlots();
   }
-  return { node, search, update, closeMenu: sort.close, dispose: sort.dispose };
+  function closeMenu() {
+    move.cancel();
+    sort.close();
+  }
+  function dispose() {
+    move.cancel();
+    sort.dispose();
+  }
+  return { node, search, update, closeMenu, dispose };
 }
 
 export const railCss =

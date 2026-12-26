@@ -32,7 +32,10 @@ function choices<T extends string>(
     if (!segmented) item.prepend(glyph("M4 12l5 5L20 6"));
     if (value === "smart") item.title = "주의가 필요한 에이전트, 가장 최근 활동 순입니다.";
     if (value === "recent" && segmented) item.title = "가장 최근의 워크스페이스 활동";
-    if (value === "manual") item.title = "Orca에서 정한 수동 순서를 사용합니다.";
+    if (value === "manual")
+      item.title = segmented
+        ? "프로젝트를 끌거나 ⌥⇧↑↓로 옮기세요. 순서는 Grid에만 저장돼요."
+        : "같은 그룹 안에서 워크스페이스나 채팅을 끌거나 ⌥⇧↑↓로 옮기세요.";
     item.onclick = () => select(value);
     list.append(item);
     return { item, value };
@@ -98,7 +101,11 @@ export function sessionOrderMenu(
   reset.append(glyph("M4 12l5 5L20 6"));
   reset.role = "menuitem";
   reset.tabIndex = -1;
-  reset.onclick = () => apply(followOrca);
+  reset.title = "Grid에서 바꾼 순서를 지우고 Orca의 정렬 설정을 따라요.";
+  reset.onclick = () => {
+    update(followOrca, view);
+    change(followOrca);
+  };
   menu.append(working, sort.node, group.node, projects.node, reset);
 
   function update(next: SessionOrder, sidebar: SidebarView) {

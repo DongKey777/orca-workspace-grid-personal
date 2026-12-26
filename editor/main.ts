@@ -106,6 +106,7 @@ import { button, dot, icon, keepFocus, sameSessionLabels, style, subtitle, title
 import { picker, pickerCss } from "./picker";
 import { observeOrder } from "./session-order";
 import { sessionOrderCss } from "./session-order-menu";
+import { reorderCss } from "./session-reorder";
 import { initialSettings, sessionPreference } from "./session-preference";
 import { createRail, railCss } from "./rail";
 import { appearance, openLayout, menuCss } from "./menu";
@@ -126,6 +127,7 @@ setImageLoader(loadChatImage);
 style(
   pickerCss +
     sessionOrderCss +
+    reorderCss +
     menuCss +
     dragCss +
     railCss +
@@ -239,7 +241,7 @@ let menuClose: (() => void) | undefined;
 const focusKey = () => storageKey + ".focus";
 const menuOpen = () =>
   !!document.querySelector(
-    '.layout-menu,.picker,.session-order-menu:popover-open,.session-options,.file-menu,.pane-options,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]',
+    '.layout-menu,.picker,.session-order-menu:popover-open,[data-reordering],.session-options,.file-menu,.pane-options,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]',
   );
 function filesPaneFocused() {
   return !!document.activeElement?.closest(".file-pane");

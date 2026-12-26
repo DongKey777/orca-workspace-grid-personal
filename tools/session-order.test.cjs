@@ -20,9 +20,9 @@ function inventory() {
     [7, "Alpha", 10, 5, "closed"],
   ].map(([n, project, manualOrder, age, prGroup]) => ({
     workspace: "Branch " + n,
-    workspaceId: "tree-" + n,
+    workspaceId: String(n).padStart(24, "0"),
     project,
-    projectId: project,
+    projectId: (project === "Zeta" ? "f" : "a").repeat(24),
     projectRank: project === "Zeta" ? 0 : 1,
     main: n === 1,
     lastActivityAt: now - age * 1000,
@@ -119,7 +119,7 @@ async function run() {
     const now = Date.now();
     await page.clock.install({ time: new Date(now) });
     await page.clock.pauseAt(new Date(now + 1000));
-    const load = async (order, { missing = false, expires = false } = {}) => {
+    const load = async (order, { missing = false, expires = false, filtered = false } = {}) => {
       await page.goto("data:text/html,<!doctype html><body></body>");
       await page.evaluate(mockOrca, {
         saved: {
@@ -132,14 +132,25 @@ async function run() {
       });
       await page.evaluate(inventory);
       await page.evaluate(
-        ({ missing, expires }) => {
+        ({ missing, expires, filtered }) => {
           inventory.missing = missing;
+          if (filtered) {
+            const chats = inventory.sessions;
+            chats[0].title = "빨강";
+            chats[1].title = "파랑";
+            chats.push({
+              ...chats[1],
+              id: "choice-chat-5",
+              title: "빨강 파랑",
+              sidebarOrder: 2,
+            });
+          }
           if (expires) {
             inventory.worktrees[0].createdAt = Date.now() - 300_000 + 9000;
             inventory.sessions[2].updatedAt = Date.now() - 1_800_000 + 24000;
           }
         },
-        { missing, expires },
+        { missing, expires, filtered },
       );
       await page.evaluate(async (source) => {
         const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -393,6 +404,87 @@ async function run() {
     await page.clock.runFor(14500);
     await expectBoth(["검색", "정리 10", "정리 2", "빌드", "문서"]);
     console.log("PASS grace and completion priority expire while the same menu stays open");
+
+    await load(JSON.stringify({ ...follow, sortBy: "manual", projectOrderBy: "manual" }));
+    const chat = (name) => box.getByText(name, { exact: true }).first();
+    const heading = (name) => box.getByRole("treeitem", { name, exact: true });
+    const project = (name) => rail.getByRole("button", { name, exact: true });
+    async function drag(from, to, cancel = false) {
+      await from.scrollIntoViewIfNeeded();
+      const a = await from.boundingBox();
+      const b = await to.boundingBox();
+      assert.ok(a && b);
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
+      if (cancel) await close();
+      assert.equal(await page.locator("[data-moving]").count(), cancel ? 0 : 1);
+      await page.mouse.up();
+      assert.equal(await page.locator("[data-moving],[data-insert]").count(), 0);
+    }
+    await pane.locator(".choose").click();
+    const beforeMoves = await stored(layoutKey);
+    const hostOrder = ["정리 10", "정리 2", "문서", "검색", "빌드"];
+    await expectBoth(hostOrder);
+    await drag(chat("정리 10"), chat("정리 2"), true);
+    await expectBoth(hostOrder);
+    await drag(chat("정리 10"), chat("문서"));
+    await expectBoth(hostOrder);
+    await drag(chat("정리 10"), chat("정리 2"));
+    await expectBoth(["정리 2", "정리 10", "문서", "검색", "빌드"]);
+    await drag(heading("Branch 10"), heading("Branch 1"));
+    await expectBoth(["문서", "정리 2", "정리 10", "검색", "빌드"]);
+    await screen("order-manual");
+    await close();
+    await drag(project("Zeta"), project("Alpha"));
+    const reordered = ["검색", "빌드", "문서", "정리 2", "정리 10"];
+    assert.deepEqual(await railRows.allTextContents(), reordered);
+    const firstRow = rail.getByRole("button", { name: "Branch 2", exact: true });
+    await firstRow.focus();
+    await press("Alt+Shift+ArrowDown");
+    assert.ok(await focused(firstRow));
+    await pane.locator(".choose").click();
+    await expectBoth(["빌드", "검색", "문서", "정리 2", "정리 10"]);
+    await input.fill("정리");
+    await press("Alt+Shift+ArrowDown");
+    assert.deepEqual(await results.allTextContents(), ["정리 10", "정리 2"]);
+    assert.match(await selection(), /^정리 2/);
+    await input.fill("");
+    const afterMoves = ["빌드", "검색", "문서", "정리 10", "정리 2"];
+    await expectBoth(afterMoves);
+    const arranged = await stored(orderKey);
+    assert.doesNotMatch(arranged, /Zeta|Alpha|정리|Branch|검색|문서|빌드/);
+    assert.equal(await stored(layoutKey), beforeMoves);
+    assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+    await load(arranged);
+    await pane.locator(".new-tab").click();
+    await expectBoth(afterMoves);
+    await trigger(box).click();
+    await sort("이름").click();
+    assert.equal(await box.locator("[data-reorder=chats]").count(), 0);
+    await sort("수동").click();
+    await expectBoth(afterMoves);
+    await reset.click();
+    assert.deepEqual(JSON.parse(await stored(orderKey)), follow);
+    await expectBoth(normal);
+    console.log(
+      "PASS manual drag and keys for projects, branches and chats, cancellation, persistence and reset",
+    );
+
+    await load(JSON.stringify({ ...follow, sortBy: "manual" }), { filtered: true });
+    await pane.locator(".choose").click();
+    await input.fill("빨강");
+    await drag(chat("빨강"), chat("빨강 파랑"));
+    await input.fill("");
+    await expectBoth(["빨강 파랑", "파랑", "빨강", "문서", "검색", "빌드"]);
+    await input.fill("파랑");
+    await drag(chat("빨강 파랑"), chat("파랑"));
+    await input.fill("");
+    await expectBoth(["파랑", "빨강 파랑", "빨강", "문서", "검색", "빌드"]);
+    assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+    console.log(
+      "PASS sequential drags across overlapping search results leave hidden chats in place",
+    );
 
     await load(saved, { missing: true });
     await pane.locator(".choose").click();

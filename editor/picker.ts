@@ -22,6 +22,7 @@ import { statusLabel, type Session, type SessionOrder, type WorkspaceInfo } from
 import { pinned } from "./session-actions";
 import { sessionOrderMenu } from "./session-order-menu";
 import type { ListSettings } from "./session-preference";
+import { manualList } from "./session-reorder";
 import { orderedTree } from "./session-tree";
 import { keys } from "./shortcut-hints";
 import { button, icon, keepFocus, sameSessionLabels, title } from "./view";
@@ -167,12 +168,22 @@ export function picker(
   const temporary = new Set<string>();
   let cursor = -1;
   let navigated = false;
+  const moveNotice = el("div", "picker-partial");
+  moveNotice.setAttribute("role", "status");
+  const move = manualList(list, (next) => {
+    navigated = true;
+    changeOrder(next);
+  }, (message) => {
+    moveNotice.textContent = message;
+    box.append(moveNotice);
+  });
   const choices: { row: HTMLElement; parent: number; key: string; child?: number }[] = [];
   const events = new AbortController();
   const { signal } = events;
   const dismiss = (restore = true) => {
     if (signal.aborted) return;
     events.abort();
+    move.cancel();
     sort.dispose();
     closed();
     box.remove();
@@ -250,6 +261,8 @@ export function picker(
   function draw(keep?: string, preserveScroll = false, fromTop = false) {
     const folded = query.length ? temporary : collapsed.read(worktrees);
     const scroll = keep ? list.scrollTop : 0;
+    moveNotice.remove();
+    move.start(settings.order);
     cursor = -1;
     choices.length = 0;
     rows.clear();
@@ -305,6 +318,7 @@ export function picker(
         heading.append(arrow);
         heading.onclick = () => toggle(project.key);
         frame.append(heading);
+        move.add(heading, "projects", project, tree);
         if (!expanded) continue;
         group = el("div", "picker-group");
         groupFor(heading, group);
@@ -324,6 +338,7 @@ export function picker(
           row.ariaDisabled = "true";
           continue;
         }
+        move.add(row, "workspaces", item, line.parent?.item.branches ?? project.children);
         const index = add(row, parents[depth], item.key);
         const parentBadge = badges.get(parents[depth]);
         if (parentBadge !== undefined) choices[parentBadge].child ??= index;
@@ -345,6 +360,7 @@ export function picker(
           rows.set(s.id, view);
           const chat = view.row;
           chat.setAttribute("aria-level", String(depth + level + 1));
+          move.add(chat, "chats", s, item.children);
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
           const start = mode === "change" ? s.id === current : target < 0 && !places.has(s.id);
@@ -421,6 +437,7 @@ export function picker(
       return;
     }
     const choice = choices[cursor];
+    if (e.target === input && move.keydown(e, choice?.row)) return;
     if (e.target !== input || !choice || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     const expanded = choice.row.getAttribute("aria-expanded");
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
