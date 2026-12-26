@@ -614,6 +614,25 @@ test("display turns use the journal owner across pages and remain separate from 
   assert.equal(done.entries[1].turn, working.entries[1].turn);
 });
 
+test("a failed latest turn stays red even if the journal reports completion", async () => {
+  const { grid, page } = fixture();
+  page.working = false;
+  page.latestTurn.turn = { state: "completed", outcome: "failure" };
+  const failed = await grid.read({ id });
+  assert.equal(failed.state, "failed");
+  page.working = true;
+  assert.equal((await grid.read({ id })).state, "working");
+  page.actionablePromptIds = ["pending"];
+  assert.equal((await grid.read({ id })).state, "waiting");
+  page.actionablePromptIds = [];
+  page.working = false;
+  for (const outcome of ["success", "cancellation", "superseded", undefined]) {
+    page.latestTurn.turn = { state: "completed", outcome };
+    const next = await grid.read({ id, ifVersion: failed.version });
+    assert.equal(next.state, "done");
+  }
+});
+
 test("completed turn timing belongs to its first displayed item without adding journal rows", async () => {
   const { grid, page } = fixture();
   page.working = false;
