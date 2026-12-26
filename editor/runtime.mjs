@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 30c92721488e5fe5c7930c8c92597a0b20f570e30b5a904fceef7e2d3a88c118
-// Payload SHA-256 95c946a289409cb8e227b930891e337ba900474474cf69cc9f02d77aa63ed98f
+// Sources SHA-256 a83457193a17d9585b7a93f2ec76245d6d9e16085623d6b52a02a7ac7345b64f
+// Payload SHA-256 675f3907924a0bd0a1cab42bea828d184584f92a4e1f24715fb6a6423149b412
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -6929,7 +6929,6 @@ function style(extras) {
  .pane-head .close svg{width:14px;height:14px}
  .empty-inner{display:flex;flex-direction:column;align-items:center;gap:6px}
  .empty .recent{font-size:11px;color:var(--muted)}
- .pane[data-unread=true] .choose::after{content:"";width:6px;height:6px;background:light-dark(#266ebb,#83bfff);border-radius:50%;flex:none}
  .dot[data-state=working]{animation:pulse 1.65s ease-in-out infinite}
  @keyframes pulse{50%{opacity:.45}}
  @media(prefers-reduced-motion:reduce){.dot[data-state=working]{animation:none}}
@@ -16066,6 +16065,14 @@ var dragCss = `
 `;
 
 // editor/interaction.ts
+function sessionStamp(row) {
+  return row.updatedAt + "-" + row.state;
+}
+function paneStatus(row, history, unreadFrom) {
+  if (row.state === "waiting" || row.state === "blocked" || row.state === "failed") return row.state;
+  const state = history?.stamp === sessionStamp(row) ? history.state : row.state;
+  return unreadFrom !== void 0 && (state === "done" || state === "idle") ? "finished" : state;
+}
 function received(row) {
   return row.role !== "user" || row.recallable === false && !row.steering;
 }
@@ -16073,12 +16080,13 @@ function grew(before, after) {
   return (after.text?.length ?? 0) > (before.text?.length ?? 0) || (after.output?.length ?? 0) > (before.output?.length ?? 0) || (after.detail?.length ?? 0) > (before.detail?.length ?? 0) || (after.images?.length ?? 0) > (before.images?.length ?? 0);
 }
 function firstNew(previous, next, missed) {
-  if (!previous.length || !next.length) return void 0;
+  if (!next.length) return void 0;
   const anchor = missed === void 0 ? void 0 : previous[missed];
   const first = (at) => {
     const idx2 = next.findIndex((row, i) => i >= at && received(row));
     return idx2 < 0 ? void 0 : idx2;
   };
+  if (!previous.length) return first(0);
   if (next[0].itemId && previous[0].itemId) {
     if (anchor?.itemId) {
       const index = next.findIndex((row) => row.itemId === anchor.itemId);
@@ -16350,6 +16358,7 @@ function controls2(previous) {
       const before = previous.get(cell.id);
       const after = lookup.get(cell.id);
       if (before && after && before.state === after.state && sameSessionLabels(before, after)) {
+        if (before.updatedAt !== after.updatedAt) cell.updateIndicator();
         cell.updateTabs();
         continue;
       }
@@ -17112,6 +17121,7 @@ var Cell = class {
   submittedSuggestion;
   head = element("div", "pane-head");
   change = button("세션 변경", "choose");
+  indicator = element("span", "dot");
   strip = createTabStrip(this.change, goToTab, takeOffTab);
   add = button("새 탭으로 세션 추가", "icon new-tab", "plus");
   split = button("오른쪽으로 나누기", "icon split", "split");
@@ -17384,7 +17394,10 @@ var Cell = class {
   stopping = false;
   turnKey;
   live = false;
-  observedState;
+  observation;
+  get observedState() {
+    return this.observation?.state;
+  }
   note = element("div", "note");
   index = -1;
   stale = "";
@@ -17424,9 +17437,20 @@ var Cell = class {
       if (!this.bottom.hidden) this.bottom.hidden = true;
     }
   }
+  away() {
+    return !this.following || document.hidden || this.node.hidden || active2 !== this.index;
+  }
+  markUnread(index) {
+    const first = this.unreadFrom === void 0;
+    this.unreadFrom = index;
+    if (!first) return;
+    this.bottom.classList.add("has-unread");
+    this.bottom.replaceChildren(icon("down"), document.createTextNode("새 메시지"));
+    if (!this.following) this.bottom.hidden = false;
+  }
   clearUnread() {
     this.unreadFrom = void 0;
-    this.node.removeAttribute("data-unread");
+    this.updateIndicator();
     this.bottom.classList.remove("has-unread");
     this.bottom.replaceChildren(icon("down"));
     const divider = this.stream.querySelector(".unread");
@@ -17537,19 +17561,31 @@ var Cell = class {
       this.strip.fit();
     }
   }
+  updateIndicator() {
+    const row = this.id && lookup.get(this.id);
+    if (!row) {
+      this.change.removeAttribute("aria-description");
+      return;
+    }
+    const state = paneStatus(row, this.stale ? void 0 : this.observation, this.unreadFrom);
+    if (this.indicator.dataset.state === state && this.change.ariaDescription) return;
+    this.indicator.dataset.state = state;
+    this.indicator.title = state === "finished" ? "미확인 완료" : statusLabel(state);
+    this.change.ariaDescription = this.indicator.title;
+  }
   update() {
     const id = this.id;
     const s = id && lookup.get(id);
     const info = id ? nameOf(id) : "세션 선택";
     const label2 = info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
-    const signature = label2 + (s ? s.state : "");
     this.updateTabs();
-    if (signature !== this.lastLabel) {
-      this.lastLabel = signature;
+    this.updateIndicator();
+    if (label2 !== this.lastLabel) {
+      this.lastLabel = label2;
       showKey(this.change, "change-session", id ? label2 + "\n세션 바꾸기" : info);
       this.change.setAttribute("aria-label", id ? info + " · 세션 바꾸기" : info);
       this.change.replaceChildren(
-        ...s ? [dot(s.state)] : [],
+        ...s ? [this.indicator] : [],
         element("span", "clip", info),
         icon("swap")
       );
@@ -17752,8 +17788,14 @@ var Cell = class {
     this.version = void 0;
     const next = { ...item, text: item.text + patch.text };
     this.entries[index] = next;
-    if (appendTranscript(this.stream, item, next)) this.finder.update();
-    else this.renderHistory();
+    const firstUnread = this.unreadFrom === void 0 && this.away();
+    if (firstUnread) {
+      this.markUnread(index);
+      this.updateIndicator();
+      this.historyStart = Math.min(this.historyStart, index);
+    }
+    if (!appendTranscript(this.stream, item, next) || firstUnread) this.renderHistory();
+    else this.finder.update();
     return true;
   }
   async refreshOptions(id) {
@@ -17793,7 +17835,7 @@ var Cell = class {
       this.again = this.again || force;
       return;
     }
-    const stamp = s.updatedAt + "-" + s.state;
+    const stamp = sessionStamp(s);
     const age = Date.now() - this.lastRead;
     if (!force && this.loaded && stamp === this.stamp && age < (this.question?.pending ? 800 : this.queueView?.pause && this.queueView.cards.length ? 350 : this.live ? frameBudget.canPoll() ? 5e3 : 12500 : s.state === "working" || this.observedState === "working" || this.queueView?.cards.length ? 440 : this.queueOffline ? 5e3 : 12500))
       return;
@@ -17889,16 +17931,10 @@ var Cell = class {
         (n) => n.getBoundingClientRect().bottom > edge + 1
       ) : void 0;
       const offset = anchor?.getBoundingClientRect().top;
-      const away = !this.following || document.hidden || this.node.hidden || active2 !== this.index;
-      if (away && !first) {
-        const before = this.unreadFrom;
-        this.unreadFrom = firstNew(this.entries, data.entries, before);
-        if (before !== void 0 && this.unreadFrom === void 0) this.clearUnread();
-        if (this.unreadFrom !== void 0) {
-          this.node.dataset.unread = "true";
-          this.bottom.classList.add("has-unread");
-          this.bottom.replaceChildren(icon("down"), document.createTextNode("새 메시지"));
-        }
+      if (!first && this.away()) {
+        const index = firstNew(this.entries, data.entries, this.unreadFrom);
+        if (index !== void 0) this.markUnread(index);
+        else if (this.unreadFrom !== void 0) this.clearUnread();
       }
       if (first && this.following && this.finder.bar.hidden) {
         this.historyStart = recentHistoryStart(data.entries, data.activeTurn);
@@ -17913,7 +17949,7 @@ var Cell = class {
       if (data.scope) closeQuestions(id, data.question?.key);
       this.question = data.question;
       this.turnKey = data.turnKey;
-      this.observedState = data.state;
+      this.observation = data.state ? { state: data.state, stamp } : void 0;
       this.queueOffline = !data.queue;
       this.queueView = data.queue;
       this.queue.update(
