@@ -16,13 +16,23 @@ import {
   addTab,
   allTabs,
   moveTab,
-  normalize,
   removeTab,
   replaceTab,
   showTab,
   tabsOf,
 } from "./tabs";
 import { createBudget } from "./requests";
+import {
+  blank,
+  fakeClock,
+  grouped,
+  layoutName,
+  names,
+  openGrid,
+  plugin,
+  settle,
+  tabsName,
+} from "./test-grid";
 // Each simulated window counts its messages against its own frame budget.
 const frame = () => createBudget();
 function memoryStorage() {
@@ -118,10 +128,6 @@ test("shrink removes blanks first and retains focused pane", () => {
   assert.deepEqual(resize(["a", "b", null, "c"], 2, 3), ["a", "c"]);
   assert.deepEqual(resize(["a"], 3, 0), ["a", null, null]);
 });
-
-async function settle() {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-}
 
 function sharedStore() {
   let notify: ((change: { key: string }) => void) | undefined;
@@ -250,123 +256,7 @@ test("an outstanding snapshot read cannot undo a newer local save or a document 
   assert.deepEqual(updates, []);
 });
 
-const layoutName = "grid.layout.v2.default";
-const tabsName = layoutName + ".tabs";
-const blank = parseBoard("")!;
 const saved = (slots: (string | null)[]) => snapshot({ version: 1, slots, splits: {} });
-const grouped = (...groups: string[][]) => JSON.stringify({ version: 1, groups });
-const names = (count: number) => Array.from({ length: count }, (_, i) => "session-" + i);
-
-function fakeClock() {
-  const real = { setTimeout: globalThis.setTimeout, now: performance.now };
-  let timers: { at: number; run: () => void }[] = [];
-  let now = 0;
-  performance.now = () => now;
-  const schedule = (run: () => void, ms = 0) => timers.push({ at: now + ms, run });
-  globalThis.setTimeout = schedule as unknown as typeof setTimeout;
-  return {
-    async advance(ms: number) {
-      const end = now + ms;
-      await settle();
-      for (;;) {
-        const at = Math.min(...timers.map((timer) => timer.at));
-        if (at > end) break;
-        now = at;
-        const due = timers.filter((timer) => timer.at === at);
-        timers = timers.filter((timer) => timer.at !== at);
-        for (const timer of due) timer.run();
-        await settle();
-      }
-      now = end;
-    },
-    restore() {
-      performance.now = real.now;
-      globalThis.setTimeout = real.setTimeout;
-    },
-  };
-}
-
-// Orca's store: one per plugin, a few milliseconds away, and it tells every window what changed.
-function plugin(values: Record<string, string> = {}) {
-  const windows: ((change: { key: string }) => void)[] = [];
-  const later = () => new Promise<void>((resolve) => setTimeout(resolve, 4));
-  function put(key: string, value: string) {
-    values[key] = value;
-    for (const tell of windows) tell({ key });
-  }
-  function connect() {
-    const messages: { at: number; name: string }[] = [];
-    const store = {
-      async get(key: string) {
-        messages.push({ at: performance.now(), name: "get " + key });
-        await later();
-        return values[key] ?? null;
-      },
-      async set(key: string, value: unknown) {
-        messages.push({ at: performance.now(), name: "set " + key });
-        await later();
-        put(key, String(value));
-        await later();
-      },
-      onDidChange(listener: (change: { key: string }) => void) {
-        windows.push(listener);
-        return { dispose: () => windows.splice(windows.indexOf(listener), 1) };
-      },
-    };
-    return { store, messages };
-  }
-  return { values, put, connect };
-}
-
-// The part of main.ts that loads, applies, saves and follows a board.
-async function openGrid(host: ReturnType<typeof plugin>, clock: ReturnType<typeof fakeClock>) {
-  const { store, messages } = host.connect();
-  const budget = frame();
-  const write = createWriter(store, budget);
-  let board = blank;
-  let last = 0;
-  let saving = false;
-  const loading = restore(store, blank);
-  await clock.advance(20);
-  board = await loading;
-  const grid = {
-    messages,
-    busy: false,
-    get board() {
-      return board;
-    },
-    /** The person goes to another window, or comes here. */
-    leave: write.flush,
-    enter: () => follower.refresh(),
-    set(next: Board) {
-      board = normalize(next);
-      saving = true;
-      const number = ++last;
-      void write(layoutName, board).then(() => {
-        if (number !== last) return;
-        saving = false;
-        follower.resume();
-      });
-    },
-  };
-  const follower = followLayout(
-    store,
-    layoutName,
-    () => !saving && !grid.busy,
-    () => board,
-    (next) => {
-      board = next;
-      return true;
-    },
-    budget,
-  );
-  const tick = () => {
-    follower.resume();
-    setTimeout(tick, 450);
-  };
-  tick();
-  return grid;
-}
 
 test("tabs restore from their own key, fitted to the panes in the layout", async () => {
   const [a, b, c, d, e] = names(5);
