@@ -102,7 +102,7 @@ import {
   createWriter,
   followLayout,
 } from "./sync";
-import { button, dot, icon, keepFocus, sameSessionLabels, style, subtitle, title } from "./view";
+import { button, icon, keepFocus, sameSessionLabels, style, subtitle, title } from "./view";
 import { picker, pickerCss } from "./picker";
 import { observeOrder } from "./session-order";
 import { sessionOrderCss } from "./session-order-menu";
@@ -110,7 +110,7 @@ import { reorderCss } from "./session-reorder";
 import { initialSettings, sessionPreference } from "./session-preference";
 import { createRail, railCss } from "./rail";
 import { appearance, openLayout, menuCss } from "./menu";
-import { dragCss, dragTitle, firstNew } from "./interaction";
+import { dragCss, dragTitle, firstNew, paneStatus, sessionStamp } from "./interaction";
 import { createReply, replyCss } from "./reply";
 import {
   createDraftStore,
@@ -396,6 +396,7 @@ function controls(previous?: ReadonlyMap<string, Session>) {
       const before = previous.get(cell.id);
       const after = lookup.get(cell.id);
       if (before && after && before.state === after.state && sameSessionLabels(before, after)) {
+        if (before.updatedAt !== after.updatedAt) cell.updateIndicator();
         cell.updateTabs();
         continue;
       }
@@ -915,6 +916,7 @@ class Cell {
   submittedSuggestion?: string;
   head = el("div", "pane-head");
   change = button("세션 변경", "choose");
+  private indicator = el("span", "dot");
   strip = createTabStrip(this.change, goToTab, takeOffTab);
   add = button("새 탭으로 세션 추가", "icon new-tab", "plus");
   split = button("오른쪽으로 나누기", "icon split", "split");
@@ -1243,7 +1245,10 @@ class Cell {
   stopping = false;
   turnKey?: string;
   live = false;
-  observedState?: string;
+  private observation?: { state: string; stamp: string };
+  get observedState() {
+    return this.observation?.state;
+  }
   note = el("div", "note");
   index = -1;
   stale = "";
@@ -1649,9 +1654,20 @@ class Cell {
       if (!this.bottom.hidden) this.bottom.hidden = true;
     }
   }
+  private away() {
+    return !this.following || document.hidden || this.node.hidden || active !== this.index;
+  }
+  private markUnread(index: number) {
+    const first = this.unreadFrom === undefined;
+    this.unreadFrom = index;
+    if (!first) return;
+    this.bottom.classList.add("has-unread");
+    this.bottom.replaceChildren(icon("down"), document.createTextNode("새 메시지"));
+    if (!this.following) this.bottom.hidden = false;
+  }
   clearUnread() {
     this.unreadFrom = undefined;
-    this.node.removeAttribute("data-unread");
+    this.updateIndicator();
     this.bottom.classList.remove("has-unread");
     this.bottom.replaceChildren(icon("down"));
     const divider = this.stream.querySelector(".unread");
@@ -1772,20 +1788,32 @@ class Cell {
       this.strip.fit();
     }
   }
+  updateIndicator() {
+    const row = this.id && lookup.get(this.id);
+    if (!row) {
+      this.change.removeAttribute("aria-description");
+      return;
+    }
+    const state = paneStatus(row, this.stale ? undefined : this.observation, this.unreadFrom);
+    if (this.indicator.dataset.state === state && this.change.ariaDescription) return;
+    this.indicator.dataset.state = state;
+    this.indicator.title = state === "finished" ? "미확인 완료" : statusLabel(state);
+    this.change.ariaDescription = this.indicator.title;
+  }
   update() {
     const id = this.id;
     const s = id && lookup.get(id);
     const info = id ? nameOf(id) : "세션 선택";
     const label =
       info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
-    const signature = label + (s ? s.state : "");
     this.updateTabs();
-    if (signature !== this.lastLabel) {
-      this.lastLabel = signature;
+    this.updateIndicator();
+    if (label !== this.lastLabel) {
+      this.lastLabel = label;
       showKey(this.change, "change-session", id ? label + "\n세션 바꾸기" : info);
       this.change.setAttribute("aria-label", id ? info + " · 세션 바꾸기" : info);
       this.change.replaceChildren(
-        ...(s ? [dot(s.state)] : []),
+        ...(s ? [this.indicator] : []),
         el("span", "clip", info),
         icon("swap"),
       );
@@ -2080,8 +2108,14 @@ class Cell {
     this.version = undefined;
     const next = { ...item, text: item.text + patch.text };
     this.entries[index] = next;
-    if (appendTranscript(this.stream, item, next)) this.finder.update();
-    else this.renderHistory();
+    const firstUnread = this.unreadFrom === undefined && this.away();
+    if (firstUnread) {
+      this.markUnread(index);
+      this.updateIndicator();
+      this.historyStart = Math.min(this.historyStart, index);
+    }
+    if (!appendTranscript(this.stream, item, next) || firstUnread) this.renderHistory();
+    else this.finder.update();
     return true;
   }
   private async refreshOptions(id: string) {
@@ -2121,7 +2155,7 @@ class Cell {
       this.again = this.again || force;
       return;
     }
-    const stamp = s.updatedAt + "-" + s.state;
+    const stamp = sessionStamp(s);
     const age = Date.now() - this.lastRead;
     if (
       !force &&
@@ -2246,16 +2280,10 @@ class Cell {
           : undefined;
       const offset = anchor?.getBoundingClientRect().top;
 
-      const away = !this.following || document.hidden || this.node.hidden || active !== this.index;
-      if (away && !first) {
-        const before = this.unreadFrom;
-        this.unreadFrom = firstNew(this.entries, data.entries, before);
-        if (before !== undefined && this.unreadFrom === undefined) this.clearUnread();
-        if (this.unreadFrom !== undefined) {
-          this.node.dataset.unread = "true";
-          this.bottom.classList.add("has-unread");
-          this.bottom.replaceChildren(icon("down"), document.createTextNode("새 메시지"));
-        }
+      if (!first && this.away()) {
+        const index = firstNew(this.entries, data.entries, this.unreadFrom);
+        if (index !== undefined) this.markUnread(index);
+        else if (this.unreadFrom !== undefined) this.clearUnread();
       }
       if (first && this.following && this.finder.bar.hidden) {
         this.historyStart = recentHistoryStart(data.entries, data.activeTurn);
@@ -2275,7 +2303,7 @@ class Cell {
       if (data.scope) closeQuestions(id, data.question?.key);
       this.question = data.question;
       this.turnKey = data.turnKey;
-      this.observedState = data.state;
+      this.observation = data.state ? { state: data.state, stamp } : undefined;
       this.queueOffline = !data.queue;
       this.queueView = data.queue;
       this.queue.update(

@@ -1,5 +1,22 @@
+import type { Session } from "./protocol";
 import type { Entry } from "./transcript";
 export { dragCss, dragTitle } from "./pane-drag";
+
+type Activity = Pick<Session, "state" | "updatedAt">;
+
+export function sessionStamp(row: Activity) {
+  return row.updatedAt + "-" + row.state;
+}
+
+export function paneStatus(
+  row: Activity,
+  history: { state: string; stamp: string } | undefined,
+  unreadFrom: number | undefined,
+) {
+  if (row.state === "waiting" || row.state === "blocked" || row.state === "failed") return row.state;
+  const state = history?.stamp === sessionStamp(row) ? history.state : row.state;
+  return unreadFrom !== undefined && (state === "done" || state === "idle") ? "finished" : state;
+}
 
 // A marker belongs to the missed journal row, not to its index in a sliding tail.
 function received(row: Entry) {
@@ -16,12 +33,13 @@ function grew(before: Entry, after: Entry) {
 }
 
 export function firstNew(previous: Entry[], next: Entry[], missed?: number) {
-  if (!previous.length || !next.length) return undefined;
+  if (!next.length) return undefined;
   const anchor = missed === undefined ? undefined : previous[missed];
   const first = (at: number) => {
     const idx = next.findIndex((row, i) => i >= at && received(row));
     return idx < 0 ? undefined : idx;
   };
+  if (!previous.length) return first(0);
   if (next[0].itemId && previous[0].itemId) {
     if (anchor?.itemId) {
       const index = next.findIndex((row) => row.itemId === anchor.itemId);
