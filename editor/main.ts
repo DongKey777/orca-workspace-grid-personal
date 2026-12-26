@@ -2982,7 +2982,6 @@ function canReceiveLayout() {
     !saving &&
     !saveError &&
     !document.hidden &&
-    !sending.size &&
     !menuOpen() &&
     !root.matches(".dragging, .resizing") &&
     !root.querySelector("[data-grid-divider]:active, .pane-head button:active") &&
@@ -3145,8 +3144,12 @@ function updateBlockReason() {
   const edited = everyCell().find((c) => listed(c.id) && c.queue.editing());
   if (edited) return nameOf(edited.id!) + " 채팅에 편집 중인 대기 메시지가 있어요.";
   if (filesPane.hasPendingChanges()) return "편집 중인 파일을 먼저 저장해 주세요.";
-  if (!canReceiveLayout() || everyCell().some((c) => c.delivering()) || cells.some((c) => listed(c.id) &&
-    (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
+  if (
+    !canReceiveLayout() ||
+    sending.size ||
+    everyCell().some((c) => c.delivering()) ||
+    cells.some((c) => listed(c.id) && (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working")
+  )
     return "진행 중인 작업을 먼저 마쳐 주세요.";
 }
 const checkUpdate = updateNotice(frame, updateBlockReason, async () => {

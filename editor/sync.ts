@@ -1,7 +1,7 @@
 import { legacyRows, validSplits } from "./layout";
 import { boardTree, weights, type Board, type Slot } from "./board";
 import { frameBudget, readWithRetry, retryAfter } from "./requests";
-import { normalize } from "./tabs";
+import { normalize, paneOf, showTab } from "./tabs";
 import { MAX_PANES, readTile, type Tile, type Part } from "./tiling";
 export type { Board, Slot } from "./board";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -136,9 +136,10 @@ export function readTabs(raw: unknown): string[][] | undefined {
 
 // Saving and following share one record per store.
 type Link = {
-  // What this window last took over from the store or wrote to it, by key. A save then touches only
-  // what changed here, and leaves alone the tabs another window added meanwhile.
+  // The window's last local or accepted layout. A save touches only what changed here.
   known: Map<string, string>;
+  // Notifications from the store not yet applied in this window.
+  unseen: Map<string, symbol>;
   hold: (count: number, keep?: number) => number;
   spend: (count?: number) => void;
   /** This window's own saves. A read that started before one cannot answer for it. */
@@ -155,6 +156,7 @@ function linkOf(store: object, budget: typeof frameBudget) {
       store,
       (link = {
         known: new Map(),
+        unseen: new Map(),
         hold: budget.limiter(16, 1000),
         spend: budget.spend,
         writes: 0,
@@ -162,10 +164,20 @@ function linkOf(store: object, budget: typeof frameBudget) {
     );
   return link;
 }
-function learn({ known }: Link, key: string, raw: unknown, tabs: unknown) {
+function learn({ known, unseen }: Link, key: string, raw: unknown, tabs: unknown) {
+  unseen.delete(key);
+  unseen.delete(tabsKey(key));
   known.set(key, String(raw));
   if (readTabs(tabs)) known.set(tabsKey(key), String(tabs));
   else known.delete(tabsKey(key));
+}
+
+function read(store: Pick<Store, "get">, name: string, link: Link) {
+  let attempt = 0;
+  return readWithRetry(() => {
+    if (attempt++) link.spend();
+    return store.get(name);
+  });
 }
 
 export function followLayout(
@@ -199,7 +211,7 @@ export function followLayout(
     const written = link.writes;
     const value = (name: string): Promise<unknown> =>
       wanted.includes(name)
-        ? readWithRetry(() => store.get(name))
+        ? read(store, name, link)
         : Promise.resolve(link.known.get(name) ?? null);
     try {
       const [raw, tabs] = await Promise.all([value(key), value(tabsKey(key))]);
@@ -236,7 +248,9 @@ export function followLayout(
     hear(...names);
   }
   const subscription = store.onDidChange((change) => {
-    if (names.includes(change.key)) hear(change.key);
+    if (!names.includes(change.key)) return;
+    link.unseen.set(change.key, Symbol());
+    hear(change.key);
   });
   return {
     refresh,
@@ -276,7 +290,7 @@ const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // a layout waits. `flush` sends that one at once, for when the person or the frame goes away.
 export function createWriter(store: Store, budget = frameBudget) {
   const link = linkOf(store, budget);
-  const { known, hold } = link;
+  const { known, hold, unseen } = link;
   const newest = new Map<string, Save>();
   const running = new Map<string, Promise<void>>();
   const waiting = new Map<string, { done: Promise<void>; send: () => void }>();
@@ -288,9 +302,27 @@ export function createWriter(store: Store, budget = frameBudget) {
     if (layout !== known.get(key)) list.push([key, layout]);
     return list;
   }
-  // Orca refusing a save means "not now", and a refused message never counted, so the room held
-  // for it still stands. It waits as long as Orca asks and goes again. Other windows can take the
-  // place again and again, so it gives up late.
+  // A switch in a busy editor can pair its old slots with another window's new tab groups.
+  // Apply just the switch to the saved board until this editor can accept the new layout.
+  async function switchOnLatest(key: string, { layout, tabs }: Save) {
+    const before = readSnapshot(known.get(key));
+    const next = readSnapshot(layout);
+    if (!before || !next) return layout;
+    const index = next.slots.findIndex((id, i) => id !== before.slots[i]);
+    const id = next.slots[index];
+    if (!id || snapshot(showTab({ ...before, groups: readTabs(tabs) }, index, id)) !== layout)
+      return layout;
+    link.spend(2);
+    const [raw, groups] = await Promise.all([
+      read(store, key, link),
+      read(store, tabsKey(key), link),
+    ]);
+    const latest = readSnapshot(raw);
+    if (!latest) return;
+    const board = normalize({ ...latest, groups: readTabs(groups) });
+    const pane = paneOf(board, id);
+    if (pane >= 0) return snapshot(showTab(board, pane, id));
+  }
   async function put(name: string, value: string, current: () => boolean) {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -302,16 +334,40 @@ export function createWriter(store: Store, budget = frameBudget) {
         await later(again || 1000);
         // A newer board may be saved already, and this value must not replace it.
         if (!current()) return false;
+        link.spend();
       }
     }
   }
   function start(key: string) {
     link.writes++;
-    const save = newest.get(key);
-    const writes = changes(key).map(async ([name, value]) => {
+    const save = newest.get(key)!;
+    const list = changes(key);
+    const writes = list.map(async ([name, value]) => {
+      const other = name === key ? tabsKey(key) : key;
+      const version = unseen.get(name);
+      const paired = unseen.get(other);
+      // A two-key write also hears its own other half. A lone write has no such echo.
+      const current = () =>
+        newest.get(key) === save &&
+        unseen.get(name) === version &&
+        (list.length > 1 || unseen.get(other) === paired);
+      const outgoing =
+        list.length === 1 && name === key && (version || paired)
+          ? await switchOnLatest(key, save)
+          : value;
+      if (outgoing === undefined || !current()) return;
       // Matches no value, so the next save repeats a write that failed.
+      const previous = known.get(name);
       known.set(name, "");
-      if (await put(name, value, () => newest.get(key) === save)) known.set(name, value);
+      if (await put(name, outgoing, current)) {
+        // The next change in this window still starts from the local board until the read applies.
+        known.set(name, value);
+        if (value === outgoing) unseen.delete(name);
+      } else if (known.get(name) === "") {
+        // A refused save never reached the store. A queued switch still needs its starting board.
+        if (previous === undefined) known.delete(name);
+        else known.set(name, previous);
+      }
     });
     const done = Promise.allSettled(writes).then((results) => {
       for (const result of results) if (result.status === "rejected") throw result.reason;
