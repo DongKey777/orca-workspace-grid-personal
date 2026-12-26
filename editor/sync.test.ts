@@ -608,7 +608,7 @@ test("a person who changes windows after quick changes goes on from there", asyn
     right.leave();
     await clock.advance(20);
     assert.equal(left.board.slots[0], b);
-    left.set(replaceTab(left.board, 1, f));
+    left.set(replaceTab(left.board, 1, f)!);
     left.leave();
     right.enter();
     await clock.advance(20);
