@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 1ccc9255912ef34f0272d420cf93280a7c6711474ac8565cad81a19a644529d1
-// Payload SHA-256 c25345f8d890e2514b3cbb0a83da5c7574b69ffe6684b6e9782b7a611fe0fd3f
+// Sources SHA-256 30c92721488e5fe5c7930c8c92597a0b20f570e30b5a904fceef7e2d3a88c118
+// Payload SHA-256 95c946a289409cb8e227b930891e337ba900474474cf69cc9f02d77aa63ed98f
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -3636,7 +3636,7 @@ function createWriter(store2, budget = frameBudget) {
   const newest = /* @__PURE__ */ new Map();
   const running = /* @__PURE__ */ new Map();
   const waiting2 = /* @__PURE__ */ new Map();
-  function changes(key2) {
+  function changes2(key2) {
     const { layout: layout2, tabs } = newest.get(key2);
     const list = [];
     if (tabs !== (known2.get(tabsKey(key2)) ?? noTabs)) list.push([tabsKey(key2), tabs]);
@@ -3709,7 +3709,7 @@ function createWriter(store2, budget = frameBudget) {
   function start2(key2) {
     link.writes++;
     const save = newest.get(key2);
-    const list = changes(key2);
+    const list = changes2(key2);
     const tabs = tabsKey(key2);
     const peerChange = unseen.has(key2) || unseen.has(tabs);
     const merged = peerChange && list.some(([name2]) => name2 === tabs) ? mergePanes(key2, save) : void 0;
@@ -3748,7 +3748,7 @@ function createWriter(store2, budget = frameBudget) {
     const queued = waiting2.get(key2);
     if (queued) return queued.done;
     const before = running.get(key2);
-    if (!before && !hold(changes(key2).length)) return start2(key2);
+    if (!before && !hold(changes2(key2).length)) return start2(key2);
     let send = () => {
     };
     const done = new Promise((resolve) => {
@@ -3763,7 +3763,7 @@ function createWriter(store2, budget = frameBudget) {
       await before?.catch(() => {
       });
       while (waiting2.get(key2) === next) {
-        const wait = hold(changes(key2).length);
+        const wait = hold(changes2(key2).length);
         if (wait) await later(wait);
         else send();
       }
@@ -3772,7 +3772,7 @@ function createWriter(store2, budget = frameBudget) {
   }
   function flush() {
     for (const [key2, { send }] of waiting2) {
-      link.spend(changes(key2).length);
+      link.spend(changes2(key2).length);
       send();
     }
   }
@@ -3991,7 +3991,7 @@ function slashMatch(text, agent, catalog) {
 function refused(note) {
   return { accepted: false, note };
 }
-function createSlash(input, reveal, showModel, refresh, settings3, change) {
+function createSlash(input, reveal, showModel, refresh, settings4, change) {
   const life = new AbortController();
   const { signal } = life;
   async function original(name2, canRun) {
@@ -4048,7 +4048,7 @@ function createSlash(input, reveal, showModel, refresh, settings3, change) {
     pending = true;
     try {
       if (name2 === "model" || name2 === "effort") {
-        const data = await settings3(signal, !!argument);
+        const data = await settings4(signal, !!argument);
         if (signal.aborted || !canRun()) return { accepted: false };
         if (!data) return await original(name2, canRun);
         if (!argument) {
@@ -5526,10 +5526,10 @@ function snippets(entry, path) {
     if (typeof after !== "string" || before === void 0 && !/^(write|write_file|write_to_file)$/i.test(entry.name ?? ""))
       return;
     if (before !== void 0 && typeof before !== "string") return;
-    const changes = compare(before ?? "", after);
-    if (!changes) return;
+    const changes2 = compare(before ?? "", after);
+    if (!changes2) return;
     if (rows.length) rows.push("@@");
-    rows.push(...changes.slice(0, maxLines + 1));
+    rows.push(...changes2.slice(0, maxLines + 1));
     if (rows.length > maxLines) break;
   }
   if (rows.length) return summary(rows, !!(entry.shortened || entry.hostTruncated));
@@ -6434,7 +6434,7 @@ function renderTranscript(container, entries, options) {
   const working = options.state === "working";
   const { turns, controls: controls3, folds } = responseLayout(entries, options.state, options.activeTurn);
   const agents = agentClusters(entries);
-  const changes = /* @__PURE__ */ new Map();
+  const changes2 = /* @__PURE__ */ new Map();
   let unreadFrom = options.unreadFrom;
   if (unreadFrom !== void 0) {
     const first = entries[unreadFrom];
@@ -6446,10 +6446,10 @@ function renderTranscript(container, entries, options) {
   }
   entries.forEach((entry, i) => {
     const key2 = turns[i] ?? "item-" + i;
-    let group2 = changes.get(key2);
+    let group2 = changes2.get(key2);
     if (entry.changed?.length && !group2) {
       group2 = { end: i, files: /* @__PURE__ */ new Map() };
-      changes.set(key2, group2);
+      changes2.set(key2, group2);
     }
     if (!group2) return;
     group2.end = i;
@@ -6587,7 +6587,7 @@ function renderTranscript(container, entries, options) {
         );
       }
     }
-    const updated = changes.get(turns[i - 1] ?? "item-" + (i - 1));
+    const updated = changes2.get(turns[i - 1] ?? "item-" + (i - 1));
     if (updated && updated.end === i - 1)
       add(
         "changed:" + changeSignature(updated.files),
@@ -11223,7 +11223,7 @@ function createQueue(act, focus2, target) {
   let disposed = false;
   const expanded = /* @__PURE__ */ new Set();
   const sizes = new ResizeObserver((entries) => {
-    const changes = [];
+    const changes2 = [];
     let editorResized = false;
     for (const { target: target2 } of entries) {
       if (target2 === editor) {
@@ -11236,10 +11236,10 @@ function createQueue(act, focus2, target) {
       if (!width) continue;
       const toggle = row.querySelector(".queue-expand");
       const hidden = !row.querySelector(".reply-chip") && !target2.textContent?.includes("\n") && target2.scrollWidth <= width;
-      if (toggle && toggle.hidden !== hidden) changes.push([toggle, hidden]);
+      if (toggle && toggle.hidden !== hidden) changes2.push([toggle, hidden]);
     }
     if (editorResized && edit && !list.hidden) sizeEditor();
-    for (const [toggle, hidden] of changes) toggle.hidden = hidden;
+    for (const [toggle, hidden] of changes2) toggle.hidden = hidden;
   });
   function report(text = "") {
     notice2.hidden = !text;
@@ -12300,11 +12300,11 @@ import pickerStyles from "./native-picker-style.mjs";
 
 // editor/picker-data.ts
 import { unlistedModelLabel } from "./native-picker.mjs";
-function descriptors(settings3, writable, catalog) {
-  const { model, fallbackModel, effort, speed, models } = settings3;
+function descriptors(settings4, writable, catalog) {
+  const { model, fallbackModel, effort, speed, models } = settings4;
   const active3 = models.find((row) => row.id === (fallbackModel || model));
   const shown = fallbackModel || model;
-  const placeholder = shown && (catalog?.models?.find((row) => row.id === shown)?.label ?? unlistedModelLabel(settings3.agent, shown));
+  const placeholder = shown && (catalog?.models?.find((row) => row.id === shown)?.label ?? unlistedModelLabel(settings4.agent, shown));
   const base = { settable: writable, transport: "agent-session" };
   const rows = [
     {
@@ -12342,8 +12342,8 @@ function descriptors(settings3, writable, catalog) {
     });
   return rows;
 }
-function activeCatalog(settings3) {
-  const { models, model, speed } = settings3;
+function activeCatalog(settings4) {
+  const { models, model, speed } = settings4;
   if (!models.length && model) {
     return {
       origin: "live-session",
@@ -12351,7 +12351,7 @@ function activeCatalog(settings3) {
       models: [
         {
           id: model,
-          label: unlistedModelLabel(settings3.agent, model),
+          label: unlistedModelLabel(settings4.agent, model),
           efforts: [],
           isDefault: false,
           hidden: true
@@ -12370,17 +12370,17 @@ function activeCatalog(settings3) {
     }))
   };
 }
-function pickerEntry(row, settings3, loaded, state) {
-  const current = row.agent === settings3.agent;
+function pickerEntry(row, settings4, loaded, state) {
+  const current = row.agent === settings4.agent;
   const fresh = loaded?.catalog;
-  const catalog = current && !fresh?.models?.length && !fresh?.unavailable ? activeCatalog(settings3) : fresh ?? { origin: "unknown" };
+  const catalog = current && !fresh?.models?.length && !fresh?.unavailable ? activeCatalog(settings4) : fresh ?? { origin: "unknown" };
   return {
     ...row,
     rows: [{ agent: row.agent, kind: "chat" }],
     surfaces: ["chat"],
     defaultSurface: "chat",
     terminal: {},
-    structured: current ? { ...loaded?.structured, model: settings3.model } : loaded?.structured ?? {},
+    structured: current ? { ...loaded?.structured, model: settings4.model } : loaded?.structured ?? {},
     catalog,
     coherentCatalog: true,
     catalogRead: state ?? (catalog.origin === "unknown" ? "pending" : "settled")
@@ -12411,8 +12411,8 @@ function createModelPicker(actions2) {
   }
   function render() {
     if (!current) return picker2.update(void 0);
-    const { id, scope, settings: settings3, working, writable, pick, queuedAgent } = current;
-    const active3 = settings3.agent;
+    const { id, scope, settings: settings4, working, writable, pick, queuedAgent } = current;
+    const active3 = settings4.agent;
     const rows = [...agents.values()];
     for (const agent of [active3, pick?.agent]) {
       if (agent && !agents.has(agent)) rows.push({ row: { agent, label: agent } });
@@ -12420,9 +12420,9 @@ function createModelPicker(actions2) {
     picker2.update({
       session: JSON.stringify([id, scope, active3]),
       activeAgent: active3,
-      version: settings3.version,
-      snapshot: descriptors(settings3, writable, agents.get(active3)?.reply?.catalog),
-      entries: agentSwitch === false && !pick ? void 0 : rows.map(({ row, reply, state }) => pickerEntry(row, settings3, reply, state)),
+      version: settings4.version,
+      snapshot: descriptors(settings4, writable, agents.get(active3)?.reply?.catalog),
+      entries: agentSwitch === false && !pick ? void 0 : rows.map(({ row, reply, state }) => pickerEntry(row, settings4, reply, state)),
       switching: !writable || applying,
       isWorking: working,
       pendingSwitch: pick && { agent: pick.agent, ...pick.options },
@@ -12432,7 +12432,7 @@ function createModelPicker(actions2) {
   }
   async function load5(item, fresh, selectedModel) {
     if (!current || !open) return;
-    const { id, settings: settings3 } = current;
+    const { id, settings: settings4 } = current;
     const { agent } = item.row;
     item.request?.abort();
     item.request = new AbortController();
@@ -12455,7 +12455,7 @@ function createModelPicker(actions2) {
           { signal }
         );
         if (signal.aborted) return;
-        if (!("catalog" in result) || result.agent !== agent || result.activeAgent !== settings3.agent)
+        if (!("catalog" in result) || result.agent !== agent || result.activeAgent !== settings4.agent)
           throw Error("stale agent");
         if (result.catalog.listingInProgress && !result.catalog.models?.length) continue;
         item.reply = result;
@@ -12494,9 +12494,9 @@ function createModelPicker(actions2) {
     close();
     open = new AbortController();
     const { signal } = open;
-    const { id, settings: settings3 } = current;
-    const active3 = settings3.agent;
-    if (!settings3.models.length) void actions2.load(signal).catch(() => {
+    const { id, settings: settings4 } = current;
+    const active3 = settings4.agent;
+    if (!settings4.models.length) void actions2.load(signal).catch(() => {
     });
     try {
       await requestSlot();
@@ -13505,74 +13505,125 @@ function readSessionOrder(raw) {
     return followOrca;
   }
 }
+var settings2 = ["sortBy", "groupBy", "projectOrderBy", "workingFirst"];
+var categories = ["projects", "workspaces", "chats"];
+function changes(before, after) {
+  const changed = settings2.filter((key2) => before[key2] !== after[key2]);
+  for (const key2 of categories) {
+    const a = before.manual?.[key2];
+    const b = after.manual?.[key2];
+    if (a !== b && !sameManualOrder({ [key2]: a }, { [key2]: b })) changed.push(key2);
+  }
+  return changed;
+}
+function merge(saved, local, edits) {
+  const next = { ...saved };
+  for (const key2 of settings2) {
+    if (edits.has(key2)) Object.assign(next, { [key2]: local[key2] });
+  }
+  const manual = { ...saved.manual };
+  for (const key2 of categories) {
+    if (!edits.has(key2)) continue;
+    if (local.manual?.[key2]) manual[key2] = local.manual[key2];
+    else delete manual[key2];
+  }
+  if (Object.keys(manual).length) next.manual = manual;
+  else delete next.manual;
+  return next;
+}
 function sessionPreference(store2, render, failed, budget = frameBudget) {
   let order = followOrca;
+  let saved;
+  const edits = /* @__PURE__ */ new Map();
   let version = 0;
-  let saving2 = false;
-  let pendingRead = false;
-  let synced = false;
+  let pendingRead = 0;
+  let busy = false;
   let disposed = false;
-  function apply(next) {
-    if (next.sortBy === order.sortBy && next.groupBy === order.groupBy && next.projectOrderBy === order.projectOrderBy && next.workingFirst === order.workingFirst && sameManualOrder(next.manual, order.manual))
-      return false;
+  function display(next) {
     order = next;
     render(next);
-    return true;
   }
-  async function refresh() {
-    const token = ++version;
-    try {
-      const raw = await readWithRetry(() => {
-        budget.spend();
-        return store2.get(orderKey);
-      });
-      if (!disposed && version === token) {
-        synced = true;
-        apply(readSessionOrder(raw));
-      }
-    } catch {
+  function receive(incoming, at) {
+    if (at !== pendingRead) {
+      saved ??= incoming;
+      return;
     }
+    if (saved) {
+      for (const key2 of changes(saved, incoming)) {
+        if ((edits.get(key2) ?? 0) < at) edits.delete(key2);
+      }
+    }
+    saved = incoming;
+    pendingRead = void 0;
+    const next = edits.size ? merge(saved, order, edits) : saved;
+    if (edits.size && !changes(saved, next).length) edits.clear();
+    if (changes(order, next).length) display(next);
   }
-  async function save() {
-    saving2 = true;
-    for (; ; ) {
-      const current = order;
-      const encoded = JSON.stringify(current);
-      for (let attempt = 0; ; attempt++) {
+  async function sync2() {
+    if (busy || disposed) return;
+    busy = true;
+    let refusals = 0;
+    try {
+      while (!disposed) {
+        if (pendingRead !== void 0) {
+          const at2 = pendingRead;
+          let raw;
+          try {
+            raw = await readWithRetry(() => {
+              budget.spend();
+              return store2.get(orderKey);
+            });
+          } catch {
+            if (at2 !== pendingRead) continue;
+            if (!disposed && edits.size) failed();
+            return;
+          }
+          if (!disposed) receive(readSessionOrder(raw), at2);
+          continue;
+        }
+        if (!edits.size) return;
+        const current = order;
+        const at = version;
         try {
           budget.spend();
-          await store2.set(orderKey, encoded);
-          synced = current === order;
-          break;
+          await store2.set(orderKey, JSON.stringify(current));
+          saved = current;
+          for (const [key2, when] of edits) if (when <= at) edits.delete(key2);
+          refusals = 0;
         } catch (error) {
-          if (current !== order) break;
+          if (disposed) return;
+          if (current !== order) {
+            refusals = 0;
+            continue;
+          }
           const wait = retryAfter(error);
-          if (wait === void 0 || attempt >= 2) {
-            if (!disposed) failed();
-            break;
+          if (wait === void 0 || refusals++ >= 2) {
+            failed();
+            return;
           }
           await new Promise((resolve) => setTimeout(resolve, wait || 500));
-          if (current !== order) break;
         }
       }
-      if (current === order) break;
+    } finally {
+      busy = false;
     }
-    saving2 = false;
-    if (!disposed && synced && pendingRead) void refresh();
-    pendingRead = false;
   }
   const watcher = store2.onDidChange(({ key: key2 }) => {
     if (key2 !== orderKey) return;
-    if (saving2) pendingRead = true;
-    else void refresh();
+    pendingRead = ++version;
+    void sync2();
   });
-  void refresh();
+  void sync2();
   return {
     change(next) {
-      if (disposed || !apply(next) && (synced || saving2)) return;
-      synced = false;
-      version++;
-      if (!saving2) void save();
+      if (disposed) return;
+      const fields = changes(order, next);
+      if (!fields.length && pendingRead === void 0 && !edits.size) return;
+      const touched = next === followOrca ? [...settings2, ...categories] : fields;
+      const at = ++version;
+      for (const key2 of touched) edits.set(key2, at);
+      if (fields.length) display(next);
+      if (edits.size) void sync2();
     },
     dispose() {
       disposed = true;
@@ -14408,7 +14459,7 @@ function chatRow(s, { places, current }, pick) {
   update(s);
   return { row, update };
 }
-function picker(sessions3, destination, pick, origin, partial2, closed, worktrees2, settings3, changeOrder) {
+function picker(sessions3, destination, pick, origin, partial2, closed, worktrees2, settings4, changeOrder) {
   const { mode, current, places } = destination;
   const tab = origin.closest(".pane")?.querySelector(".choose");
   const anchor = mode !== "add" && tab || origin;
@@ -14428,7 +14479,7 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
   input.setAttribute("aria-autocomplete", "list");
   input.setAttribute("aria-expanded", "true");
   input.setAttribute("aria-haspopup", "tree");
-  const sort = sessionOrderMenu(settings3.order, settings3.view, changeOrder, "picker");
+  const sort = sessionOrderMenu(settings4.order, settings4.view, changeOrder, "picker");
   const close = button("닫기", "icon picker-close", "close");
   const list = element("div", "picker-list");
   list.id = "grid-session-options";
@@ -14440,7 +14491,7 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
   const notice2 = element("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요.");
   notice2.hidden = !partial2;
   box.append(notice2);
-  const buildTree = () => orderedTree(sessions3, current, pinned, worktrees2, settings3.order, settings3.view);
+  const buildTree = () => orderedTree(sessions3, current, pinned, worktrees2, settings4.order, settings4.view);
   let tree = buildTree();
   const rows = /* @__PURE__ */ new Map();
   const ages = /* @__PURE__ */ new Map();
@@ -14555,7 +14606,7 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
     const folded = query.length ? temporary : collapsed.read(worktrees2);
     const scroll = keep ? list.scrollTop : 0;
     moveNotice.remove();
-    move.start(settings3.order);
+    move.start(settings4.order);
     cursor = -1;
     choices2.length = 0;
     rows.clear();
@@ -14682,14 +14733,14 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
     temporary.clear();
     query = terms(input.value);
     navigated = false;
-    draw2(void 0, false, settings3.order.workingFirst);
+    draw2(void 0, false, settings4.order.workingFirst);
   };
   function update(latest, incomplete, catalogue, next) {
     if (signal.aborted) return;
     if (notice2.hidden !== !incomplete) notice2.hidden = !incomplete;
-    const changedOrder = settings3.order !== next.order;
-    if (settings3 !== next) sort.update(next.order, next.view);
-    const unchanged = settings3 === next && catalogue === worktrees2 && latest.length === sessions3.length && latest.every((s, i) => {
+    const changedOrder = settings4.order !== next.order;
+    if (settings4 !== next) sort.update(next.order, next.view);
+    const unchanged = settings4 === next && catalogue === worktrees2 && latest.length === sessions3.length && latest.every((s, i) => {
       const before = sessions3[i];
       return before.state === s.state && before.updatedAt === s.updatedAt && sameSessionLabels(before, s);
     });
@@ -14698,7 +14749,7 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
       const sameMode = !!worktrees2.length === !!catalogue.length;
       sessions3 = latest;
       worktrees2 = catalogue;
-      settings3 = next;
+      settings4 = next;
       tree = buildTree();
       searchIndex.clear();
       if (changedOrder) {
@@ -14768,7 +14819,7 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
   origin.setAttribute("aria-expanded", "true");
   document.body.append(box);
   position2();
-  draw2(void 0, false, settings3.order.workingFirst);
+  draw2(void 0, false, settings4.order.workingFirst);
   input.focus({ preventScroll: true });
   return { dismiss, update };
 }
@@ -14840,8 +14891,8 @@ function createRail(pick, close, refresh, sessionFor, removed, changeOrder) {
   const list = element("div", "rail-list");
   list.id = "grid-rail-list";
   search.setAttribute("aria-controls", list.id);
-  let settings3 = initialSettings;
-  const sort = sessionOrderMenu(settings3.order, settings3.view, changeOrder, "rail");
+  let settings4 = initialSettings;
+  const sort = sessionOrderMenu(settings4.order, settings4.view, changeOrder, "rail");
   const move = manualList(list, changeOrder, notify);
   field.append(icon("search"), search, sort.node);
   const notice2 = element("div", "rail-notice");
@@ -15069,7 +15120,7 @@ function createRail(pick, close, refresh, sessionFor, removed, changeOrder) {
     }
     rows = nextRows;
     groups = nextGroups;
-    tree = projected ?? (grouped ? orderedTree(sessions3, null, pinned, worktrees2, settings3.order, settings3.view) : []);
+    tree = projected ?? (grouped ? orderedTree(sessions3, null, pinned, worktrees2, settings4.order, settings4.view) : []);
     dirty2 = false;
   }
   function flatSections(terms2) {
@@ -15161,7 +15212,7 @@ function createRail(pick, close, refresh, sessionFor, removed, changeOrder) {
     const top = reset ? 0 : list.scrollTop;
     if (dirty2) indexSessions(projected);
     const query = terms(search.value);
-    move.start(settings3.order);
+    move.start(settings4.order);
     visible2.length = 0;
     positions.clear();
     ages.clear();
@@ -15218,27 +15269,27 @@ function createRail(pick, close, refresh, sessionFor, removed, changeOrder) {
       if (!e.repeat) next?.click();
     } else (next ?? search).focus();
   };
-  function update(next, open, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set(), catalogue = worktrees2, preferences = settings3) {
+  function update(next, open, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set(), catalogue = worktrees2, preferences = settings4) {
     if (incomplete !== partial2) {
       partial2 = incomplete;
       notify();
     }
     sending2 = inFlight;
-    const orderChanged = settings3.order !== preferences.order;
-    const reset = orderChanged && settings3.order.manual === preferences.order.manual;
+    const orderChanged = settings4.order !== preferences.order;
+    const reset = orderChanged && settings4.order.manual === preferences.order.manual;
     if (orderChanged) dirty2 = true;
-    const changed = settings3 !== preferences;
+    const changed = settings4 !== preferences;
     if (changed) sort.update(preferences.order, preferences.view);
-    settings3 = preferences;
+    settings4 = preferences;
     const wasGrouped = grouped;
-    grouped = useTree(settings3, catalogue);
+    grouped = useTree(settings4, catalogue);
     let projected;
     if (!dirty2 && (changed || next !== sessions3 || worktrees2 !== catalogue)) {
       dirty2 = changed || worktrees2 !== catalogue || next.length !== sessions3.length || next.some(
         (s, i) => !sameSessionLabels(s, sessions3[i]) || grouped && (s.updatedAt !== sessions3[i].updatedAt || s.state !== sessions3[i].state)
       );
       if (dirty2 && wasGrouped && grouped && !node.hidden) {
-        projected = orderedTree(next, null, pinned, catalogue, settings3.order, settings3.view);
+        projected = orderedTree(next, null, pinned, catalogue, settings4.order, settings4.view);
         dirty2 = !sameTreeRows(tree, projected);
         if (!dirty2) tree = projected;
       }
@@ -15292,9 +15343,10 @@ var railCss = lineageCss + sessionCss + `
 .rail-list:has(.rail-project){scroll-padding-top:34px}
 .rail-project-heading{position:sticky;top:0;z-index:1;display:flex;height:34px;width:100%;margin-bottom:3px;padding:0 8px 0 10px;gap:6px;border-radius:6px;font:600 13px/16px var(--app-font);letter-spacing:.01rem;background:var(--tree-bg)}
 .rail-project-heading .clip{flex:1;text-align:start}
-.rail-project-heading svg{width:12px;height:12px;opacity:.6}
-.rail-project-heading[aria-expanded=true]:not(:hover,:focus-visible) svg{visibility:hidden}
-.rail-project-heading[aria-expanded=false] svg{transform:rotate(-90deg)}
+.rail-project-heading>svg:first-child{width:16px;height:16px;flex:none}
+.rail-project-heading>svg:last-child{width:12px;height:12px;opacity:.6}
+.rail-project-heading[aria-expanded=true]:not(:hover,:focus-visible)>svg:last-child{visibility:hidden}
+.rail-project-heading[aria-expanded=false]>svg:last-child{transform:rotate(-90deg)}
 .lineage-chats .rail-session{min-height:24px;font-size:11px;padding:0 4px;gap:4px}
 .lineage-chats .rail-mark{font-size:10px}
 @container (width < 120px){.lineage-chats .rail-row:is(:hover,:focus-within) .rail-mark{display:none}}
@@ -15942,13 +15994,13 @@ function dragTitle(shown, owner, actions2) {
           ignoreClick = true;
           if (!allowed() || root2.classList.contains("dragging")) return cancel();
           drag = showDrag(handle, owner, root2, stage3, down, tab, actions2, signal);
-          const changes = new MutationObserver(() => {
+          const changes2 = new MutationObserver(() => {
             if (!handle.isConnected || owner.parentElement !== root2 || root2.parentElement !== stage3)
               cancel();
           });
           for (let node = handle.parentElement; node; node = node.parentElement)
-            changes.observe(node, { childList: true });
-          signal.addEventListener("abort", () => changes.disconnect());
+            changes2.observe(node, { childList: true });
+          signal.addEventListener("abort", () => changes2.disconnect());
         }
         drag.update(event);
       };
@@ -16185,7 +16237,7 @@ function disposeLayout() {
 var sessionPicker;
 var sessions2 = [];
 var worktrees = [];
-var settings2 = initialSettings;
+var settings3 = initialSettings;
 var sidebarView = initialSettings.view;
 var listOrder = observeOrder();
 var lastTreeRead = -Infinity;
@@ -16217,11 +16269,11 @@ var draftFor = createDraftStore();
 var sending = /* @__PURE__ */ new Set();
 var writeable = () => valid3 && !doc.readOnly;
 function updateRail() {
-  rail.update(sessions2, board, active2, writeable(), partial, sending, worktrees, settings2);
+  rail.update(sessions2, board, active2, writeable(), partial, sending, worktrees, settings3);
 }
-function refreshLists(order = settings2.order) {
-  settings2 = listOrder(order, sidebarView, sessions2, worktrees);
-  sessionPicker?.update(sessions2, partial, worktrees, settings2);
+function refreshLists(order = settings3.order) {
+  settings3 = listOrder(order, sidebarView, sessions2, worktrees);
+  sessionPicker?.update(sessions2, partial, worktrees, settings3);
   updateRail();
 }
 async function refreshWorktrees(fresh = false) {
@@ -16445,7 +16497,7 @@ function choose(index, anchor, add = false) {
       sessionPicker = void 0;
     },
     worktrees,
-    settings2,
+    settings3,
     preference.change
   );
 }
@@ -17152,17 +17204,17 @@ var Cell = class {
       for (const key2 of ["model", "effort", "serviceTier", "fastMode"]) {
         const value = values[key2];
         if (value === void 0) continue;
-        const settings3 = this.settings;
-        if (!settings3 || settings3.agent !== lookup.get(id)?.agent || this.stale || this.id !== id)
+        const settings4 = this.settings;
+        if (!settings4 || settings4.agent !== lookup.get(id)?.agent || this.stale || this.id !== id)
           throw { code: "conflict" };
-        const selected = key2 === "model" || key2 === "effort" ? settings3[key2] : settings3.speed?.key === key2 ? settings3.speed.value : void 0;
+        const selected = key2 === "model" || key2 === "effort" ? settings4[key2] : settings4.speed?.key === key2 ? settings4.speed.value : void 0;
         if (selected === value) continue;
         const result = await orca.plugin.request("grid.options", {
           id,
           action: "set",
           key: key2,
           value,
-          version: settings3.version
+          version: settings4.version
         });
         if (this.disposed || revision2 !== this.optionRevision || this.id !== id)
           throw { code: "conflict" };
@@ -17714,13 +17766,13 @@ var Cell = class {
     const current = () => !this.disposed && generation === this.optionRevision;
     const visible2 = () => current() && !this.node.hidden;
     try {
-      const settings3 = await readWithRetry(async () => {
+      const settings4 = await readWithRetry(async () => {
         await requestSlot(visible2);
         if (!visible2()) throw { code: "cancelled" };
         return orca.plugin.request("grid.options", { id, action: "get" });
       });
-      if (!current() || this.settings?.version === settings3?.version) return;
-      this.settings = settings3;
+      if (!current() || this.settings?.version === settings4?.version) return;
+      this.settings = settings4;
     } catch (error) {
       if (!current()) return;
       if (errorCode(error) === "cancelled" || errorCode(error) === "rate_limited") {
@@ -18516,8 +18568,8 @@ function poll(force = false, target) {
         const row = lookup.get(id);
         if (row) tabMemory.observe(id, row);
       }
-      settings2 = listOrder(settings2.order, sidebarView, sessions2, worktrees);
-      sessionPicker?.update(sessions2, partial, worktrees, settings2);
+      settings3 = listOrder(settings3.order, sidebarView, sessions2, worktrees);
+      sessionPicker?.update(sessions2, partial, worktrees, settings3);
       if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
         void refreshWorktrees(force && !target);
       online = true;
