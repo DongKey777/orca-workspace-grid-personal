@@ -735,6 +735,8 @@ test("repeated focus during tab switches does not reread unchanged tab groups", 
     const [a, b, c] = names(3);
     const host = plugin({ [layoutName]: saved([a]), [tabsName]: grouped([a, b]) });
     const grid = await openGrid(host, clock);
+    grid.enter();
+    await clock.advance(20);
     for (let i = 0; i < 10; i++) {
       grid.enter();
       grid.set(showTab(grid.board, 0, i % 2 ? a : b));

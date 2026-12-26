@@ -193,6 +193,7 @@ export function followLayout(
   const changed = new Set<string>();
   // Reads before this time do not wait for room.
   let eager = 0;
+  let checked = -Infinity;
   let reading = false,
     disposed = false,
     generation = 0;
@@ -222,8 +223,10 @@ export function followLayout(
       const board = current();
       const next = normalize({ ...layout, groups: readTabs(tabs) });
       const same = raw === snapshot(board) && tabsValue(next.groups) === tabsValue(board.groups);
-      if (same || apply(next)) learn(link, key, raw, tabs);
-      else for (const name of wanted) changed.add(name);
+      if (same || apply(next)) {
+        learn(link, key, raw, tabs);
+        checked = performance.now();
+      } else for (const name of wanted) changed.add(name);
     } finally {
       reading = false;
       if (request !== generation || written !== link.writes) resume();
@@ -244,8 +247,10 @@ export function followLayout(
    * window they left sends its last save at the same moment.
    */
   function refresh() {
+    // A background shortcut can focus and blur the frame on every key.
+    if (!changed.size && performance.now() - checked < 1000) return;
     eager = Infinity;
-    hear(...names);
+    hear(...(changed.size ? changed : names));
   }
   const subscription = store.onDidChange((change) => {
     if (!names.includes(change.key)) return;
