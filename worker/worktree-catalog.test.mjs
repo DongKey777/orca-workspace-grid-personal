@@ -206,6 +206,99 @@ test("repo and saved smart order use their own keys and unknown settings leave r
   assert.deepEqual(await sidebar("future", rows), (await catalog(rows)).worktrees);
 });
 
+const agent = (state, started, more) => ({
+  state,
+  stateStartedAt: started,
+  updatedAt: started,
+  paneKey: "private-pane",
+  orcaSessionId: "secret",
+  prompt: "private",
+  lastAssistantMessage: "private",
+  ...more,
+});
+
+test("smart order scores the most demanding pane and keeps only aggregate clocks", async (t) => {
+  const now = 4_000_000;
+  const old = now - 30 * 60_000 - 1;
+  t.mock.method(Date, "now", () => now);
+  const rows = [
+    row("idle", { agents: [], sortOrder: 99 }),
+    row("old", { agents: [agent("working", old, { hasLivePty: true })] }),
+    row("running", { agents: [agent("working", now)] }),
+    row("failure", {
+      agents: [agent("done", old + 1, { mainAgent: { state: "done", outcome: "failure" } })],
+    }),
+    row("question", {
+      agents: [
+        agent("working", now),
+        agent("blocked", now - 100),
+        agent("waiting", now - 6),
+        agent("done", now - 1),
+      ],
+    }),
+    row("approval", { agents: [agent("blocked", now - 5)] }),
+  ];
+  const ordered = await sidebar("smart", rows);
+  assert.deepEqual(ordered.map((w) => w.workspace), [
+    "approval", "question", "failure", "running", "old", "idle",
+  ]);
+  assert.deepEqual(ordered.map((w) => w.attention?.cls), [1, 1, 2, 3, 4, undefined]);
+  assert.deepEqual(ordered[1].attention, { cls: 1, attentionTimestamp: now - 6, updatedAt: now });
+  assert.doesNotMatch(JSON.stringify(ordered), /private|secret|paneKey|mainAgent|agent|prompt/);
+  const other = await sidebar("name", rows);
+  assert.deepEqual(other.find((w) => w.workspace === "question").attention, ordered[1].attention);
+});
+
+test("stops and stale completions cannot displace working agents or resurrect old work", async (t) => {
+  const now = 4_000_000;
+  const old = now - 30 * 60_000 - 1;
+  t.mock.method(Date, "now", () => now);
+  const inactive = [
+    agent("working", old),
+    agent("done", old, { updatedAt: now }),
+    agent("done", now, { interrupted: true }),
+    agent("done", now, { mainAgent: { state: "done", outcome: "cancellation" } }),
+    agent("done", now, { mainAgent: { state: "done", outcome: "superseded" } }),
+    agent("waiting", now, { hasLivePty: true, restoredUnconfirmed: true }),
+    agent("done", now, { sessionBoundary: true }),
+  ];
+  const ordered = await sidebar("smart", [
+    ...inactive.map((a, i) => row("idle" + i, { agents: [a], lastActivityAt: i })),
+    row("live", { agents: [agent("working", old, { structuredHostOwned: true })] }),
+  ]);
+  assert.equal(ordered[0].workspace, "live");
+  assert.deepEqual(ordered[0].attention, { cls: 3, attentionTimestamp: old, updatedAt: old });
+  assert.equal(ordered[1].workspace, "idle6");
+  assert.ok(ordered.slice(1).every((w) => w.attention.cls === 5));
+  assert.equal(ordered.at(-1).attention.updatedAt, old);
+});
+
+test("only explicit permission or running status can stand in for missing agent data", async (t) => {
+  t.mock.method(Date, "now", () => 300);
+  const { worktrees } = await catalog([
+    row("ask", { status: "permission", lastActivityAt: 123 }),
+    row("hookless", { status: "active", sidebarStatus: "working", lastActivityAt: 200 }),
+    row("old-done", { status: "done", lastActivityAt: 300 }),
+    row("invalid", {
+      agents: [
+        null,
+        agent("future", 70),
+        agent("done", NaN),
+        agent("waiting", -1),
+        agent("working", 0, { updatedAt: {} }),
+      ],
+    }),
+    row("empty", { agents: "none", status: "inactive" }),
+  ]);
+  assert.deepEqual(worktrees.map((w) => w.attention), [
+    { cls: 1, attentionTimestamp: 300, updatedAt: 123 },
+    { cls: 3, attentionTimestamp: 200, updatedAt: 200 },
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
 test("the local sidebar order and folds survive projection without exposing workspace keys", async () => {
   const root = row("root", { hostId: "local", sortOrder: 9, manualOrder: 42, unread: true });
   const mobile = row("mobile", {

@@ -4,6 +4,7 @@ import {
   buildWorkspaceRowComparator,
   getPRGroupKeyForState,
   recentActivityWithCreateGrace,
+  resolveAttention,
 } from "./native-sidebar.mjs";
 
 export const WORKTREE_LIMIT = 10_000;
@@ -145,11 +146,55 @@ function manualRank(row) {
   return Number.isFinite(row.sortOrder) ? row.sortOrder : null;
 }
 
-function sidebarRanks(rows, parents, order) {
+const validTime = (time) => Number.isFinite(time) && time >= 0 && time <= Number.MAX_SAFE_INTEGER;
+
+function workspaceAttention(row, now) {
+  const panes = [];
+  let updatedAt = 0;
+  for (const agent of Array.isArray(row.agents) ? row.agents : []) {
+    if (!["working", "blocked", "waiting", "done"].includes(agent?.state)) continue;
+    if (!validTime(agent.stateStartedAt) || !validTime(agent.updatedAt)) continue;
+    updatedAt = Math.max(updatedAt, agent.updatedAt);
+    panes.push({
+      kind: "hook",
+      hasLivePty: agent.hasLivePty === true,
+      entry: {
+        state: agent.state,
+        stateStartedAt: agent.stateStartedAt,
+        updatedAt: agent.updatedAt,
+        sessionBoundary: agent.sessionBoundary,
+        interrupted: agent.interrupted,
+        mainAgent: agent.mainAgent,
+        restoredUnconfirmed: agent.restoredUnconfirmed,
+        structuredHostOwned: agent.structuredHostOwned,
+        // worktree.ps has no history of prior attention events.
+        stateHistory: [],
+      },
+    });
+  }
+  if (!panes.length) {
+    const status = row.sidebarStatus ?? row.status;
+    if (status !== "permission" && status !== "working" && status !== "monitoring") return;
+    updatedAt = validTime(row.lastActivityAt) ? row.lastActivityAt : 0;
+    panes.push({
+      kind: "title",
+      status: status === "monitoring" ? "working" : status,
+      worktreeLastActivityAt: updatedAt,
+    });
+  }
+  return { ...resolveAttention(panes, now), updatedAt };
+}
+
+function sidebarFacts(rows, parents, order) {
   const now = Date.now();
   const sorted = [];
+  const attention = new Map();
+  let live = false;
   for (const [id, row] of rows) {
     if (!row) continue;
+    const signal = workspaceAttention(row, now);
+    if (signal) attention.set(id, signal);
+    if (signal?.cls < 5 || row.hasAttachedPty === true) live = true;
     sorted.push({
       id,
       label: sortLabel(row),
@@ -158,10 +203,12 @@ function sidebarRanks(rows, parents, order) {
       manual: manualRank(row),
       recent: recentActivityWithCreateGrace(
         Number.isFinite(row.lastActivityAt) ? row.lastActivityAt : 0,
-        row.createdAt,
+        validTime(row.createdAt) ? row.createdAt : undefined,
         now,
       ),
-      smart: Number.isFinite(row.sortOrder) ? row.sortOrder : 0,
+      saved: Number.isFinite(row.sortOrder) ? row.sortOrder : 0,
+      cls: signal?.cls ?? 5,
+      at: signal?.attentionTimestamp ?? 0,
     });
   }
   const reads = {
@@ -170,7 +217,8 @@ function sidebarRanks(rows, parents, order) {
     identity: (w) => w.key,
     manualRank: (w) => w.manual,
     recentActivity: (w) => w.recent,
-    compareSmart: (a, b) => b.smart - a.smart,
+    compareSmart: (a, b) =>
+      live ? a.cls - b.cls || b.at - a.at || b.recent - a.recent : b.saved - a.saved,
   };
   sorted.sort(buildWorkspaceRowComparator("name", reads));
   const needsLabels =
@@ -180,9 +228,9 @@ function sidebarRanks(rows, parents, order) {
         w.label !== locationLabel(rows.get(w.id).displayName) ||
         w.label.normalize("NFC") === sorted[i - 1]?.label.normalize("NFC"),
     );
-  if (!needsLabels) return {};
+  if (!needsLabels) return { attention };
   const labels = new Map(sorted.map(({ id }, index) => [id, index]));
-  if (!order) return { labels };
+  if (!order) return { attention, labels };
   if (order !== "name") sorted.sort(buildWorkspaceRowComparator(order, reads));
   // A child brings its whole path forward. Only siblings compare ranks.
   const ranks = new Map();
@@ -193,7 +241,7 @@ function sidebarRanks(rows, parents, order) {
       id = order === "manual" ? undefined : parents.get(id);
     }
   }
-  return { labels, ranks };
+  return { attention, labels, ranks };
 }
 
 function project(data, preferences) {
@@ -231,7 +279,7 @@ function project(data, preferences) {
   }
   removeCycles(parents);
   const view = sidebarView(preferences);
-  const { labels, ranks } = sidebarRanks(rows, parents, view?.sortBy);
+  const { attention, labels, ranks } = sidebarFacts(rows, parents, view?.sortBy);
   const statusFor = workspaceGroups(preferences?.workspaceStatuses);
 
   const worktrees = [];
@@ -248,6 +296,7 @@ function project(data, preferences) {
     const parentWorkspaceId = parents.get(workspaceId);
     const nativeKey = row.hostId ? row.hostId + "|" + row.worktreeId : row.worktreeId;
     const rank = manualRank(row);
+    const signal = attention.get(workspaceId);
     const statusGroup = statusFor(row.workspaceStatus);
     const prGroup = reviewGroup(row.linkedPR?.state);
     const sleeping =
@@ -271,9 +320,10 @@ function project(data, preferences) {
       ...(projects.has(repo) ? { projectRank: projects.get(repo) } : {}),
       ...(ranks ? { sidebarRank: ranks.get(workspaceId) } : {}),
       ...(labels ? { labelRank: labels.get(workspaceId) } : {}),
+      ...(signal ? { attention: signal } : {}),
       ...(statusGroup ? { statusGroup } : {}),
       ...(prGroup ? { prGroup } : {}),
-      ...(Number.isFinite(row.createdAt) ? { createdAt: row.createdAt } : {}),
+      ...(validTime(row.createdAt) ? { createdAt: row.createdAt } : {}),
       ...(Number.isFinite(row.manualOrder) ? { manualOrder: row.manualOrder } : {}),
       ...(view?.sortBy === "manual" && rank !== null ? { manualRank: rank } : {}),
       ...(Number.isFinite(row.sortOrder) ? { sortOrder: row.sortOrder } : {}),
