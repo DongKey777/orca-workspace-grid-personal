@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 e328f2c5887ecffb80218b8318ef99d0ff2404d0ab1e727abf67df001bc41e22
-// Payload SHA-256 99caade99b31aef19659eb85daa5abf1b21e08a4a51541678223ba99ce15ed6a
+// Sources SHA-256 612cbe98e50f832b12673a46f98cbb85f946f528d7471ed56e4dcfde9922863b
+// Payload SHA-256 f0bfd4f4cb365ffbda3847aad98dee7532247b99ba4e5be3dd43e2742a0ecc89
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1763,8 +1763,8 @@ function checkImage(file, type) {
   if (checked) return checked;
   const result = file.slice(0, RASTER_IMAGE_PREVIEW_HEADER_MAX_BYTES).arrayBuffer().then((buffer) => {
     const bytes = new Uint8Array(buffer);
-    const valid3 = assertRasterImagePreviewWithinLimits(bytes, type);
-    const signature = valid3 && imageType(file) && detectImageFileSignature(bytes);
+    const valid4 = assertRasterImagePreviewWithinLimits(bytes, type);
+    const signature = valid4 && imageType(file) && detectImageFileSignature(bytes);
     if (!signature || signature.mimeType === type) return { mimeType: type, name: file.name };
     const name2 = file.name.slice(0, file.name.lastIndexOf(".") + 1) + signature.extension;
     return { mimeType: signature.mimeType, name: sanitizeAgentSessionAttachmentName(name2) };
@@ -2093,9 +2093,9 @@ function fileMenu(event, anchor, options) {
     menu.append(head);
     const add = (title2, destination, keys2) => {
       const button2 = action(title2, () => {
-        const valid3 = current();
+        const valid4 = current();
         close(true);
-        if (valid3) options.open(destination);
+        if (valid4) options.open(destination);
       });
       button2.dataset.destination = destination;
       if (destination === "finder" || destination === "system" && options.html)
@@ -3506,8 +3506,8 @@ function readTabs(raw) {
   if (typeof raw !== "string" || raw.length > 16384) return;
   try {
     const { version, groups } = JSON.parse(raw);
-    const valid3 = (group2) => Array.isArray(group2) && group2.every(isChatId);
-    if (version === 1 && Array.isArray(groups) && groups.every(valid3)) return groups;
+    const valid4 = (group2) => Array.isArray(group2) && group2.every(isChatId);
+    if (version === 1 && Array.isArray(groups) && groups.every(valid4)) return groups;
   } catch {
   }
 }
@@ -3988,7 +3988,7 @@ function slashMatch(text, agent, catalog) {
 function refused(note) {
   return { accepted: false, note };
 }
-function createSlash(input, reveal, showModel, refresh, settings2, change) {
+function createSlash(input, reveal, showModel, refresh, settings3, change) {
   const life = new AbortController();
   const { signal } = life;
   async function original(name2, canRun) {
@@ -4045,7 +4045,7 @@ function createSlash(input, reveal, showModel, refresh, settings2, change) {
     pending = true;
     try {
       if (name2 === "model" || name2 === "effort") {
-        const data = await settings2(signal, !!argument);
+        const data = await settings3(signal, !!argument);
         if (signal.aborted || !canRun()) return { accepted: false };
         if (!data) return await original(name2, canRun);
         if (!argument) {
@@ -8406,15 +8406,15 @@ function createQuestions(current, send, refresh, session = () => null) {
   }
   function paint() {
     if (!prompt || node.hidden) return;
-    const { index, choices } = form;
-    const q = prompt.questions[index], choice = choices[index];
-    const last = index === choices.length - 1;
-    const skip = prompt.kind === "async" && !answered(index) && (!last || !choices.some((_, i) => answered(i)));
+    const { index, choices: choices2 } = form;
+    const q = prompt.questions[index], choice = choices2[index];
+    const last = index === choices2.length - 1;
+    const skip = prompt.kind === "async" && !answered(index) && (!last || !choices2.some((_, i) => answered(i)));
     const missing = prompt.kind === "blocking" && prompt.questions.some((item, i) => !item.skippable && i !== index && !answered(i));
     confirm.textContent = prompt.pending ? "전달 확인 중…" : busy ? "전송 중…" : skip ? "건너뛰기" : last && !missing ? "제출" : "다음";
     confirm.classList.toggle("skip", skip);
     const required = prompt.kind === "blocking" && !q.skippable;
-    confirm.disabled = blocked() || required && !answered(index) || last && !skip && !choices.some((_, i) => answered(i));
+    confirm.disabled = blocked() || required && !answered(index) || last && !skip && !choices2.some((_, i) => answered(i));
     field.disabled = blocked();
     attachments?.setDisabled(blocked());
     node.setAttribute("aria-busy", String(busy || !!prompt.pending));
@@ -8933,9 +8933,9 @@ function popupMenu(anchor, label2) {
     }
     if (!dialog.classList.contains("renaming") && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
-      const choices = Array.from(dialog.querySelectorAll("button"));
-      const i = choices.indexOf(document.activeElement);
-      choices[(i + (e.key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length]?.focus();
+      const choices2 = Array.from(dialog.querySelectorAll("button"));
+      const i = choices2.indexOf(document.activeElement);
+      choices2[(i + (e.key === "ArrowUp" ? -1 : 1) + choices2.length) % choices2.length]?.focus();
     }
   });
   function open() {
@@ -12293,11 +12293,11 @@ import pickerStyles from "./native-picker-style.mjs";
 
 // editor/picker-data.ts
 import { unlistedModelLabel } from "./native-picker.mjs";
-function descriptors(settings2, writable, catalog) {
-  const { model, fallbackModel, effort, speed, models } = settings2;
+function descriptors(settings3, writable, catalog) {
+  const { model, fallbackModel, effort, speed, models } = settings3;
   const active3 = models.find((row) => row.id === (fallbackModel || model));
   const shown = fallbackModel || model;
-  const placeholder = shown && (catalog?.models?.find((row) => row.id === shown)?.label ?? unlistedModelLabel(settings2.agent, shown));
+  const placeholder = shown && (catalog?.models?.find((row) => row.id === shown)?.label ?? unlistedModelLabel(settings3.agent, shown));
   const base = { settable: writable, transport: "agent-session" };
   const rows = [
     {
@@ -12335,8 +12335,8 @@ function descriptors(settings2, writable, catalog) {
     });
   return rows;
 }
-function activeCatalog(settings2) {
-  const { models, model, speed } = settings2;
+function activeCatalog(settings3) {
+  const { models, model, speed } = settings3;
   if (!models.length && model) {
     return {
       origin: "live-session",
@@ -12344,7 +12344,7 @@ function activeCatalog(settings2) {
       models: [
         {
           id: model,
-          label: unlistedModelLabel(settings2.agent, model),
+          label: unlistedModelLabel(settings3.agent, model),
           efforts: [],
           isDefault: false,
           hidden: true
@@ -12363,17 +12363,17 @@ function activeCatalog(settings2) {
     }))
   };
 }
-function pickerEntry(row, settings2, loaded, state) {
-  const current = row.agent === settings2.agent;
+function pickerEntry(row, settings3, loaded, state) {
+  const current = row.agent === settings3.agent;
   const fresh = loaded?.catalog;
-  const catalog = current && !fresh?.models?.length && !fresh?.unavailable ? activeCatalog(settings2) : fresh ?? { origin: "unknown" };
+  const catalog = current && !fresh?.models?.length && !fresh?.unavailable ? activeCatalog(settings3) : fresh ?? { origin: "unknown" };
   return {
     ...row,
     rows: [{ agent: row.agent, kind: "chat" }],
     surfaces: ["chat"],
     defaultSurface: "chat",
     terminal: {},
-    structured: current ? { ...loaded?.structured, model: settings2.model } : loaded?.structured ?? {},
+    structured: current ? { ...loaded?.structured, model: settings3.model } : loaded?.structured ?? {},
     catalog,
     coherentCatalog: true,
     catalogRead: state ?? (catalog.origin === "unknown" ? "pending" : "settled")
@@ -12404,8 +12404,8 @@ function createModelPicker(actions2) {
   }
   function render() {
     if (!current) return picker2.update(void 0);
-    const { id, scope, settings: settings2, working, writable, pick, queuedAgent } = current;
-    const active3 = settings2.agent;
+    const { id, scope, settings: settings3, working, writable, pick, queuedAgent } = current;
+    const active3 = settings3.agent;
     const rows = [...agents.values()];
     for (const agent of [active3, pick?.agent]) {
       if (agent && !agents.has(agent)) rows.push({ row: { agent, label: agent } });
@@ -12413,9 +12413,9 @@ function createModelPicker(actions2) {
     picker2.update({
       session: JSON.stringify([id, scope, active3]),
       activeAgent: active3,
-      version: settings2.version,
-      snapshot: descriptors(settings2, writable, agents.get(active3)?.reply?.catalog),
-      entries: agentSwitch === false && !pick ? void 0 : rows.map(({ row, reply, state }) => pickerEntry(row, settings2, reply, state)),
+      version: settings3.version,
+      snapshot: descriptors(settings3, writable, agents.get(active3)?.reply?.catalog),
+      entries: agentSwitch === false && !pick ? void 0 : rows.map(({ row, reply, state }) => pickerEntry(row, settings3, reply, state)),
       switching: !writable || applying,
       isWorking: working,
       pendingSwitch: pick && { agent: pick.agent, ...pick.options },
@@ -12425,7 +12425,7 @@ function createModelPicker(actions2) {
   }
   async function load5(item, fresh, selectedModel) {
     if (!current || !open) return;
-    const { id, settings: settings2 } = current;
+    const { id, settings: settings3 } = current;
     const { agent } = item.row;
     item.request?.abort();
     item.request = new AbortController();
@@ -12448,7 +12448,7 @@ function createModelPicker(actions2) {
           { signal }
         );
         if (signal.aborted) return;
-        if (!("catalog" in result) || result.agent !== agent || result.activeAgent !== settings2.agent)
+        if (!("catalog" in result) || result.agent !== agent || result.activeAgent !== settings3.agent)
           throw Error("stale agent");
         if (result.catalog.listingInProgress && !result.catalog.models?.length) continue;
         item.reply = result;
@@ -12487,9 +12487,9 @@ function createModelPicker(actions2) {
     close();
     open = new AbortController();
     const { signal } = open;
-    const { id, settings: settings2 } = current;
-    const active3 = settings2.agent;
-    if (!settings2.models.length) void actions2.load(signal).catch(() => {
+    const { id, settings: settings3 } = current;
+    const active3 = settings3.agent;
+    if (!settings3.models.length) void actions2.load(signal).catch(() => {
     });
     try {
       await requestSlot();
@@ -12891,7 +12891,9 @@ function isGridShortcut(event) {
 function registerGridShortcut(onError) {
   let pending = false;
   onShortcut(
-    (event) => event.defaultPrevented || !isGridShortcut(event) || document.hidden || document.querySelector("dialog[open],.picker,.layout-menu,.session-options,.file-menu") ? void 0 : event,
+    (event) => event.defaultPrevented || !isGridShortcut(event) || document.hidden || document.querySelector(
+      "dialog[open],.picker,.layout-menu,.session-options,.file-menu,.session-order-menu:popover-open,[data-reordering]"
+    ) ? void 0 : event,
     async ({ repeat }) => {
       if (repeat || pending) return;
       pending = true;
@@ -13155,7 +13157,7 @@ function sameTreeRows(before, after, searchByState = false) {
   const next = [];
   for (let i = 0; i < before.length; i++) {
     const a = before[i], b = after[i];
-    if (a.key !== b.key || a.name !== b.name || a.current !== b.current || a.children.length !== b.children.length)
+    if (a.key !== b.key || a.ungrouped !== b.ungrouped || a.name !== b.name || a.current !== b.current || a.children.length !== b.children.length)
       return false;
     old.push(...a.children);
     next.push(...b.children);
@@ -13176,10 +13178,10 @@ function sameTreeRows(before, after, searchByState = false) {
 }
 function updateAges(ages, worktrees2) {
   for (const info of worktrees2) {
-    const node = ages.get(info.workspaceId);
-    if (!node || !info.lastActivityAt) continue;
+    const nodes = ages.get(info.workspaceId);
+    if (!nodes || !info.lastActivityAt) continue;
     const time2 = ago(info.lastActivityAt);
-    if (node.textContent !== time2) node.textContent = time2;
+    for (const node of nodes) if (node.textContent !== time2) node.textContent = time2;
   }
 }
 function terms(value) {
@@ -13237,7 +13239,13 @@ function projectLines(project, query, text, folded) {
     return true;
   });
 }
-function projectMark(name2) {
+function projectMark({ key: key2, name: name2 }) {
+  if (key2 === "working:") {
+    const active3 = icon("activity");
+    active3.classList.add("lineage-working");
+    return active3;
+  }
+  if (key2 === "pinned:") return glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z");
   const mark = element("span", "lineage-mark");
   mark.ariaHidden = "true";
   mark.dataset.mark = suggestRepoMonogram(name2);
@@ -13302,7 +13310,9 @@ function workspaceCard(line2, folded, toggle, surface, ages) {
   }
   if (info?.lastActivityAt) {
     const age = element("span", "lineage-age", ago(info.lastActivityAt));
-    ages.set(info.workspaceId, age);
+    const nodes = ages.get(info.workspaceId);
+    if (nodes) nodes.push(age);
+    else ages.set(info.workspaceId, [age]);
     details.append(age);
   }
   if (interactive) {
@@ -13342,6 +13352,8 @@ function workspaceCard(line2, folded, toggle, surface, ages) {
 }
 var lineageCss = `
 .picker-list,.rail-list{container-type:inline-size}
+.lineage-other{border-top:1px solid var(--line);margin:6px 6px 0;padding:7px 4px 3px;color:var(--muted);font-size:11px;font-weight:550}
+.lineage-working{color:var(--success)}
 .lineage-mark{flex:none;display:grid;place-items:center;width:16px;height:16px;background:light-dark(#f6dccb,#593824);color:light-dark(#6b3008,#f7d4b7);font:650 10px/1 var(--app-font);border-radius:4px;overflow:hidden}
 .lineage-mark::before{content:attr(data-mark)}
 .lineage-row{--offset:0px;position:relative;letter-spacing:.01rem;color:var(--tree-fg)}
@@ -13385,6 +13397,829 @@ import {
   agentStatusLabel,
   formatAgentTypeLabel
 } from "./native-picker.mjs";
+
+// editor/manual-order.ts
+import { moveWorktreeIdsWithinGroup } from "./native-commands.mjs";
+var budgets = { projects: 32 * 1024, workspaces: 112 * 1024, chats: 108 * 1024 };
+var kinds = Object.keys(budgets);
+var hash = /^[a-f0-9]{24}$/;
+function valid2(kind, id) {
+  return typeof id === "string" && (kind === "chats" ? /^[A-Za-z0-9_-]{8,128}$/.test(id) && !id.startsWith("term_") : hash.test(id));
+}
+function manualId(kind, row) {
+  if ("id" in row) return kind === "chats" && valid2(kind, row.id) ? row.id : void 0;
+  if (row.kind === "project")
+    return kind === "projects" ? /^\["([a-f0-9]{24})"\]$/.exec(row.key)?.[1] : void 0;
+  const id = row.info?.workspaceId ?? row.children[0]?.workspaceId;
+  return kind === "workspaces" && valid2(kind, id) ? id : void 0;
+}
+var cost = (id) => id.length + 5;
+function canOrder(kind, ids) {
+  if (!Array.isArray(ids) || ids.length < 2) return false;
+  let room = budgets[kind];
+  const seen = /* @__PURE__ */ new Set();
+  for (const id of ids) {
+    if (!valid2(kind, id) || seen.has(id)) return false;
+    room -= cost(id);
+    if (room < 0) return false;
+    seen.add(id);
+  }
+  return true;
+}
+function readManualOrder(value) {
+  if (!value || typeof value !== "object") return;
+  const result = {};
+  for (const kind of kinds) {
+    const ids = value[kind];
+    if (canOrder(kind, ids)) result[kind] = ids;
+  }
+  return Object.keys(result).length ? result : void 0;
+}
+function sameIds(a, b) {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+function sameManualOrder(a, b) {
+  return a === b || kinds.every((kind) => sameIds(a?.[kind] ?? [], b?.[kind] ?? []));
+}
+function replaceSlots(previous, next, keys2) {
+  let slot = 0;
+  const merged = previous.map((id) => keys2.has(id) ? next[slot++] : id);
+  merged.push(...next.slice(slot));
+  return merged;
+}
+function moveInList(order, kind, keys2, from, dropIndex, siblings = keys2) {
+  if (!Number.isInteger(dropIndex) || dropIndex < 0 || dropIndex > keys2.length || !canOrder(kind, siblings) || !keys2.includes(from))
+    return order;
+  const visible2 = new Set(keys2);
+  if (siblings !== keys2 && !sameIds(
+    keys2,
+    siblings.filter((id) => visible2.has(id))
+  ))
+    return order;
+  const moved = moveWorktreeIdsWithinGroup(keys2, [from], dropIndex);
+  if (sameIds(keys2, moved)) return order;
+  const group2 = siblings.length === keys2.length ? moved : replaceSlots(siblings, moved, visible2);
+  const saved = order.manual?.[kind] ?? [];
+  const scope = new Set(group2);
+  const merged = replaceSlots(saved, group2, scope);
+  let excess = merged.reduce((total2, id) => total2 + cost(id), 0) - budgets[kind];
+  const kept = excess <= 0 ? merged : merged.filter((id) => {
+    if (excess <= 0 || scope.has(id)) return true;
+    excess -= cost(id);
+    return false;
+  });
+  const mode = kind === "projects" ? "projectOrderBy" : "sortBy";
+  return { ...order, [mode]: "manual", manual: { ...order.manual, [kind]: kept } };
+}
+
+// editor/session-preference.ts
+var orderKey = "grid.sessions.order.v1";
+var followOrca = {
+  sortBy: "orca",
+  groupBy: "orca",
+  projectOrderBy: "orca",
+  workingFirst: false
+};
+var initialSettings = { order: followOrca, view: {} };
+function readSessionOrder(raw) {
+  if (typeof raw !== "string" || raw.length > 256 * 1024) return followOrca;
+  try {
+    const value = JSON.parse(raw);
+    const { sortBy, groupBy, projectOrderBy, workingFirst } = value;
+    const manual = readManualOrder(value.manual);
+    return {
+      sortBy: ["name", "smart", "recent", "repo", "manual"].includes(sortBy) ? sortBy : "orca",
+      groupBy: ["none", "workspace-status", "pr-status", "repo"].includes(groupBy) ? groupBy : "orca",
+      projectOrderBy: ["manual", "recent"].includes(projectOrderBy) ? projectOrderBy : "orca",
+      workingFirst: workingFirst === true,
+      ...manual ? { manual } : {}
+    };
+  } catch {
+    return followOrca;
+  }
+}
+function sessionPreference(store2, render, failed, budget = frameBudget) {
+  let order = followOrca;
+  let version = 0;
+  let saving2 = false;
+  let pendingRead = false;
+  let synced = false;
+  let disposed = false;
+  function apply(next) {
+    if (next.sortBy === order.sortBy && next.groupBy === order.groupBy && next.projectOrderBy === order.projectOrderBy && next.workingFirst === order.workingFirst && sameManualOrder(next.manual, order.manual))
+      return false;
+    order = next;
+    render(next);
+    return true;
+  }
+  async function refresh() {
+    const token = ++version;
+    try {
+      const raw = await readWithRetry(() => {
+        budget.spend();
+        return store2.get(orderKey);
+      });
+      if (!disposed && version === token) {
+        synced = true;
+        apply(readSessionOrder(raw));
+      }
+    } catch {
+    }
+  }
+  async function save() {
+    saving2 = true;
+    for (; ; ) {
+      const current = order;
+      const encoded = JSON.stringify(current);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          budget.spend();
+          await store2.set(orderKey, encoded);
+          synced = current === order;
+          break;
+        } catch (error) {
+          if (current !== order) break;
+          const wait = retryAfter(error);
+          if (wait === void 0 || attempt >= 2) {
+            if (!disposed) failed();
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, wait || 500));
+          if (current !== order) break;
+        }
+      }
+      if (current === order) break;
+    }
+    saving2 = false;
+    if (!disposed && synced && pendingRead) void refresh();
+    pendingRead = false;
+  }
+  const watcher = store2.onDidChange(({ key: key2 }) => {
+    if (key2 !== orderKey) return;
+    if (saving2) pendingRead = true;
+    else void refresh();
+  });
+  void refresh();
+  return {
+    change(next) {
+      if (disposed || !apply(next) && (synced || saving2)) return;
+      synced = false;
+      version++;
+      if (!saving2) void save();
+    },
+    dispose() {
+      disposed = true;
+      watcher.dispose();
+    }
+  };
+}
+
+// editor/session-order-menu.ts
+var sorts = {
+  name: "이름",
+  smart: "에이전트 활동",
+  recent: "최근",
+  repo: "프로젝트",
+  manual: "수동"
+};
+function choices(label2, names, select2, segmented = false) {
+  const node = element("div", "order-group");
+  node.role = "group";
+  node.ariaLabel = label2;
+  const title2 = element("div", "order-heading", label2);
+  const source = element("span", "", "Orca 설정");
+  title2.append(source);
+  const list = element("div", segmented ? "order-segments" : "order-list");
+  const items = Object.keys(names).map((value) => {
+    const item = button(names[value], "");
+    item.role = "menuitemradio";
+    item.tabIndex = -1;
+    if (!segmented) item.prepend(glyph("M4 12l5 5L20 6"));
+    if (value === "smart") item.title = "주의가 필요한 에이전트, 가장 최근 활동 순입니다.";
+    if (value === "recent" && segmented) item.title = "가장 최근의 워크스페이스 활동";
+    if (value === "manual")
+      item.title = segmented ? "프로젝트를 끌거나 ⌥⇧↑↓로 옮기세요. 순서는 Grid에만 저장돼요." : "같은 그룹 안에서 워크스페이스나 채팅을 끌거나 ⌥⇧↑↓로 옮기세요.";
+    item.onclick = () => select2(value);
+    list.append(item);
+    return { item, value };
+  });
+  node.append(title2, list);
+  return {
+    node,
+    update(selected, inherited) {
+      if (source.hidden !== !inherited) source.hidden = !inherited;
+      for (const { item, value } of items) {
+        const checked = String(value === selected);
+        if (item.ariaChecked !== checked) item.ariaChecked = checked;
+      }
+    }
+  };
+}
+function sessionOrderMenu(order, view, change, variant) {
+  const node = element("div", "session-order");
+  const trigger = button("", "session-order-button");
+  const current = element("span");
+  trigger.append(glyph("M4 6h9M4 12h6M4 18h3M17 4v16m-4-4 4 4 4-4"), current);
+  trigger.ariaHasPopup = "menu";
+  trigger.ariaExpanded = "false";
+  const menu = element("div", "session-order-menu");
+  menu.popover = "auto";
+  menu.role = "menu";
+  menu.ariaLabel = "세션 정렬";
+  trigger.popoverTargetElement = menu;
+  node.append(trigger, menu);
+  function apply(patch) {
+    update({ ...order, ...patch }, view);
+    change(order);
+  }
+  const working = button("작업 중 먼저", "order-working");
+  working.title = "작업 중인 채팅을 목록 맨 위에 모아 봐요.";
+  working.prepend(icon("activity"));
+  working.append(element("span", "order-switch"));
+  working.role = "menuitemcheckbox";
+  working.tabIndex = -1;
+  working.onclick = () => apply({ workingFirst: !order.workingFirst });
+  const sort = choices("정렬 기준", sorts, (sortBy) => apply({ sortBy }));
+  const group2 = choices(
+    "그룹화 기준",
+    { none: "없음", "workspace-status": "상태", "pr-status": "PR", repo: "프로젝트" },
+    (groupBy) => apply({ groupBy }),
+    true
+  );
+  const projects = choices(
+    "프로젝트 순서",
+    { manual: "수동", recent: "최근" },
+    (projectOrderBy) => apply({ projectOrderBy }),
+    true
+  );
+  const reset = button("Orca 설정 따르기", "order-reset");
+  reset.prepend(icon("sync"));
+  reset.append(glyph("M4 12l5 5L20 6"));
+  reset.role = "menuitem";
+  reset.tabIndex = -1;
+  reset.title = "Grid에서 바꾼 순서를 지우고 Orca의 정렬 설정을 따라요.";
+  reset.onclick = () => {
+    update(followOrca, view);
+    change(followOrca);
+  };
+  menu.append(working, sort.node, group2.node, projects.node, reset);
+  function update(next, sidebar) {
+    order = next;
+    view = sidebar;
+    const by = order.sortBy === "orca" ? view.sortBy ?? "recent" : order.sortBy;
+    const groups = order.groupBy === "orca" ? view.groupBy ?? "repo" : order.groupBy;
+    const projectOrder = order.projectOrderBy === "orca" ? view.projectOrderBy ?? "manual" : order.projectOrderBy;
+    sort.update(by, order.sortBy === "orca");
+    group2.update(groups, order.groupBy === "orca");
+    projects.update(projectOrder, order.projectOrderBy === "orca");
+    if (groups !== "repo" && projects.node.contains(document.activeElement))
+      group2.node.querySelector('[aria-checked="true"]')?.focus();
+    projects.node.hidden = groups !== "repo";
+    working.ariaChecked = String(order.workingFirst);
+    reset.ariaCurrent = String(
+      order.sortBy === "orca" && order.groupBy === "orca" && order.projectOrderBy === "orca" && !order.workingFirst
+    );
+    const caption = variant === "rail" && by === "smart" ? "활동" : sorts[by];
+    if (current.textContent !== caption) current.textContent = caption;
+    trigger.classList.toggle("working-first", order.workingFirst);
+    trigger.title = [
+      "정렬 기준",
+      sorts[by],
+      order.sortBy === "orca" && "Orca 설정",
+      order.workingFirst && "작업 중 먼저"
+    ].filter(Boolean).join(" · ");
+    trigger.ariaLabel = trigger.title;
+  }
+  update(order, view);
+  const isOpen = () => menu.matches(":popover-open");
+  function close() {
+    if (isOpen()) menu.hidePopover();
+  }
+  function open(first) {
+    menu.showPopover({ source: trigger });
+    first.focus();
+  }
+  menu.onbeforetoggle = (event) => {
+    trigger.ariaExpanded = String(event.newState === "open");
+  };
+  trigger.onclick = (event) => {
+    event.preventDefault();
+    if (isOpen()) close();
+    else open(working);
+  };
+  node.onpointerdown = node.onclick = (event) => event.stopPropagation();
+  menu.onmousedown = (event) => {
+    if (!event.target.closest("button")) event.preventDefault();
+  };
+  node.addEventListener("focusout", (event) => {
+    if (event.relatedTarget instanceof Node && !node.contains(event.relatedTarget)) close();
+  });
+  node.onkeydown = (event) => {
+    const key2 = event.key;
+    if (key2 === "Escape" && !isOpen() && !event.repeat) return;
+    event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229) return;
+    if (key2 === "Escape" || key2 === "Tab" && isOpen()) {
+      if (key2 === "Escape") event.preventDefault();
+      close();
+      trigger.focus({ preventScroll: true });
+      return;
+    }
+    const modified = event.metaKey || event.altKey || event.ctrlKey || event.shiftKey;
+    if (key2 === "Enter" || key2 === " ") {
+      if (modified || event.repeat) event.preventDefault();
+      return;
+    }
+    if (modified) return;
+    const forward = key2 === "ArrowDown" || key2 === "ArrowRight";
+    const back = key2 === "ArrowUp" || key2 === "ArrowLeft";
+    if (!forward && !back && key2 !== "Home" && key2 !== "End") return;
+    event.preventDefault();
+    if (!isOpen()) return open(back || key2 === "End" ? reset : working);
+    if (key2 === "Home") return working.focus();
+    if (key2 === "End") return reset.focus();
+    const items = Array.from(menu.querySelectorAll("button")).filter((b) => !b.closest("[hidden]"));
+    const index = items.indexOf(event.target);
+    items[(index + (forward ? 1 : -1) + items.length) % items.length].focus();
+  };
+  function dispose() {
+    close();
+    node.remove();
+  }
+  return { node, update, close, dispose };
+}
+var sessionOrderCss = `
+.session-order{display:flex;flex:none}
+.session-order-button{height:25px;padding:3px 5px;gap:4px;font:500 12px/1 var(--app-font);color:var(--muted)}
+.session-order-button[aria-expanded=true]{background:var(--hover);color:var(--fg)}
+.session-order-button.working-first svg,.order-working[aria-checked=true] svg{color:var(--success)}
+@media(max-width:260px){.picker-search .session-order-button span{display:none}}
+.session-order-menu{--width:min(232px,100vw - 12px);position:fixed;inset:auto;position-area:bottom span-all;position-try-order:most-height;position-try-fallbacks:flip-block;left:clamp(6px,anchor(right) - var(--width),100vw - var(--width) - 6px);width:var(--width);max-height:calc(100% - 10px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:4px 0;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001;font:13px/1.4 var(--app-font)}
+.session-order-menu button{width:100%;height:28px;justify-content:flex-start;gap:8px}
+.order-switch{margin-left:auto;padding:2px;width:26px;flex:none;border-radius:8px;background:color-mix(in srgb,var(--fg) 48%,transparent)}
+.order-switch::after{content:"";display:block;width:12px;height:12px;border-radius:50%;background:var(--bg);box-shadow:0 1px 2px #0002}
+.order-working[aria-checked=true] .order-switch{background:var(--success)}
+.order-working[aria-checked=true] .order-switch::after{margin-left:auto}
+.order-group,.order-reset{margin-top:5px;border-top:1px solid var(--line)}
+.order-heading{display:flex;justify-content:space-between;padding:7px 7px 4px;color:var(--muted);font-size:11px;font-weight:500}
+.order-list [aria-checked=false] svg,.order-reset[aria-current=false] svg:last-child{visibility:hidden}
+.order-list [aria-checked=true]{font-weight:600}
+.order-segments{display:flex;gap:2px;padding:2px;background:color-mix(in srgb,var(--fg) 7%,transparent);border-radius:7px}
+.order-segments button{height:24px;flex:1 0 auto;width:auto;justify-content:center;padding:0 5px;border-radius:5px;color:var(--muted);font-size:12px}
+.order-segments button[aria-checked=true]{background:var(--bg);color:var(--fg);font-weight:600;box-shadow:0 1px 3px #0002}
+.order-reset{color:var(--muted);font-size:12px;border-top-left-radius:0;border-top-right-radius:0}
+.order-reset svg:last-child{margin-left:auto}
+@media(max-width:220px){.session-order-menu button{gap:4px;padding-inline:3px}.order-segments button{font-size:11px}}
+`;
+
+// editor/session-reorder.ts
+function manualList(list, change, notify) {
+  const handles = /* @__PURE__ */ new Map();
+  const groups = /* @__PURE__ */ new Map();
+  let order;
+  let cancelPress;
+  let ignoreClick = false;
+  function start2(next) {
+    cancelPress?.();
+    for (const element2 of handles.keys()) {
+      delete element2.dataset.reorder;
+      element2.removeAttribute("aria-keyshortcuts");
+    }
+    handles.clear();
+    groups.clear();
+    order = next;
+  }
+  function add(element2, kind, row, siblings) {
+    if ((kind === "projects" ? order.projectOrderBy : order.sortBy) !== "manual") return;
+    const id = manualId(kind, row);
+    if (!id) return;
+    let group2 = groups.get(siblings);
+    if (!group2) {
+      group2 = { fixed: [], rest: [] };
+      groups.set(siblings, group2);
+    }
+    const peers = kind === "chats" && pinned.has(id) ? group2.fixed : group2.rest;
+    const handle = { element: element2, id, kind, peers, siblings };
+    peers.push(handle);
+    function enable(item) {
+      handles.set(item.element, item);
+      item.element.dataset.reorder = kind;
+      item.element.setAttribute("aria-keyshortcuts", "Alt+Shift+ArrowUp Alt+Shift+ArrowDown");
+    }
+    if (peers.length === 2) enable(peers[0]);
+    if (peers.length > 1) enable(handle);
+  }
+  function move(source, target) {
+    const { kind, peers, id } = source;
+    const to = peers.indexOf(target);
+    const index = to + Number(to > peers.indexOf(source));
+    const visible2 = peers.map((row) => row.id);
+    const all = source.siblings.flatMap((item) => {
+      const key2 = manualId(kind, item);
+      if (!key2 || kind === "chats" && pinned.has(key2) !== pinned.has(id)) return [];
+      return [key2];
+    });
+    if (!canOrder(kind, all))
+      return notify("이 그룹은 항목이 너무 많거나 구분할 수 없어 수동 순서를 저장할 수 없어요.");
+    const next = moveInList(order, kind, visible2, id, index, all);
+    if (next !== order) change(next);
+  }
+  function keydown(e, row) {
+    if (!e.isTrusted || e.isComposing || e.keyCode === 229 || !e.altKey || !e.shiftKey || e.metaKey || e.ctrlKey || e.key !== "ArrowUp" && e.key !== "ArrowDown")
+      return false;
+    const source = row && handles.get(row);
+    if (!source) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    const { peers } = source;
+    const target = peers[peers.indexOf(source) + (e.key === "ArrowDown" ? 1 : -1)];
+    if (target && !e.repeat && !cancelPress) move(source, target);
+    return true;
+  }
+  list.addEventListener(
+    "click",
+    (event) => {
+      if (!ignoreClick || !event.detail) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+    true
+  );
+  list.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary) return;
+    cancelPress?.();
+    ignoreClick = false;
+    if (!event.isTrusted || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !(event.target instanceof Element))
+      return;
+    const row = event.target.closest("[data-reorder]");
+    if (!row) return;
+    const source = handles.get(row);
+    if (source) track(event, source);
+  });
+  function track(event, source) {
+    const row = source.element;
+    const { pointerId, clientX, clientY } = event;
+    const life = new AbortController();
+    const capture = { signal: life.signal, capture: true };
+    let target;
+    let scroll = 0;
+    let point = event;
+    function clearTarget() {
+      if (target) delete target.element.dataset.insert;
+      target = void 0;
+    }
+    function stop() {
+      life.abort();
+      cancelPress = void 0;
+      cancelAnimationFrame(scroll);
+      clearTarget();
+      delete list.dataset.reordering;
+      delete row.dataset.moving;
+      if (row.hasPointerCapture(pointerId)) row.releasePointerCapture(pointerId);
+    }
+    cancelPress = stop;
+    function hit() {
+      const node = document.elementFromPoint(point.clientX, point.clientY);
+      if (!node || !list.contains(node)) return;
+      const element2 = source.kind === "projects" ? node.closest(".picker-project,.rail-project")?.querySelector("[data-reorder=projects]") : source.kind === "workspaces" ? node.closest(".lineage-card")?.querySelector("[data-reorder=workspaces]") : node.closest("[data-reorder=chats]");
+      const here = element2 && handles.get(element2);
+      if (here && here !== source && here.peers === source.peers) return here;
+    }
+    function preview2() {
+      cancelAnimationFrame(scroll);
+      clearTarget();
+      const bounds = list.getBoundingClientRect();
+      const { clientX: x, clientY: y } = point;
+      if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return;
+      const step = y < bounds.top + 16 ? -9 : y > bounds.bottom - 16 ? 9 : 0;
+      if (step && (step < 0 ? list.scrollTop > 0 : list.scrollTop + list.clientHeight < list.scrollHeight)) {
+        list.scrollTop += step;
+        scroll = requestAnimationFrame(preview2);
+      }
+      target = hit();
+      if (!target) return;
+      const { peers } = target;
+      target.element.dataset.insert = peers.indexOf(source) < peers.indexOf(target) ? "after" : "before";
+    }
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerId !== pointerId) return;
+        if (!(e.buttons & 1) || !row.isConnected) return stop();
+        if (!ignoreClick) {
+          if (Math.hypot(e.clientX - clientX, e.clientY - clientY) < 5) return;
+          ignoreClick = true;
+          row.setPointerCapture(pointerId);
+          row.dataset.moving = "";
+          list.dataset.reordering = "";
+        }
+        point = e;
+        preview2();
+        e.stopPropagation();
+      },
+      capture
+    );
+    window.addEventListener(
+      "pointerup",
+      (e) => {
+        if (e.pointerId !== pointerId) return;
+        point = e;
+        const drop = target && hit() === target ? target : void 0;
+        stop();
+        if (drop) move(source, drop);
+      },
+      capture
+    );
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+        ignoreClick = true;
+        stop();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      },
+      capture
+    );
+    const lost = (e) => {
+      if (e.pointerId === pointerId) stop();
+    };
+    window.addEventListener("pointercancel", lost, capture);
+    window.addEventListener("lostpointercapture", lost, capture);
+    window.addEventListener("blur", stop, { signal: life.signal });
+    window.addEventListener("resize", stop, capture);
+    document.addEventListener("visibilitychange", stop, capture);
+  }
+  return { start: start2, add, keydown, cancel: () => cancelPress?.() };
+}
+var reorderCss = `
+:is(.picker,.session-rail) [data-reorder]{cursor:grab;user-select:none}
+[data-reorder]::before{content:"";width:7px;height:12px;flex:none;background:radial-gradient(currentColor 1px,transparent 1.2px) 0 0/4px 4px;opacity:.45}
+[data-reorder]:hover::before{opacity:.92}
+[data-reordering],[data-reordering] [data-reorder]{cursor:grabbing}
+[data-reordering] [data-moving]{opacity:.5}
+:is(.picker,.session-rail) [data-insert=before]{box-shadow:inset 0 2px var(--fg)}
+:is(.picker,.session-rail) [data-insert=after]{box-shadow:inset 0 -2px var(--fg)}
+`;
+
+// editor/session-order.ts
+import {
+  AGENT_STATUS_STALE_AFTER_MS,
+  CREATE_GRACE_MS,
+  buildWorkspaceRowComparator,
+  compareCodePoints,
+  createSidebarTextComparator,
+  recentActivityWithCreateGrace
+} from "./native-commands.mjs";
+var idle2 = { cls: 5, attentionTimestamp: 0 };
+function chatAttention(s, now) {
+  const attentionTimestamp = s.updatedAt;
+  if (s.state === "blocked" || s.state === "waiting" || s.state === "permission")
+    return { cls: 1, attentionTimestamp };
+  if ((s.state === "done" || s.state === "failed") && s.updatedAt > 0 && now - s.updatedAt <= AGENT_STATUS_STALE_AFTER_MS)
+    return { cls: 2, attentionTimestamp };
+  if (s.state === "working") return { cls: 3, attentionTimestamp };
+  if (s.state === "unverifiable") return { cls: 4, attentionTimestamp };
+  return idle2;
+}
+function observeOrder() {
+  let snapshot3 = initialSettings;
+  let source = snapshot3.view;
+  let expires = Infinity;
+  let live = false;
+  return (order, view, sessions3, worktrees2, now = Date.now()) => {
+    const mode = order.sortBy === "orca" ? view.sortBy : order.sortBy;
+    const smart = mode === "smart";
+    const refresh = now >= expires || order !== snapshot3.order || view !== source;
+    const cold = !live;
+    expires = Infinity;
+    function expireAt(time2) {
+      if (time2 > now && time2 < expires) expires = time2;
+    }
+    if (smart || mode === "recent") {
+      for (const tree of worktrees2) {
+        if (tree.createdAt !== void 0) expireAt(tree.createdAt + CREATE_GRACE_MS);
+        if (smart && tree.attention?.cls === 2)
+          expireAt(tree.attention.attentionTimestamp + AGENT_STATUS_STALE_AFTER_MS + 1);
+      }
+    }
+    if (smart) {
+      live ||= !!view.liveActivity;
+      for (const s of sessions3) {
+        live ||= chatAttention(s, now).cls < 5;
+        if (s.state === "done" || s.state === "failed")
+          expireAt(s.updatedAt + AGENT_STATUS_STALE_AFTER_MS + 1);
+      }
+    }
+    if (refresh || cold && live) {
+      source = view;
+      snapshot3 = { order, view: live ? { ...view, liveActivity: true } : view };
+    }
+    return snapshot3;
+  };
+}
+function compareAttention(a, b) {
+  return a.cls - b.cls || b.attentionTimestamp - a.attentionTimestamp;
+}
+function activity(tree, now) {
+  let latest = 0;
+  let attention = idle2;
+  for (const chat of tree.children) {
+    latest = Math.max(latest, chat.updatedAt);
+    const signal = chatAttention(chat, now);
+    if (compareAttention(signal, attention) < 0) attention = signal;
+  }
+  const known2 = tree.info?.attention;
+  if (known2 && known2.updatedAt >= latest) {
+    attention = known2.cls === 2 && now - known2.attentionTimestamp > AGENT_STATUS_STALE_AFTER_MS ? idle2 : known2;
+  }
+  const time2 = tree.info?.lastActivityAt ?? latest;
+  return {
+    time: time2,
+    attention,
+    recent: recentActivityWithCreateGrace(time2, tree.info?.createdAt, now)
+  };
+}
+var prLanes = {
+  done: ["완료", 0],
+  "in-review": ["리뷰 중", 1],
+  "in-progress": ["진행 중", 2],
+  closed: ["닫힘", 3]
+};
+function manualSlots(kind, ids, pins) {
+  const ranks = new Map(ids.map((id, i) => [id, i]));
+  return (items) => {
+    if (items.length < 2) return;
+    const positions = [];
+    const ranked = [];
+    for (const [i, item] of items.entries()) {
+      const id = manualId(kind, item);
+      if (!id) continue;
+      const rank = ranks.get(id);
+      if (rank === void 0) continue;
+      positions.push(i);
+      ranked.push({ item, rank: pins?.has(id) ? rank - ids.length : rank });
+    }
+    ranked.sort((a, b) => a.rank - b.rank);
+    for (const [i, position2] of positions.entries()) items[position2] = ranked[i].item;
+  };
+}
+function reorderProjectsInPlace(projects, current, pins, order, view, now) {
+  const sort = order.sortBy === "orca" ? view.sortBy : order.sortBy;
+  const grouping = order.groupBy === "orca" ? view.groupBy : order.groupBy;
+  const byProject = order.projectOrderBy === "orca" ? view.projectOrderBy : order.projectOrderBy;
+  if (!sort && !grouping && !byProject && !order.workingFirst) return projects;
+  const group2 = grouping ?? "repo";
+  const compareChat = order.sortBy === "orca" || order.sortBy === "manual" ? void 0 : buildWorkspaceRowComparator(order.sortBy, {
+    label: title,
+    repoLabel: (s) => s.project ?? "",
+    identity: (s) => s.id,
+    manualRank: () => null,
+    recentActivity: (s) => s.updatedAt,
+    compareSmart: (a, b) => compareAttention(chatAttention(a, now), chatAttention(b, now)) || b.updatedAt - a.updatedAt
+  });
+  const sections = /* @__PURE__ */ new Map();
+  const times = /* @__PURE__ */ new Map();
+  function section(key2, name2, rank) {
+    let found = sections.get(key2);
+    if (!found) {
+      found = { kind: "project", key: key2, name: name2, rank, current: false, children: [] };
+      if (key2 === "all:") found.ungrouped = true;
+      sections.set(key2, found);
+    }
+    return found;
+  }
+  function lane(project, info) {
+    if (group2 === "none") return section("all:", "");
+    if (group2 === "workspace-status") {
+      const status2 = info?.statusGroup ?? { id: "in-progress", label: "진행 중", rank: 1 };
+      return section("status:" + status2.id, status2.label, status2.rank);
+    }
+    if (group2 === "pr-status") {
+      const pr = info?.prGroup ?? "in-progress";
+      const [label2, rank] = prLanes[pr];
+      return section("pr:" + pr, label2, rank);
+    }
+    return section(project.key, project.name, project.rank);
+  }
+  const rows = [];
+  const projectsWithChats = /* @__PURE__ */ new Set();
+  const projectIdsWithChats = /* @__PURE__ */ new Set();
+  function add(tree, project, parent2) {
+    if (compareChat) {
+      tree.children.sort(
+        (a, b) => Number(pins.has(b.id)) - Number(pins.has(a.id)) || compareChat(a, b)
+      );
+    }
+    const source = tree.info?.project || tree.children[0]?.project || project.name;
+    const empty = !tree.children.length && !tree.branches.length;
+    const pinned2 = tree.info?.pinned && !view.pinnedInGroups;
+    if (pinned2 && parent2?.section.key !== "pinned:") parent2 = void 0;
+    const where = parent2?.section ?? (pinned2 ? section("pinned:", "고정됨") : lane(project, tree.info));
+    const split = order.workingFirst && tree.children.some((s) => s.state === "working");
+    if (split) {
+      const running = tree.children.filter((s) => s.state === "working");
+      tree.children = tree.children.filter((s) => s.state !== "working");
+      append(
+        { ...tree, key: "working:" + tree.key, children: running, branches: [] },
+        section("working:", "작업 중")
+      );
+    }
+    if (tree.children.length) {
+      projectsWithChats.add(project);
+      const id = tree.info?.projectId || tree.children[0].projectId;
+      if (id) projectIdsWithChats.add(id);
+    }
+    append(tree, where, parent2);
+    function append(item, section2, parent3) {
+      item.current = item.children.some((s) => s.id === current);
+      rows.push({
+        tree: item,
+        project,
+        section: section2,
+        parent: parent3,
+        source,
+        empty,
+        visible: !!item.children.length,
+        ...activity(item, now)
+      });
+    }
+  }
+  for (const project of projects) {
+    for (const tree of project.children) add(tree, project);
+  }
+  for (const row of rows) {
+    for (const child of row.tree.branches) add(child, row.project, row);
+    row.tree.branches = [];
+  }
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    row.visible ||= row.empty && (projectsWithChats.has(row.project) || projectIdsWithChats.has(row.tree.info?.projectId ?? ""));
+    if (!row.visible) continue;
+    const { section: section2, tree, parent: parent2, time: time2 } = row;
+    if (parent2) {
+      parent2.visible = true;
+      parent2.tree.current ||= tree.current;
+    }
+    section2.current ||= tree.current;
+    times.set(section2, Math.max(times.get(section2) ?? 0, time2));
+  }
+  if (sort) {
+    const live = view.liveActivity || rows.some((r) => r.visible && r.attention.cls < 5);
+    const allLabelsRanked = rows.every((r) => r.tree.info?.labelRank !== void 0);
+    rows.sort(
+      buildWorkspaceRowComparator(sort, {
+        label: ({ tree }) => allLabelsRanked ? "" : tree.info?.workspace || tree.children[0]?.workspace || tree.name,
+        identity: ({ tree }) => tree.info?.labelRank?.toString().padStart(10, "0") ?? tree.key,
+        repoLabel: (r) => r.source,
+        manualRank: ({ tree: { info } }) => info?.manualOrder ?? info?.manualRank ?? info?.sortOrder ?? null,
+        recentActivity: (r) => r.recent,
+        compareSmart: (a, b) => live ? compareAttention(a.attention, b.attention) || b.recent - a.recent : (b.tree.info?.sortOrder ?? 0) - (a.tree.info?.sortOrder ?? 0)
+      })
+    );
+  }
+  const placed = /* @__PURE__ */ new Set();
+  for (const item of rows) {
+    if (!item.visible) continue;
+    let row = item;
+    while (row && !placed.has(row)) {
+      placed.add(row);
+      const { tree, section: section2, parent: parent2, project, source } = row;
+      if (!parent2 && section2.key !== project.key && tree.name !== source && !tree.name.endsWith(" · " + source))
+        tree.name += " · " + source;
+      (parent2?.tree.branches ?? section2.children).push(tree);
+      if (!sort || sort === "manual") break;
+      row = row.parent;
+    }
+  }
+  const result = [...sections.values()].filter((s) => s.children.length);
+  const text = createSidebarTextComparator();
+  const priority2 = (p) => p.key === "working:" ? 0 : p.key === "pinned:" ? 1 : 2;
+  if (sort && sort !== "manual" && group2 === "repo") {
+    for (const p of result) {
+      if (priority2(p) === 2)
+        p.children.sort((a, b) => Number(!!b.info?.main) - Number(!!a.info?.main));
+    }
+  }
+  result.sort(
+    (a, b) => priority2(a) - priority2(b) || (group2 === "repo" && byProject === "recent" ? (times.get(b) ?? 0) - (times.get(a) ?? 0) : 0) || (a.rank ?? Infinity) - (b.rank ?? Infinity) || (byProject ? text(a.name, b.name) || compareCodePoints(a.key, b.key) : 0)
+  );
+  const manual = order.manual;
+  if (group2 === "repo" && order.projectOrderBy === "manual" && manual?.projects)
+    manualSlots("projects", manual.projects)(result);
+  if (order.sortBy === "manual" && manual) {
+    if (manual.workspaces) {
+      const arrange2 = manualSlots("workspaces", manual.workspaces);
+      for (const project of result) arrange2(project.children);
+      for (const { tree } of rows) arrange2(tree.branches);
+    }
+    if (manual.chats) {
+      const arrange2 = manualSlots("chats", manual.chats, pins);
+      for (const { tree } of rows) arrange2(tree.children);
+    }
+  }
+  return result;
+}
 
 // editor/session-tree.ts
 function sortSidebarChats(chats, pins) {
@@ -13504,6 +14339,10 @@ function sessionTree(sessions3, current, pins, worktrees2 = []) {
     return false;
   });
 }
+function orderedTree(sessions3, current, pins, worktrees2, order, view, now = Date.now()) {
+  const projects = sessionTree(sessions3, current, pins, worktrees2);
+  return reorderProjectsInPlace(projects, current, pins, order, view, now);
+}
 
 // editor/picker.ts
 var collapsed = branchFolds();
@@ -13562,7 +14401,7 @@ function chatRow(s, { places, current }, pick) {
   update(s);
   return { row, update };
 }
-function picker(sessions3, destination, pick, origin, partial2, closed, worktrees2 = []) {
+function picker(sessions3, destination, pick, origin, partial2, closed, worktrees2, settings3, changeOrder) {
   const { mode, current, places } = destination;
   const tab = origin.closest(".pane")?.querySelector(".choose");
   const anchor = mode !== "add" && tab || origin;
@@ -13574,7 +14413,7 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
   caption.append(keys(action2));
   const header2 = element("div", "picker-search");
   const input = element("input");
-  input.placeholder = "프로젝트, 워크트리, 채팅 또는 에이전트 검색";
+  input.placeholder = "프로젝트, 워크트리, 채팅, 에이전트 검색";
   input.autocomplete = "off";
   input.spellcheck = false;
   input.setAttribute("role", "combobox");
@@ -13582,18 +14421,20 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
   input.setAttribute("aria-autocomplete", "list");
   input.setAttribute("aria-expanded", "true");
   input.setAttribute("aria-haspopup", "tree");
-  const close = button("닫기", "icon", "close");
+  const sort = sessionOrderMenu(settings3.order, settings3.view, changeOrder, "picker");
+  const close = button("닫기", "icon picker-close", "close");
   const list = element("div", "picker-list");
   list.id = "grid-session-options";
   list.setAttribute("role", "tree");
   list.setAttribute("aria-label", "세션 목록");
   input.setAttribute("aria-controls", list.id);
-  header2.append(icon("search"), input, close);
+  header2.append(icon("search"), input, sort.node, close);
   box.append(caption, header2, list);
   const notice2 = element("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요.");
   notice2.hidden = !partial2;
   box.append(notice2);
-  let tree = sessionTree(sessions3, current, pinned, worktrees2);
+  const buildTree = () => orderedTree(sessions3, current, pinned, worktrees2, settings3.order, settings3.view);
+  let tree = buildTree();
   const rows = /* @__PURE__ */ new Map();
   const ages = /* @__PURE__ */ new Map();
   const searchIndex = /* @__PURE__ */ new Map();
@@ -13614,12 +14455,24 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
   let query = [];
   const temporary = /* @__PURE__ */ new Set();
   let cursor = -1;
-  const choices = [];
+  let navigated = false;
+  const moveNotice = element("div", "picker-partial");
+  moveNotice.setAttribute("role", "status");
+  const move = manualList(list, (next) => {
+    navigated = true;
+    changeOrder(next);
+  }, (message) => {
+    moveNotice.textContent = message;
+    box.append(moveNotice);
+  });
+  const choices2 = [];
   const events = new AbortController();
   const { signal } = events;
   const dismiss = (restore2 = true) => {
     if (signal.aborted) return;
     events.abort();
+    move.cancel();
+    sort.dispose();
     closed();
     box.remove();
     origin.setAttribute("aria-expanded", "false");
@@ -13654,45 +14507,50 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
     box.style.bottom = flip ? offset + "px" : "auto";
   }
   function highlight2(index, scroll = false, restoreTop) {
-    if (!choices.length) return;
+    if (!choices2.length) return;
     function selected(row2, on) {
       if (row2 instanceof HTMLButtonElement) row2.toggleAttribute("data-selected", on);
       else row2.ariaSelected = String(on);
     }
-    if (choices[cursor]) selected(choices[cursor].row, false);
-    cursor = (index + choices.length) % choices.length;
-    const row = choices[cursor].row;
+    if (choices2[cursor]) selected(choices2[cursor].row, false);
+    cursor = (index + choices2.length) % choices2.length;
+    const row = choices2[cursor].row;
     selected(row, true);
     input.setAttribute("aria-activedescendant", row.id);
     if (restoreTop !== void 0) list.scrollTop = restoreTop;
     if (scroll) {
       const bounds = list.getBoundingClientRect();
       const position3 = row.getBoundingClientRect();
-      const inset = choices[cursor].parent < 0 ? 0 : parseFloat(getComputedStyle(list).scrollPaddingTop);
+      const inset = choices2[cursor].parent < 0 ? 0 : parseFloat(getComputedStyle(list).scrollPaddingTop);
       if (position3.top < bounds.top + inset) list.scrollTop -= bounds.top + inset - position3.top;
       else if (position3.bottom > bounds.bottom) list.scrollTop += position3.bottom - bounds.bottom;
     }
   }
   function add(row, parent2, key2) {
-    const index = choices.length;
-    choices.push({ row, parent: parent2, key: key2 });
-    if (parent2 >= 0) choices[parent2].child ??= index;
+    const index = choices2.length;
+    choices2.push({ row, parent: parent2, key: key2 });
+    if (parent2 >= 0) choices2[parent2].child ??= index;
     row.id = list.id + "-" + index;
     if (!(row instanceof HTMLButtonElement)) {
       row.setAttribute("role", "treeitem");
       row.ariaSelected = "false";
     }
     row.onpointermove = () => {
-      if (cursor !== index) highlight2(index);
+      if (cursor !== index) {
+        navigated = true;
+        highlight2(index);
+      }
     };
     row.onmousedown = (e) => e.preventDefault();
     return index;
   }
-  function draw2(keep, preserveScroll = false) {
+  function draw2(keep, preserveScroll = false, fromTop = false) {
     const folded = query.length ? temporary : collapsed.read(worktrees2);
     const scroll = keep ? list.scrollTop : 0;
+    moveNotice.remove();
+    move.start(settings3.order);
     cursor = -1;
-    choices.length = 0;
+    choices2.length = 0;
     rows.clear();
     ages.clear();
     input.removeAttribute("aria-activedescendant");
@@ -13719,30 +14577,38 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
       const lines3 = projectLines(project, query, searchText, folded);
       if (!lines3.length) continue;
       const frame2 = element("div", "picker-project");
-      const heading2 = element("div", "picker-heading");
-      const expanded = !folded.has(project.key);
-      const projectIndex = add(heading2, -1, project.key);
-      heading2.setAttribute("aria-level", "1");
-      heading2.ariaExpanded = String(expanded);
-      heading2.ariaLabel = heading2.title = project.name;
-      heading2.append(
-        worktrees2.length ? projectMark(project.name) : glyph(
-          "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
-          "picker-folder"
-        )
-      );
-      const arrow = element("span", "picker-chevron");
-      arrow.append(icon("swap"));
-      heading2.append(element("span", "clip", project.name));
-      if (!expanded && project.current) markCurrent(heading2, projectIndex);
-      heading2.append(arrow);
-      heading2.onclick = () => toggle(project.key);
-      frame2.append(heading2);
+      if (project.ungrouped && fragment.childElementCount)
+        frame2.append(element("div", "lineage-other", "다른 세션"));
       fragment.append(frame2);
-      if (!expanded) continue;
-      const group2 = element("div", "picker-group");
-      groupFor(heading2, group2);
-      frame2.append(group2);
+      let group2 = frame2;
+      let projectIndex = -1;
+      if (!project.ungrouped) {
+        const heading2 = element("div", "picker-heading");
+        const expanded = !folded.has(project.key);
+        projectIndex = add(heading2, -1, project.key);
+        heading2.setAttribute("aria-level", "1");
+        heading2.ariaExpanded = String(expanded);
+        heading2.ariaLabel = heading2.title = project.name;
+        heading2.append(
+          worktrees2.length || project.key === "working:" ? projectMark(project) : glyph(
+            "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+            "picker-folder"
+          )
+        );
+        const arrow = element("span", "picker-chevron");
+        arrow.append(icon("swap"));
+        heading2.append(element("span", "clip", project.name));
+        if (!expanded && project.current) markCurrent(heading2, projectIndex);
+        heading2.append(arrow);
+        heading2.onclick = () => toggle(project.key);
+        frame2.append(heading2);
+        move.add(heading2, "projects", project, tree);
+        if (!expanded) continue;
+        group2 = element("div", "picker-group");
+        groupFor(heading2, group2);
+        frame2.append(group2);
+      }
+      const level = project.ungrouped ? 1 : 2;
       const parents = [projectIndex];
       const badges = /* @__PURE__ */ new Map();
       for (const line2 of lines3) {
@@ -13750,15 +14616,16 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
         const card = workspaceCard(line2, folded, toggle, "picker", ages);
         const row = card.heading;
         group2.append(card.row);
-        row.setAttribute("aria-level", String(depth + 2));
+        row.setAttribute("aria-level", String(depth + level));
         if (!line2.count && !chats.length) {
           row.setAttribute("role", "treeitem");
           row.ariaDisabled = "true";
           continue;
         }
+        move.add(row, "workspaces", item, line2.parent?.item.branches ?? project.children);
         const index = add(row, parents[depth], item.key);
         const parentBadge = badges.get(parents[depth]);
-        if (parentBadge !== void 0) choices[parentBadge].child ??= index;
+        if (parentBadge !== void 0) choices2[parentBadge].child ??= index;
         parents[depth + 1] = index;
         const direct = chats.some((s) => s.id === current);
         if (direct) card.panel.dataset.current = "true";
@@ -13776,7 +14643,8 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
           const view = chatRow(s, destination, choose2);
           rows.set(s.id, view);
           const chat = view.row;
-          chat.setAttribute("aria-level", String(depth + 3));
+          chat.setAttribute("aria-level", String(depth + level + 1));
+          move.add(chat, "chats", s, item.children);
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
           const start2 = mode === "change" ? s.id === current : target < 0 && !places.has(s.id);
@@ -13785,7 +14653,7 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
         }
       }
     }
-    if (!choices.length) {
+    if (!choices2.length) {
       const empty = element(
         "div",
         "picker-empty",
@@ -13795,23 +14663,26 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
       fragment.append(empty);
     }
     list.replaceChildren(fragment);
-    const prior = keep ? choices.findIndex((choice) => choice.key === keep) : -1;
+    const prior = keep ? choices2.findIndex((choice) => choice.key === keep) : -1;
     highlight2(
-      prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat),
-      !preserveScroll || prior < 0,
-      scroll
+      prior >= 0 ? prior : target >= 0 && !fromTop ? target : Math.max(0, firstChat),
+      !fromTop && (!preserveScroll || prior < 0),
+      fromTop ? 0 : scroll
     );
   }
   close.onclick = () => dismiss();
   input.oninput = () => {
     temporary.clear();
     query = terms(input.value);
-    draw2();
+    navigated = false;
+    draw2(void 0, false, settings3.order.workingFirst);
   };
-  function update(latest, incomplete, catalogue = worktrees2) {
+  function update(latest, incomplete, catalogue, next) {
     if (signal.aborted) return;
     if (notice2.hidden !== !incomplete) notice2.hidden = !incomplete;
-    const unchanged = catalogue === worktrees2 && latest.length === sessions3.length && latest.every((s, i) => {
+    const changedOrder = settings3.order !== next.order;
+    if (settings3 !== next) sort.update(next.order, next.view);
+    const unchanged = settings3 === next && catalogue === worktrees2 && latest.length === sessions3.length && latest.every((s, i) => {
       const before = sessions3[i];
       return before.state === s.state && before.updatedAt === s.updatedAt && sameSessionLabels(before, s);
     });
@@ -13820,10 +14691,15 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
       const sameMode = !!worktrees2.length === !!catalogue.length;
       sessions3 = latest;
       worktrees2 = catalogue;
-      tree = sessionTree(sessions3, current, pinned, worktrees2);
+      settings3 = next;
+      tree = buildTree();
       searchIndex.clear();
+      if (changedOrder) {
+        const keep = navigated || document.activeElement === input ? choices2[cursor]?.key : void 0;
+        return draw2(keep, false, !keep);
+      }
       if (!sameMode || !sameTreeRows(prior, tree, query.length > 0))
-        return draw2(choices[cursor]?.key, true);
+        return draw2(choices2[cursor]?.key, true);
     }
     updateAges(ages, worktrees2);
     for (const s of sessions3) rows.get(s.id)?.update(s);
@@ -13836,20 +14712,24 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
       dismiss();
       return;
     }
-    const choice = choices[cursor];
+    const choice = choices2[cursor];
+    if (e.target === input && move.keydown(e, choice?.row)) return;
     if (e.target !== input || !choice || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
     const expanded = choice.row.getAttribute("aria-expanded");
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      navigated = true;
       highlight2(cursor + (e.key === "ArrowDown" ? 1 : -1), true);
     } else if (e.key === "Enter" || e.key === " " && expanded !== null && !input.value) {
       e.preventDefault();
       if (!e.repeat) choice.row.click();
     } else if (!input.value && e.key === "ArrowLeft") {
+      navigated = true;
       e.preventDefault();
       if (expanded === "true") choice.row.click();
       else if (choice.parent >= 0) highlight2(choice.parent, true);
     } else if (!input.value && e.key === "ArrowRight") {
+      navigated = true;
       e.preventDefault();
       if (expanded === "false") choice.row.click();
       else if (expanded === "true" && choice.child !== void 0) highlight2(choice.child, true);
@@ -13881,7 +14761,7 @@ function picker(sessions3, destination, pick, origin, partial2, closed, worktree
   origin.setAttribute("aria-expanded", "true");
   document.body.append(box);
   position2();
-  draw2();
+  draw2(void 0, false, settings3.order.workingFirst);
   input.focus({ preventScroll: true });
   return { dismiss, update };
 }
@@ -13925,7 +14805,7 @@ var pickerCss = `
 `;
 
 // editor/rail.ts
-function createRail(pick, close, refresh, sessionFor, removed) {
+function createRail(pick, close, refresh, sessionFor, removed, changeOrder) {
   const node = element("aside", "session-rail");
   node.setAttribute("aria-label", "그리드 세션");
   const header2 = element("div", "rail-head");
@@ -13953,7 +14833,10 @@ function createRail(pick, close, refresh, sessionFor, removed) {
   const list = element("div", "rail-list");
   list.id = "grid-rail-list";
   search.setAttribute("aria-controls", list.id);
-  field.append(icon("search"), search);
+  let settings3 = initialSettings;
+  const sort = sessionOrderMenu(settings3.order, settings3.view, changeOrder, "rail");
+  const move = manualList(list, changeOrder, notify);
+  field.append(icon("search"), search, sort.node);
   const notice2 = element("div", "rail-notice");
   notice2.setAttribute("role", "status");
   notice2.hidden = true;
@@ -13970,6 +14853,10 @@ function createRail(pick, close, refresh, sessionFor, removed) {
   let worktrees2 = [];
   let tree = [];
   const ages = /* @__PURE__ */ new Map();
+  function useTree({ order, view }, catalogue) {
+    return !!(catalogue.length || view.sortBy || view.groupBy || view.projectOrderBy || order.workingFirst || order.sortBy !== "orca" || order.groupBy !== "orca" || order.projectOrderBy !== "orca");
+  }
+  let grouped = false;
   const collapsed2 = branchFolds();
   const temporary = /* @__PURE__ */ new Set();
   let board2 = { version: 1, slots: [], splits: {} };
@@ -14163,7 +15050,7 @@ function createRail(pick, close, refresh, sessionFor, removed) {
       if (fixed && !pin)
         row.insertBefore(glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z", "rail-pin"), mark);
       else if (!fixed) pin?.remove();
-      if (!worktrees2.length && !nextGroups.has(item.key)) {
+      if (!grouped && !nextGroups.has(item.key)) {
         let group2 = groups.get(item.key);
         if (!group2) {
           group2 = element("section", "rail-group");
@@ -14175,7 +15062,7 @@ function createRail(pick, close, refresh, sessionFor, removed) {
     }
     rows = nextRows;
     groups = nextGroups;
-    tree = projected ?? (worktrees2.length ? sessionTree(sessions3, null, pinned, worktrees2) : []);
+    tree = projected ?? (grouped ? orderedTree(sessions3, null, pinned, worktrees2, settings3.order, settings3.view) : []);
     dirty2 = false;
   }
   function flatSections(terms2) {
@@ -14223,31 +15110,39 @@ function createRail(pick, close, refresh, sessionFor, removed) {
       const lines3 = projectLines(project, query, (s) => rows.get(s.id).text, folded);
       if (!lines3.length) continue;
       const section = element("section", "rail-project");
-      const heading = button(project.name, "rail-project-heading");
-      heading.replaceChildren(
-        projectMark(project.name),
-        element("span", "clip", project.name),
-        icon("swap")
-      );
-      heading.ariaExpanded = String(!folded.has(project.key));
-      heading.dataset.key = project.key;
-      heading.onclick = () => toggle(project.key);
-      section.append(heading);
+      if (project.ungrouped && sections.length)
+        section.append(element("div", "lineage-other", "다른 세션"));
       sections.push(section);
-      if (folded.has(project.key)) continue;
+      if (!project.ungrouped) {
+        const heading = button(project.name, "rail-project-heading");
+        heading.replaceChildren(
+          projectMark(project),
+          element("span", "clip", project.name),
+          icon("swap")
+        );
+        heading.ariaExpanded = String(!folded.has(project.key));
+        heading.dataset.key = project.key;
+        heading.onclick = () => toggle(project.key);
+        section.append(heading);
+        move.add(heading, "projects", project, tree);
+        if (folded.has(project.key)) continue;
+      }
       for (const line2 of lines3) {
         const { item, chats, branchKey } = line2;
         const card = workspaceCard(line2, folded, toggle, "rail", ages);
         card.row.classList.add("rail-group");
         card.row.ariaLabel = line2.name;
         card.heading.dataset.key = item.key;
+        if (line2.count || chats.length)
+          move.add(card.heading, "workspaces", item, line2.parent?.item.branches ?? project.children);
         if (card.badge) card.badge.dataset.key = branchKey;
         section.append(card.row);
         if (!card.expanded) continue;
         for (const chat of chats) {
-          const item2 = rows.get(chat.id);
-          show(item2);
-          card.group.append(item2.wrap);
+          const entry = rows.get(chat.id);
+          show(entry);
+          move.add(entry.row, "chats", chat, item.children);
+          card.group.append(entry.wrap);
         }
       }
     }
@@ -14259,10 +15154,11 @@ function createRail(pick, close, refresh, sessionFor, removed) {
     const top = reset ? 0 : list.scrollTop;
     if (dirty2) indexSessions(projected);
     const query = terms(search.value);
+    move.start(settings3.order);
     visible2.length = 0;
     positions.clear();
     ages.clear();
-    const sections = worktrees2.length ? projectSections(query) : flatSections(query);
+    const sections = grouped ? projectSections(query) : flatSections(query);
     if (!sections.length) {
       const message = sessions3.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
       if (empty.textContent !== message) empty.textContent = message;
@@ -14283,6 +15179,7 @@ function createRail(pick, close, refresh, sessionFor, removed) {
     draw2(true);
   };
   node.onkeydown = (e) => {
+    if (e.target instanceof HTMLElement && move.keydown(e, e.target)) return;
     if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
       e.preventDefault();
@@ -14314,19 +15211,27 @@ function createRail(pick, close, refresh, sessionFor, removed) {
       if (!e.repeat) next?.click();
     } else (next ?? search).focus();
   };
-  function update(next, open, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set(), catalogue = worktrees2) {
+  function update(next, open, index, enabled, incomplete = false, inFlight = /* @__PURE__ */ new Set(), catalogue = worktrees2, preferences = settings3) {
     if (incomplete !== partial2) {
       partial2 = incomplete;
       notify();
     }
     sending2 = inFlight;
+    const orderChanged = settings3.order !== preferences.order;
+    const reset = orderChanged && settings3.order.manual === preferences.order.manual;
+    if (orderChanged) dirty2 = true;
+    const changed = settings3 !== preferences;
+    if (changed) sort.update(preferences.order, preferences.view);
+    settings3 = preferences;
+    const wasGrouped = grouped;
+    grouped = useTree(settings3, catalogue);
     let projected;
-    if (!dirty2 && (next !== sessions3 || worktrees2 !== catalogue)) {
-      dirty2 = worktrees2 !== catalogue || next.length !== sessions3.length || next.some(
-        (s, i) => !sameSessionLabels(s, sessions3[i]) || worktrees2.length && s.updatedAt !== sessions3[i].updatedAt
+    if (!dirty2 && (changed || next !== sessions3 || worktrees2 !== catalogue)) {
+      dirty2 = changed || worktrees2 !== catalogue || next.length !== sessions3.length || next.some(
+        (s, i) => !sameSessionLabels(s, sessions3[i]) || grouped && (s.updatedAt !== sessions3[i].updatedAt || s.state !== sessions3[i].state)
       );
-      if (dirty2 && worktrees2.length && catalogue.length && !node.hidden) {
-        projected = sessionTree(next, null, pinned, catalogue);
+      if (dirty2 && wasGrouped && grouped && !node.hidden) {
+        projected = orderedTree(next, null, pinned, catalogue, settings3.order, settings3.view);
         dirty2 = !sameTreeRows(tree, projected);
         if (!dirty2) tree = projected;
       }
@@ -14350,10 +15255,18 @@ function createRail(pick, close, refresh, sessionFor, removed) {
     active3 = index;
     writable = enabled;
     if (node.hidden) return;
-    if (dirty2) draw2(false, projected);
+    if (dirty2) draw2(reset, projected);
     else markSlots();
   }
-  return { node, search, update };
+  function closeMenu() {
+    move.cancel();
+    sort.close();
+  }
+  function dispose() {
+    move.cancel();
+    sort.dispose();
+  }
+  return { node, search, update, closeMenu, dispose };
 }
 var railCss = lineageCss + sessionCss + `
 .session-rail{display:flex;flex-direction:column;flex:none;width:clamp(180px,23vw,226px);min-height:0;height:100%;border-right:1px solid var(--line);background:var(--orca-sidebar,var(--bg));color:var(--orca-sidebar-foreground,var(--fg))}
@@ -15145,7 +16058,7 @@ function firstNew(previous, next, missed) {
 // editor/main.ts
 setImageLoader(loadChatImage);
 style(
-  pickerCss + menuCss + dragCss + railCss + queueCss + workerDockCss + questionCss + findCss + markdownCss + imagesCss + fileMenuCss + filePaneCss + previewStyles + attachmentsCss + connectionCss + replyCss + suggestionCss + optionsCss + tabStripCss + shortcutCss
+  pickerCss + sessionOrderCss + reorderCss + menuCss + dragCss + railCss + queueCss + workerDockCss + questionCss + findCss + markdownCss + imagesCss + fileMenuCss + filePaneCss + previewStyles + attachmentsCss + connectionCss + replyCss + suggestionCss + optionsCss + tabStripCss + shortcutCss
 );
 void appearance();
 void loadFilePreference();
@@ -15186,7 +16099,8 @@ var rail = createRail(
     }
   },
   (id) => lookup.get(id),
-  { available: () => removals.available({ board, active: active2 }, known), restore: restoreRemoved }
+  { available: () => removals.available({ board, active: active2 }, known), restore: restoreRemoved },
+  (next) => preference.change(next)
 );
 rail.node.id = "grid-sessions";
 rail.node.hidden = true;
@@ -15209,7 +16123,7 @@ var filesPane = createFilePane(
       () => cells2[active2]?.node.scrollIntoView({ block: "nearest", inline: "nearest" })
     );
   },
-  () => valid2 && !doc.readOnly && !muted,
+  () => valid3 && !doc.readOnly && !muted,
   () => giveFocus(active2)
 );
 var [doc, railOpen] = await Promise.all([
@@ -15217,7 +16131,7 @@ var [doc, railOpen] = await Promise.all([
   compact.matches ? false : orca.storage.get(railKey).catch(() => false)
 ]);
 var board = { version: 1, slots: [null], splits: {} };
-var valid2 = false;
+var valid3 = false;
 var muted = false;
 function suspended() {
   return document.hidden || pageHidden() && !document.hasFocus();
@@ -15235,7 +16149,7 @@ var wantFocus;
 var menuClose;
 var focusKey = () => storageKey + ".focus";
 var menuOpen = () => !!document.querySelector(
-  '.layout-menu,.picker,.session-options,.file-menu,.pane-options,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]'
+  '.layout-menu,.picker,.session-order-menu:popover-open,[data-reordering],.session-options,.file-menu,.pane-options,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]'
 );
 function filesPaneFocused() {
   return !!document.activeElement?.closest(".file-pane");
@@ -15243,7 +16157,7 @@ function filesPaneFocused() {
 var savedFocus;
 var focusWrite = createLatest();
 function rememberFocus() {
-  if (!valid2 || doc.readOnly || !storageKey || active2 === savedFocus) return;
+  if (!valid3 || doc.readOnly || !storageKey || active2 === savedFocus) return;
   const index = active2;
   const key2 = focusKey();
   savedFocus = index;
@@ -15264,6 +16178,9 @@ function disposeLayout() {
 var sessionPicker;
 var sessions2 = [];
 var worktrees = [];
+var settings2 = initialSettings;
+var sidebarView = initialSettings.view;
+var listOrder = observeOrder();
 var lastTreeRead = -Infinity;
 var readingTree = false;
 var lookup = /* @__PURE__ */ new Map();
@@ -15281,7 +16198,7 @@ var removals = createHistory();
 var known = (id) => lookup.has(id);
 var hiddenTabs = () => allTabs(board).filter((id) => !board.slots.includes(id));
 var quiet = visibleWorkspaces(stage2, () => {
-  if (!valid2 || !online || muted) return [];
+  if (!valid3 || !online || muted) return [];
   const audible = new Set(hiddenTabs().map((id) => lookup.get(id)?.workspaceId));
   return cells2.flatMap(({ id, scope, loaded, stale, node, body, stream, disposed }) => {
     const chat = id && lookup.get(id);
@@ -15291,9 +16208,14 @@ var quiet = visibleWorkspaces(stage2, () => {
 });
 var draftFor = createDraftStore();
 var sending = /* @__PURE__ */ new Set();
-var writeable = () => valid2 && !doc.readOnly;
+var writeable = () => valid3 && !doc.readOnly;
 function updateRail() {
-  rail.update(sessions2, board, active2, writeable(), partial, sending, worktrees);
+  rail.update(sessions2, board, active2, writeable(), partial, sending, worktrees, settings2);
+}
+function refreshLists(order = settings2.order) {
+  settings2 = listOrder(order, sidebarView, sessions2, worktrees);
+  sessionPicker?.update(sessions2, partial, worktrees, settings2);
+  updateRail();
 }
 async function refreshWorktrees(fresh = false) {
   if (readingTree || !fresh && Date.now() - lastTreeRead < 1e4) return;
@@ -15302,11 +16224,13 @@ async function refreshWorktrees(fresh = false) {
   try {
     await requestSlot();
     const next = await orca.plugin.request("grid.worktrees", { fresh }, { timeoutMs: 8500 });
-    if (!Array.isArray(next?.worktrees) || muted || !valid2) return;
-    if (JSON.stringify(next.worktrees) === JSON.stringify(worktrees)) return;
+    if (!Array.isArray(next?.worktrees) || muted || !valid3) return;
+    const view = next.view ?? {};
+    const sameView = JSON.stringify(view) === JSON.stringify(sidebarView);
+    if (sameView && JSON.stringify(next.worktrees) === JSON.stringify(worktrees)) return;
+    if (!sameView) sidebarView = view;
     worktrees = next.worktrees;
-    sessionPicker?.update(sessions2, partial, worktrees);
-    updateRail();
+    refreshLists();
   } catch {
   } finally {
     lastTreeRead = Date.now();
@@ -15322,11 +16246,12 @@ function toggleRail() {
   else closeRail();
 }
 function refreshChoices() {
-  if (muted || suspended() || !valid2 || !online) return;
+  if (muted || suspended() || !valid3 || !online) return;
   if (!listFlight && performance.now() >= choicesAfter) void poll(true, "inventory");
   void refreshWorktrees();
 }
 function showRail(open, interactive = true) {
+  if (!open) rail.closeMenu();
   rail.node.hidden = !open;
   if (open && interactive) refreshChoices();
   railButton.hidden = open;
@@ -15351,7 +16276,7 @@ function showNote(text) {
 function announce() {
   const error = saveError2 || connectionError;
   const stale = cells2.some((c) => c.stale);
-  const lasting = error || (stale ? "일부 대화를 갱신하지 못했어요." : "") || (!valid2 ? "잘못된 그리드 파일입니다. Source에서 내용을 확인하세요." : doc.readOnly ? "읽기 전용입니다. 변경하려면 편집 가능한 파일로 여세요." : "");
+  const lasting = error || (stale ? "일부 대화를 갱신하지 못했어요." : "") || (!valid3 ? "잘못된 그리드 파일입니다. Source에서 내용을 확인하세요." : doc.readOnly ? "읽기 전용입니다. 변경하려면 편집 가능한 파일로 여세요." : "");
   const text = error || passing || lasting;
   if (noticeText.textContent !== text) noticeText.textContent = text;
   notice.classList.toggle("passing", !lasting);
@@ -15389,7 +16314,7 @@ function focus(index) {
   cells2.forEach((c, i) => c.node.classList.toggle("selected", i === index));
 }
 function persist() {
-  if (!valid2 || doc.readOnly) return;
+  if (!valid3 || doc.readOnly) return;
   const gen = revision;
   const seq = ++saveNumber;
   saving = true;
@@ -15512,7 +16437,9 @@ function choose(index, anchor, add = false) {
     () => {
       sessionPicker = void 0;
     },
-    worktrees
+    worktrees,
+    settings2,
+    preference.change
   );
 }
 function fillRecent() {
@@ -16088,7 +17015,7 @@ var Cell = class {
     () => !this.disposed && active2 === this.index && !this.node.hidden && !menuOpen(),
     async (answer) => {
       const id = this.id;
-      if (!id || !valid2 || !online || doc.readOnly || this.stale || this.disposed || this.question?.key !== answer.key || sending.has(id))
+      if (!id || !valid3 || !online || doc.readOnly || this.stale || this.disposed || this.question?.key !== answer.key || sending.has(id))
         throw { code: "conflict" };
       sending.add(id);
       this.update();
@@ -16169,7 +17096,7 @@ var Cell = class {
   });
   selectAgent(pick) {
     const id = this.id;
-    if (!id || this.disposed || !this.scope || this.scope !== this.draft.scope || doc.readOnly || !valid2 || !online || this.stale || sending.has(id) || pick && (pick.pickedFromAgent !== lookup.get(id)?.agent || !this.queueView?.key))
+    if (!id || this.disposed || !this.scope || this.scope !== this.draft.scope || doc.readOnly || !valid3 || !online || this.stale || sending.has(id) || pick && (pick.pickedFromAgent !== lookup.get(id)?.agent || !this.queueView?.key))
       throw { code: "conflict" };
     this.draft.pick = pick;
     this.commands.reset();
@@ -16208,7 +17135,7 @@ var Cell = class {
   }
   async changeOptions(values, version) {
     const id = this.id;
-    if (!id || this.disposed || doc.readOnly || !online || !valid2 || this.stale || !lookup.has(id) || this.changingOption || this.settings?.version !== version || sending.has(id))
+    if (!id || this.disposed || doc.readOnly || !online || !valid3 || this.stale || !lookup.has(id) || this.changingOption || this.settings?.version !== version || sending.has(id))
       throw { code: "conflict" };
     this.changingOption = true;
     const revision2 = ++this.optionRevision;
@@ -16218,17 +17145,17 @@ var Cell = class {
       for (const key2 of ["model", "effort", "serviceTier", "fastMode"]) {
         const value = values[key2];
         if (value === void 0) continue;
-        const settings2 = this.settings;
-        if (!settings2 || settings2.agent !== lookup.get(id)?.agent || this.stale || this.id !== id)
+        const settings3 = this.settings;
+        if (!settings3 || settings3.agent !== lookup.get(id)?.agent || this.stale || this.id !== id)
           throw { code: "conflict" };
-        const selected = key2 === "model" || key2 === "effort" ? settings2[key2] : settings2.speed?.key === key2 ? settings2.speed.value : void 0;
+        const selected = key2 === "model" || key2 === "effort" ? settings3[key2] : settings3.speed?.key === key2 ? settings3.speed.value : void 0;
         if (selected === value) continue;
         const result = await orca.plugin.request("grid.options", {
           id,
           action: "set",
           key: key2,
           value,
-          version: settings2.version
+          version: settings3.version
         });
         if (this.disposed || revision2 !== this.optionRevision || this.id !== id)
           throw { code: "conflict" };
@@ -16357,7 +17284,7 @@ var Cell = class {
   restoring = false;
   backupWarning = "";
   backup(owner = this.draft) {
-    if (this.restoring || !valid2 || doc.readOnly) return;
+    if (this.restoring || !valid3 || doc.readOnly) return;
     backUpChat(owner, (message) => {
       if (!this.disposed && owner === this.draft && this.backupWarning !== message) {
         this.backupWarning = message;
@@ -16600,7 +17527,7 @@ var Cell = class {
     const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
     this.questions.update(
       this.question,
-      !blocked && online && valid2 && !this.stale && !!this.scope
+      !blocked && online && valid3 && !this.stale && !!this.scope
     );
     this.compose.hidden = this.questions.blocking();
     this.input.disabled = blocked || this.questions.blocking();
@@ -16676,7 +17603,7 @@ var Cell = class {
     const id = this.id;
     const key2 = this.queueKeys.get(editId) ?? this.queueView?.key;
     if (!id || !key2) throw Error("unavailable");
-    if (action2 !== "release" && (this.disposed || doc.readOnly || !valid2 || !online || this.queueOffline || this.stale || !lookup.has(id)))
+    if (action2 !== "release" && (this.disposed || doc.readOnly || !valid3 || !online || this.queueOffline || this.stale || !lookup.has(id)))
       throw Error("unavailable");
     if (action2 === "acquire") this.queueKeys.set(editId, key2);
     try {
@@ -16701,7 +17628,7 @@ var Cell = class {
       if (!files) return await execute();
       let renewed = 0;
       return await withUploads(id, files, execute, async () => {
-        if (this.disposed || !online || key2 !== this.queueView?.key || doc.readOnly || !valid2)
+        if (this.disposed || !online || key2 !== this.queueView?.key || doc.readOnly || !valid3)
           throw Error("session changed");
         if (Date.now() - renewed > 25e3) {
           await this.queueAction("renew", card, editId);
@@ -16780,13 +17707,13 @@ var Cell = class {
     const current = () => !this.disposed && generation === this.optionRevision;
     const visible2 = () => current() && !this.node.hidden;
     try {
-      const settings2 = await readWithRetry(async () => {
+      const settings3 = await readWithRetry(async () => {
         await requestSlot(visible2);
         if (!visible2()) throw { code: "cancelled" };
         return orca.plugin.request("grid.options", { id, action: "get" });
       });
-      if (!current() || this.settings?.version === settings2?.version) return;
-      this.settings = settings2;
+      if (!current() || this.settings?.version === settings3?.version) return;
+      this.settings = settings3;
     } catch (error) {
       if (!current()) return;
       if (errorCode(error) === "cancelled" || errorCode(error) === "rate_limited") {
@@ -16932,7 +17859,7 @@ var Cell = class {
       this.queueView = data.queue;
       this.queue.update(
         this.queueView?.cards ?? [],
-        !!data.queue && valid2 && !doc.readOnly,
+        !!data.queue && valid3 && !doc.readOnly,
         this.queueView?.pause,
         (data.state ?? s.state) === "working"
       );
@@ -16993,7 +17920,7 @@ var Cell = class {
       observer: this.observer,
       context: this.id && this.scope ? { id: this.id, scope: this.scope } : void 0,
       onReply: doc.readOnly || !this.queueView?.key || !this.scope ? void 0 : (author, text, row) => {
-        if (this.disposed || this.input.disabled || !this.id || !online || this.stale || !valid2)
+        if (this.disposed || this.input.disabled || !this.id || !online || this.stale || !valid3)
           return;
         this.reply.set(author, text, row);
         this.input.focus({ preventScroll: true });
@@ -17162,7 +18089,7 @@ var Cell = class {
       return;
     }
     if (draft.startsWith("/")) {
-      const canRun = () => !this.disposed && this.id === id && owner === this.draft && owner.pick === pick && sendingAgent === lookup.get(id)?.agent && key2 === this.queueView?.key && this.input.value === draft && !this.changingOption && !this.stale && lookup.has(id) && online && valid2 && !doc.readOnly && !sending.has(id);
+      const canRun = () => !this.disposed && this.id === id && owner === this.draft && owner.pick === pick && sendingAgent === lookup.get(id)?.agent && key2 === this.queueView?.key && this.input.value === draft && !this.changingOption && !this.stale && lookup.has(id) && online && valid3 && !doc.readOnly && !sending.has(id);
       const command2 = await this.slash.submit({
         id,
         key: key2,
@@ -17208,7 +18135,7 @@ var Cell = class {
     try {
       const nonce = newId();
       const dispatch = async (parts) => {
-        if (this.disposed || owner !== this.draft || !online || doc.readOnly || !valid2 || !lookup.has(id))
+        if (this.disposed || owner !== this.draft || !online || doc.readOnly || !valid3 || !lookup.has(id))
           throw Error("session changed");
         if (owner.pick !== pick || sendingAgent !== lookup.get(id)?.agent)
           throw Error("agent changed");
@@ -17499,7 +18426,7 @@ function receiveLayout(next) {
   return true;
 }
 function canReceiveLayout() {
-  return valid2 && !muted && !saving && !saveError2 && !document.hidden && !menuOpen() && !root.matches(".dragging, .resizing") && !root.querySelector("[data-grid-divider]:active, .pane-head button:active") && !everyCell().some((c) => c.editing || c.changingOption);
+  return valid3 && !muted && !saving && !saveError2 && !document.hidden && !menuOpen() && !root.matches(".dragging, .resizing") && !root.querySelector("[data-grid-divider]:active, .pane-head button:active") && !everyCell().some((c) => c.editing || c.changingOption);
 }
 async function load4(text) {
   const gen = ++revision;
@@ -17508,7 +18435,7 @@ async function load4(text) {
   saving = false;
   zoomed = false;
   menuClose?.();
-  valid2 = false;
+  valid3 = false;
   sessionPicker?.dismiss();
   disposeLayout();
   everyCell().forEach((c) => c.dispose());
@@ -17542,7 +18469,7 @@ async function load4(text) {
     controls2();
     return;
   }
-  valid2 = true;
+  valid3 = true;
   if (!doc.readOnly) void filesPane.restore(storageKey);
   draw();
   if (!seed.slots.some(Boolean)) {
@@ -17582,7 +18509,8 @@ function poll(force = false, target) {
         const row = lookup.get(id);
         if (row) tabMemory.observe(id, row);
       }
-      sessionPicker?.update(sessions2, partial, worktrees);
+      settings2 = listOrder(settings2.order, sidebarView, sessions2, worktrees);
+      sessionPicker?.update(sessions2, partial, worktrees, settings2);
       if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
         void refreshWorktrees(force && !target);
       online = true;
@@ -17609,7 +18537,7 @@ function poll(force = false, target) {
 }
 sync.onclick = () => {
   if (saveError2) {
-    if (valid2) persist();
+    if (valid3) persist();
     else void load4(doc.value);
   }
   void poll(true);
@@ -17630,7 +18558,7 @@ function syncVisibility() {
   reportVisible();
   if (parked) {
     void flushAll();
-  } else if (valid2) {
+  } else if (valid3) {
     sharedLayout?.refresh();
     void poll(true);
   }
@@ -17652,7 +18580,7 @@ var checkUpdate = updateNotice(frame, updateBlockReason, async () => {
 function tick() {
   if (muted) return;
   syncVisibility();
-  if (!parked && valid2) {
+  if (!parked && valid3) {
     if (!doc.readOnly) checkUpdate();
     sharedLayout?.resume();
     for (const c of cells2) {
@@ -17691,6 +18619,8 @@ window.addEventListener(
   () => {
     void flushAll();
     draftFlush?.dispose();
+    preference.dispose();
+    rail.dispose();
     muted = true;
     sharedLayout?.dispose();
     reportVisible();
@@ -17700,6 +18630,11 @@ window.addEventListener(
     doc.dispose();
   },
   { once: true }
+);
+var preference = sessionPreference(
+  orca.storage,
+  refreshLists,
+  () => showNote("세션 정렬 설정을 저장하지 못했어요. 이 창에서는 계속 사용할 수 있어요.")
 );
 if (!compact.matches && railOpen === true)
   showRail(true, false);
