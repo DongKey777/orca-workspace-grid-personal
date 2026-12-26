@@ -142,12 +142,15 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
     };
   }
 
+  function requestSeries() {
+    const until = now() + 1000;
+    return (current?: () => boolean) => (pending = pending.then(() => acquire(until, current)));
+  }
+
   return {
-    // Serialize admission only. A slow session never holds up other responses.
+    requestSeries,
     requestSlot(current?: () => boolean) {
-      // Bound the wait for estimated key traffic when the user opens an uncached chat.
-      const until = now() + 1000;
-      return (pending = pending.then(() => acquire(until, current)));
+      return requestSeries()(current);
     },
     canPoll: () => !sent.wait(now(), LIMIT - READS + 1),
     key: () => sent.add(now(), 2),

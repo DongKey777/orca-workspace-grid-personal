@@ -1,4 +1,4 @@
-import { requestSlot } from "./requests";
+import { frameBudget, requestSlot } from "./requests";
 import { newId } from "./sync";
 import { base64 } from "./upload";
 
@@ -42,9 +42,9 @@ declare module "orca" {
 function fail(code = "unavailable"): never {
   throw Object.assign(Error(code), { code });
 }
-async function request(input: Request): Promise<Reply> {
+async function request(input: Request, slot = requestSlot): Promise<Reply> {
   try {
-    await requestSlot();
+    await slot();
     const result = await orca.plugin.request("grid.backup", input);
     return result ?? fail();
   } catch (error) {
@@ -111,18 +111,22 @@ async function store(location: Location, before: Stored, draft: Draft) {
     }
   }
   const nonce = newId();
+  const slot = frameBudget.requestSeries();
   for (let offset = 0; offset <= bytes.length; offset += chunkBytes) {
     const chunk = bytes.slice(offset, offset + chunkBytes);
-    const reply = await request({
-      ...location,
-      action: "write",
-      revision,
-      nonce,
-      size: bytes.length,
-      offset,
-      content: base64(chunk.buffer),
-      ...(draft.metadata !== undefined ? { metadata: draft.metadata } : {}),
-    });
+    const reply = await request(
+      {
+        ...location,
+        action: "write",
+        revision,
+        nonce,
+        size: bytes.length,
+        offset,
+        content: base64(chunk.buffer),
+        ...(draft.metadata !== undefined ? { metadata: draft.metadata } : {}),
+      },
+      slot,
+    );
     if (reply.received !== offset + chunk.length) fail();
     if (reply.received === bytes.length) return reply;
   }
