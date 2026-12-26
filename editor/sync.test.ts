@@ -754,28 +754,41 @@ test("repeated focus during tab switches does not reread unchanged tab groups", 
   }
 });
 
-test("a returning window reads peer edits even when background polling must wait", async () => {
-  const clock = fakeClock();
-  try {
-    const [a, b, c, d, e] = names(5);
-    const host = plugin({ [layoutName]: saved([a, b]), [tabsName]: grouped([b, c]) });
-    const left = await openGrid(host, clock);
-    const right = await openGrid(host, clock);
-    right.budget.spend(102);
-    right.busy = true;
-    right.leave();
-    left.set(replaceTab(left.board, 1, d)!);
-    await clock.advance(400);
-    right.busy = false;
-    right.enter();
-    await clock.advance(300);
-    right.set(addTab(right.board, 0, e)!);
-    await clock.advance(12_000);
-    for (const { board } of [left, right, await openGrid(host, clock)]) {
-      assert.deepEqual(board.slots, [e, d]);
-      assert.deepEqual(tabsOf(board, 1), [d, c]);
+for (const count of [14, 17, 18]) {
+  test(`a new tab preserves a peer edit after ${count} rapid shortcuts`, async () => {
+    const clock = fakeClock();
+    try {
+      const [a, b, c, d, e, f] = names(6);
+      const host = plugin({
+        [layoutName]: saved([a, c]),
+        [tabsName]: grouped([a, b], [c, d]),
+      });
+      const left = await openGrid(host, clock);
+      const right = await openGrid(host, clock);
+      for (let i = 0; i < count; i++) {
+        right.press(3);
+        for (let key = 0; key < 3; key++) right.budget.key();
+        right.set(showTab(right.board, 0, i % 2 ? a : b));
+        await clock.advance(400);
+      }
+      right.leave();
+      left.enter();
+      await clock.advance(20);
+      left.set(replaceTab(left.board, 1, e)!);
+      await clock.advance(400);
+      right.enter();
+      await clock.advance(300);
+      if (count === 14) assert.equal(right.board.slots[1], e);
+      const first = addTab(right.board, 0, f)!;
+      right.set(first);
+      await clock.advance(12_000);
+      for (const { board } of [left, right, await openGrid(host, clock)]) {
+        assert.deepEqual(board.slots, [f, e]);
+        assert.deepEqual(tabsOf(board, 1), [e, d]);
+        assert.deepEqual(tabsOf(board, 0), tabsOf(first, 0));
+      }
+    } finally {
+      clock.restore();
     }
-  } finally {
-    clock.restore();
-  }
-});
+  });
+}
