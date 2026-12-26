@@ -31,10 +31,10 @@ import { element as el, markdownCss } from "./markdown";
 import { openFileError } from "./file-links";
 import {
   createLatest,
+  frameBudget,
   readWithRetry,
   requestSlot,
   retryAfter,
-  frameBudget,
   errorCode,
 } from "./requests";
 import {
@@ -1875,7 +1875,7 @@ class Cell {
         : this.queueOffline
           ? "기본 대화 모드 · 대기열 연결 중"
           : "") ||
-      (this.queueView?.cards.length ? "" : this.waitNotice) ||
+      (this.queueView?.cards.length ? "" : this.draft.turn?.notice) ||
       "";
     if (this.note.hidden !== !warning) this.note.hidden = !warning;
     this.note.classList.toggle("error", !!this.stale || !!this.draft.uncertain);
@@ -2198,8 +2198,6 @@ class Cell {
         this.historyKey = data.historyKey;
       }
       if (first) {
-        this.receipt = undefined;
-        this.waitNotice = "";
         this.clearUnread();
         this.restoreDraft(nextDraft);
       }
@@ -2303,6 +2301,7 @@ class Cell {
     } finally {
       this.finishRead(scope, received);
       if (!this.disposed) {
+        if (!this.stale && this.draft.turn) void followTurn(id, this.draft);
         if (scope !== this.scope || wasReady !== (this.loaded && !this.stale)) quiet.update();
         if (redraw) {
           this.update();
@@ -2471,67 +2470,6 @@ class Cell {
       }
     }
   }
-  receipt?: string;
-  waitNotice = "";
-  private followed?: string;
-  async followTurn(id: string, requestId: string) {
-    this.receipt = requestId;
-    // After a short look at another tab the last request can still be open. It goes on by itself.
-    if (this.followed === requestId) return;
-    this.followed = requestId;
-    try {
-      while (
-        !this.disposed &&
-        !this.node.hidden &&
-        !document.hidden &&
-        this.receipt === requestId
-      ) {
-        const status = await orca.plugin.request(
-          "grid.wait",
-          { id, requestId },
-          { timeoutMs: 15000 },
-        );
-        if (
-          this.disposed ||
-          this.node.hidden ||
-          document.hidden ||
-          this.receipt !== requestId ||
-          status.id !== id
-        )
-          return;
-        if (status.done) {
-          this.receipt = undefined;
-          if (!sending.has(id) && !this.draft.uncertain) {
-            this.draft.note =
-              status.outcome === "success"
-                ? undefined
-                : status.outcome === "failure"
-                  ? "작업 실패 · 원본 채팅을 확인하세요."
-                  : "작업이 취소됐어요.";
-          }
-          void this.refresh(true);
-          return;
-        }
-        if (!sending.has(id) && !this.draft.uncertain) {
-          const note = status.blockedOn
-            ? "원본 채팅에서 응답이 필요해요."
-            : status.stage === "queued"
-              ? "대기열에서 기다리는 중"
-              : "";
-          this.waitNotice = note;
-          this.update();
-        }
-      }
-    } catch {
-      // Older hosts and expired receipts fall back to the ordinary snapshot loop.
-    } finally {
-      if (this.followed === requestId) this.followed = undefined;
-      if (!this.disposed && (!this.receipt || this.receipt === requestId)) {
-        this.waitNotice = "";
-        this.update();
-      }
-    }
-  }
   steering = false;
   async steerHead() {
     const head = this.queueView?.cards[0];
@@ -2670,8 +2608,7 @@ class Cell {
     }
     const wasFocused =
       this.input === document.activeElement || this.send === document.activeElement;
-    this.receipt = undefined;
-    this.waitNotice = "";
+    owner.turn = undefined;
     sending.add(id);
     let dispatched = false;
     owner.note = files.length ? "첨부파일 업로드 중…" : "전송 중…";
@@ -2750,7 +2687,10 @@ class Cell {
             : "대기열에 추가했어요."
           : "전송됨";
       owner.note = receipt;
-      if (response.requestId) void this.followTurn(id, response.requestId);
+      if (response.requestId) {
+        owner.turn = { requestId: response.requestId };
+        void followTurn(id, owner);
+      }
       this.followLatest();
       setTimeout(() => {
         if (owner.note === receipt) {
@@ -2795,6 +2735,51 @@ class Cell {
         }
       }
     }
+  }
+}
+
+// The worker returns a final outcome only once. Keep it with its conversation even if the
+// tab goes out of view or its Cell is replaced while the request is in flight.
+async function followTurn(id: string, draft: Draft) {
+  const turn = draft.turn;
+  if (!turn || turn.waiting) return;
+  const current = () => cells.find((c) => c.draft === draft && !c.node.hidden && !c.disposed);
+  turn.waiting = true;
+  try {
+    while (!muted && !suspended() && current()) {
+      frameBudget.spend();
+      const status = await orca.plugin.request(
+        "grid.wait",
+        { id, requestId: turn.requestId },
+        { timeoutMs: 15000 },
+      );
+      if (draft.turn !== turn || status.id !== id) return;
+      if (status.done) {
+        draft.turn = undefined;
+        if (!draft.uncertain)
+          draft.note =
+            status.outcome === "success"
+              ? undefined
+              : status.outcome === "failure"
+                ? "작업 실패 · 원본 채팅을 확인하세요."
+                : "작업이 취소됐어요.";
+        if (!muted && !suspended()) void current()?.refresh(true);
+        return;
+      }
+      turn.notice = status.blockedOn
+        ? "원본 채팅에서 응답이 필요해요."
+        : status.stage === "queued"
+          ? "대기열에서 기다리는 중"
+          : "";
+      current()?.update();
+    }
+  } catch (error) {
+    // Older hosts and expired receipts fall back to the ordinary snapshot loop.
+    if (draft.turn === turn && errorCode(error) !== "rate_limited") draft.turn = undefined;
+  } finally {
+    turn.waiting = false;
+    turn.notice = undefined;
+    current()?.update();
   }
 }
 
@@ -2869,11 +2854,7 @@ function position() {
   const shown = cells.filter((c) => !c.node.hidden);
   quiet.update();
   reportVisible();
-  for (const cell of woken) {
-    void cell.refresh(true);
-    // Its turn may have ended out of sight.
-    if (cell.id && cell.receipt) void cell.followTurn(cell.id, cell.receipt);
-  }
+  for (const cell of woken) void cell.refresh(true);
   if (!shown.length) return disposeLayout();
   const tree = zoomed ? 0 : boardTree(board);
   const left = shown[leaves(tree)[0]].head;
