@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 c36da9f930d7a3c86e1efeef42e4e89e1a20ab70ec75aa9ef0c54751e6ef21c8
-// Payload SHA-256 d3f3c85a9da43ddae8b6e669f7ea13e647fdd9fbe05dc6522e3c204648aa2bb5
+// Sources SHA-256 cf83299733938995ebd475087c9799aca107bc3665ab82b20177bc4c375ff125
+// Payload SHA-256 7287f747991ab3ccf3b19b243bac1b3848d1b9ed5b6d9c6f27cfac601a2e90c4
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1682,7 +1682,7 @@ function pdfViewer(file, name2) {
       linkService.setViewer(viewer);
       controls(root2, viewer, eventBus, name2, life.signal);
       let timer;
-      const resize2 = new ResizeObserver(() => {
+      const resize = new ResizeObserver(() => {
         clearTimeout(timer);
         timer = setTimeout(() => {
           if (life.signal.aborted) return;
@@ -1693,7 +1693,7 @@ function pdfViewer(file, name2) {
       eventBus.on("pagesinit", () => {
         if (life.signal.aborted) return;
         viewer.currentScaleValue = "page-width";
-        resize2.observe(viewport);
+        resize.observe(viewport);
       });
       eventBus.on("pagerendered", ({ error }) => {
         if (error) fail2(error);
@@ -1702,7 +1702,7 @@ function pdfViewer(file, name2) {
         "abort",
         () => {
           clearTimeout(timer);
-          resize2.disconnect();
+          resize.disconnect();
           viewer.setDocument(null);
           linkService.setDocument(null);
           findController.setDocument(null);
@@ -2661,10 +2661,10 @@ function readTile(value, count) {
 }
 function columns(n, weights2) {
   if (!Number.isInteger(n) || n <= 1) return 0;
-  const widths = weights2?.length === n && weights2.every(validWeight) ? weights2 : void 0;
+  const widths2 = weights2?.length === n && weights2.every(validWeight) ? weights2 : void 0;
   return {
     axis: "x",
-    parts: Array.from({ length: Math.min(n, MAX_PANES) }, (_, i) => [widths?.[i] ?? 1, i])
+    parts: Array.from({ length: Math.min(n, MAX_PANES) }, (_, i) => [widths2?.[i] ?? 1, i])
   };
 }
 function flat(tile) {
@@ -3203,6 +3203,26 @@ function saveTree(board2, tree) {
   splits[count] = tree.parts.slice(0, -1).map(([w]) => (prefix += w) * 100 / sum);
   return { ...board2, splits, tree };
 }
+function selectColumns(board2, count, keep, remembered) {
+  const slots = board2.slots.slice();
+  const current = boardTree(board2);
+  const widths2 = typeof current !== "number" && flat(current) ? current.parts.map(([width]) => width) : [];
+  while (slots.length < count) slots.push(null);
+  while (slots.length > count) {
+    let index = slots.lastIndexOf(null);
+    if (index < 0) index = slots.length - 1 === keep ? slots.length - 2 : slots.length - 1;
+    if (index < keep) keep--;
+    slots.splice(index, 1);
+    widths2.splice(index, 1);
+  }
+  const next = { ...board2, slots, tree: void 0 };
+  if (count === 1 || count <= 3 && board2.splits[count]) return next;
+  if (remembered) return saveTree(next, remembered);
+  if (!widths2.length) return next;
+  let tree = columns(widths2.length, widths2);
+  for (let i = widths2.length; i < count; i++) tree = appendTile(tree, i);
+  return saveTree(next, tree);
+}
 function balance(board2) {
   const tree = boardTree(board2);
   if (!flat(tree)) return { ...board2, tree: equalize(tree) };
@@ -3489,17 +3509,6 @@ function parseLayout(text, version, preset = false) {
     return null;
   }
 }
-function resize(slots, count, keep) {
-  const next = slots.slice();
-  while (next.length < count) next.push(null);
-  while (next.length > count) {
-    let index = next.lastIndexOf(null);
-    if (index < 0) index = next.length - 1 === keep ? next.length - 2 : next.length - 1;
-    if (index < keep) keep--;
-    next.splice(index, 1);
-  }
-  return next;
-}
 function start() {
   if (!orca.document) throw Error("Workspace Grid needs a custom editor");
   return orca.document.session();
@@ -3704,7 +3713,8 @@ function createWriter(store2, budget = frameBudget) {
       }
       return snapshot(board3);
     }
-    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout2) return layout2;
+    if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout2)
+      return (await mergePanes(key2, { layout: layout2, tabs })).layout;
     const board2 = await latestBoard(key2);
     if (!board2) return;
     const updated = replay(board2);
@@ -5292,11 +5302,11 @@ function showFrame(host, page, signal, failed) {
   let deferred;
   let timeout;
   let ping = 0;
-  function resize2(height) {
+  function resize(height) {
     window.clearTimeout(deferred);
     const change = governor.decide(height, performance.now());
     if (change.kind === "defer")
-      deferred = window.setTimeout(() => resize2(height), change.retryInMs);
+      deferred = window.setTimeout(() => resize(height), change.retryInMs);
     if (change.kind !== "apply") return;
     host.style.height = change.height + "px";
     frame2.height = String(change.height);
@@ -5313,7 +5323,7 @@ function showFrame(host, page, signal, failed) {
         return;
       }
       const message = readNativeChatVisualFrameMessage(event.data, channel);
-      if (message?.kind === "size") resize2(message.height);
+      if (message?.kind === "size") resize(message.height);
     },
     { signal }
   );
@@ -8848,6 +8858,50 @@ var questionCss = `
 @container(max-width:310px){.ask-heading{padding-left:9px}.ask-list,.ask-footer{padding-inline:8px}.ask-choice,.ask-free{gap:7px;padding-inline:8px}.ask-free{margin-inline:8px}}
 `;
 
+// editor/column-widths.ts
+var widthKey = (layout2, count) => layout2 + ".widths." + count;
+function columnWidths(store2, budget = frameBudget) {
+  const pending = /* @__PURE__ */ new Map();
+  async function remember(layout2, before, next) {
+    const count = before.slots.length;
+    if (count < 2 || count === next.slots.length && flat(boardTree(next))) return;
+    const row = boardTree(before);
+    if (typeof row === "number" || !flat(row)) return;
+    const key2 = widthKey(layout2, count);
+    const writing = pending.get(key2)?.writing;
+    pending.set(key2, { widths: row.parts.map(([width]) => width), writing: true });
+    if (writing) return;
+    let retries = 0;
+    while (pending.has(key2)) {
+      const save = pending.get(key2);
+      try {
+        budget.spend();
+        await store2.set(key2, save.widths);
+      } catch (error) {
+        if (save !== pending.get(key2)) continue;
+        const wait = retryAfter(error);
+        if (wait === void 0 || retries++ >= 2) {
+          save.writing = false;
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, wait || 500));
+        continue;
+      }
+      if (save === pending.get(key2)) pending.delete(key2);
+    }
+  }
+  async function read2(layout2, count) {
+    const key2 = widthKey(layout2, count);
+    const widths2 = pending.get(key2)?.widths ?? await readWithRetry(() => {
+      budget.spend();
+      return store2.get(key2);
+    });
+    if (!Array.isArray(widths2) || widths2.length !== count) return;
+    return readTile({ axis: "x", parts: widths2.map((width, i) => [width, i]) }, count);
+  }
+  return { remember, read: read2 };
+}
+
 // editor/tab-state.ts
 function createTabMemory() {
   const shown = /* @__PURE__ */ new Set();
@@ -10107,7 +10161,7 @@ async function fileEditor(copy2, relative, mode, follow, signal) {
 }
 
 // editor/file-pane.ts
-var widthKey = "grid.side.width.v1";
+var widthKey2 = "grid.side.width.v1";
 var initialWidth = 38;
 var closeIcon = "M6 6l12 12M18 6 6 18";
 var autosaveKey = "grid.file.autosave.v1";
@@ -10154,11 +10208,11 @@ function resizePane(panel, frame2) {
     if (save) {
       width = pct;
       touched = true;
-      void orca.storage.set(widthKey, width).catch(() => {
+      void orca.storage.set(widthKey2, width).catch(() => {
       });
     }
   }
-  void orca.storage.get(widthKey).then((v) => {
+  void orca.storage.get(widthKey2).then((v) => {
     if (!touched && !drag && typeof v === "number" && v > 0 && v < 100) {
       width = v;
       size(width);
@@ -16224,6 +16278,7 @@ function suspended() {
 var parked = suspended();
 var storageKey = "";
 var write = createWriter(orca.storage);
+var widths = columnWidths(orca.storage);
 var sharedLayout;
 var saving = false;
 var saveNumber = 0;
@@ -16557,6 +16612,8 @@ function setBoard(change, kind) {
   }
   const moved = prepareMove(cells2);
   if (kind !== "restore") removals.record({ board, active: active2 }, next);
+  if (board.tree !== next.tree || board.slots.length !== next.slots.length)
+    void widths.remember(storageKey, board, next).catch(() => showNote("칸 너비를 저장하지 못했어요."));
   if (kind === "bulk" || index !== active2 || next.slots.length !== cells2.length) zoomed = false;
   board = next;
   active2 = index;
@@ -16604,12 +16661,25 @@ function splitPane(axis, index = active2) {
   giveFocus(next.active);
   changeSession(next.active);
 }
-function changeCount(count) {
-  const slots = resize(board.slots, count, active2);
+async function changeCount(count) {
+  const before = board;
+  const focused = active2;
+  const menu = menuClose;
+  const current = () => menu === menuClose && board === before && active2 === focused && writeable() && !muted && !keysBlocked();
+  let remembered;
+  if (count > 1 && (count > 3 || !board.splits[count])) {
+    try {
+      remembered = await widths.read(storageKey, count);
+    } catch {
+      if (current()) showNote("저장한 칸 너비를 읽지 못했어요. 다시 시도하세요.");
+      return;
+    }
+    if (!current()) return;
+  }
+  const next = selectColumns(board, count, active2, remembered);
   const selected = board.slots[active2];
-  const index = selected ? slots.indexOf(selected) : active2;
-  if (setBoard({ board: { ...board, slots, tree: void 0 }, active: index }, "bulk"))
-    giveFocus(active2);
+  const index = selected ? next.slots.indexOf(selected) : active2;
+  if (setBoard({ board: next, active: index }, "bulk")) giveFocus(active2);
 }
 function toggleZoom(index) {
   if (cells2.length < 2) return;
