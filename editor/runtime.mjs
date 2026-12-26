@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 cf83299733938995ebd475087c9799aca107bc3665ab82b20177bc4c375ff125
-// Payload SHA-256 7287f747991ab3ccf3b19b243bac1b3848d1b9ed5b6d9c6f27cfac601a2e90c4
+// Sources SHA-256 4f259d9ad3a1b09192c72cf9559616c9cd54582cf85e81b2b43775766f793d54
+// Payload SHA-256 79ee3882939c27c3d8b4b479f8f79bb84840073823a0d271ebb79d3fa7b9da5d
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -3638,17 +3638,22 @@ function followLayout(store2, key2, ready, current, apply, budget = frameBudget)
 }
 async function restore(store2, seed, budget = frameBudget) {
   const key2 = layoutKey(seed);
-  const [raw, tabs] = await Promise.all([store2.get(key2), store2.get(tabsKey(key2))]);
+  const link = linkOf(store2, budget);
+  const [raw, tabs] = await Promise.all([
+    read(store2, key2, link),
+    read(store2, tabsKey(key2), link)
+  ]);
   if (raw !== null) {
     const parsed = readSnapshot(raw);
     if (!parsed) throw Error("Invalid saved layout");
-    learn(linkOf(store2, budget), key2, raw, tabs);
+    learn(link, key2, raw, tabs);
     return normalize({ ...parsed, groups: readTabs(tabs) });
   }
   const seen = /* @__PURE__ */ new Set();
   const slots = [];
   for (const ref of seed.slots) {
-    const id = ref && await store2.get("grid.slot." + ref);
+    if (ref) link.spend();
+    const id = ref && await read(store2, "grid.slot." + ref, link);
     if (isChatId(id) && !seen.has(id)) {
       seen.add(id);
       slots.push(id);
@@ -3803,6 +3808,7 @@ function createWriter(store2, budget = frameBudget) {
       link.spend(changes2(key2).length);
       send();
     }
+    return Promise.allSettled(running.values());
   }
   return Object.assign(write2, { flush });
 }
@@ -8868,9 +8874,19 @@ function columnWidths(store2, budget = frameBudget) {
     const row = boardTree(before);
     if (typeof row === "number" || !flat(row)) return;
     const key2 = widthKey(layout2, count);
-    const writing = pending.get(key2)?.writing;
-    pending.set(key2, { widths: row.parts.map(([width]) => width), writing: true });
-    if (writing) return;
+    const widths2 = row.parts.map(([width]) => width);
+    const save = { widths: widths2, writing: pending.get(key2)?.writing };
+    pending.set(key2, save);
+    if (save.writing) return;
+    save.writing = send(key2);
+    try {
+      await save.writing;
+    } finally {
+      const last = pending.get(key2);
+      if (last?.writing === save.writing) last.writing = void 0;
+    }
+  }
+  async function send(key2) {
     let retries = 0;
     while (pending.has(key2)) {
       const save = pending.get(key2);
@@ -8880,10 +8896,7 @@ function columnWidths(store2, budget = frameBudget) {
       } catch (error) {
         if (save !== pending.get(key2)) continue;
         const wait = retryAfter(error);
-        if (wait === void 0 || retries++ >= 2) {
-          save.writing = false;
-          throw error;
-        }
+        if (wait === void 0 || retries++ >= 2) throw error;
         await new Promise((resolve) => setTimeout(resolve, wait || 500));
         continue;
       }
@@ -8899,7 +8912,10 @@ function columnWidths(store2, budget = frameBudget) {
     if (!Array.isArray(widths2) || widths2.length !== count) return;
     return readTile({ axis: "x", parts: widths2.map((width, i) => [width, i]) }, count);
   }
-  return { remember, read: read2 };
+  function flush() {
+    return Promise.allSettled(Array.from(pending.values(), (save) => save.writing));
+  }
+  return { remember, read: read2, flush };
 }
 
 // editor/tab-state.ts
@@ -18786,9 +18802,14 @@ function tick() {
     );
 }
 async function flushAll() {
-  write.flush();
+  const layout2 = write.flush();
   focusWrite.flush();
-  await Promise.allSettled([filesPane.flush(), ...everyCell().map((c) => flushChat(c.draft))]);
+  await Promise.allSettled([
+    layout2,
+    widths.flush(),
+    filesPane.flush(),
+    ...everyCell().map((c) => flushChat(c.draft))
+  ]);
 }
 var draftFlush = orca.on?.("editor.flush", flushAll);
 window.addEventListener("blur", () => void flushAll());
