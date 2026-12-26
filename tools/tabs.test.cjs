@@ -196,6 +196,16 @@ async function run() {
     const press = async (...codes) => {
       for (const code of codes) await page.keyboard.press("Meta+Alt+" + code);
     };
+    const nextTabs = async (names) => {
+      await page.keyboard.down("Meta");
+      await page.keyboard.down("Alt");
+      for (const name of names) {
+        await page.keyboard.press("Period");
+        await typing(name);
+      }
+      await page.keyboard.up("Alt");
+      await page.keyboard.up("Meta");
+    };
     const pick = (name) => page.locator(".picker .result").filter({ hasText: name }).click();
     const note = page.locator("body>.status");
     const noted = (text) => settles(async () => assert.equal(await note.textContent(), text));
@@ -322,20 +332,53 @@ async function run() {
     await page.evaluate(() => {
       testGrid.firstInput = new WeakRef(document.activeElement);
     });
-    await page.keyboard.down("Meta");
-    await page.keyboard.down("Alt");
-    for (const name of names.slice(1)) {
-      await page.keyboard.press("Period");
-      await typing(name);
-    }
-    await page.keyboard.up("Alt");
-    await page.keyboard.up("Meta");
+    await nextTabs(names.slice(1));
     await settles(async () => {
       await page.requestGC();
       const gone = await page.evaluate(() => !testGrid.firstInput.deref());
       assert.ok(gone, "the first chat is still held");
     });
     console.log("PASS keyboard tab switches release evicted chats");
+
+    await mount(["One Two* " + names.slice(2).join(" ")]);
+    await page.evaluate((first) => {
+      const request = orca.plugin.request;
+      testGrid.waits = [];
+      orca.plugin.request = async (method, input, options) => {
+        // The CLI path returns a receipt for each accepted message.
+        if (method === "grid.read" && input.id === first)
+          return { ...(await request(method, input, options)), scope: undefined, queue: undefined };
+        if (method === "grid.send") return { id: input.id, accepted: true, requestId: "turn" };
+        if (method !== "grid.wait") return request(method, input, options);
+        testGrid.waits.push(input);
+        const done = await new Promise((resolve) => (testGrid.complete = resolve));
+        return { id: input.id, done, outcome: "failure" };
+      };
+    }, id("One"));
+    await press("Comma");
+    await typing("One");
+    await composer(0).fill("결과 기다리기");
+    await composer(0).press("Enter");
+    await page.waitForFunction(() => testGrid.waits.length);
+    await press("Period");
+    await typing("Two");
+    await page.evaluate(() => testGrid.complete(false));
+    await nextTabs(names.slice(2));
+    assert.equal(await page.getByLabel("One 메시지 입력", { exact: true }).count(), 0);
+    await press("Period");
+    await typing("One");
+    const turn = { id: id("One"), requestId: "turn" };
+    const waits = () => page.evaluate(() => testGrid.waits);
+    await settles(async () => assert.deepEqual(await waits(), [turn, turn]));
+    await press("Period");
+    await typing("Two");
+    // The worker returns a final result only once, even when the tab is hidden.
+    await page.evaluate(() => testGrid.complete(true));
+    await press("Comma");
+    await typing("One");
+    await pane(0).getByText("작업 실패 · 원본 채팅을 확인하세요.").waitFor();
+    assert.deepEqual(await waits(), [turn, turn]);
+    console.log("PASS an evicted chat resumes its turn and keeps a failure received while hidden");
 
     // More tabs than Grid keeps alive in the background.
     await mount(["One* Two Three Four Five Six Seven Eight", "Nine*"], {
