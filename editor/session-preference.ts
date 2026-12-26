@@ -1,3 +1,4 @@
+import { readManualOrder, sameManualOrder } from "./manual-order";
 import type { SessionOrder, SidebarView } from "./protocol";
 import { frameBudget, readWithRetry, retryAfter } from "./requests";
 
@@ -13,9 +14,11 @@ export type ListSettings = { order: SessionOrder; view: SidebarView };
 export const initialSettings: ListSettings = { order: followOrca, view: {} };
 
 export function readSessionOrder(raw: unknown): SessionOrder {
-  if (typeof raw !== "string" || raw.length > 1024) return followOrca;
+  if (typeof raw !== "string" || raw.length > 256 * 1024) return followOrca;
   try {
-    const { sortBy, groupBy, projectOrderBy, workingFirst } = JSON.parse(raw);
+    const value = JSON.parse(raw);
+    const { sortBy, groupBy, projectOrderBy, workingFirst } = value;
+    const manual = readManualOrder(value.manual);
     return {
       sortBy: ["name", "smart", "recent", "repo", "manual"].includes(sortBy) ? sortBy : "orca",
       groupBy: ["none", "workspace-status", "pr-status", "repo"].includes(groupBy)
@@ -23,6 +26,7 @@ export function readSessionOrder(raw: unknown): SessionOrder {
         : "orca",
       projectOrderBy: ["manual", "recent"].includes(projectOrderBy) ? projectOrderBy : "orca",
       workingFirst: workingFirst === true,
+      ...(manual ? { manual } : {}),
     };
   } catch {
     return followOrca;
@@ -53,7 +57,8 @@ export function sessionPreference(
       next.sortBy === order.sortBy &&
       next.groupBy === order.groupBy &&
       next.projectOrderBy === order.projectOrderBy &&
-      next.workingFirst === order.workingFirst
+      next.workingFirst === order.workingFirst &&
+      sameManualOrder(next.manual, order.manual)
     )
       return false;
     order = next;
@@ -72,8 +77,7 @@ export function sessionPreference(
         synced = true;
         apply(readSessionOrder(raw));
       }
-    } catch {
-    }
+    } catch {}
   }
 
   async function save() {

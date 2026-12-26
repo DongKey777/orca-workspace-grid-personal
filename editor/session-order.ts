@@ -1,3 +1,4 @@
+import { manualId } from "./manual-order";
 import {
   AGENT_STATUS_STALE_AFTER_MS,
   CREATE_GRACE_MS,
@@ -6,7 +7,7 @@ import {
   createSidebarTextComparator,
   recentActivityWithCreateGrace,
 } from "./native-commands.mjs";
-import type { Session, SessionOrder, SidebarView, WorkspaceInfo } from "./protocol";
+import type { ManualOrder, Session, SessionOrder, SidebarView, WorkspaceInfo } from "./protocol";
 import { initialSettings } from "./session-preference";
 import type { Project, Worktree } from "./session-tree";
 import { title } from "./view";
@@ -115,6 +116,25 @@ type Row = {
   visible: boolean;
   empty: boolean;
 } & ReturnType<typeof activity>;
+
+function manualSlots(kind: keyof ManualOrder, ids: readonly string[], pins?: ReadonlySet<string>) {
+  const ranks = new Map(ids.map((id, i) => [id, i]));
+  return <T extends Project | Worktree | Session>(items: T[]) => {
+    if (items.length < 2) return;
+    const positions: number[] = [];
+    const ranked: { item: T; rank: number }[] = [];
+    for (const [i, item] of items.entries()) {
+      const id = manualId(kind, item);
+      if (!id) continue;
+      const rank = ranks.get(id);
+      if (rank === undefined) continue;
+      positions.push(i);
+      ranked.push({ item, rank: pins?.has(id) ? rank - ids.length : rank });
+    }
+    ranked.sort((a, b) => a.rank - b.rank);
+    for (const [i, position] of positions.entries()) items[position] = ranked[i].item;
+  };
+}
 
 export function reorderProjectsInPlace(
   projects: Project[],
@@ -286,7 +306,7 @@ export function reorderProjectsInPlace(
         p.children.sort((a, b) => Number(!!b.info?.main) - Number(!!a.info?.main));
     }
   }
-  return result.sort(
+  result.sort(
     (a, b) =>
       priority(a) - priority(b) ||
       (group === "repo" && byProject === "recent"
@@ -295,4 +315,19 @@ export function reorderProjectsInPlace(
       (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
       (byProject ? text(a.name, b.name) || compareCodePoints(a.key, b.key) : 0),
   );
+  const manual = order.manual;
+  if (group === "repo" && order.projectOrderBy === "manual" && manual?.projects)
+    manualSlots("projects", manual.projects)(result);
+  if (order.sortBy === "manual" && manual) {
+    if (manual.workspaces) {
+      const arrange = manualSlots("workspaces", manual.workspaces);
+      for (const project of result) arrange(project.children);
+      for (const { tree } of rows) arrange(tree.branches);
+    }
+    if (manual.chats) {
+      const arrange = manualSlots("chats", manual.chats, pins);
+      for (const { tree } of rows) arrange(tree.children);
+    }
+  }
+  return result;
 }

@@ -151,3 +151,57 @@ test("reset during the initial read and a peer save during our acknowledgement b
   assert.deepEqual(updates, [first, second]);
   pref.dispose();
 });
+
+test("persisted manual order accepts only unique, bounded IDs and no extra data", () => {
+  const good = ["a".repeat(24), "2".repeat(24)];
+  const read = (manual: unknown) => readSessionOrder(JSON.stringify({ ...first, manual }));
+  const chats = ["agent_123", "session-2"];
+  assert.deepEqual(read({ projects: good, workspaces: good, chats, title: "private" }), {
+    ...first,
+    manual: { projects: good, workspaces: good, chats },
+  });
+  for (const invalid of [
+    null,
+    [],
+    {},
+    "private",
+    { projects: good.slice(1) },
+    { workspaces: ["C".repeat(24), good[0]] },
+    { workspaces: [...good, good[1]] },
+    { projects: [good[1], "/home/secret"] },
+    { chats: [...chats, "term_00000"] },
+    { chats: [...chats, null] },
+    { chats: ["session-1", "session-1"] },
+    { chats: ["session-1", "x".repeat(129)] },
+  ])
+    assert.deepEqual(read(invalid), first);
+  assert.deepEqual(read({ projects: ["raw project"], chats }), { ...first, manual: { chats } });
+  assert.deepEqual(readSessionOrder(" ".repeat(256 * 1024) + JSON.stringify(first)), followOrca);
+});
+
+test("a new drag propagates even when the sort mode did not change, and reset clears positions", async () => {
+  const host = storage();
+  const order = { ...first, sortBy: "manual" } as const;
+  const updates: SessionOrder[] = [];
+  const failed = () => {
+    throw Error("unexpected failure");
+  };
+  const local = sessionPreference(host, () => {}, failed);
+  const peer = sessionPreference(host, (next) => updates.push(next), failed);
+  await settle();
+  local.change(order);
+  await settle();
+  const manual = { chats: ["session-3", "session-1"] };
+  local.change({ ...order, manual });
+  await settle();
+  const swapped = { ...order, manual: { chats: ["session-1", "session-3"] } };
+  local.change(swapped);
+  await settle();
+  assert.deepEqual(updates, [order, { ...order, manual }, swapped]);
+  local.change(followOrca);
+  await settle();
+  assert.deepEqual(updates.at(-1), followOrca);
+  assert.deepEqual(JSON.parse((await host.get(orderKey))!), followOrca);
+  local.dispose();
+  peer.dispose();
+});
