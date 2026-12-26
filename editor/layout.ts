@@ -90,8 +90,10 @@ export function layoutGrid(
     h.setAttribute("aria-label", (horizontal ? "행 높이 조절 " : "열 너비 조절 ") + (i + 1));
     h.setAttribute("aria-orientation", horizontal ? "horizontal" : "vertical");
     const instructions =
-      "드래그 또는 방향키로 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
-    const limit = horizontal ? "두 칸 모두 최소 높이입니다." : "두 칸 모두 최소 너비입니다.";
+      "드래그 또는 방향키로 가까운 칸부터 조절 · Shift로 크게 조절 · 더블클릭으로 두 칸 균등 분할";
+    const limit = horizontal
+      ? "이 열의 모든 칸이 최소 높이입니다."
+      : "이 행의 모든 칸이 최소 너비입니다.";
     function availability(fixed: boolean) {
       h.title = fixed ? limit + " 공간을 넓히거나 더블클릭으로 비율을 초기화하세요." : instructions;
       if (fixed) h.setAttribute("aria-valuetext", limit);
@@ -167,8 +169,8 @@ export function layoutGrid(
     };
     h.onkeydown = (e) => {
       if (drag || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
-      const { at, start, end, min, max } = view.dividers[i];
-      const step = (end - start) * (e.shiftKey ? 0.1 : 0.02);
+      const { at, pairSpan, min, max } = view.dividers[i];
+      const step = pairSpan * (e.shiftKey ? 0.1 : 0.02);
       let value: number;
       if (e.key === "Home") value = min;
       else if (e.key === "End") value = max;

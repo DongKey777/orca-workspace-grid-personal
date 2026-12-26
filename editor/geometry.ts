@@ -8,6 +8,7 @@ type Divider = {
   end: number;
   cross: number;
   span: number;
+  pairSpan: number;
   at: number;
   min: number;
   max: number;
@@ -56,38 +57,55 @@ export function geometry(root: Tile, width: number, height: number) {
     parts.forEach(([weight], i) => edges.push(edges[i] + Math.max(minima[i], weight * scale)));
     edges[parts.length] = box[axis] + box[size];
 
+    const slack = Math.max(0, box[size] - minima.reduce((sum, value) => sum + value, 0));
+    const length = (index: number) => edges[index + 1] - edges[index];
+    let minimumEdge = box[axis];
     parts.forEach(([weight, child], i) => {
+      minimumEdge += minima[i];
       const start = edges[i],
         at = edges[i + 1];
       if (i + 1 < parts.length) {
-        const end = edges[i + 2];
-        const min = start + minima[i],
-          max = Math.max(min, end - minima[i + 1]);
+        const pairSpan = edges[i + 2] - start;
+        const min = minimumEdge,
+          max = min + slack;
         dividers.push({
           axis,
-          start,
-          end,
+          start: box[axis],
+          end: box[axis] + box[size],
+          pairSpan,
           at,
           min,
           max,
           cross: alongX ? box.y : box.x,
           span: alongX ? box.height : box.width,
           resize(position) {
-            const [other, sibling] = parts[i + 1];
             const next = parts.slice();
             if (position === "equal") {
+              const [other, sibling] = parts[i + 1];
               if (weight === other) return root;
-              const half = (end - start) / 2;
-              const available = Math.min(half, end - min, max - start) / scale;
-              const equal =
-                max - min < epsilon ? Math.min((weight + other) / 2, available) : available;
+              const largerMin = Math.max(minima[i], minima[i + 1]);
+              const available = Math.min(pairSpan / 2, pairSpan - largerMin) / scale;
+              const fixed = pairSpan - minima[i] - minima[i + 1] < epsilon;
+              const equal = fixed ? Math.min((weight + other) / 2, available) : available;
               next[i] = [equal, child];
               next[i + 1] = [equal, sibling];
             } else {
-              const value = Math.max(min, Math.min(position, max));
-              if (Math.abs(value - at) < epsilon) return root;
-              next[i] = [(value - start) / scale, child];
-              next[i + 1] = [(end - value) / scale, sibling];
+              const delta = Math.max(min, Math.min(position, max)) - at;
+              const distance = Math.abs(delta);
+              if (distance <= epsilon) return root;
+              const step = delta > 0 ? 1 : -1;
+              const grow = delta > 0 ? i : i + 1;
+              let moved = 0;
+              for (let j = grow + step; j >= 0 && j < parts.length; j += step) {
+                const extent = length(j);
+                const take = Math.min(distance - moved, extent - minima[j]);
+                if (take <= epsilon) continue;
+                next[j] = [(extent - take) / scale, parts[j][1]];
+                moved += take;
+                if (distance - moved <= epsilon) break;
+              }
+              if (!moved) return root;
+              next[grow] = [(length(grow) + moved) / scale, parts[grow][1]];
             }
             return rebuild({ axis, parts: normalizeParts(next) });
           },
