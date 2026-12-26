@@ -1,6 +1,8 @@
 {
   "commit": "5ab18171c12851e0b51cde5a23745be43c55a80e",
   "sources": {
+    "src/renderer/src/components/sidebar/worktree-list/drag/worktree-manual-order-ranks.ts": "1703e05cd479999fe9c664498b1519237e26878ddc3832da7eb7b34e96f536db",
+    "src/renderer/src/components/sidebar/worktree-list/drag/worktree-manual-order.ts": "961823182265e6f2c7b2bd5e790ce73a4414e74cc1a5cb0373658aa197e9b00b",
     "src/renderer/src/i18n/locales/ko.json": "5772a9e3933cabe53d4c43cb5e698e06312a48e36cca30ad8f7d3faff07b6c50",
     "src/shared/agent-session/failures/structured-agent-session-composer-failure.ts": "cd107fa0e7a1f4cfd604abdad95bf7b7478c386c196c7f700e2e2eb015b621d9",
     "src/shared/agent-session/options/model-catalog/dsh-model-id.ts": "3edfbfc56d1897f706965f22fd7b41567942a3ed418d45e7a2ab63e815d7f505",
@@ -52,8 +54,8 @@
     "src/shared/workspace-view/workspace-row-sort.ts": "16c574b674906710764372ad67b3eb07f4753c6adfd8ca27358fabadf76f988c"
   },
   "output": {
-    "tools/vendor/commands.mjs": "d54df35ebbc48130a2e10bf86e82b6d09088ae1940ffe8aa0dc7057dd9a5f39b",
-    "editor/native-commands.mjs": "779a036ae8d18c5e1a959a7c58bd3f5bb09c18a68c5fb6b40f182db45d8aef00",
+    "tools/vendor/commands.mjs": "90f0dbbfd8d2448bb6f286c81937e4c74a056aceb274d8a9559c994f6f7d5a32",
+    "editor/native-commands.mjs": "580ade92a4ecefe1fc2225c2c5322f49b17e4319ff31af9d8390fc331e0bbf31",
     "worker/native-commands.mjs": "7e5deb1e0a0e20f543ba25e2ef68b48aaf388ffd8e05eea613b9b7560777f7f4",
     "worker/native-sidebar.mjs": "a4f2658db7f47256b6eea68a6e0225fca8c77b3487e006673532286c42b66877"
   }

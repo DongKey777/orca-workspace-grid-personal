@@ -34,6 +34,7 @@ const rowSort = {
     "recentActivityWithCreateGrace",
   ],
 };
+const manualOrder = "src/renderer/src/components/sidebar/worktree-list/drag/worktree-manual-order";
 const sources = {
   [sidebar]: {
     ...rowSort,
@@ -43,6 +44,7 @@ const sources = {
   },
   [editor]: {
     ...shared,
+    [manualOrder]: ["moveWorktreeIdsWithinGroup"],
     "workspace-view/workspace-row-sort": [
       ...rowSort["workspace-view/workspace-row-sort"],
       "CREATE_GRACE_MS",
@@ -111,7 +113,10 @@ if (!check) {
   const inputs = new Set([locale]);
   for (const [name, modules] of Object.entries(sources)) {
     const entry = Object.entries(modules).map(
-      ([path, names]) => "export { " + names.join(", ") + ' } from "./src/shared/' + path + '";',
+      ([path, names]) => {
+        const file = path === manualOrder ? path : "src/shared/" + path;
+        return "export { " + names.join(", ") + ' } from "./' + file + '";';
+      },
     );
     if (name === worker) entry.push("export const commandCopy = " + JSON.stringify(copy) + ";");
     const result = await esbuild.build({
@@ -186,7 +191,8 @@ if (!check) {
     assert.deepEqual(out.exports.sort(), names.sort());
     for (const input of Object.keys(result.metafile.inputs)) {
       if (input === "<stdin>") continue;
-      assert.match(input, /^src\/shared\/[a-zA-Z\d/_-]+\.ts$/);
+      if (input !== manualOrder + ".ts" && input !== manualOrder + "-ranks.ts")
+        assert.match(input, /^src\/shared\/[a-zA-Z\d/_-]+\.ts$/);
       inputs.add(input);
     }
     const text =

@@ -74,6 +74,11 @@ export function prepareQueuedMessageEditText(
 
 export const CREATE_GRACE_MS: number;
 export const AGENT_STATUS_STALE_AFTER_MS: number;
+export function moveWorktreeIdsWithinGroup(
+  groupIds: readonly string[],
+  draggedIds: readonly string[],
+  dropIndex: number,
+): string[];
 export function createSidebarTextComparator(): (left: string, right: string) => number;
 export function compareCodePoints(left: string, right: string): number;
 export function recentActivityWithCreateGrace(

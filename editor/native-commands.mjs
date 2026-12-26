@@ -384,6 +384,53 @@ function prepareQueuedMessageEditText(agent, reported, hostSetsGoals, hostSetsIn
   return (text) => !(hostCommand(text) || hostSetsInteractionMode && parseAgentSessionInteractionCommand(agent, text) !== null || hostSetsGoals && isStructuredAgentSessionGoalCommand(text) || /^\/resume(?:\s|$)/i.test(text) || opensMcpPanel && /^\/mcp(?:\s|$)/i.test(text));
 }
 
+// src/renderer/src/components/sidebar/worktree-list/drag/worktree-manual-order.ts
+function appendWorktreeIds(target, ids) {
+  for (const id of ids) {
+    target.push(id);
+  }
+}
+function insertWorktreeIds(target, index, ids) {
+  const tail = target.splice(index);
+  appendWorktreeIds(target, ids);
+  appendWorktreeIds(target, tail);
+}
+function moveWorktreeIdsWithinGroup(groupIds, draggedIds, dropIndex) {
+  if (groupIds.length === 0 || draggedIds.length === 0) {
+    return [...groupIds];
+  }
+  const groupIdSet = new Set(groupIds);
+  const draggedSet = /* @__PURE__ */ new Set();
+  const orderedDraggedIds = [];
+  for (const id of draggedIds) {
+    if (!groupIdSet.has(id) || draggedSet.has(id)) {
+      continue;
+    }
+    draggedSet.add(id);
+  }
+  for (const id of groupIds) {
+    if (draggedSet.has(id)) {
+      orderedDraggedIds.push(id);
+    }
+  }
+  if (orderedDraggedIds.length === 0) {
+    return [...groupIds];
+  }
+  const boundedDropIndex = Math.max(0, Math.min(groupIds.length, dropIndex));
+  let removedBeforeDrop = 0;
+  for (let i = 0; i < boundedDropIndex; i++) {
+    const id = groupIds[i];
+    if (id !== void 0 && draggedSet.has(id)) {
+      removedBeforeDrop++;
+    }
+  }
+  const remaining = groupIds.filter((id) => !draggedSet.has(id));
+  const insertAt = Math.max(0, Math.min(remaining.length, boundedDropIndex - removedBeforeDrop));
+  const next = remaining.slice();
+  insertWorktreeIds(next, insertAt, orderedDraggedIds);
+  return next;
+}
+
 // src/shared/sidebar-list/sorting/text-order.ts
 var DIGIT_0 = 48;
 var DIGIT_9 = 57;
@@ -1227,6 +1274,7 @@ export {
   getNativeChatAgentProfile,
   isSkillPickerTriggered,
   isStructuredAgentSessionHostCommand,
+  moveWorktreeIdsWithinGroup,
   nativeChatPickerCommands,
   parseAgentSessionInteractionCommand,
   preferredNativeChatPickerIndex,

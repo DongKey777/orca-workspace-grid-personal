@@ -24,11 +24,17 @@ export type SidebarView = {
   pinnedInGroups?: boolean;
   liveActivity?: boolean;
 };
+export type ManualOrder = {
+  projects?: readonly string[];
+  workspaces?: readonly string[];
+  chats?: readonly string[];
+};
 export type SessionOrder = {
   sortBy: SortBy | "orca";
   groupBy: GroupBy | "orca";
   projectOrderBy: ProjectOrder | "orca";
   workingFirst: boolean;
+  manual?: ManualOrder;
 };
 export type WorkspaceInfo = {
   createdAt?: number;
