@@ -236,6 +236,7 @@ async function run() {
       await expectBoth(expected);
     }
     await working.click();
+    assert.ok(await rail.locator(".lineage-working").isVisible());
     assert.equal(await working.getAttribute("aria-checked"), "true");
     assert.equal(
       await box.locator(".picker-heading").first().getAttribute("aria-label"),
