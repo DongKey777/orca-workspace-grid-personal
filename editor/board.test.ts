@@ -71,6 +71,26 @@ test("a narrow column keeps its width after reopening, adding and closing anothe
   }
 });
 
+test("a divider can pass a minimum pane after restoring either layout format", () => {
+  for (const count of [3, 5, 8]) {
+    const base = initial(count);
+    const widths = Array(count).fill(190);
+    widths[count - 1] = 1800 - (count - 1) * 190;
+    const start = restored(saveTree(base, columns(count, widths)));
+    const handle = geometry(boardTree(start), 1800, 900).dividers[0];
+    const moved = saveTree(start, handle.resize(310));
+    widths[0] += 120;
+    widths[count - 1] -= 120;
+    const reopened = restored(moved);
+    assert.deepEqual(reopened.slots, base.slots);
+    assert.deepEqual(boxes(reopened).map((box) => Math.round(box.width)), widths);
+    if (count === 3) {
+      const legacy = readSnapshot(old(count, moved.splits[count]))!;
+      assert.deepEqual(boxes(legacy).map((box) => Math.round(box.width)), widths);
+    }
+  }
+});
+
 test("custom legacy rows and saved presets retain widths and heights exactly", () => {
   const original = readSnapshot(old(4, [35, 55, 40]))!;
   assert.deepEqual(boxes(original), [

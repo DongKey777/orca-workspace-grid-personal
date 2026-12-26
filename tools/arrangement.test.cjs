@@ -117,12 +117,112 @@ async function run() {
       }
       assert.equal(await page.locator('[role="separator"][data-grid-divider]').count(), n - 1);
     };
+    const input = (i) => pane(i).locator(".compose textarea");
+    const saved = () => page.evaluate((key) => testGrid.storage[key], layoutKey);
+    const mountStrip = async (axis, sizes) => {
+      const tree = { axis, parts: sizes.map((size, i) => [size, i]) };
+      const slots = ids.slice(0, sizes.length);
+      await mount(slots.length, {
+        [layoutKey]: JSON.stringify({ version: 2, slots, splits: {}, tree }),
+      });
+    };
+    const sizesAre = async (side, expected) => {
+      for (const [i, size] of expected.entries()) near((await area(i))[side], size);
+    };
+    const grip = (n) => page.locator('[data-grid-divider="' + n + '"]');
+    const pullDivider = async (n, pixels) => {
+      const handle = grip(n);
+      const vertical = (await handle.getAttribute("aria-orientation")) === "vertical";
+      const r = await handle.boundingBox();
+      const x = r.x + r.width / 2,
+        y = r.y + r.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      const moveBy = async (delta) => {
+        await page.mouse.move(x + (vertical ? delta : 0), y + (vertical ? 0 : delta), { steps: 5 });
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
+      };
+      await moveBy(pixels);
+      return moveBy;
+    };
+    await page.setViewportSize({ width: 1456, height: 900 });
+    const minimumRow = [190, 190, 190, 190, 696];
+    await mountStrip("x", minimumRow);
+    await sizesAre("width", minimumRow);
+    await input(2).fill("가운데 칸의 초안");
+    const beforeDrag = await saved();
+    await snap("resize-initial");
+    assert.equal(await grip(1).evaluate((el) => getComputedStyle(el).cursor), "col-resize");
+    const slide = await pullDivider(1, 120);
+    await sizesAre("width", [310, 190, 190, 190, 576]);
+    await snap("resize-preview");
+    await slide(0);
+    await sizesAre("width", minimumRow);
+    await slide(230);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await sizesAre("width", minimumRow);
+    assert.equal(await saved(), beforeDrag);
+    await pullDivider(1, 120);
+    assert.equal(await saved(), beforeDrag);
+    await page.mouse.up();
+    await sizesAre("width", [310, 190, 190, 190, 576]);
+    assert.equal(await input(2).inputValue(), "가운데 칸의 초안");
+    await page.waitForFunction(([key, prior]) => testGrid.storage[key] !== prior, [
+      layoutKey,
+      beforeDrag,
+    ]);
+    await snap("resize-committed");
+    const storedAfterDrag = await saved();
+    assert.deepEqual(JSON.parse(storedAfterDrag).slots, ids.slice(0, 5));
+    await mount(5, { [layoutKey]: storedAfterDrag });
+    await sizesAre("width", [310, 190, 190, 190, 576]);
+    await grip(1).dblclick();
+    await sizesAre("width", [250, 250, 190, 190, 576]);
+    console.log(
+      "PASS drag through three minimum panes, reverse, cancel, save, reopen and equalize just two",
+    );
+
+    await mountStrip("x", [190, 230, 190, 250, 596]);
+    const borrow = await pullDivider(1, 30);
+    await sizesAre("width", [220, 200, 190, 250, 596]);
+    await borrow(85);
+    await sizesAre("width", [275, 190, 190, 205, 596]);
+    await borrow(120);
+    await sizesAre("width", [310, 190, 190, 190, 576]);
+    await borrow(20);
+    await sizesAre("width", [210, 210, 190, 250, 596]);
+    await borrow(120);
+    await page.mouse.up();
+    await sizesAre("width", [310, 190, 190, 190, 576]);
+    await mountStrip("x", minimumRow.slice().reverse());
+    await pullDivider(4, -120);
+    await page.mouse.up();
+    await sizesAre("width", [576, 190, 190, 190, 310]);
+    await grip(4).press("Home");
+    await sizesAre("width", [190, 190, 190, 190, 696]);
+    await grip(1).press("Shift+ArrowRight");
+    await sizesAre("width", [228, 190, 190, 190, 658]);
+    await grip(1).press("End");
+    await sizesAre("width", [696, 190, 190, 190, 190]);
+    assert.equal(await grip(1).getAttribute("aria-valuenow"), "48");
+    assert.equal(await grip(1).getAttribute("aria-valuemax"), "48");
+    assert.equal(await grip(1).getAttribute("aria-valuemin"), "13");
+    await mountStrip("y", [185, 185, 185, 345]);
+    await pullDivider(1, 100);
+    await page.mouse.up();
+    await sizesAre("height", [285, 185, 185, 245]);
+    await grip(3).press("ArrowUp");
+    await sizesAre("height", [276.4, 185, 185, 253.6]);
+    assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+    console.log("PASS nearest first, reverse drag, vertical transfer and keyboard limits");
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     await mount(6);
     await snap("six-columns");
     await line(6);
     console.log("PASS six tall chats in one row");
-    const input = (i) => pane(i).locator(".compose textarea");
-    const saved = () => page.evaluate((key) => testGrid.storage[key], layoutKey);
+
     const hover = async (from, to, x, y) => {
       const handle = await pane(from).locator(".choose").boundingBox();
       const box = await area(to);
@@ -363,7 +463,7 @@ async function run() {
     await pointer.detach();
     near((await area(3)).width, 275);
     near((await area(4)).width, 205);
-    assert.equal(await divider.getAttribute("aria-valuenow"), "57");
+    assert.equal(await divider.getAttribute("aria-valuenow"), "52");
     await divider.dblclick();
     await line(8);
     console.log("PASS divider clamping, cancellation, pointer offset and final release position");
