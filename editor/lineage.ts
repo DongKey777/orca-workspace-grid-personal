@@ -50,6 +50,7 @@ export function sameTreeRows(before: Project[], after: Project[], searchByState 
       b = after[i];
     if (
       a.key !== b.key ||
+      a.ungrouped !== b.ungrouped ||
       a.name !== b.name ||
       a.current !== b.current ||
       a.children.length !== b.children.length
@@ -94,12 +95,13 @@ export function sameTreeRows(before: Project[], after: Project[], searchByState 
   return true;
 }
 
-export function updateAges(ages: Map<string, HTMLElement>, worktrees: readonly WorkspaceInfo[]) {
+export type AgeLabels = Map<string, HTMLElement[]>;
+export function updateAges(ages: AgeLabels, worktrees: readonly WorkspaceInfo[]) {
   for (const info of worktrees) {
-    const node = ages.get(info.workspaceId);
-    if (!node || !info.lastActivityAt) continue;
+    const nodes = ages.get(info.workspaceId);
+    if (!nodes || !info.lastActivityAt) continue;
     const time = ago(info.lastActivityAt);
-    if (node.textContent !== time) node.textContent = time;
+    for (const node of nodes) if (node.textContent !== time) node.textContent = time;
   }
 }
 
@@ -185,7 +187,13 @@ export function projectLines(
   });
 }
 
-export function projectMark(name: string) {
+export function projectMark({ key, name }: Project) {
+  if (key === "working:") {
+    const active = icon("activity");
+    active.classList.add("lineage-working");
+    return active;
+  }
+  if (key === "pinned:") return glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z");
   const mark = el("span", "lineage-mark");
   mark.ariaHidden = "true";
   mark.dataset.mark = suggestRepoMonogram(name);
@@ -219,7 +227,7 @@ export function workspaceCard(
   folded: Set<string>,
   toggle: (key: string) => void,
   surface: "picker" | "rail",
-  ages: Map<string, HTMLElement>,
+  ages: AgeLabels,
 ) {
   const { item, name, branchKey, count, chats } = line;
   const { info } = item;
@@ -258,7 +266,9 @@ export function workspaceCard(
   }
   if (info?.lastActivityAt) {
     const age = el("span", "lineage-age", ago(info.lastActivityAt));
-    ages.set(info.workspaceId, age);
+    const nodes = ages.get(info.workspaceId);
+    if (nodes) nodes.push(age);
+    else ages.set(info.workspaceId, [age]);
     details.append(age);
   }
   if (interactive) {
@@ -300,6 +310,8 @@ export function workspaceCard(
 
 export const lineageCss = `
 .picker-list,.rail-list{container-type:inline-size}
+.lineage-other{border-top:1px solid var(--line);margin:6px 6px 0;padding:7px 4px 3px;color:var(--muted);font-size:11px;font-weight:550}
+.lineage-working{color:var(--success)}
 .lineage-mark{flex:none;display:grid;place-items:center;width:16px;height:16px;background:light-dark(#f6dccb,#593824);color:light-dark(#6b3008,#f7d4b7);font:650 10px/1 var(--app-font);border-radius:4px;overflow:hidden}
 .lineage-mark::before{content:attr(data-mark)}
 .lineage-row{--offset:0px;position:relative;letter-spacing:.01rem;color:var(--tree-fg)}

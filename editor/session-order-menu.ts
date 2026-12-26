@@ -1,6 +1,7 @@
 import { glyph } from "./glyph";
 import { element as el } from "./markdown";
 import type { GroupBy, ProjectOrder, SessionOrder, SidebarView, SortBy } from "./protocol";
+import { followOrca } from "./session-preference";
 import { button, icon } from "./view";
 
 const sorts: Record<SortBy, string> = {
@@ -21,7 +22,7 @@ function choices<T extends string>(
   node.role = "group";
   node.ariaLabel = label;
   const title = el("div", "order-heading", label);
-  const source = el("span", "", "Orca");
+  const source = el("span", "", "Orca 설정");
   title.append(source);
   const list = el("div", segmented ? "order-segments" : "order-list");
   const items = (Object.keys(names) as T[]).map((value) => {
@@ -30,6 +31,7 @@ function choices<T extends string>(
     item.tabIndex = -1;
     if (!segmented) item.prepend(glyph("M4 12l5 5L20 6"));
     if (value === "smart") item.title = "주의가 필요한 에이전트, 가장 최근 활동 순입니다.";
+    if (value === "recent" && segmented) item.title = "가장 최근의 워크스페이스 활동";
     if (value === "manual") item.title = "Orca에서 정한 수동 순서를 사용합니다.";
     item.onclick = () => select(value);
     list.append(item);
@@ -57,7 +59,7 @@ export function sessionOrderMenu(
   const node = el("div", "session-order");
   const trigger = button("", "session-order-button");
   const current = el("span");
-  trigger.append(glyph("M4 6h16M4 12h11M4 18h6"), current);
+  trigger.append(glyph("M4 6h9M4 12h6M4 18h3M17 4v16m-4-4 4 4 4-4"), current);
   trigger.ariaHasPopup = "menu";
   trigger.ariaExpanded = "false";
   const menu = el("div", "session-order-menu");
@@ -72,6 +74,7 @@ export function sessionOrderMenu(
     change(order);
   }
   const working = button("작업 중 먼저", "order-working");
+  working.title = "작업 중인 채팅을 목록 맨 위에 모아 봐요.";
   working.prepend(icon("activity"));
   working.append(el("span", "order-switch"));
   working.role = "menuitemcheckbox";
@@ -95,17 +98,16 @@ export function sessionOrderMenu(
   reset.append(glyph("M4 12l5 5L20 6"));
   reset.role = "menuitem";
   reset.tabIndex = -1;
-  reset.onclick = () =>
-    apply({ sortBy: "orca", groupBy: "orca", projectOrderBy: "orca", workingFirst: false });
+  reset.onclick = () => apply(followOrca);
   menu.append(working, sort.node, group.node, projects.node, reset);
 
   function update(next: SessionOrder, sidebar: SidebarView) {
     order = next;
     view = sidebar;
-    const by = order.sortBy === "orca" ? view.sortBy ?? "smart" : order.sortBy;
-    const groups = order.groupBy === "orca" ? view.groupBy ?? "repo" : order.groupBy;
+    const by = order.sortBy === "orca" ? (view.sortBy ?? "recent") : order.sortBy;
+    const groups = order.groupBy === "orca" ? (view.groupBy ?? "repo") : order.groupBy;
     const projectOrder =
-      order.projectOrderBy === "orca" ? view.projectOrderBy ?? "manual" : order.projectOrderBy;
+      order.projectOrderBy === "orca" ? (view.projectOrderBy ?? "manual") : order.projectOrderBy;
     sort.update(by, order.sortBy === "orca");
     group.update(groups, order.groupBy === "orca");
     projects.update(projectOrder, order.projectOrderBy === "orca");
@@ -122,7 +124,14 @@ export function sessionOrderMenu(
     const caption = variant === "rail" && by === "smart" ? "활동" : sorts[by];
     if (current.textContent !== caption) current.textContent = caption;
     trigger.classList.toggle("working-first", order.workingFirst);
-    trigger.title = "정렬 기준 · " + sorts[by] + (order.workingFirst ? " · 작업 중 먼저" : "");
+    trigger.title = [
+      "정렬 기준",
+      sorts[by],
+      order.sortBy === "orca" && "Orca 설정",
+      order.workingFirst && "작업 중 먼저",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     trigger.ariaLabel = trigger.title;
   }
   update(order, view);
@@ -196,8 +205,8 @@ export const sessionOrderCss = `
 @media(max-width:260px){.picker-search .session-order-button span{display:none}}
 .session-order-menu{--width:min(232px,100vw - 12px);position:fixed;inset:auto;position-area:bottom span-all;position-try-order:most-height;position-try-fallbacks:flip-block;left:clamp(6px,anchor(right) - var(--width),100vw - var(--width) - 6px);width:var(--width);max-height:calc(100% - 10px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:4px 0;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001;font:13px/1.4 var(--app-font)}
 .session-order-menu button{width:100%;height:28px;justify-content:flex-start;gap:8px}
-.order-switch{margin-left:auto;padding:2px;width:26px;flex:none;border-radius:8px;background:color-mix(in srgb,var(--fg) 28%,transparent)}
-.order-switch::after{content:"";display:block;width:12px;height:12px;border-radius:50%;background:var(--bg)}
+.order-switch{margin-left:auto;padding:2px;width:26px;flex:none;border-radius:8px;background:color-mix(in srgb,var(--fg) 48%,transparent)}
+.order-switch::after{content:"";display:block;width:12px;height:12px;border-radius:50%;background:var(--bg);box-shadow:0 1px 2px #0002}
 .order-working[aria-checked=true] .order-switch{background:var(--success)}
 .order-working[aria-checked=true] .order-switch::after{margin-left:auto}
 .order-group,.order-reset{margin-top:5px;border-top:1px solid var(--line)}
@@ -207,7 +216,7 @@ export const sessionOrderCss = `
 .order-segments{display:flex;gap:2px;padding:2px;background:color-mix(in srgb,var(--fg) 7%,transparent);border-radius:7px}
 .order-segments button{height:24px;flex:1 0 auto;width:auto;justify-content:center;padding:0 5px;border-radius:5px;color:var(--muted);font-size:12px}
 .order-segments button[aria-checked=true]{background:var(--bg);color:var(--fg);font-weight:600;box-shadow:0 1px 3px #0002}
-.order-reset{color:var(--muted);font-size:12px}
+.order-reset{color:var(--muted);font-size:12px;border-top-left-radius:0;border-top-right-radius:0}
 .order-reset svg:last-child{margin-left:auto}
 @media(max-width:220px){.session-order-menu button{gap:4px;padding-inline:3px}.order-segments button{font-size:11px}}
 `;

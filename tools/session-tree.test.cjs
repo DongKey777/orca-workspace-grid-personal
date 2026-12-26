@@ -123,10 +123,10 @@ async function openInventory(page, source) {
   );
   await page.evaluate(() => {
     for (let i = 0; i < 10; i++) {
-      document.querySelector(".picker-search button").click();
+      document.querySelector(".picker-search .picker-close").click();
       document.querySelector(".pane .choose").click();
     }
-    document.querySelector(".picker-search button").click();
+    document.querySelector(".picker-search .picker-close").click();
     document.querySelector(".grid-toggle").click();
   });
   await page.clock.runFor(10);
@@ -166,7 +166,7 @@ async function openInventory(page, source) {
   assert.equal(await draft.inputValue(), "Keep my draft");
   await page.evaluate(() => {
     choices.reject = false;
-    document.querySelector(".picker-search button").click();
+    document.querySelector(".picker-search .picker-close").click();
     document.querySelector("body > .status button").click();
   });
   await page.clock.runFor(1700);

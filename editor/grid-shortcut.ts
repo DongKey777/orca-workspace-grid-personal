@@ -15,7 +15,9 @@ export function registerGridShortcut(onError: (message: string) => void) {
       event.defaultPrevented ||
       !isGridShortcut(event) ||
       document.hidden ||
-      document.querySelector("dialog[open],.picker,.layout-menu,.session-options,.file-menu")
+      document.querySelector(
+        "dialog[open],.picker,.layout-menu,.session-options,.file-menu,.session-order-menu:popover-open",
+      )
         ? undefined
         : event,
     async ({ repeat }) => {

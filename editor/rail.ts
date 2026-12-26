@@ -9,6 +9,7 @@ import {
 } from "./session-actions";
 import { glyph } from "./glyph";
 import {
+  type AgeLabels,
   lineageCss,
   branchFolds,
   projectLines,
@@ -20,8 +21,10 @@ import {
 } from "./lineage";
 import { element as el } from "./markdown";
 import { label } from "./picker";
-import { statusLabel, type Session, type WorkspaceInfo } from "./protocol";
-import { sessionTree, sortSidebarChats, type Project } from "./session-tree";
+import { statusLabel, type Session, type SessionOrder, type WorkspaceInfo } from "./protocol";
+import { sessionOrderMenu } from "./session-order-menu";
+import { initialSettings, type ListSettings } from "./session-preference";
+import { orderedTree, sortSidebarChats, type Project } from "./session-tree";
 import { showKey } from "./shortcut-hints";
 import type { Board } from "./sync";
 import { placeNames } from "./tabs";
@@ -33,6 +36,7 @@ export function createRail(
   refresh: (id?: string) => Promise<void>,
   sessionFor: (id: string) => Session | undefined,
   removed: { available: () => boolean; restore: () => void },
+  changeOrder: (next: SessionOrder) => void,
 ) {
   const node = el("aside", "session-rail");
   node.setAttribute("aria-label", "그리드 세션");
@@ -61,7 +65,9 @@ export function createRail(
   const list = el("div", "rail-list");
   list.id = "grid-rail-list";
   search.setAttribute("aria-controls", list.id);
-  field.append(icon("search"), search);
+  let settings = initialSettings;
+  const sort = sessionOrderMenu(settings.order, settings.view, changeOrder, "rail");
+  field.append(icon("search"), search, sort.node);
   const notice = el("div", "rail-notice");
   notice.setAttribute("role", "status");
   notice.hidden = true;
@@ -78,7 +84,20 @@ export function createRail(
   let sessions: Session[] = [];
   let worktrees: readonly WorkspaceInfo[] = [];
   let tree: Project[] = [];
-  const ages = new Map<string, HTMLElement>();
+  const ages: AgeLabels = new Map();
+  function useTree({ order, view }: ListSettings, catalogue: readonly WorkspaceInfo[]) {
+    return !!(
+      catalogue.length ||
+      view.sortBy ||
+      view.groupBy ||
+      view.projectOrderBy ||
+      order.workingFirst ||
+      order.sortBy !== "orca" ||
+      order.groupBy !== "orca" ||
+      order.projectOrderBy !== "orca"
+    );
+  }
+  let grouped = false;
   const collapsed = branchFolds();
   const temporary = new Set<string>();
   let board: Board = { version: 1, slots: [], splits: {} };
@@ -290,7 +309,7 @@ export function createRail(
       if (fixed && !pin)
         row.insertBefore(glyph("M12 17v5M5 17h14l-3-5V5l1-2H7l1 2v7Z", "rail-pin"), mark);
       else if (!fixed) pin?.remove();
-      if (!worktrees.length && !nextGroups.has(item.key)) {
+      if (!grouped && !nextGroups.has(item.key)) {
         let group = groups.get(item.key);
         if (!group) {
           group = el("section", "rail-group");
@@ -302,7 +321,9 @@ export function createRail(
     }
     rows = nextRows;
     groups = nextGroups;
-    tree = projected ?? (worktrees.length ? sessionTree(sessions, null, pinned, worktrees) : []);
+    tree = projected ?? (grouped
+      ? orderedTree(sessions, null, pinned, worktrees, settings.order, settings.view)
+      : []);
     dirty = false;
   }
 
@@ -352,18 +373,22 @@ export function createRail(
       const lines = projectLines(project, query, (s) => rows.get(s.id)!.text, folded);
       if (!lines.length) continue;
       const section = el("section", "rail-project");
-      const heading = button(project.name, "rail-project-heading");
-      heading.replaceChildren(
-        projectMark(project.name),
-        el("span", "clip", project.name),
-        icon("swap"),
-      );
-      heading.ariaExpanded = String(!folded.has(project.key));
-      heading.dataset.key = project.key;
-      heading.onclick = () => toggle(project.key);
-      section.append(heading);
+      if (project.ungrouped && sections.length)
+        section.append(el("div", "lineage-other", "다른 세션"));
       sections.push(section);
-      if (folded.has(project.key)) continue;
+      if (!project.ungrouped) {
+        const heading = button(project.name, "rail-project-heading");
+        heading.replaceChildren(
+          projectMark(project),
+          el("span", "clip", project.name),
+          icon("swap"),
+        );
+        heading.ariaExpanded = String(!folded.has(project.key));
+        heading.dataset.key = project.key;
+        heading.onclick = () => toggle(project.key);
+        section.append(heading);
+        if (folded.has(project.key)) continue;
+      }
       for (const line of lines) {
         const { item, chats, branchKey } = line;
         const card = workspaceCard(line, folded, toggle, "rail", ages);
@@ -392,7 +417,7 @@ export function createRail(
     visible.length = 0;
     positions.clear();
     ages.clear();
-    const sections = worktrees.length ? projectSections(query) : flatSections(query);
+    const sections = grouped ? projectSections(query) : flatSections(query);
     if (!sections.length) {
       const message = sessions.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
       if (empty.textContent !== message) empty.textContent = message;
@@ -455,24 +480,32 @@ export function createRail(
     incomplete = false,
     inFlight: ReadonlySet<string> = new Set(),
     catalogue = worktrees,
+    preferences = settings,
   ) {
     if (incomplete !== partial) {
       partial = incomplete;
       notify();
     }
     sending = inFlight;
+    const reset = settings.order !== preferences.order;
+    const changed = settings !== preferences;
+    if (changed) sort.update(preferences.order, preferences.view);
+    settings = preferences;
+    const wasGrouped = grouped;
+    grouped = useTree(settings, catalogue);
     let projected: Project[] | undefined;
-    if (!dirty && (next !== sessions || worktrees !== catalogue)) {
+    if (!dirty && (changed || next !== sessions || worktrees !== catalogue)) {
       dirty =
+        changed ||
         worktrees !== catalogue ||
         next.length !== sessions.length ||
         next.some(
           (s, i) =>
             !sameSessionLabels(s, sessions[i]) ||
-            (worktrees.length && s.updatedAt !== sessions[i].updatedAt),
+            (grouped && (s.updatedAt !== sessions[i].updatedAt || s.state !== sessions[i].state)),
         );
-      if (dirty && worktrees.length && catalogue.length && !node.hidden) {
-        projected = sessionTree(next, null, pinned, catalogue);
+      if (dirty && wasGrouped && grouped && !node.hidden) {
+        projected = orderedTree(next, null, pinned, catalogue, settings.order, settings.view);
         dirty = !sameTreeRows(tree, projected);
         if (!dirty) tree = projected;
       }
@@ -496,10 +529,13 @@ export function createRail(
     active = index;
     writable = enabled;
     if (node.hidden) return;
-    if (dirty) draw(false, projected);
-    else markSlots();
+    if (dirty) draw(reset, projected);
+    else {
+      if (reset) list.scrollTop = 0;
+      markSlots();
+    }
   }
-  return { node, search, update };
+  return { node, search, update, closeMenu: sort.close, dispose: sort.dispose };
 }
 
 export const railCss =

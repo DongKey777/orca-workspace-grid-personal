@@ -1,5 +1,6 @@
 import { glyph } from "./glyph";
 import {
+  type AgeLabels,
   ago,
   pickerWidth,
   branchFolds,
@@ -17,9 +18,11 @@ import {
   agentStatusLabel,
   formatAgentTypeLabel,
 } from "./native-picker.mjs";
-import { statusLabel, type Session, type WorkspaceInfo } from "./protocol";
+import { statusLabel, type Session, type SessionOrder, type WorkspaceInfo } from "./protocol";
 import { pinned } from "./session-actions";
-import { sessionTree } from "./session-tree";
+import { sessionOrderMenu } from "./session-order-menu";
+import type { ListSettings } from "./session-preference";
+import { orderedTree } from "./session-tree";
 import { keys } from "./shortcut-hints";
 import { button, icon, keepFocus, sameSessionLabels, title } from "./view";
 
@@ -102,7 +105,9 @@ export function picker(
   origin: HTMLElement,
   partial: boolean,
   closed: () => void,
-  worktrees: readonly WorkspaceInfo[] = [],
+  worktrees: readonly WorkspaceInfo[],
+  settings: ListSettings,
+  changeOrder: (next: SessionOrder) => void,
 ) {
   const { mode, current, places } = destination;
   const tab = origin.closest(".pane")?.querySelector<HTMLElement>(".choose");
@@ -115,7 +120,7 @@ export function picker(
   caption.append(keys(action));
   const header = el("div", "picker-search");
   const input = el("input");
-  input.placeholder = "프로젝트, 워크트리, 채팅 또는 에이전트 검색";
+  input.placeholder = "프로젝트, 워크트리, 채팅, 에이전트 검색";
   input.autocomplete = "off";
   input.spellcheck = false;
   input.setAttribute("role", "combobox");
@@ -123,20 +128,23 @@ export function picker(
   input.setAttribute("aria-autocomplete", "list");
   input.setAttribute("aria-expanded", "true");
   input.setAttribute("aria-haspopup", "tree");
-  const close = button("닫기", "icon", "close");
+  const sort = sessionOrderMenu(settings.order, settings.view, changeOrder, "picker");
+  const close = button("닫기", "icon picker-close", "close");
   const list = el("div", "picker-list");
   list.id = "grid-session-options";
   list.setAttribute("role", "tree");
   list.setAttribute("aria-label", "세션 목록");
   input.setAttribute("aria-controls", list.id);
-  header.append(icon("search"), input, close);
+  header.append(icon("search"), input, sort.node, close);
   box.append(caption, header, list);
   const notice = el("div", "picker-partial", "일부 작업 공간의 세션이 목록에서 빠졌어요.");
   notice.hidden = !partial;
   box.append(notice);
-  let tree = sessionTree(sessions, current, pinned, worktrees);
+  const buildTree = () =>
+    orderedTree(sessions, current, pinned, worktrees, settings.order, settings.view);
+  let tree = buildTree();
   const rows = new Map<string, ReturnType<typeof chatRow>>();
-  const ages = new Map<string, HTMLElement>();
+  const ages: AgeLabels = new Map();
   const searchIndex = new Map<Session, string>();
   function searchText(s: Session) {
     const cached = searchIndex.get(s);
@@ -158,12 +166,14 @@ export function picker(
   let query: string[] = [];
   const temporary = new Set<string>();
   let cursor = -1;
+  let navigated = false;
   const choices: { row: HTMLElement; parent: number; key: string; child?: number }[] = [];
   const events = new AbortController();
   const { signal } = events;
   const dismiss = (restore = true) => {
     if (signal.aborted) return;
     events.abort();
+    sort.dispose();
     closed();
     box.remove();
     origin.setAttribute("aria-expanded", "false");
@@ -229,12 +239,15 @@ export function picker(
       row.ariaSelected = "false";
     }
     row.onpointermove = () => {
-      if (cursor !== index) highlight(index);
+      if (cursor !== index) {
+        navigated = true;
+        highlight(index);
+      }
     };
     row.onmousedown = (e) => e.preventDefault();
     return index;
   }
-  function draw(keep?: string, preserveScroll = false) {
+  function draw(keep?: string, preserveScroll = false, fromTop = false) {
     const folded = query.length ? temporary : collapsed.read(worktrees);
     const scroll = keep ? list.scrollTop : 0;
     cursor = -1;
@@ -265,32 +278,39 @@ export function picker(
       const lines = projectLines(project, query, searchText, folded);
       if (!lines.length) continue;
       const frame = el("div", "picker-project");
-      const heading = el("div", "picker-heading");
-      const expanded = !folded.has(project.key);
-      const projectIndex = add(heading, -1, project.key);
-      heading.setAttribute("aria-level", "1");
-      heading.ariaExpanded = String(expanded);
-      heading.ariaLabel = heading.title = project.name;
-      heading.append(
-        worktrees.length
-          ? projectMark(project.name)
-          : glyph(
-              "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
-              "picker-folder",
-            ),
-      );
-      const arrow = el("span", "picker-chevron");
-      arrow.append(icon("swap"));
-      heading.append(el("span", "clip", project.name));
-      if (!expanded && project.current) markCurrent(heading, projectIndex);
-      heading.append(arrow);
-      heading.onclick = () => toggle(project.key);
-      frame.append(heading);
+      if (project.ungrouped && fragment.childElementCount)
+        frame.append(el("div", "lineage-other", "다른 세션"));
       fragment.append(frame);
-      if (!expanded) continue;
-      const group = el("div", "picker-group");
-      groupFor(heading, group);
-      frame.append(group);
+      let group = frame;
+      let projectIndex = -1;
+      if (!project.ungrouped) {
+        const heading = el("div", "picker-heading");
+        const expanded = !folded.has(project.key);
+        projectIndex = add(heading, -1, project.key);
+        heading.setAttribute("aria-level", "1");
+        heading.ariaExpanded = String(expanded);
+        heading.ariaLabel = heading.title = project.name;
+        heading.append(
+          worktrees.length || project.key === "working:"
+            ? projectMark(project)
+            : glyph(
+                "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+                "picker-folder",
+              ),
+        );
+        const arrow = el("span", "picker-chevron");
+        arrow.append(icon("swap"));
+        heading.append(el("span", "clip", project.name));
+        if (!expanded && project.current) markCurrent(heading, projectIndex);
+        heading.append(arrow);
+        heading.onclick = () => toggle(project.key);
+        frame.append(heading);
+        if (!expanded) continue;
+        group = el("div", "picker-group");
+        groupFor(heading, group);
+        frame.append(group);
+      }
+      const level = project.ungrouped ? 1 : 2;
       const parents = [projectIndex];
       const badges = new Map<number, number>();
       for (const line of lines) {
@@ -298,7 +318,7 @@ export function picker(
         const card = workspaceCard(line, folded, toggle, "picker", ages);
         const row = card.heading;
         group.append(card.row);
-        row.setAttribute("aria-level", String(depth + 2));
+        row.setAttribute("aria-level", String(depth + level));
         if (!line.count && !chats.length) {
           row.setAttribute("role", "treeitem");
           row.ariaDisabled = "true";
@@ -324,7 +344,7 @@ export function picker(
           const view = chatRow(s, destination, choose);
           rows.set(s.id, view);
           const chat = view.row;
-          chat.setAttribute("aria-level", String(depth + 3));
+          chat.setAttribute("aria-level", String(depth + level + 1));
           const chatIndex = add(chat, index, s.id);
           if (firstChat < 0) firstChat = chatIndex;
           const start = mode === "change" ? s.id === current : target < 0 && !places.has(s.id);
@@ -345,21 +365,25 @@ export function picker(
     list.replaceChildren(fragment);
     const prior = keep ? choices.findIndex((choice) => choice.key === keep) : -1;
     highlight(
-      prior >= 0 ? prior : target >= 0 ? target : Math.max(0, firstChat),
-      !preserveScroll || prior < 0,
-      scroll,
+      prior >= 0 ? prior : target >= 0 && !fromTop ? target : Math.max(0, firstChat),
+      !fromTop && (!preserveScroll || prior < 0),
+      fromTop ? 0 : scroll,
     );
   }
   close.onclick = () => dismiss();
   input.oninput = () => {
     temporary.clear();
     query = terms(input.value);
-    draw();
+    navigated = false;
+    draw(undefined, false, settings.order.workingFirst);
   };
-  function update(latest: Session[], incomplete: boolean, catalogue = worktrees) {
+  function update(latest: Session[], incomplete: boolean, catalogue: readonly WorkspaceInfo[], next: ListSettings) {
     if (signal.aborted) return;
     if (notice.hidden !== !incomplete) notice.hidden = !incomplete;
+    const changedOrder = settings.order !== next.order;
+    if (settings !== next) sort.update(next.order, next.view);
     const unchanged =
+      settings === next &&
       catalogue === worktrees &&
       latest.length === sessions.length &&
       latest.every((s, i) => {
@@ -375,8 +399,13 @@ export function picker(
       const sameMode = !!worktrees.length === !!catalogue.length;
       sessions = latest;
       worktrees = catalogue;
-      tree = sessionTree(sessions, current, pinned, worktrees);
+      settings = next;
+      tree = buildTree();
       searchIndex.clear();
+      if (changedOrder) {
+        const keep = navigated || document.activeElement === input ? choices[cursor]?.key : undefined;
+        return draw(keep, false, !keep);
+      }
       if (!sameMode || !sameTreeRows(prior, tree, query.length > 0))
         return draw(choices[cursor]?.key, true);
     }
@@ -396,15 +425,18 @@ export function picker(
     const expanded = choice.row.getAttribute("aria-expanded");
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      navigated = true;
       highlight(cursor + (e.key === "ArrowDown" ? 1 : -1), true);
     } else if (e.key === "Enter" || (e.key === " " && expanded !== null && !input.value)) {
       e.preventDefault();
       if (!e.repeat) choice.row.click();
     } else if (!input.value && e.key === "ArrowLeft") {
+      navigated = true;
       e.preventDefault();
       if (expanded === "true") choice.row.click();
       else if (choice.parent >= 0) highlight(choice.parent, true);
     } else if (!input.value && e.key === "ArrowRight") {
+      navigated = true;
       e.preventDefault();
       if (expanded === "false") choice.row.click();
       else if (expanded === "true" && choice.child !== undefined) highlight(choice.child, true);
@@ -436,7 +468,7 @@ export function picker(
   origin.setAttribute("aria-expanded", "true");
   document.body.append(box);
   position();
-  draw();
+  draw(undefined, false, settings.order.workingFirst);
   input.focus({ preventScroll: true });
   return { dismiss, update };
 }

@@ -43,6 +43,7 @@ node tools/shortcuts.test.cjs
 node tools/arrangement.test.cjs
 node tools/motion.test.cjs
 node tools/session-tree.test.cjs
+node tools/session-order.test.cjs
 node tools/ui-smoke.cjs
 ```
 

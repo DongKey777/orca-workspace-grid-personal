@@ -33,7 +33,15 @@ function storage() {
 }
 
 test("only the four list preferences survive a round trip", () => {
-  for (const raw of [null, 42, "[]", "{", "null", "{}", '{"sortBy":"new-sort","workingFirst":"yes"}'])
+  for (const raw of [
+    null,
+    42,
+    "[]",
+    "{",
+    "null",
+    "{}",
+    '{"sortBy":"new-sort","workingFirst":"yes"}',
+  ])
     assert.deepEqual(readSessionOrder(raw), followOrca);
   for (const sortBy of ["orca", "name", "smart", "recent", "repo", "manual"]) {
     const valid = { ...first, sortBy };
@@ -45,7 +53,9 @@ test("the two lists and another window follow changes, and reset follows Orca ag
   const host = storage();
   const updates: SessionOrder[] = [];
   const peer: SessionOrder[] = [];
-  const fail = () => { throw Error("unexpected failure"); };
+  const fail = () => {
+    throw Error("unexpected failure");
+  };
   const left = sessionPreference(host, (value) => updates.push(value), fail);
   const right = sessionPreference(host, (value) => peer.push(value), fail);
   await settle();
@@ -87,7 +97,12 @@ test("late loading and a refused write never undo the latest click", async () =>
     };
     const updates: SessionOrder[] = [];
     let failures = 0;
-    const pref = sessionPreference(host, (value) => updates.push(value), () => failures++, createBudget());
+    const pref = sessionPreference(
+      host,
+      (value) => updates.push(value),
+      () => failures++,
+      createBudget(),
+    );
     await clock.advance(10);
     pref.change(first);
     await clock.advance(10);
@@ -97,7 +112,9 @@ test("late loading and a refused write never undo the latest click", async () =>
     assert.deepEqual(updates, [first, second]);
     assert.deepEqual(readSessionOrder(await get(orderKey)), second);
     assert.equal(failures, 0);
-    host.set = async () => { throw Error("not permitted"); };
+    host.set = async () => {
+      throw Error("not permitted");
+    };
     pref.change(first);
     await clock.advance(20);
     assert.deepEqual(updates.at(-1), first);
@@ -112,7 +129,9 @@ test("reset during the initial read and a peer save during our acknowledgement b
   const host = storage();
   await host.set(orderKey, JSON.stringify(first));
   const updates: SessionOrder[] = [];
-  const fail = () => { throw Error("unexpected failure"); };
+  const fail = () => {
+    throw Error("unexpected failure");
+  };
   const pref = sessionPreference(host, (value) => updates.push(value), fail);
   pref.change(followOrca);
   await settle();

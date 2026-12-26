@@ -74,5 +74,6 @@ jobs:
           node tools/arrangement.test.cjs
           node tools/motion.test.cjs
           node tools/session-tree.test.cjs
+          node tools/session-order.test.cjs
           node tools/ui-smoke.cjs
           GRID_RESULTS="$RUNNER_TEMP/grid" GRID_COUNTS=6,8 GRID_SAMPLES=9 GRID_INTERACTIONS=1 node tools/browser/benchmark.cjs .

@@ -1,4 +1,4 @@
-import type { SessionOrder } from "./protocol";
+import type { SessionOrder, SidebarView } from "./protocol";
 import { frameBudget, readWithRetry, retryAfter } from "./requests";
 
 export const orderKey = "grid.sessions.order.v1";
@@ -9,13 +9,18 @@ export const followOrca: SessionOrder = {
   workingFirst: false,
 };
 
+export type ListSettings = { order: SessionOrder; view: SidebarView };
+export const initialSettings: ListSettings = { order: followOrca, view: {} };
+
 export function readSessionOrder(raw: unknown): SessionOrder {
   if (typeof raw !== "string" || raw.length > 1024) return followOrca;
   try {
     const { sortBy, groupBy, projectOrderBy, workingFirst } = JSON.parse(raw);
     return {
       sortBy: ["name", "smart", "recent", "repo", "manual"].includes(sortBy) ? sortBy : "orca",
-      groupBy: ["none", "workspace-status", "pr-status", "repo"].includes(groupBy) ? groupBy : "orca",
+      groupBy: ["none", "workspace-status", "pr-status", "repo"].includes(groupBy)
+        ? groupBy
+        : "orca",
       projectOrderBy: ["manual", "recent"].includes(projectOrderBy) ? projectOrderBy : "orca",
       workingFirst: workingFirst === true,
     };
@@ -49,7 +54,8 @@ export function sessionPreference(
       next.groupBy === order.groupBy &&
       next.projectOrderBy === order.projectOrderBy &&
       next.workingFirst === order.workingFirst
-    ) return false;
+    )
+      return false;
     order = next;
     render(next);
     return true;

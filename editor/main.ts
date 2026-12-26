@@ -104,6 +104,8 @@ import {
 } from "./sync";
 import { button, dot, icon, keepFocus, sameSessionLabels, style, subtitle, title } from "./view";
 import { picker, pickerCss } from "./picker";
+import { sessionOrderCss } from "./session-order-menu";
+import { initialSettings, sessionPreference } from "./session-preference";
 import { createRail, railCss } from "./rail";
 import { appearance, openLayout, menuCss } from "./menu";
 import { dragCss, dragTitle, firstNew } from "./interaction";
@@ -122,6 +124,7 @@ import {
 setImageLoader(loadChatImage);
 style(
   pickerCss +
+    sessionOrderCss +
     menuCss +
     dragCss +
     railCss +
@@ -182,6 +185,7 @@ const rail = createRail(
   },
   (id) => lookup.get(id),
   { available: () => removals.available({ board, active }, known), restore: restoreRemoved },
+  (next) => preference.change(next),
 );
 rail.node.id = "grid-sessions";
 rail.node.hidden = true;
@@ -234,7 +238,7 @@ let menuClose: (() => void) | undefined;
 const focusKey = () => storageKey + ".focus";
 const menuOpen = () =>
   !!document.querySelector(
-    '.layout-menu,.picker,.session-options,.file-menu,.pane-options,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]',
+    '.layout-menu,.picker,.session-order-menu:popover-open,.session-options,.file-menu,.pane-options,dialog[open],[data-grid-picker=portal] [data-slot="popover-content"][data-state=open]',
   );
 function filesPaneFocused() {
   return !!document.activeElement?.closest(".file-pane");
@@ -265,6 +269,7 @@ function disposeLayout() {
 let sessionPicker: ReturnType<typeof picker> | undefined;
 let sessions: Session[] = [];
 let worktrees: readonly WorkspaceInfo[] = [];
+let settings = initialSettings;
 let lastTreeRead = -Infinity;
 let readingTree = false;
 let lookup = new Map<string, Session>();
@@ -296,7 +301,11 @@ const draftFor = createDraftStore();
 const sending = new Set<string>();
 const writeable = () => valid && !doc.readOnly;
 function updateRail() {
-  rail.update(sessions, board, active, writeable(), partial, sending, worktrees);
+  rail.update(sessions, board, active, writeable(), partial, sending, worktrees, settings);
+}
+function refreshLists() {
+  sessionPicker?.update(sessions, partial, worktrees, settings);
+  updateRail();
 }
 // The sidebar catalogue can be slow on large hosts. Never hold up chat reads for it.
 async function refreshWorktrees(fresh = false) {
@@ -307,10 +316,12 @@ async function refreshWorktrees(fresh = false) {
     await requestSlot();
     const next = await orca.plugin.request("grid.worktrees", { fresh }, { timeoutMs: 8500 });
     if (!Array.isArray(next?.worktrees) || muted || !valid) return;
-    if (JSON.stringify(next.worktrees) === JSON.stringify(worktrees)) return;
+    const view = next.view ?? {};
+    const sameView = JSON.stringify(view) === JSON.stringify(settings.view);
+    if (sameView && JSON.stringify(next.worktrees) === JSON.stringify(worktrees)) return;
+    if (!sameView) settings = { ...settings, view };
     worktrees = next.worktrees;
-    sessionPicker?.update(sessions, partial, worktrees);
-    updateRail();
+    refreshLists();
   } catch {
     // Older hosts still provide selectable chats through agent.list.
   } finally {
@@ -332,6 +343,7 @@ function refreshChoices() {
   void refreshWorktrees();
 }
 function showRail(open: boolean, interactive = true) {
+  if (!open) rail.closeMenu();
   rail.node.hidden = !open;
   if (open && interactive) refreshChoices();
   railButton.hidden = open;
@@ -530,6 +542,8 @@ function choose(index: number, anchor: HTMLElement, add = false) {
       sessionPicker = undefined;
     },
     worktrees,
+    settings,
+    preference.change,
   );
 }
 function fillRecent() {
@@ -3064,7 +3078,7 @@ function poll(force = false, target?: Cell | "inventory"): Promise<void> {
         const row = lookup.get(id);
         if (row) tabMemory.observe(id, row);
       }
-      sessionPicker?.update(sessions, partial, worktrees);
+      sessionPicker?.update(sessions, partial, worktrees, settings);
       if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
         void refreshWorktrees(force && !target);
       online = true;
@@ -3189,6 +3203,8 @@ window.addEventListener(
   () => {
     void flushAll();
     draftFlush?.dispose();
+    preference.dispose();
+    rail.dispose();
     muted = true;
     sharedLayout?.dispose();
     reportVisible();
@@ -3198,6 +3214,14 @@ window.addEventListener(
     doc.dispose();
   },
   { once: true },
+);
+const preference = sessionPreference(
+  orca.storage,
+  (order) => {
+    settings = { ...settings, order };
+    refreshLists();
+  },
+  () => showNote("세션 정렬 설정을 저장하지 못했어요. 이 창에서는 계속 사용할 수 있어요."),
 );
 if (!compact.matches && railOpen === true)
   showRail(true, false);
