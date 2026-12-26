@@ -185,7 +185,8 @@ export function followLayout(
   async function flush() {
     // Saves go first. A read that is held back happens at one of the next calls to `resume`.
     if (!changed.size || reading || disposed || !ready()) return;
-    // A key nobody reported stays at the value this window last saw, so a tab step reads one key.
+    // A key the store did not report keeps the value this window last saw, so a tab step
+    // reads one of the two.
     const wanted = names.filter((name) => changed.has(name) || !link.known.has(name));
     if (!wanted.length) {
       changed.clear();

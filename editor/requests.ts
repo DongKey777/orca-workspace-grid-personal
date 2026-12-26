@@ -3,10 +3,10 @@
 // itself. One ledger per frame counts them all.
 const LIMIT = 120;
 const WINDOW = 10_000;
-// How many of them may be chat reads, so that saves, reports and what the user starts keep room
-// of their own. Keys eat into the rest first and into this only through `SPARE`.
+// How many of them may be chat reads, so that saves, reports and what a person starts keep room
+// of their own.
 const READS = 92;
-// Left for the chord the user is about to press, whoever asks.
+// Left for the chord a person is about to press, so a save or a report cannot take its place.
 const SPARE = 8;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
