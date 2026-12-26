@@ -698,3 +698,33 @@ for (const change of ["replacement", "removal", "replacement during a second swi
     }
   });
 }
+
+test("two queued tab switches keep a peer's choice in the third pane", async () => {
+  const clock = fakeClock();
+  try {
+    const [a, b, c, d, e, f, g] = names(7);
+    const host = plugin({
+      [layoutName]: saved([a, c, e]),
+      [tabsName]: grouped([a, b], [c, d], [e, f]),
+    });
+    const left = await openGrid(host, clock);
+    const right = await openGrid(host, clock);
+    right.busy = true;
+    left.set(replaceTab(left.board, 2, g)!);
+    await clock.advance(1000);
+    right.budget.spend(112);
+    right.set(showTab(right.board, 0, b));
+    await clock.advance(850);
+    right.set(showTab(right.board, 1, d));
+    await clock.advance(850);
+    right.busy = false;
+    right.leave();
+    await clock.advance(15_000);
+    for (const { board } of [left, right, await openGrid(host, clock)]) {
+      assert.deepEqual(board.slots, [b, d, g]);
+      assert.deepEqual(board.groups, [[a, b], [c, d], [g, f]]);
+    }
+  } finally {
+    clock.restore();
+  }
+});
