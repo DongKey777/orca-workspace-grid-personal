@@ -60,6 +60,7 @@ import { offerStreamWelcome } from "./welcome";
 import { createOptions, optionsCss, type SessionOptions } from "./options";
 import { suggestionField, suggestionCss } from "./suggestion";
 import { registerGridShortcut } from "./grid-shortcut";
+import { onShortcut } from "./shortcut-events";
 import {
   holdTip,
   keys,
@@ -757,23 +758,25 @@ document.addEventListener("keydown", (e) => {
   }
 });
 // This listens last, so an editor or a file link inside Grid keeps the ⌘⌥ keys it uses itself.
-document.addEventListener("keydown", (e) => {
-  if (!e.isTrusted) return;
-  // The rich editor claims every Enter. The one it uses with ⌘⌥, on a link, does not get here.
-  const claimed =
-    e.defaultPrevented &&
-    !(e.key === "Enter" && e.target instanceof Element && e.target.closest(".ProseMirror"));
-  const match = matchShortcut(e, claimed);
-  if (!match || keysBlocked()) return;
-  if (match.action !== "go-neighbor") {
-    if (!usable(match.action)) return;
-    // ⌘⇧T was never Grid's in the file pane.
-    if (filesPaneFocused() && (shortcuts[match.action].chatOnly || e.code === "KeyT")) return;
-  }
-  e.preventDefault();
-  e.stopPropagation();
-  if (!match.repeat) runShortcut(match);
-});
+onShortcut(
+  (e) => {
+    // The rich editor claims every Enter. The one it uses with ⌘⌥, on a link, does not get here.
+    const claimed =
+      e.defaultPrevented &&
+      !(e.key === "Enter" && e.target instanceof Element && e.target.closest(".ProseMirror"));
+    const match = matchShortcut(e, claimed);
+    if (!match || keysBlocked()) return;
+    if (match.action !== "go-neighbor") {
+      if (!usable(match.action)) return;
+      // ⌘⇧T was never Grid's in the file pane.
+      if (filesPaneFocused() && (shortcuts[match.action].chatOnly || e.code === "KeyT")) return;
+    }
+    return match;
+  },
+  (match) => {
+    if (!match.repeat) runShortcut(match);
+  },
+);
 document.addEventListener(
   "pointerdown",
   (e) => {

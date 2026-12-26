@@ -19,8 +19,6 @@ const plain = {
   altKey: false,
   shiftKey: false,
   repeat: false,
-  isComposing: false,
-  keyCode: 0,
   defaultPrevented: false,
 };
 const names = { "⌘": "metaKey", "⌃": "ctrlKey", "⌥": "altKey", "⇧": "shiftKey" } as const;
@@ -81,12 +79,9 @@ test("the physical key counts, whatever character the layout or ⌥ makes of it"
   assert.equal(press("⌘⌥KeyX", { key: "n" } as object), undefined);
 });
 
-test("composition and handled events are left alone, and a held key is only swallowed", () => {
-  for (const chord of ["⌘⌥KeyN", "⌃⌥KeyK", "⌃⌥ArrowLeft"]) {
-    assert.equal(press(chord, { isComposing: true }), undefined);
-    assert.equal(press(chord, { keyCode: 229 }), undefined);
+test("handled events are left alone, and a held key is only swallowed", () => {
+  for (const chord of ["⌘⌥KeyN", "⌃⌥KeyK", "⌃⌥ArrowLeft"])
     assert.equal(press(chord, { defaultPrevented: true }), undefined);
-  }
   assert.equal(press("⌘⌥Minus", { repeat: true })?.repeat, true);
   assert.equal(press("⌃⌥KeyK", { repeat: true })?.repeat, true);
   assert.equal(press("⌃⌥ArrowLeft", { repeat: true })?.repeat, false);
@@ -97,7 +92,6 @@ test("the caller can say that a cancelled event is still free", () => {
   assert.equal(matchShortcut(enter), undefined);
   assert.equal(matchShortcut(enter, false)?.action, "zoom");
   assert.equal(matchShortcut({ ...enter, defaultPrevented: false }, true), undefined);
-  assert.equal(matchShortcut({ ...enter, isComposing: true }, false), undefined);
 });
 
 test("a plain key is told apart from one of Grid's", () => {

@@ -175,13 +175,11 @@ export function matchShortcut(
     | "altKey"
     | "shiftKey"
     | "repeat"
-    | "isComposing"
-    | "keyCode"
     | "defaultPrevented"
   >,
   claimed = event.defaultPrevented,
 ): ShortcutMatch | undefined {
-  if (claimed || event.isComposing || event.keyCode === 229) return;
+  if (claimed) return;
   const { code, repeat } = event;
   const held =
     (event.metaKey ? "⌘" : "") +
