@@ -2945,8 +2945,11 @@ function receiveLayout(next: Board) {
   const selected = cells[active];
   const { id } = selected ?? {};
   const shown = id ? next.slots.indexOf(id) : -1;
-  if (shown < 0 && selected && document.hasFocus() && selected.input === document.activeElement)
-    return false;
+  const { activeElement } = document;
+  const typing = activeElement?.matches("textarea") && selected?.node.contains(activeElement);
+  if (shown < 0 && typing && document.hasFocus()) return false;
+  // An open edit or an answer on its way goes with its Cell, so its chat has to stay.
+  if (leavingCells(next).some((c) => c.queue.editing() || c.delivering())) return false;
   const index = shown < 0 && id ? paneOf(next, id) : shown;
   if (index < 0) zoomed = false;
   active = index >= 0 ? index : Math.min(active, next.slots.length - 1);
@@ -2966,7 +2969,7 @@ function canReceiveLayout() {
     !menuOpen() &&
     !root.matches(".dragging, .resizing") &&
     !root.querySelector("[data-grid-divider]:active, .pane-head button:active") &&
-    !everyCell().some((c) => c.editing || c.queue.editing() || c.changingOption)
+    !everyCell().some((c) => c.editing || c.changingOption)
   );
 }
 
@@ -3122,8 +3125,10 @@ function updateBlockReason() {
   const cell = everyCell().find((c) => listed(c.id) && (hasDraft(c.draft) || c.input.value));
   const chat = lookup.get(pendingQuestionSession(listed) ?? draftFor.pendingSession(listed) ?? cell?.id ?? "");
   if (chat) return title(chat) + " 채팅에 보내지 않은 내용이 있어요.";
+  const edited = everyCell().find((c) => listed(c.id) && c.queue.editing());
+  if (edited) return nameOf(edited.id!) + " 채팅에 편집 중인 대기 메시지가 있어요.";
   if (filesPane.hasPendingChanges()) return "편집 중인 파일을 먼저 저장해 주세요.";
-  if (!canReceiveLayout() || cells.some((c) => listed(c.id) &&
+  if (!canReceiveLayout() || everyCell().some((c) => c.delivering()) || cells.some((c) => listed(c.id) &&
     (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
     return "진행 중인 작업을 먼저 마쳐 주세요.";
 }
