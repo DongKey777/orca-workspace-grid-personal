@@ -43,7 +43,7 @@ async function run() {
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    const mount = async (slots, { groups = [], readOnly = false } = {}) => {
+    const mount = async (slots, { groups = [], readOnly = false, delayList = false } = {}) => {
       await page.goto("data:text/html,<!doctype html><html lang=ko><body></body></html>");
       const saved = {
         seen: true,
@@ -51,12 +51,14 @@ async function run() {
         [key + ".tabs"]: JSON.stringify({ version: 1, groups }),
       };
       await page.evaluate(mockOrca, { saved, backups: {} });
-      await page.evaluate(async (readOnly) => {
+      await page.evaluate(async ({ readOnly, delayList }) => {
         (await orca.document.session()).readOnly = readOnly;
         const request = orca.plugin.request;
+        const ready = delayList && new Promise((resolve) => (testGrid.resumeList = resolve));
         testGrid.toggles = 0;
         testGrid.answers = [];
         orca.plugin.request = async (method, input, options) => {
+          if (method === "grid.list" && ready) await ready;
           if (method === "grid.toggle") {
             testGrid.toggles++;
             return { outcome: "returned" };
@@ -84,10 +86,10 @@ async function run() {
           }
           return result;
         };
-      }, readOnly);
+      }, { readOnly, delayList });
       await page.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
       await page.locator(".grid .pane").first().waitFor();
-      if (!readOnly && slots[0]) await pane(0).locator(".compose textarea:enabled").waitFor();
+      if (!readOnly && slots[0] && !delayList) await pane(0).locator(".compose textarea:enabled").waitFor();
     };
     const pane = (i) => page.locator(`.grid .pane[data-slot="${i}"]`);
     const composer = (i) => pane(i).locator(".compose textarea");
@@ -301,8 +303,19 @@ async function run() {
     await release();
     console.log("PASS a read-only board only moves around");
 
+    await mount([first], { groups: [[first, second]], delayList: true });
+    await press("Period");
+    await page.keyboard.press("Space");
+    assert.equal(await page.locator(".picker").count(), 0);
+    await page.evaluate(() => testGrid.resumeList());
+    await focused(composer(0));
+    assert.deepEqual(await tabs(0), ["First", "*Second"]);
+    console.log("PASS typing while the first session list loads cannot open the picker");
+
     // The chat that pane 2 shows was closed in Orca.
-    await mount([first, "closed-chat"], { groups: [["closed-chat", second]] });
+    const full = [first, ...Array.from({ length: 61 }, (_, i) => "other-chat-" + i)];
+    await mount([first, "closed-chat"], { groups: [full, ["closed-chat", second]] });
+    assert.equal((await tabs(0)).length, 62);
     await pane(1).locator(".pick").waitFor();
     assert.deepEqual(await tabs(1), ["*세션 다시 선택", "Second"]);
     assert.ok(await pane(1).locator(".new-tab").isHidden());
