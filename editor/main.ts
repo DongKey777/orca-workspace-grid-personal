@@ -9,7 +9,16 @@ import { closeQuestions, createQuestions, pendingQuestionSession, questionCss, t
 import { leaves, MAX_PANES, type Axis } from "./tiling";
 import { layoutGrid, geometry, minimum } from "./layout";
 import { neighbor } from "./geometry";
-import { balance, boardTree, closePane, insertPane, saveTree, type Placement } from "./board";
+import {
+  balance,
+  boardTree,
+  closePane,
+  insertPane,
+  saveTree,
+  selectColumns,
+  type Placement,
+} from "./board";
+import { columnWidths } from "./column-widths";
 import {
   addTab,
   allTabs,
@@ -94,7 +103,6 @@ import {
   type Board,
   type Slot,
   parseBoard,
-  resize,
   start,
   newId,
   layoutKey,
@@ -230,6 +238,7 @@ function suspended() {
 let parked = suspended();
 let storageKey = "";
 const write = createWriter(orca.storage);
+const widths = columnWidths(orca.storage);
 let sharedLayout: ReturnType<typeof followLayout> | undefined;
 let saving = false;
 let saveNumber = 0;
@@ -584,6 +593,8 @@ function setBoard(change: Placement, kind?: "bulk" | "restore") {
   }
   const moved = prepareMove(cells);
   if (kind !== "restore") removals.record({ board, active }, next);
+  if (board.tree !== next.tree || board.slots.length !== next.slots.length)
+    void widths.remember(storageKey, board, next).catch(() => showNote("칸 너비를 저장하지 못했어요."));
   if (kind === "bulk" || index !== active || next.slots.length !== cells.length) zoomed = false;
   board = next;
   active = index;
@@ -633,12 +644,26 @@ function splitPane(axis: Axis, index = active) {
   giveFocus(next.active);
   changeSession(next.active);
 }
-function changeCount(count: number) {
-  const slots = resize(board.slots, count, active);
+async function changeCount(count: number) {
+  const before = board;
+  const focused = active;
+  const menu = menuClose;
+  const current = () =>
+    menu === menuClose && board === before && active === focused && writeable() && !muted && !keysBlocked();
+  let remembered;
+  if (count > 1 && (count > 3 || !board.splits[count])) {
+    try {
+      remembered = await widths.read(storageKey, count);
+    } catch {
+      if (current()) showNote("저장한 칸 너비를 읽지 못했어요. 다시 시도하세요.");
+      return;
+    }
+    if (!current()) return;
+  }
+  const next = selectColumns(board, count, active, remembered);
   const selected = board.slots[active];
-  const index = selected ? slots.indexOf(selected) : active;
-  if (setBoard({ board: { ...board, slots, tree: undefined }, active: index }, "bulk"))
-    giveFocus(active);
+  const index = selected ? next.slots.indexOf(selected) : active;
+  if (setBoard({ board: next, active: index }, "bulk")) giveFocus(active);
 }
 function toggleZoom(index: number) {
   if (cells.length < 2) return;

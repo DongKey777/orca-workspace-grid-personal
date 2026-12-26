@@ -49,6 +49,29 @@ export function saveTree(board: Board, tree: Tile): Board {
   return { ...board, splits, tree };
 }
 
+export function selectColumns(board: Board, count: number, keep: number, remembered?: Tile): Board {
+  const slots = board.slots.slice();
+  const current = boardTree(board);
+  const widths =
+    typeof current !== "number" && flat(current) ? current.parts.map(([width]) => width) : [];
+  while (slots.length < count) slots.push(null);
+  while (slots.length > count) {
+    let index = slots.lastIndexOf(null);
+    if (index < 0) index = slots.length - 1 === keep ? slots.length - 2 : slots.length - 1;
+    if (index < keep) keep--;
+    slots.splice(index, 1);
+    widths.splice(index, 1);
+  }
+
+  const next = { ...board, slots, tree: undefined };
+  if (count === 1 || (count <= 3 && board.splits[count])) return next;
+  if (remembered) return saveTree(next, remembered);
+  if (!widths.length) return next;
+  let tree = columns(widths.length, widths);
+  for (let i = widths.length; i < count; i++) tree = appendTile(tree, i);
+  return saveTree(next, tree);
+}
+
 export function balance(board: Board): Board {
   const tree = boardTree(board);
   if (!flat(tree)) return { ...board, tree: equalize(tree) };

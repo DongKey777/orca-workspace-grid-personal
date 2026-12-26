@@ -8,6 +8,7 @@ import {
   insertPane,
   movePane,
   saveTree,
+  selectColumns,
   type Board,
 } from "./board";
 import { geometry } from "./layout";
@@ -54,6 +55,41 @@ test("adding and then closing a new last column preserves earlier divider positi
       assert.ok(Math.abs(other.x - rect.x) < 1e-6 && Math.abs(other.width - rect.width) < 1e-6);
     }
   }
+});
+
+test("shrink removes blanks first and retains focused pane", () => {
+  const row = { ...initial(4), slots: ["a", "b", null, "c"] };
+  assert.deepEqual(selectColumns(row, 2, 3).slots, ["a", "c"]);
+  assert.deepEqual(selectColumns({ ...row, slots: ["a"] }, 3, 0).slots, ["a", null, null]);
+});
+
+test("selecting a new column count keeps the widths of surviving panes", () => {
+  const row = saveTree(initial(5), columns(5, [17, 16, 18, 24, 25]));
+  const larger = restored(selectColumns(row, 6, 0));
+  assert.deepEqual(boardTree(larger), columns(6, [17, 16, 18, 24, 25, 20]));
+  assert.deepEqual(boxes(closePane(larger, 5, 5).board), boxes(row));
+
+  row.slots[1] = row.slots[3] = null;
+  const smaller = restored(selectColumns(row, 2, 4));
+  assert.deepEqual(smaller.slots, [row.slots[0], row.slots[4]]);
+  assert.deepEqual(boardTree(smaller), columns(2, [17, 25]));
+  assert.deepEqual(boardTree(selectColumns(row, 4, 4)), columns(4, [17, 16, 18, 25]));
+});
+
+test("selecting a known count restores its widths without reopening removed chats", () => {
+  const small = initial(1);
+  const five = columns(5, [17, 16, 18, 24, 25]);
+  const enlarged = restored(selectColumns(small, 5, 0, five));
+  assert.deepEqual(enlarged.slots, [small.slots[0], null, null, null, null]);
+  assert.deepEqual(boardTree(enlarged), five);
+  const deck = movePane(initial(5), 4, { target: 2, zone: "down" })!.board;
+  assert.deepEqual(boardTree(selectColumns(deck, 5, 0, five)), five);
+  assert.deepEqual(boardTree(selectColumns(deck, 5, 0)), columns(5));
+  const legacy = { ...initial(4), splits: { 3: [25, 65] } };
+  assert.deepEqual(
+    boardTree(selectColumns(legacy, 3, 0)),
+    columns(3, [25, 40, 35]),
+  );
 });
 
 test("a narrow column keeps its width after reopening, adding and closing another pane", () => {

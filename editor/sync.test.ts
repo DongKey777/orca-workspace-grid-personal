@@ -3,7 +3,6 @@ import type { Board } from "./board";
 import {
   parseBoard,
   readSnapshot,
-  resize,
   start,
   layoutKey,
   createWriter,
@@ -124,11 +123,6 @@ test("reject injected fields, invalid references, duplicate refs and excess pane
   assert.equal(parseBoard('{"version":1,"slots":[null],"send":"anything"}'), null);
   assert.equal(parseBoard('{"version":2,"slots":[null]}'), null);
 });
-test("shrink removes blanks first and retains focused pane", () => {
-  assert.deepEqual(resize(["a", "b", null, "c"], 2, 3), ["a", "c"]);
-  assert.deepEqual(resize(["a"], 3, 0), ["a", null, null]);
-});
-
 function sharedStore() {
   let notify: ((change: { key: string }) => void) | undefined;
   let raw: string | null = null;

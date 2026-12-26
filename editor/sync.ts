@@ -78,17 +78,6 @@ function parseLayout(text: string, version: 1 | 2, preset = false): Board | null
     return null;
   }
 }
-export function resize(slots: Slot[], count: number, keep: number): Slot[] {
-  const next = slots.slice();
-  while (next.length < count) next.push(null);
-  while (next.length > count) {
-    let index = next.lastIndexOf(null);
-    if (index < 0) index = next.length - 1 === keep ? next.length - 2 : next.length - 1;
-    if (index < keep) keep--;
-    next.splice(index, 1);
-  }
-  return next;
-}
 export function start() {
   if (!orca.document) throw Error("Workspace Grid needs a custom editor");
   return orca.document.session<string>();
