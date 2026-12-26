@@ -69,8 +69,11 @@ test("a later reset takes effect while an older width save is in progress", asyn
   assert.deepEqual(await widths.read("a", 5), original.tree);
   await widths.remember("a", balance(original), single);
   assert.deepEqual(await widths.read("a", 5), columns(5));
+  const onReload = widths.flush().then(() => columnWidths(store).read("a", 5));
+  await Promise.resolve();
   resume();
   await writing;
+  assert.deepEqual(await onReload, columns(5));
   assert.deepEqual(await columnWidths(store).read("a", 5), columns(5));
 });
 
