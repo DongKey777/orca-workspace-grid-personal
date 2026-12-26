@@ -33,6 +33,36 @@ export function readSessionOrder(raw: unknown): SessionOrder {
   }
 }
 
+const settings = ["sortBy", "groupBy", "projectOrderBy", "workingFirst"] as const;
+const categories = ["projects", "workspaces", "chats"] as const;
+type Field = (typeof settings)[number] | (typeof categories)[number];
+
+function changes(before: SessionOrder, after: SessionOrder) {
+  const changed: Field[] = settings.filter((key) => before[key] !== after[key]);
+  for (const key of categories) {
+    const a = before.manual?.[key];
+    const b = after.manual?.[key];
+    if (a !== b && !sameManualOrder({ [key]: a }, { [key]: b })) changed.push(key);
+  }
+  return changed;
+}
+
+function merge(saved: SessionOrder, local: SessionOrder, edits: ReadonlyMap<Field, number>) {
+  const next = { ...saved };
+  for (const key of settings) {
+    if (edits.has(key)) Object.assign(next, { [key]: local[key] });
+  }
+  const manual = { ...saved.manual };
+  for (const key of categories) {
+    if (!edits.has(key)) continue;
+    if (local.manual?.[key]) manual[key] = local.manual[key];
+    else delete manual[key];
+  }
+  if (Object.keys(manual).length) next.manual = manual;
+  else delete next.manual;
+  return next;
+}
+
 type Store = {
   get(key: string): Promise<unknown>;
   set(key: string, value: string): Promise<void>;
@@ -46,81 +76,101 @@ export function sessionPreference(
   budget = frameBudget,
 ) {
   let order = followOrca;
+  let saved: SessionOrder | undefined;
+  const edits = new Map<Field, number>();
   let version = 0;
-  let saving = false;
-  let pendingRead = false;
-  let synced = false;
+  let pendingRead: number | undefined = 0;
+  let busy = false;
   let disposed = false;
 
-  function apply(next: SessionOrder) {
-    if (
-      next.sortBy === order.sortBy &&
-      next.groupBy === order.groupBy &&
-      next.projectOrderBy === order.projectOrderBy &&
-      next.workingFirst === order.workingFirst &&
-      sameManualOrder(next.manual, order.manual)
-    )
-      return false;
+  function display(next: SessionOrder) {
     order = next;
     render(next);
-    return true;
   }
 
-  async function refresh() {
-    const token = ++version;
-    try {
-      const raw = await readWithRetry(() => {
-        budget.spend();
-        return store.get(orderKey);
-      });
-      if (!disposed && version === token) {
-        synced = true;
-        apply(readSessionOrder(raw));
+  function receive(incoming: SessionOrder, at: number) {
+    if (at !== pendingRead) {
+      saved ??= incoming;
+      return;
+    }
+    if (saved) {
+      for (const key of changes(saved, incoming)) {
+        if ((edits.get(key) ?? 0) < at) edits.delete(key);
       }
-    } catch {}
+    }
+    saved = incoming;
+    pendingRead = undefined;
+    const next = edits.size ? merge(saved, order, edits) : saved;
+    if (edits.size && !changes(saved, next).length) edits.clear();
+    if (changes(order, next).length) display(next);
   }
 
-  async function save() {
-    saving = true;
-    for (;;) {
-      const current = order;
-      const encoded = JSON.stringify(current);
-      for (let attempt = 0; ; attempt++) {
+  async function sync() {
+    if (busy || disposed) return;
+    busy = true;
+    let refusals = 0;
+    try {
+      while (!disposed) {
+        if (pendingRead !== undefined) {
+          const at = pendingRead;
+          let raw: unknown;
+          try {
+            raw = await readWithRetry(() => {
+              budget.spend();
+              return store.get(orderKey);
+            });
+          } catch {
+            if (at !== pendingRead) continue;
+            if (!disposed && edits.size) failed();
+            return;
+          }
+          if (!disposed) receive(readSessionOrder(raw), at);
+          continue;
+        }
+        if (!edits.size) return;
+        const current = order;
+        const at = version;
         try {
           budget.spend();
-          await store.set(orderKey, encoded);
-          synced = current === order;
-          break;
+          await store.set(orderKey, JSON.stringify(current));
+          saved = current;
+          for (const [key, when] of edits) if (when <= at) edits.delete(key);
+          refusals = 0;
         } catch (error) {
-          if (current !== order) break;
+          if (disposed) return;
+          if (current !== order) {
+            refusals = 0;
+            continue;
+          }
           const wait = retryAfter(error);
-          if (wait === undefined || attempt >= 2) {
-            if (!disposed) failed();
-            break;
+          if (wait === undefined || refusals++ >= 2) {
+            failed();
+            return;
           }
           await new Promise((resolve) => setTimeout(resolve, wait || 500));
-          if (current !== order) break;
         }
       }
-      if (current === order) break;
+    } finally {
+      busy = false;
     }
-    saving = false;
-    if (!disposed && synced && pendingRead) void refresh();
-    pendingRead = false;
   }
 
   const watcher = store.onDidChange(({ key }) => {
     if (key !== orderKey) return;
-    if (saving) pendingRead = true;
-    else void refresh();
+    pendingRead = ++version;
+    void sync();
   });
-  void refresh();
+  void sync();
   return {
     change(next: SessionOrder) {
-      if (disposed || (!apply(next) && (synced || saving))) return;
-      synced = false;
-      version++;
-      if (!saving) void save();
+      if (disposed) return;
+      const fields = changes(order, next);
+      if (!fields.length && pendingRead === undefined && !edits.size) return;
+      const touched = next === followOrca ? [...settings, ...categories] : fields;
+      const at = ++version;
+      for (const key of touched) edits.set(key, at);
+      if (fields.length) display(next);
+      if (edits.size) void sync();
     },
     dispose() {
       disposed = true;
