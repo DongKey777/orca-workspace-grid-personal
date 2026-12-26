@@ -287,6 +287,19 @@ async function run() {
     await note.waitFor({ state: "hidden", timeout: 6000 });
     console.log("PASS hints and notes come and go without moving anything");
 
+    await mount([first, third], { groups: [[first, second]] });
+    await composer(0).focus();
+    await compose("글");
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "rawKeyDown", code: "Minus", modifiers: 5, windowsVirtualKeyCode: 229,
+    });
+    await composer(1).click();
+    await page.evaluate(() => new Promise((done) => setTimeout(done)));
+    assert.equal(await panes(), 2);
+    assert.deepEqual(await tabs(0), ["*First", "Second"]);
+    await focused(composer(1));
+    console.log("PASS clicking another pane during composition cancels a pending removal");
+
     await mount([first, null], { groups: [[first, second]], readOnly: true });
     await press("Period", "KeyN", "KeyS", "Minus", "Shift+Minus");
     assert.deepEqual([await tabs(0), await panes()], [["*First", "Second"], 2]);
