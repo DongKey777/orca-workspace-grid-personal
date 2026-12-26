@@ -1,4 +1,5 @@
-import type { Session, WorkspaceInfo } from "./protocol";
+import type { Session, SessionOrder, SidebarView, WorkspaceInfo } from "./protocol";
+import { orderProjects } from "./session-order";
 import { byPin, workspaceGroup } from "./session-actions";
 
 export type Worktree = {
@@ -16,6 +17,7 @@ export type Project = {
   name: string;
   current: boolean;
   rank?: number;
+  ungrouped?: boolean;
   children: Worktree[];
 };
 export type SessionBranch = Project | Worktree;
@@ -160,4 +162,17 @@ export function sessionTree(
       }
       return false;
     });
+}
+
+export function orderedTree(
+  sessions: readonly Session[],
+  current: string | null,
+  pins: Set<string>,
+  worktrees: readonly WorkspaceInfo[],
+  order: SessionOrder,
+  view: SidebarView,
+  now = Date.now(),
+): Project[] {
+  const projects = sessionTree(sessions, current, pins, worktrees);
+  return orderProjects(projects, current, pins, order, view, now);
 }
