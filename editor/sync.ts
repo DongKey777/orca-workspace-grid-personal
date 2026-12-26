@@ -1,7 +1,7 @@
 import { legacyRows, validSplits } from "./layout";
 import { boardTree, weights, type Board, type Slot } from "./board";
 import { frameBudget, readWithRetry, retryAfter, SAVE_RESERVE } from "./requests";
-import { normalize, paneOf, showTab } from "./tabs";
+import { MAX_TABS, normalize, paneOf, showTab, tabsOf } from "./tabs";
 import { MAX_PANES, readTile, type Tile, type Part } from "./tiling";
 export type { Board, Slot } from "./board";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -308,6 +308,38 @@ export function createWriter(store: Store, budget = frameBudget) {
     if (layout !== known.get(key)) list.push([key, layout]);
     return list;
   }
+  async function latestBoard(key: string) {
+    link.spend(2);
+    const [raw, tabs] = await Promise.all([
+      read(store, key, link),
+      read(store, tabsKey(key), link),
+    ]);
+    const board = readSnapshot(raw);
+    return board && normalize({ ...board, groups: readTabs(tabs) });
+  }
+  // If a peer edit is still waiting to load, keep its version of panes we did not touch.
+  async function mergePanes(key: string, save: Save): Promise<Save> {
+    const prior = readSnapshot(known.get(key));
+    const next = readSnapshot(save.layout);
+    if (!prior || !next || prior.slots.length !== next.slots.length) return save;
+    if (snapshot({ ...prior, slots: next.slots }) !== save.layout) return save;
+    const before = normalize({ ...prior, groups: readTabs(known.get(tabsKey(key))) });
+    const local = normalize({ ...next, groups: readTabs(save.tabs) });
+    const peer = await latestBoard(key);
+    if (!peer || peer.slots.length !== local.slots.length) return save;
+    const panes = local.slots.map((id, i) => {
+      const sameTabs = JSON.stringify(tabsOf(before, i)) === JSON.stringify(tabsOf(local, i));
+      return id === before.slots[i] && sameTabs ? peer : local;
+    });
+    const slots = panes.map((board, i) => board.slots[i]);
+    const groups = panes.map((board, i) => tabsOf(board, i).slice());
+    const ids = groups.flat();
+    if (ids.length > MAX_TABS || new Set(ids).size !== ids.length) return save;
+    return {
+      layout: snapshot({ ...peer, slots }),
+      tabs: tabsValue(groups.filter((group) => group.length > 1)),
+    };
+  }
   // A busy window can queue several tab switches before it sees another window's changes.
   async function switchOnLatest(key: string, { layout, tabs }: Save) {
     const before = readSnapshot(known.get(key));
@@ -322,16 +354,10 @@ export function createWriter(store: Store, budget = frameBudget) {
       return snapshot(board);
     }
     if (!ids.length || replay({ ...before, groups: readTabs(tabs) }) !== layout) return layout;
-    link.spend(2);
-    const [raw, groups] = await Promise.all([
-      read(store, key, link),
-      read(store, tabsKey(key), link),
-    ]);
-    const latest = readSnapshot(raw);
-    if (!latest) return;
-    const board = normalize({ ...latest, groups: readTabs(groups) });
+    const board = await latestBoard(key);
+    if (!board) return;
     const updated = replay(board);
-    if (updated !== raw) return updated;
+    if (updated !== snapshot(board)) return updated;
   }
   async function put(name: string, value: string, current: () => boolean) {
     for (let attempt = 0; ; attempt++) {
@@ -352,6 +378,8 @@ export function createWriter(store: Store, budget = frameBudget) {
     link.writes++;
     const save = newest.get(key)!;
     const list = changes(key);
+    const merged =
+      list.length > 1 && list.some(([name]) => unseen.has(name)) ? mergePanes(key, save) : undefined;
     const writes = list.map(async ([name, value]) => {
       const other = name === key ? tabsKey(key) : key;
       const version = unseen.get(name);
@@ -361,10 +389,10 @@ export function createWriter(store: Store, budget = frameBudget) {
         newest.get(key) === save &&
         unseen.get(name) === version &&
         (list.length > 1 || unseen.get(other) === paired);
-      const outgoing =
-        list.length === 1 && name === key && (version || paired)
-          ? await switchOnLatest(key, save)
-          : value;
+      let outgoing: string | undefined = value;
+      if (merged) outgoing = (await merged)[name === key ? "layout" : "tabs"];
+      else if (list.length === 1 && name === key && (version || paired))
+        outgoing = await switchOnLatest(key, save);
       if (outgoing === undefined || !current()) return;
       // Matches no value, so the next save repeats a write that failed.
       const previous = known.get(name);
