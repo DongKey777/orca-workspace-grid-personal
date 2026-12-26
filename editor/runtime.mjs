@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 a83457193a17d9585b7a93f2ec76245d6d9e16085623d6b52a02a7ac7345b64f
-// Payload SHA-256 675f3907924a0bd0a1cab42bea828d184584f92a4e1f24715fb6a6423149b412
+// Sources SHA-256 5c4be08907cb7abe5b2a1d9e6266063c48777d7e0073ef973d82bba8653bf8d9
+// Payload SHA-256 bc314ea846b155433692acbb08c30d4ee2a5851f20d1c37a7b4d5f389ba5acf9
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -16897,7 +16897,7 @@ var Cell = class {
         if (top > this.previousTop) this.resumeFollowing();
         else this.following = !this.olderRequest;
       } else if (top < this.previousTop) this.following = false;
-      const atBottom = gap < 48 && this.unreadFrom === void 0;
+      const atBottom = gap < 48 && (this.following || this.unreadFrom === void 0);
       if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
       if (this.historyStatus.hidden && !this.following && top < this.previousTop && top < 600)
         void this.fetchOlder();
