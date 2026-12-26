@@ -21,6 +21,7 @@ import {
   tabsOf,
 } from "./tabs";
 import { createBudget } from "./requests";
+import { columns } from "./tiling";
 import {
   blank,
   fakeClock,
@@ -252,6 +253,27 @@ test("an outstanding snapshot read cannot undo a newer local save or a document 
 
 const saved = (slots: (string | null)[]) => snapshot({ version: 1, slots, splits: {} });
 
+test("reopening during a request burst restores the saved widths and tabs", async () => {
+  const clock = fakeClock();
+  try {
+    const slots = names(5);
+    const tree = columns(5, [17, 16, 18, 24, 25]);
+    const group = [slots[0], "hidden-chat"];
+    const host = plugin({
+      [layoutName]: snapshot({ ...blank, slots, tree }),
+      [tabsName]: grouped(group),
+    });
+    const pane = host.connect();
+    pane.press(60);
+    await clock.advance(9700);
+    const reopening = restore(pane.store, blank, frame());
+    await clock.advance(800);
+    assert.deepEqual(await reopening, { ...blank, slots, tree, groups: [group] });
+  } finally {
+    clock.restore();
+  }
+});
+
 test("tabs restore from their own key, fitted to the panes in the layout", async () => {
   const [a, b, c, d, e] = names(5);
   const storage = memoryStorage();
@@ -470,6 +492,27 @@ test("a save held back by the message limit goes out when the Grid closes", asyn
     const sent = messages.length;
     await clock.advance(5000);
     assert.equal(messages.length, sent);
+  } finally {
+    clock.restore();
+  }
+});
+
+test("flushing before reload waits for a refused width save to finish", async () => {
+  const clock = fakeClock();
+  try {
+    const slots = names(5);
+    const host = plugin({ [layoutName]: saved(slots) });
+    const pane = host.connect();
+    pane.press(60);
+    await clock.advance(9700);
+    const write = createWriter(pane.store, frame());
+    const next = { ...blank, slots, tree: columns(5, [17, 16, 18, 24, 25]) };
+    const writing = write(layoutName, next);
+    await clock.advance(50);
+    const atReload = Promise.resolve(write.flush()).then(() => host.values[layoutName]);
+    await clock.advance(800);
+    await writing;
+    assert.deepEqual(readSnapshot(await atReload), next);
   } finally {
     clock.restore();
   }
