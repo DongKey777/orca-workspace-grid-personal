@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 792272a019da91dd14564236b0bfed3195015f1cc6fd09d2a434903cfb60d25a
-// Payload SHA-256 c58e9d8c2effb44127dda899e118712cab1fe671125d6b3e228af8517b87961a
+// Sources SHA-256 5d96ae4604760439c9eb22dace25f487c9fb3638440c58416fbf3842b85881fe
+// Payload SHA-256 6982d787a17a84f800df47b9a061890d32bc7671580832a74ff4f865a9fc396d
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1135,63 +1135,126 @@ var workerDockCss = `
 `;
 
 // editor/requests.ts
+var LIMIT = 120;
+var WINDOW = 1e4;
+var READS = 92;
+var SPARE = 8;
 var pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-function createPacer(now = () => performance.now(), sleep = pause) {
+function createBudget(now = () => performance.now(), sleep = pause) {
   const interval = 134;
   const burst = 24;
-  const admissions = new Float64Array(92).fill(-Infinity);
+  const sent = new Float64Array(LIMIT).fill(-Infinity);
+  const reads = new Float64Array(READS).fill(-Infinity);
   let oldest = 0;
-  let next = -Infinity;
+  let read = 0;
+  let pace = -Infinity;
   let pending = Promise.resolve();
-  const acquire = async () => {
-    const earliest = Math.max(next, admissions[oldest] + 1e4);
-    let time2 = now();
-    while (time2 < earliest) {
-      await sleep(earliest - time2);
-      time2 = now();
+  function record(at, count) {
+    for (let i = 0; i < count; i++) {
+      sent[oldest] = at;
+      oldest = (oldest + 1) % LIMIT;
     }
-    admissions[oldest] = time2;
-    oldest = (oldest + 1) % admissions.length;
-    next = Math.max(next, time2 - (burst - 1) * interval) + interval;
+  }
+  function until(count, cap, at) {
+    const rank = Math.min(LIMIT, Math.max(1, cap - count + 1));
+    return Math.max(0, sent[(oldest - rank + LIMIT) % LIMIT] + WINDOW - at);
+  }
+  const acquire = async () => {
+    for (; ; ) {
+      const time2 = now();
+      const wait = Math.max(pace - time2, reads[read] + WINDOW - time2);
+      if (wait > 0) {
+        await sleep(wait);
+        continue;
+      }
+      record(time2, 1);
+      reads[read] = time2;
+      read = (read + 1) % READS;
+      pace = Math.max(pace, time2 - (burst - 1) * interval) + interval;
+      return;
+    }
   };
-  return () => pending = pending.then(acquire);
-}
-var requestSlot = createPacer();
-function limiter(burst, interval) {
-  let spent = 0;
-  return (count = 1, keep = 0) => {
-    const now = performance.now();
-    const next = Math.max(spent, now) + count * interval;
-    const wait = Math.max(0, next + (keep - burst) * interval - now);
-    if (!wait) spent = next;
-    return wait;
-  };
-}
-function createLatest(spare, slot = requestSlot) {
-  let next;
-  function run() {
-    const newest = next;
-    next = void 0;
-    newest?.();
+  const spend2 = (count = 1) => record(now(), count);
+  function limiter(burst2, interval2) {
+    let spent = 0;
+    return (count = 1, keep = 0) => {
+      const at = now();
+      const next = Math.max(spent, at) + count * interval2;
+      const wait = Math.max(
+        next + (keep - burst2) * interval2 - at,
+        until(count, LIMIT - SPARE - keep, at)
+      );
+      if (wait > 0) return wait;
+      spent = next;
+      record(at, count);
+      return 0;
+    };
+  }
+  function createLatest2(rate = limiter(4, 500)) {
+    let newest;
+    let timer;
+    let refusals = 0;
+    function flush() {
+      const report = newest;
+      if (!report) return;
+      clearTimeout(timer);
+      timer = void 0;
+      newest = void 0;
+      spend2();
+      void report().catch(() => {
+      });
+    }
+    function run() {
+      timer = void 0;
+      if (!newest) return;
+      const wait = rate();
+      if (wait) {
+        timer = setTimeout(run, wait);
+        return;
+      }
+      const report = newest;
+      newest = void 0;
+      void report().catch((error) => {
+        const again = retryAfter(error);
+        if (again === void 0 || newest || timer !== void 0 || ++refusals > 2) return;
+        newest = report;
+        timer = setTimeout(run, again);
+      });
+    }
+    return {
+      send(report) {
+        newest = report;
+        refusals = 0;
+        if (timer === void 0) run();
+      },
+      /** Sends what waits at once, for when the frame goes away. */
+      flush,
+      /** Replaces what waits and sends it at once. */
+      now(report) {
+        newest = report;
+        flush();
+      }
+    };
   }
   return {
-    send(report) {
-      const waiting2 = !!next;
-      next = report;
-      if (waiting2) return;
-      if (spare?.() === 0) run();
-      else void slot().then(run);
-    },
-    now(report) {
-      next = report;
-      run();
-    }
+    // Serialize admission only. A slow session never holds up other responses.
+    requestSlot: () => pending = pending.then(acquire),
+    spend: spend2,
+    limiter,
+    createLatest: createLatest2
   };
 }
+var frameBudget = createBudget();
+var { requestSlot, spend, createLatest } = frameBudget;
 function errorCode(error) {
   const failure = error;
   if (failure?.code === "action_failed" && failure.message === "stale_skill") return "stale_skill";
   return failure?.code;
+}
+function retryAfter(error) {
+  if (errorCode(error) !== "rate_limited") return;
+  const hint = error.retryAfterMs;
+  return typeof hint === "number" && Number.isFinite(hint) ? Math.max(0, Math.min(1e4, hint)) + 30 : 0;
 }
 async function readWithRetry(run, wait = pause) {
   for (let attempt = 0; ; attempt++) {
@@ -1201,12 +1264,11 @@ async function readWithRetry(run, wait = pause) {
       const code = errorCode(error);
       const message = error?.message;
       if (message === "file_missing" || message === "image_unavailable") throw error;
-      const limited = code === "rate_limited";
+      const again = retryAfter(error);
+      const limited = again !== void 0;
       if (attempt >= (limited ? 2 : 1) || !limited && code !== "unavailable" && code !== "action_failed" && code !== "timeout")
         throw error;
-      const retry = error.retryAfterMs;
-      const hint = limited && typeof retry === "number" && Number.isFinite(retry) ? Math.max(0, Math.min(1e4, retry)) + 30 : 0;
-      await wait(Math.max(hint, limited ? 450 * 2 ** attempt : 300));
+      await wait(Math.max(again ?? 0, limited ? 450 * 2 ** attempt : 300));
     }
   }
 }
@@ -3431,9 +3493,18 @@ function readTabs(raw) {
   }
 }
 var links = /* @__PURE__ */ new WeakMap();
-function linkOf(store2) {
+function linkOf(store2, budget) {
   let link = links.get(store2);
-  if (!link) links.set(store2, link = { known: /* @__PURE__ */ new Map(), hold: limiter(16, 1e3) });
+  if (!link)
+    links.set(
+      store2,
+      link = {
+        known: /* @__PURE__ */ new Map(),
+        hold: budget.limiter(16, 1e3),
+        spend: budget.spend,
+        writes: 0
+      }
+    );
   return link;
 }
 function learn({ known: known2 }, key2, raw, tabs) {
@@ -3441,40 +3512,53 @@ function learn({ known: known2 }, key2, raw, tabs) {
   if (readTabs(tabs)) known2.set(tabsKey(key2), String(tabs));
   else known2.delete(tabsKey(key2));
 }
-function followLayout(store2, key2, ready, current, apply) {
-  const link = linkOf(store2);
-  let pending = false, reading = false, disposed = false, generation = 0;
+function followLayout(store2, key2, ready, current, apply, budget = frameBudget) {
+  const link = linkOf(store2, budget);
+  const names = [key2, tabsKey(key2)];
+  const changed = /* @__PURE__ */ new Set();
+  let reading = false, disposed = false, generation = 0;
   async function flush() {
-    if (!pending || reading || disposed || !ready() || link.hold(2, 6)) return;
+    if (!changed.size || reading || disposed || !ready()) return;
+    const wanted = names.filter((name2) => changed.has(name2) || !link.known.has(name2));
+    if (!wanted.length) {
+      changed.clear();
+      return;
+    }
+    if (link.hold(wanted.length, 6)) return;
     reading = true;
     const request2 = generation;
+    const written = link.writes;
+    const value = (name2) => wanted.includes(name2) ? readWithRetry(() => store2.get(name2)) : Promise.resolve(link.known.get(name2) ?? null);
     try {
-      const [raw, tabs] = await Promise.all([store2.get(key2), store2.get(tabsKey(key2))]);
-      if (disposed || request2 !== generation || !ready()) return;
-      pending = false;
+      const [raw, tabs] = await Promise.all([value(key2), value(tabsKey(key2))]);
+      if (disposed || request2 !== generation || written !== link.writes || !ready()) return;
+      for (const name2 of wanted) changed.delete(name2);
       const layout2 = readSnapshot(raw);
       if (!layout2) return;
       const board2 = current();
       const next = normalize({ ...layout2, groups: readTabs(tabs) });
       const same = raw === snapshot(board2) && tabsValue(next.groups) === tabsValue(board2.groups);
       if (same || apply(next)) learn(link, key2, raw, tabs);
-      else pending = true;
+      else for (const name2 of wanted) changed.add(name2);
     } finally {
       reading = false;
-      if (request2 !== generation) resume();
+      if (request2 !== generation || written !== link.writes) resume();
     }
   }
   function resume() {
     void flush().catch(() => {
     });
   }
-  function refresh() {
+  function hear(name2) {
     generation++;
-    pending = true;
+    changed.add(name2);
     resume();
   }
+  function refresh() {
+    for (const name2 of names) hear(name2);
+  }
   const subscription = store2.onDidChange((change) => {
-    if (change.key === key2 || change.key === tabsKey(key2)) refresh();
+    if (names.includes(change.key)) hear(change.key);
   });
   return {
     refresh,
@@ -3485,13 +3569,13 @@ function followLayout(store2, key2, ready, current, apply) {
     }
   };
 }
-async function restore(store2, seed) {
+async function restore(store2, seed, budget = frameBudget) {
   const key2 = layoutKey(seed);
   const [raw, tabs] = await Promise.all([store2.get(key2), store2.get(tabsKey(key2))]);
   if (raw !== null) {
     const parsed = readSnapshot(raw);
     if (!parsed) throw Error("Invalid saved layout");
-    learn(linkOf(store2), key2, raw, tabs);
+    learn(linkOf(store2, budget), key2, raw, tabs);
     return normalize({ ...parsed, groups: readTabs(tabs) });
   }
   const seen = /* @__PURE__ */ new Set();
@@ -3505,8 +3589,10 @@ async function restore(store2, seed) {
   }
   return { ...seed, slots };
 }
-function createWriter(store2) {
-  const { known: known2, hold } = linkOf(store2);
+var later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function createWriter(store2, budget = frameBudget) {
+  const link = linkOf(store2, budget);
+  const { known: known2, hold } = link;
   const running = /* @__PURE__ */ new Map();
   const waiting2 = /* @__PURE__ */ new Map();
   function changes(key2, { layout: layout2, tabs }) {
@@ -3515,11 +3601,24 @@ function createWriter(store2) {
     if (layout2 !== known2.get(key2)) list.push([key2, layout2]);
     return list;
   }
+  async function put(key2, name2, value) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await store2.set(name2, value);
+        return true;
+      } catch (error) {
+        const again = retryAfter(error);
+        if (again === void 0 || attempt >= 2) throw error;
+        await later(again);
+        if (waiting2.has(key2)) return false;
+      }
+    }
+  }
   function start2(key2, save) {
+    link.writes++;
     const writes = changes(key2, save).map(async ([name2, value]) => {
       known2.set(name2, "");
-      await store2.set(name2, value);
-      known2.set(name2, value);
+      if (await put(key2, name2, value)) known2.set(name2, value);
     });
     const done = Promise.allSettled(writes).then((results) => {
       for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -3546,16 +3645,18 @@ function createWriter(store2) {
       await before?.catch(() => {
       });
       let wait;
-      while (wait = hold(changes(key2, next.save).length))
-        await new Promise((resolve) => setTimeout(resolve, wait));
+      while (wait = hold(changes(key2, next.save).length)) await later(wait);
       waiting2.delete(key2);
       await start2(key2, next.save);
     })();
     return next.done;
   }
   function flush() {
-    for (const [key2, { save }] of waiting2) start2(key2, save).catch(() => {
-    });
+    for (const [key2, { save }] of waiting2) {
+      link.spend(changes(key2, save).length);
+      start2(key2, save).catch(() => {
+      });
+    }
   }
   return Object.assign(write2, { flush });
 }
@@ -11706,11 +11807,11 @@ function connectionDialog(welcome2) {
   const manual = button("링크 직접 입력", "stream-manual");
   const action2 = button("연결", "stream-submit");
   const extra = button("연결 해제", "stream-remove");
-  const later = button("나중에", "stream-later");
+  const later2 = button("나중에", "stream-later");
   const done = button("확인", "stream-done");
-  later.title = "나중에 ‘분할 및 배치 → 실시간 응답 연결’에서 설정";
-  later.onclick = done.onclick = () => dialog.close();
-  done.hidden = later.hidden = true;
+  later2.title = "나중에 ‘분할 및 배치 → 실시간 응답 연결’에서 설정";
+  later2.onclick = done.onclick = () => dialog.close();
+  done.hidden = later2.hidden = true;
   const form = element("form");
   action2.type = "submit";
   const detail = element("small");
@@ -11726,7 +11827,7 @@ function connectionDialog(welcome2) {
   if (welcome2) choice.append(element("small", "", "암호화 저장"));
   usage.hidden = !!welcome2;
   const row = element("div", "stream-actions");
-  row.append(extra, manual, later, auto, action2, done);
+  row.append(extra, manual, later2, auto, action2, done);
   form.append(hint, field, detail, usage, choice, row);
   form.hidden = true;
   dialog.append(title2, feedback, form);
@@ -11767,7 +11868,7 @@ function connectionDialog(welcome2) {
     field.value = "";
     field.hidden = action2.hidden = mode !== "manual";
     auto.hidden = mode !== "auto";
-    later.hidden = !welcome2 || mode === "connected";
+    later2.hidden = !welcome2 || mode === "connected";
     done.hidden = !welcome2 || mode !== "connected";
     if (welcome2 && mode === "connected") extra.hidden = true;
     const label2 = mode === "auto" ? "링크 직접 입력" : "자동 연결로 돌아가기";
@@ -11787,7 +11888,7 @@ function connectionDialog(welcome2) {
     if (busy || !dialog.open) return;
     busy = true;
     field.value = "";
-    for (const control of [field, auto, manual, action2, extra, remember, later])
+    for (const control of [field, auto, manual, action2, extra, remember, later2])
       control.disabled = true;
     const checking = input.action === "auto" || until !== 0;
     feedback.textContent = checking ? issues.get("pending") : "연결 확인 중…";
@@ -11817,7 +11918,7 @@ function connectionDialog(welcome2) {
         mode = "manual";
         field.hidden = auto.hidden = manual.hidden = action2.hidden = choice.hidden = done.hidden = true;
         extra.hidden = false;
-        later.hidden = !welcome2;
+        later2.hidden = !welcome2;
         hint.textContent = restoring ? "다시 연결될 때까지 저장된 대화를 표시합니다." : "연결을 해제해도 기존 대화와 배치는 유지돼요.";
         detail.textContent = "Orca에 등록된 기기 권한은 원본 설정에서 별도로 취소할 수 있어요.";
       } else if (state.connected) {
@@ -11845,7 +11946,7 @@ function connectionDialog(welcome2) {
     } finally {
       busy = false;
       if (poll2 === void 0) {
-        for (const control of [field, auto, manual, action2, extra, remember, later])
+        for (const control of [field, auto, manual, action2, extra, remember, later2])
           control.disabled = false;
       }
     }
@@ -12691,14 +12792,15 @@ function visibleWorkspaces(stage3, panes) {
     last = key2;
     const turn = ++seq, generation = revision2;
     const current = () => !signal.aborted && turn === seq && generation === revision2 && !saving2 && status2?.enabled;
-    const send = () => void orca.plugin.request("grid.quiet", { action: "report", frame: frame2, seq: turn, focused, chats }).then(
-      (value) => {
+    const send = async () => {
+      try {
+        const value = await orca.plugin.request("grid.quiet", { action: "report", frame: frame2, seq: turn, focused, chats });
         if (current()) accept(value);
-      },
-      () => {
+      } catch (error) {
+        if (retryAfter(error) !== void 0) throw error;
         if (current()) accept({ enabled: true, issue: key2 ? "unavailable" : "restore" });
       }
-    );
+    };
     if (active3()) latest.send(send);
     else latest.now(send);
   }
@@ -14942,11 +15044,19 @@ function filesPaneFocused() {
   return !!document.activeElement?.closest(".file-pane");
 }
 var savedFocus;
+var focusWrite = createLatest();
 function rememberFocus() {
   if (!valid2 || doc.readOnly || !storageKey || active2 === savedFocus) return;
-  savedFocus = active2;
-  void orca.storage.set(focusKey(), active2).catch(() => {
-    savedFocus = void 0;
+  const index = active2;
+  const key2 = focusKey();
+  savedFocus = index;
+  focusWrite.send(async () => {
+    try {
+      await orca.storage.set(key2, index);
+    } catch (error) {
+      if (retryAfter(error) !== void 0) throw error;
+      if (savedFocus === index) savedFocus = void 0;
+    }
   });
 }
 var layout;
@@ -15091,7 +15201,7 @@ function persist() {
       if (gen === revision && seq === saveNumber) {
         saving = false;
         saveError2 = "";
-        sharedLayout?.refresh();
+        sharedLayout?.resume();
         announce();
       }
     },
@@ -15402,6 +15512,13 @@ function runShortcut({ action: action2, pane, arrow }) {
 function keysBlocked() {
   return frame.inert || !cells2[active2] || menuOpen() || root.matches(".dragging,.resizing");
 }
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.isTrusted && !e.repeat && (e.metaKey || e.ctrlKey)) spend(2);
+  },
+  { capture: true, passive: true }
+);
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || keysBlocked()) return;
   const { reply, input } = cells2[active2];
@@ -16997,7 +17114,7 @@ var Cell = class {
 };
 var visibleKey;
 var visibleAt = 0;
-var visibleReport = createLatest(limiter(2, 5e3));
+var visibleReport = createLatest();
 function reportVisible() {
   const ids = muted || suspended() ? [] : cells2.flatMap((c) => c.id && !c.node.hidden ? [c.id] : []);
   const key2 = JSON.stringify(ids);
@@ -17005,9 +17122,14 @@ function reportVisible() {
   if (key2 === visibleKey && now - visibleAt < 1e4) return;
   visibleKey = key2;
   visibleAt = now;
-  const send = () => void orca.plugin.request("grid.visible", { ids }).catch(() => {
-    if (visibleKey === key2 && visibleAt === now) visibleKey = void 0;
-  });
+  const send = async () => {
+    try {
+      await orca.plugin.request("grid.visible", { ids });
+    } catch (error) {
+      if (retryAfter(error) !== void 0) throw error;
+      if (visibleKey === key2 && visibleAt === now) visibleKey = void 0;
+    }
+  };
   if (ids.length) visibleReport.send(send);
   else visibleReport.now(send);
 }
@@ -17326,6 +17448,7 @@ async function flushDrafts() {
 }
 var draftFlush = orca.on?.("editor.flush", () => {
   write.flush();
+  focusWrite.flush();
   return flushDrafts();
 });
 window.addEventListener("blur", () => void flushDrafts());
@@ -17338,6 +17461,7 @@ window.addEventListener(
   "pagehide",
   () => {
     write.flush();
+    focusWrite.flush();
     void flushDrafts();
     draftFlush?.dispose();
     muted = true;
