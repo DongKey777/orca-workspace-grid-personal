@@ -9,7 +9,7 @@ const { mockOrca } = require("./ui-smoke.cjs");
 
 const key = "grid.layout.v2.default";
 const tabsKey = key + ".tabs";
-const names = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+const names = "One Two Three Four Five Six Seven Eight Nine 10 11 12 13 14".split(" ");
 const id = (name) => "example-chat-" + names.indexOf(name);
 
 function manyChats({ names, states, titles }) {
@@ -293,6 +293,27 @@ async function run() {
     const [source, right, below] = await Promise.all([0, 1, 2].map((i) => pane(i).boundingBox()));
     assert.ok(right.x > source.x && below.x === right.x && below.y > right.y);
     console.log("PASS panes split to the right and down");
+
+    await mount(["One* " + names.slice(1).join(" ")]);
+    await composer(0).focus();
+    await typing("One");
+    await page.evaluate(() => {
+      testGrid.firstInput = new WeakRef(document.activeElement);
+    });
+    await page.keyboard.down("Meta");
+    await page.keyboard.down("Alt");
+    for (const name of names.slice(1)) {
+      await page.keyboard.press("Period");
+      await typing(name);
+    }
+    await page.keyboard.up("Alt");
+    await page.keyboard.up("Meta");
+    await settles(async () => {
+      await page.requestGC();
+      const gone = await page.evaluate(() => !testGrid.firstInput.deref());
+      assert.ok(gone, "the first chat is still held");
+    });
+    console.log("PASS keyboard tab switches release evicted chats");
 
     // More tabs than Grid keeps alive in the background.
     await mount(["One* Two Three Four Five Six Seven Eight", "Nine*"], {
