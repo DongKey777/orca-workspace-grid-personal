@@ -104,6 +104,91 @@ test("a cleared workspace name sorts by the path basename without forwarding the
   );
 });
 
+test("switching modes keeps the host's private name ties, manual order and creation time", async () => {
+  const worktrees = [
+    row("z", { displayName: "Alpha", manualOrder: -2, sortOrder: 9, createdAt: 123 }),
+    row("a", { displayName: "Alpha", manualOrder: 7, sortOrder: 1, createdAt: 111 }),
+    row("b", { displayName: "", path: "/private/w10", manualOrder: Infinity, createdAt: "old" }),
+    row("c", { displayName: "w2" }),
+  ];
+  for (const worktreeOrder of ["smart", "recent", "manual", "name", "repo", undefined]) {
+    const result = await createWorktreeCatalog(
+      async () => ({ worktrees }),
+      async () => ({ worktreeOrder }),
+    )();
+    const rows = result.worktrees;
+    assert.deepEqual(rows.map((w) => w.labelRank), [1, 0, 3, 2]);
+    assert.deepEqual(rows.map((w) => w.manualOrder), [-2, 7, undefined, undefined]);
+    assert.deepEqual(rows.map((w) => w.createdAt), [123, 111, undefined, undefined]);
+    assert.equal(rows[0].manualRank, worktreeOrder === "manual" ? -2 : undefined);
+    assert.doesNotMatch(JSON.stringify(result), /private|instance-|path|w10/);
+  }
+});
+
+test("workspace groups keep workflow order, translate defaults and preserve renamed statuses", async () => {
+  const worktrees = ["done-secret", "in-progress", "todo", "completed", "deleted", "in-review"]
+    .map((workspaceStatus, i) => row(String(i), { workspaceStatus }));
+  const workspaceStatuses = [
+    { id: "completed", label: "Done" },
+    { id: "done-secret", label: "  내부   검토  ", color: "private" },
+    { id: "in-progress", label: "In progress" },
+    { id: "in-review", label: "테스트" },
+    { id: "todo", label: "Todo" },
+  ];
+  const result = await createWorktreeCatalog(
+    async () => ({ worktrees }),
+    async () => ({ workspaceStatuses }),
+  )();
+  const groups = result.worktrees.map((w) => w.statusGroup);
+  assert.deepEqual(groups.map((s) => s.label), [
+    "내부 검토", "진행 중", "할 일", "완료", "진행 중", "테스트",
+  ]);
+  assert.deepEqual(groups.map((s) => s.rank), [1, 2, 4, 0, 2, 3]);
+  assert.equal(groups[1].id, "in-progress");
+  assert.doesNotMatch(JSON.stringify(result), /private|done-secret|deleted|color/);
+});
+
+test("invalid status definitions fall back to default lanes without leaking paths", async () => {
+  const worktrees = ["todo", "in-progress", "in-review", "completed", "unknown", undefined]
+    .map((workspaceStatus, i) => row(String(i), { workspaceStatus }));
+  const workspaceStatuses = [
+    null,
+    { id: "todo", label: "file:///private/todo" },
+    { id: "/private/path", label: "private" },
+    { id: "in-progress", label: "C:\\private\\file" },
+    { id: "in-review", label: "private".repeat(10) },
+    { id: "completed", label: "  " },
+    { id: "unknown", label: {} },
+  ];
+  const result = await createWorktreeCatalog(
+    async () => ({ worktrees }),
+    async () => ({ workspaceStatuses }),
+  )();
+  assert.deepEqual(result.worktrees.map((w) => w.statusGroup), [
+    { id: "todo", label: "할 일", rank: 0 },
+    undefined,
+    { id: "in-review", label: "검토 중", rank: 2 },
+    { id: "completed", label: "완료", rank: 3 },
+    undefined,
+    undefined,
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /private|unknown/);
+});
+
+test("PR lanes use only cached review states and never return issue or PR details", async () => {
+  const rows = ["OPEN", "draft", "closed", "merged", "unknown", undefined, {}, null].map(
+    (state, i) => row(String(i), {
+      linkedPR: state === null ? null : { state, number: 87654, title: "private", url: "/private" },
+    }),
+  );
+  const result = await catalog(rows);
+  assert.deepEqual(result.worktrees.map((w) => w.prGroup ?? "in-progress"), [
+    "in-review", "in-progress", "closed", "done", "in-progress", "in-progress", "in-progress",
+    "in-progress",
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /private|linkedPR|87654|title|url/);
+});
+
 test("repo and saved smart order use their own keys and unknown settings leave rows alone", async () => {
   const rows = [
     row("c", { repo: "Zulu", sortOrder: 20, manualOrder: 99 }),

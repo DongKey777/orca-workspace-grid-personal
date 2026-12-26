@@ -173,6 +173,7 @@ export async function readSidebarView(signal) {
     worktreeOrder: ui?.sortBy,
     groupBy: ui?.groupBy,
     projectOrderBy: ui?.projectOrderBy,
+    workspaceStatuses: ui?.workspaceStatuses,
     folds: ui?.collapsedGroups,
   };
   if (!deadline.aborted && ["manual", "recent"].includes(view.projectOrderBy)) {

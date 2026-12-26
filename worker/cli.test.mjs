@@ -171,6 +171,7 @@ test("following recent projects retains the manual order for a Grid override", a
         sortBy: "smart",
         groupBy: "workspace-status",
         projectOrderBy: "recent",
+        workspaceStatuses: [{ id: "private-check", label: "점검 중", icon: "secret" }],
         collapsedGroups: ["lineage:local|repo::/private/work"],
         activeWorktreeId: "private",
       },
@@ -196,7 +197,8 @@ test("following recent projects retains the manual order for a Grid override", a
   });
   assert.deepEqual(result.worktrees.map((w) => w.projectRank), [1, 0]);
   assert.equal(result.worktrees[0].collapsed, true);
-  assert.doesNotMatch(JSON.stringify(result), /private|lineage:|activeWorktreeId/);
+  assert.equal(result.worktrees[0].statusGroup.label, "점검 중");
+  assert.doesNotMatch(JSON.stringify(result), /private|lineage:|activeWorktreeId|secret/);
   assert.deepEqual(host.requests, [
     { method: "worktree.ps", params: { limit: 10000 } },
     { method: "ui.get", params: {} },

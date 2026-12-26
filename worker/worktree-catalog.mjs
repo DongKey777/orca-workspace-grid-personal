@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
-import { buildWorkspaceRowComparator, recentActivityWithCreateGrace } from "./native-sidebar.mjs";
+import {
+  buildWorkspaceRowComparator,
+  getPRGroupKeyForState,
+  recentActivityWithCreateGrace,
+} from "./native-sidebar.mjs";
 
 export const WORKTREE_LIMIT = 10_000;
 const TTL_MS = 10_000;
@@ -98,19 +102,60 @@ function sidebarView(preferences) {
   if (Object.keys(view).length) return view;
 }
 
+const defaultStatuses = [
+  { id: "todo", label: "Todo", ko: "할 일" },
+  { id: "in-progress", label: "In progress", ko: "진행 중" },
+  { id: "in-review", label: "In review", ko: "검토 중" },
+  { id: "completed", label: "Done", ko: "완료" },
+];
+
+function workspaceGroups(definitions) {
+  const groups = new Map();
+  function add(item) {
+    const id = item?.id;
+    if (!validId(id) || !/^[a-z0-9_-]{1,64}$/.test(id) || groups.has(id)) return;
+    if (typeof item.label !== "string") return;
+    const label = item.label.trim().replace(/\s+/g, " ");
+    if (!validId(label) || label.length > 32 || locationLabel(label) !== label) return;
+    const standard = defaultStatuses.find((status) => status.id === id);
+    groups.set(id, {
+      id: standard ? id : identity("status", id),
+      label: standard?.label === label ? standard.ko : label,
+      rank: groups.size,
+    });
+  }
+  if (Array.isArray(definitions)) definitions.forEach(add);
+  if (!groups.size) defaultStatuses.forEach(add);
+  const fallback = groups.get("in-progress") ?? groups.values().next().value;
+  return (id) => {
+    const group = groups.get(id) ?? fallback;
+    if (group.id === "in-progress" && group.label === "진행 중" && group.rank === 1) return;
+    return group;
+  };
+}
+
+function reviewGroup(state) {
+  if (typeof state !== "string" || !state || state.toLowerCase() === "unknown") return;
+  const group = getPRGroupKeyForState(state);
+  if (group !== "in-progress") return group;
+}
+
+function manualRank(row) {
+  if (Number.isFinite(row.manualOrder)) return row.manualOrder;
+  return Number.isFinite(row.sortOrder) ? row.sortOrder : null;
+}
+
 function sidebarRanks(rows, parents, order) {
-  if (!order) return;
   const now = Date.now();
   const sorted = [];
   for (const [id, row] of rows) {
     if (!row) continue;
-    const rank = row.manualOrder ?? row.sortOrder;
     sorted.push({
       id,
       label: sortLabel(row),
       repo: typeof row.repo === "string" ? row.repo : "",
       key: (row.hostId ?? "") + "|" + row.worktreeId,
-      manual: Number.isFinite(rank) ? rank : null,
+      manual: manualRank(row),
       recent: recentActivityWithCreateGrace(
         Number.isFinite(row.lastActivityAt) ? row.lastActivityAt : 0,
         row.createdAt,
@@ -119,28 +164,36 @@ function sidebarRanks(rows, parents, order) {
       smart: Number.isFinite(row.sortOrder) ? row.sortOrder : 0,
     });
   }
-  sorted.sort(
-    buildWorkspaceRowComparator(order, {
-      label: (w) => w.label,
-      repoLabel: (w) => w.repo,
-      identity: (w) => w.key,
-      manualRank: (w) => w.manual,
-      recentActivity: (w) => w.recent,
-      // Like Orca's mobile reader, use the desktop's saved rank for Smart.
-      compareSmart: (a, b) => b.smart - a.smart,
-    }),
-  );
-  if (order === "manual") return new Map(sorted.map(({ id }, index) => [id, index]));
+  const reads = {
+    label: (w) => w.label,
+    repoLabel: (w) => w.repo,
+    identity: (w) => w.key,
+    manualRank: (w) => w.manual,
+    recentActivity: (w) => w.recent,
+    compareSmart: (a, b) => b.smart - a.smart,
+  };
+  sorted.sort(buildWorkspaceRowComparator("name", reads));
+  const needsLabels =
+    order ||
+    sorted.some(
+      (w, i) =>
+        w.label !== locationLabel(rows.get(w.id).displayName) ||
+        w.label.normalize("NFC") === sorted[i - 1]?.label.normalize("NFC"),
+    );
+  if (!needsLabels) return {};
+  const labels = new Map(sorted.map(({ id }, index) => [id, index]));
+  if (!order) return { labels };
+  if (order !== "name") sorted.sort(buildWorkspaceRowComparator(order, reads));
   // A child brings its whole path forward. Only siblings compare ranks.
   const ranks = new Map();
   for (let { id } of sorted) {
     const rank = ranks.size;
     while (id && !ranks.has(id)) {
       ranks.set(id, rank);
-      id = parents.get(id);
+      id = order === "manual" ? undefined : parents.get(id);
     }
   }
-  return ranks;
+  return { labels, ranks };
 }
 
 function project(data, preferences) {
@@ -178,7 +231,8 @@ function project(data, preferences) {
   }
   removeCycles(parents);
   const view = sidebarView(preferences);
-  const ranks = sidebarRanks(rows, parents, view?.sortBy);
+  const { labels, ranks } = sidebarRanks(rows, parents, view?.sortBy);
+  const statusFor = workspaceGroups(preferences?.workspaceStatuses);
 
   const worktrees = [];
   const collapsed = new Set(Array.isArray(preferences?.folds) ? preferences.folds : []);
@@ -193,7 +247,9 @@ function project(data, preferences) {
     const project = row.repo !== row.repoId && locationLabel(row.repo);
     const parentWorkspaceId = parents.get(workspaceId);
     const nativeKey = row.hostId ? row.hostId + "|" + row.worktreeId : row.worktreeId;
-    const rank = row.manualOrder ?? row.sortOrder;
+    const rank = manualRank(row);
+    const statusGroup = statusFor(row.workspaceStatus);
+    const prGroup = reviewGroup(row.linkedPR?.state);
     const sleeping =
       row.hasHostSidebarActivity === false &&
       !row.isActive &&
@@ -214,7 +270,12 @@ function project(data, preferences) {
       ...(collapsed.has("lineage:" + nativeKey) ? { collapsed: true } : {}),
       ...(projects.has(repo) ? { projectRank: projects.get(repo) } : {}),
       ...(ranks ? { sidebarRank: ranks.get(workspaceId) } : {}),
-      ...(view?.sortBy === "manual" && Number.isFinite(rank) ? { manualRank: rank } : {}),
+      ...(labels ? { labelRank: labels.get(workspaceId) } : {}),
+      ...(statusGroup ? { statusGroup } : {}),
+      ...(prGroup ? { prGroup } : {}),
+      ...(Number.isFinite(row.createdAt) ? { createdAt: row.createdAt } : {}),
+      ...(Number.isFinite(row.manualOrder) ? { manualOrder: row.manualOrder } : {}),
+      ...(view?.sortBy === "manual" && rank !== null ? { manualRank: rank } : {}),
       ...(Number.isFinite(row.sortOrder) ? { sortOrder: row.sortOrder } : {}),
       ...(Number.isFinite(row.lastActivityAt) ? { lastActivityAt: row.lastActivityAt } : {}),
     });
