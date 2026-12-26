@@ -196,3 +196,12 @@ export async function readWithRetry<T>(run: () => Promise<T>, wait = pause): Pro
     }
   }
 }
+
+export function readMenuSetting<T>(menu: AbortSignal, read: () => Promise<T>) {
+  const open = () => !menu.aborted;
+  return readWithRetry(async () => {
+    await requestSlot(open);
+    if (!open()) throw { code: "cancelled" };
+    return read();
+  });
+}

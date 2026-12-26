@@ -1,6 +1,7 @@
 import { element as el } from "./markdown";
 import { button, icon, keepFocus } from "./view";
 import { keys } from "./shortcut-hints";
+import { readMenuSetting } from "./requests";
 import { gridKeysHeld, type Action } from "./shortcuts";
 import { connectionDialog } from "./connection";
 import { readSnapshot, snapshot, type Board } from "./sync";
@@ -274,7 +275,9 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
   async function updatePreviews(enabled?: boolean) {
     remember.setAttribute("aria-disabled", "true");
     try {
-      const result = await orca.plugin.request("grid.imageCache", enabled === undefined ? {} : { enabled });
+      const result = enabled === undefined
+        ? await readMenuSetting(signal, () => orca.plugin.request("grid.imageCache", {}))
+        : await orca.plugin.request("grid.imageCache", { enabled });
       if (signal.aborted || typeof result?.enabled !== "boolean") return;
       remember.setAttribute("aria-checked", String(result.enabled));
       previewCache.hidden = false;
@@ -341,8 +344,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
   place();
   const first = list.querySelector<HTMLButtonElement>("[aria-pressed=true]:enabled");
   (first ?? pop.querySelector<HTMLButtonElement>("button:enabled"))?.focus({ preventScroll: true });
-  void orca.storage
-    .get(presetsKey)
+  void readMenuSetting(signal, () => orca.storage.get(presetsKey))
     .then((raw) => {
       if (signal.aborted) return;
       const data = raw === null ? [] : JSON.parse(String(raw));
@@ -361,7 +363,9 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
       draw();
       save.disabled = !input.value.trim();
     })
-    .catch(() => issue("배치 목록을 읽지 못했어요."));
+    .catch(() => {
+      if (!signal.aborted) issue("배치 목록을 읽지 못했어요.");
+    });
   document.addEventListener(
     "pointerdown",
     (e) => {

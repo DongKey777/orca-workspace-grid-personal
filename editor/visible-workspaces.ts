@@ -1,5 +1,5 @@
 import type { QuietChat, QuietStatus } from "./protocol";
-import { createLatest, retryAfter } from "./requests";
+import { createLatest, readMenuSetting, retryAfter } from "./requests";
 import { newId } from "./sync";
 
 type Pane = QuietChat & { stream: HTMLElement };
@@ -152,17 +152,18 @@ export function visibleWorkspaces(stage: HTMLElement, panes: () => Pane[]) {
     }
     retry = window.setTimeout(()=>{attempt++;void refresh();}, RETRY_MS[Math.min(attempt, RETRY_MS.length-1)]);
   }
-  async function refresh() {
+  async function refresh(menu?: AbortSignal) {
     if (saving) {
       resync = true;
       return;
     }
     const generation=++revision;
     try {
-      const next=await orca.plugin.request("grid.quiet",{action:"status"});
+      const read = () => orca.plugin.request("grid.quiet", { action: "status" });
+      const next = menu ? await readMenuSetting(menu, read) : await read();
       if (!signal.aborted && generation===revision) accept(next);
     } catch {
-      if (!signal.aborted && generation===revision && status)
+      if (!signal.aborted && !menu?.aborted && generation===revision && status)
         accept({...status,issue:"unavailable"});
     }
     if (generation===revision) plan();
@@ -192,7 +193,7 @@ export function visibleWorkspaces(stage: HTMLElement, panes: () => Pane[]) {
     listener = draw;
     menu.addEventListener("abort",()=>{if(listener===draw)listener=undefined;},{once:true});
     draw(status,saving);
-    if (!saving) void refresh();
+    if (!saving) void refresh(menu);
   }
   // A missed visibilitychange must not leave a visible Grid silent.
   function input() {
