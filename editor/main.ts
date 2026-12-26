@@ -1266,7 +1266,7 @@ class Cell {
     showKey(this.remove, "remove-tab");
     for (const { dataset } of [this.pick, this.change]) dataset.hintAt = "start";
     let beforeDrag = index;
-    let restoreFocus = keepFocus();
+    let restoreFocus = () => {};
     this.head.addEventListener(
       "pointerdown",
       () => {
