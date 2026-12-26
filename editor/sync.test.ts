@@ -577,7 +577,7 @@ test("tabs follow into another window, and a busy window keeps both sides' tabs"
     right.busy = false;
     await clock.advance(3000);
     assert.deepEqual(right.board, left.board);
-    assert.deepEqual(right.board.slots, [a, b]);
+    assert.deepEqual(right.board.slots, [a, d]);
     assert.deepEqual(right.board.groups, [
       [a, c],
       [b, d],
@@ -635,7 +635,7 @@ test("a Grid that never had tabs never writes the tabs key", async () => {
   }
 });
 
-test("switching a tab while another window's replacement is deferred keeps the replacement", async () => {
+test("a tab switch preserves a deferred change in another pane", async () => {
   const clock = fakeClock();
   try {
     const [a, b, c, d, e, f] = names(6);
@@ -649,10 +649,13 @@ test("switching a tab while another window's replacement is deferred keeps the r
     await clock.advance(400);
     right.set(showTab(right.board, 0, b));
     await clock.advance(400);
+    assert.equal(host.values[layoutName], saved([b, f]));
+    right.set(showTab(right.board, 0, c));
+    await clock.advance(400);
     right.busy = false;
     await clock.advance(10_000);
     for (const { board } of [left, right, await openGrid(host, clock)]) {
-      assert.deepEqual(board.slots, [b, f]);
+      assert.deepEqual(board.slots, [c, f]);
       assert.deepEqual(board.groups, [[a, b, c], [e, f]]);
     }
   } finally {
@@ -660,30 +663,38 @@ test("switching a tab while another window's replacement is deferred keeps the r
   }
 });
 
-test("a refused tab switch cannot overwrite a newer layout saved in a different window", async () => {
-  const clock = fakeClock();
-  try {
-    const [a, b, c, d, e, f] = names(6);
-    const host = plugin({ [layoutName]: saved([a, d]), [tabsName]: grouped([a, b, c], [e, d]) });
-    const left = await openGrid(host, clock);
-    const right = await openGrid(host, clock);
-    const set = right.store.set;
-    right.store.set = async () => {
-      right.store.set = set;
-      throw { code: "rate_limited", retryAfterMs: 1000 };
-    };
-    right.set(showTab(right.board, 0, b));
-    await clock.advance(100);
-    right.leave();
-    left.enter();
-    await clock.advance(400);
-    left.set(replaceTab(left.board, 1, f)!);
-    await clock.advance(10_000);
-    for (const { board } of [left, right, await openGrid(host, clock)]) {
-      assert.deepEqual(board.slots, [a, f]);
-      assert.deepEqual(board.groups, [[a, b, c], [e, f]]);
+for (const change of ["replacement", "removal", "replacement during a second switch"]) {
+  test(`a refused tab switch cannot undo another window's ${change}`, async () => {
+    const clock = fakeClock();
+    try {
+      const [a, b, c, d, e, f] = names(6);
+      const host = plugin({ [layoutName]: saved([a, d]), [tabsName]: grouped([a, b, c], [e, d]) });
+      const left = await openGrid(host, clock);
+      const right = await openGrid(host, clock);
+      const set = right.store.set;
+      right.store.set = async () => {
+        right.store.set = set;
+        throw { code: "rate_limited", retryAfterMs: 1000 };
+      };
+      right.set(showTab(right.board, 0, b));
+      await clock.advance(100);
+      right.leave();
+      left.enter();
+      await clock.advance(400);
+      // Replacing the shown chat writes both keys. Removing a hidden tab writes only one.
+      let next =
+        change === "removal" ? removeTab(left.board, 0, b) : replaceTab(left.board, 1, f)!;
+      left.set(next);
+      if (change === "replacement during a second switch") {
+        await clock.advance(100);
+        right.set(showTab(right.board, 0, c));
+        next = showTab(next, 0, c);
+      }
+      await clock.advance(10_000);
+      for (const { board } of [left, right, await openGrid(host, clock)])
+        assert.deepEqual(board, next);
+    } finally {
+      clock.restore();
     }
-  } finally {
-    clock.restore();
-  }
-});
+  });
+}
