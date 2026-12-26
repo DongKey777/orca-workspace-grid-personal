@@ -12,19 +12,19 @@ const tabsKey = key + ".tabs";
 const names = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
 const id = (name) => "example-chat-" + names.indexOf(name);
 
-function manyChats({ names, states }) {
+function manyChats({ names, states, titles }) {
   const request = orca.plugin.request;
   const listeners = new Set();
   Object.assign(testGrid, {
-    sessions: names.map((title, i) => ({
+    sessions: names.map((name, i) => ({
       id: "example-chat-" + i,
-      title,
+      title: titles[name] ?? name,
       agent: "codex",
       workspace: "main",
       // Three lives in the same worktree as Four.
-      workspaceId: "worktree-" + (title === "Three" ? 3 : i),
+      workspaceId: "worktree-" + (name === "Three" ? 3 : i),
       project: "Demo",
-      state: states[title] ?? "done",
+      state: states[name] ?? "done",
       updatedAt: 100 - i,
     })),
     cards: {},
@@ -135,21 +135,21 @@ async function run() {
         groups: lists.filter((tabs) => tabs.length > 1).map((tabs) => tabs.map(plain)),
       };
     };
-    const open = async (window, states = {}) => {
+    const open = async (window, states = {}, titles = {}) => {
       await window.goto("data:text/html,<!doctype html><html lang=ko><body></body></html>");
       await window.evaluate(mockOrca, { saved: {}, backups: {} });
-      await window.evaluate(manyChats, { names, states });
+      await window.evaluate(manyChats, { names, states, titles });
       await window.addScriptTag({ type: "module", content: bundle.outputFiles[0].text });
       await window.locator('.pane[data-slot="0"] .compose textarea:enabled').waitFor();
     };
-    const mount = async (panes, states) => {
+    const mount = async (panes, states, titles) => {
       const { slots, groups } = parse(panes);
       // The Grid that leaves can still write.
       await page.goto("about:blank");
       store = { seen: true, [key]: JSON.stringify({ version: 2, slots, splits: {} }) };
       if (groups.length) store[tabsKey] = JSON.stringify({ version: 1, groups });
       await page.setViewportSize(wide);
-      await open(page, states);
+      await open(page, states, titles);
     };
     // Waits until the check holds, and reports how it fails when it never does.
     const settles = async (check) => {
@@ -186,6 +186,7 @@ async function run() {
     const pane = (i) => page.locator(`.grid .pane[data-slot="${i}"]`);
     const composer = (i) => pane(i).locator(".compose textarea");
     const tab = (name) => page.locator(".pane[data-slot] .tab").filter({ hasText: name });
+    const more = pane(0).locator(".tab-more");
     const go = (name) => tab(name).locator(".choose,.tab-go").click();
     const typing = (name) =>
       page.waitForFunction(
@@ -294,7 +295,10 @@ async function run() {
     console.log("PASS panes split to the right and down");
 
     // More tabs than Grid keeps alive in the background.
-    await mount(["One* Two Three Four Five Six Seven Eight", "Nine*"], { Eight: "waiting" });
+    await mount(["One* Two Three Four Five Six Seven Eight", "Nine*"], {
+      Seven: "failed",
+      Eight: "waiting",
+    });
     await composer(0).fill("보내는 중");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => testGrid.finish);
@@ -357,20 +361,110 @@ async function run() {
       assert.ok(await tab("Two").isVisible());
     }
     assert.equal(await visibleTabs(), 1);
-    const more = pane(0).locator(".tab-more");
     assert.equal(await more.textContent(), "+7");
-    // One of the seven needs an answer.
-    assert.equal(await more.locator(".dot").getAttribute("data-state"), "waiting");
+    const sign = () => more.locator(".dot").getAttribute("data-state");
+    // One of the seven needs an answer, and another one failed.
+    assert.equal(await sign(), "waiting");
     await more.click();
     assert.equal(await page.locator(".session-menu button").count(), 7);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await typing("Three");
     assert.ok(await tab("Three").isVisible());
+    await more.click();
+    await page.locator(".session-menu button").filter({ hasText: "Eight" }).click();
+    await typing("Eight");
+    assert.equal(await sign(), "failed");
     await page.setViewportSize(wide);
     await settles(async () => assert.equal(await visibleTabs(), 8));
     assert.ok(await more.isHidden());
     console.log("PASS tabs without room fold away and stay within reach");
+
+    // Two clicks on one place, counted as the system does. Returns the tab under the pointer.
+    const doubleClick = async (target) => {
+      const { x, y, width, height } = await target.boundingBox();
+      const point = [x + width / 2, y + height / 2];
+      await page.mouse.move(...point);
+      for (const clickCount of [1, 2]) {
+        await page.mouse.down({ clickCount });
+        await page.mouse.up({ clickCount });
+        await page.evaluate(
+          () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+        );
+      }
+      return page.evaluate(
+        ([x, y]) => document.elementFromPoint(x, y).closest(".tab")?.dataset.tab,
+        point,
+      );
+    };
+    const zoomed = () => page.locator(".pane.zoomed").count();
+    await mount(["One Two* Three Four Five Six", "Seven*", "Eight*", "Nine*"]);
+    assert.equal(await more.textContent(), "+2");
+    assert.equal(await doubleClick(tab("Four").locator(".tab-go")), id("Four"));
+    await shows("One Two Three Four* Five Six", "Seven*", "Eight*", "Nine*");
+    assert.equal(await page.locator(".picker").count(), 0);
+    // The next tab moves under the pointer, and its button counts too.
+    await doubleClick(tab("Four").locator(".tab-close"));
+    await shows("One Two* Three Six", "Seven*", "Eight*", "Nine*");
+    // After the last tab the pointer is over the empty part of the header.
+    await doubleClick(tab("Six").locator(".tab-close"));
+    await shows("One Two* Three", "Seven*", "Eight*", "Nine*");
+    assert.equal(await zoomed(), 0);
+    await doubleClick(pane(1).locator(".pane-head"));
+    assert.equal(await zoomed(), 1);
+    await doubleClick(pane(1).locator(".pane-head"));
+    assert.equal(await zoomed(), 0);
+    await doubleClick(pane(3).locator(".close"));
+    await shows("One Two* Three", "Seven*");
+    // The menu button of the last pane comes under the pointer.
+    await doubleClick(pane(1).locator(".close"));
+    await shows("One Two* Three");
+    assert.equal(await page.locator(".layout-menu").count(), 0);
+    console.log("PASS a second click counts only on the same kind of button");
+
+    const long = "Investigate the memory growth in the worker and write down every step on the way";
+    await mount(["One*", "Two*"], {}, { One: long, Two: long });
+    const shownTitle = (i) =>
+      pane(i)
+        .locator(".choose .clip")
+        .evaluate((node) => [node.clientWidth, node.scrollWidth]);
+    const visible = (i, button) => pane(i).locator(button).isVisible();
+    // The room a long title had in the first and the last pane of 0.18.30.
+    for (const [width, ...before] of [
+      [190, 7, 48],
+      [240, 57, 57],
+      [400, 208, 208],
+    ]) {
+      await page.setViewportSize({ width: width * 2, height: 700 });
+      await settles(async () => assert.equal((await pane(1).boundingBox()).width, width));
+      assert.deepEqual(await overlaps(), []);
+      for (const i of [0, 1]) {
+        const [room] = await shownTitle(i);
+        assert.ok(room >= before[i], `${room} px for the title of pane ${i} at ${width} px`);
+        for (const button of [".new-tab", ".find-trigger"]) assert.ok(await visible(i, button));
+        for (const button of [".split", ".maximize"]) assert.ok(!(await visible(i, button)));
+      }
+    }
+    await mount(["One* Two", "Three*"], {}, { One: "API 문서 초안", Two: long });
+    await page.setViewportSize({ width: 600, height: 700 });
+    await settles(async () => assert.equal((await pane(1).boundingBox()).width, 300));
+    const [room, needed] = await shownTitle(0);
+    assert.equal(room, needed, "the shown title is cut before the other one");
+    assert.ok((await visible(1, ".split")) && (await visible(1, ".maximize")));
+    console.log("PASS the shown title gets its room before other titles and buttons");
+
+    await mount(["One* Two", "Three* Four"]);
+    for (const at of [1, 2, 2, 1, 2]) {
+      await press("Digit" + at, "Period");
+      await pane(0).locator(".compose textarea:enabled").focus();
+      let slot = "0";
+      while (slot === "0") {
+        await page.keyboard.press("Tab");
+        slot = await page.evaluate(() => document.activeElement.closest(".pane")?.dataset.slot);
+      }
+      assert.equal(slot, "1", "Tab goes from the first pane to the second one");
+    }
+    console.log("PASS the Tab key visits the panes as they are on screen");
 
     await mount(["One* Two Three", "Four*"], { One: "working" });
     const reported = (visible, quiet) =>
@@ -399,6 +493,10 @@ async function run() {
     assert.deepEqual(read, [id("Two"), id("Four")]);
     await typing("Two");
     await go("Three");
+    await page.setViewportSize({ width: 440, height: 700 });
+    await settles(async () => assert.equal(await more.textContent(), "+2"));
+    assert.equal(await sign(), "finished");
+    await page.setViewportSize(wide);
     await reported(["Three", "Four"], ["Three", "Four"]);
     await go("One");
     await go("Two");

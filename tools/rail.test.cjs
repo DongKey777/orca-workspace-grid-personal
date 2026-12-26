@@ -107,7 +107,7 @@ async function run() {
       const rows = () => Array.from(document.querySelectorAll(".rail-session"));
       const initial = rows();
       const list = document.querySelector(".rail-list");
-      const more = (i) => initial[i].nextElementSibling;
+      const more = (i) => initial[i].parentElement.querySelector(".rail-more");
       const observer = new MutationObserver(() => {});
       const changes = (fn) => {
         observer.observe(rail.node, {
@@ -222,7 +222,7 @@ async function run() {
       );
       check(!reopen.hidden && document.querySelector(".rail-notice").hidden, "partial reset");
     });
-    await page.getByRole("button", { name: "최근에 뺀 채팅 다시 열기" }).click();
+    await page.getByRole("button", { name: "방금 뺀 것 되돌리기" }).click();
     assert.deepEqual(await page.evaluate(() => testRail.actions.splice(0)), ["restore"]);
     await page.evaluate(() => testRail.newTabs.splice(0));
     const row = (i) => page.locator(".rail-row").nth(i);

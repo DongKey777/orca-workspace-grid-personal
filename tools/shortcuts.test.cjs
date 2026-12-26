@@ -299,8 +299,22 @@ async function run() {
     await hints.waitFor();
     assert.deepEqual(await hints.locator("kbd").allTextContents(), ["1–8", "/"]);
     await release();
-    assert.deepEqual(errors, []);
     console.log("PASS a read-only board only moves around");
+
+    // The chat that pane 2 shows was closed in Orca.
+    await mount([first, "closed-chat"], { groups: [["closed-chat", second]] });
+    await pane(1).locator(".pick").waitFor();
+    assert.deepEqual(await tabs(1), ["*세션 다시 선택", "Second"]);
+    assert.ok(await pane(1).locator(".new-tab").isHidden());
+    await press("Digit2", "KeyN");
+    await focused(search);
+    assert.equal(await page.locator(".picker-title").textContent(), "세션 선택⌘⌥N");
+    await page.locator(".picker .result").filter({ hasText: "Third" }).click();
+    await focused(composer(1));
+    assert.deepEqual(await tabs(1), ["*Third", "Second"]);
+    assert.ok(await pane(1).locator(".new-tab").isVisible());
+    assert.deepEqual(errors, []);
+    console.log("PASS a new session takes the place of a closed one");
   } finally {
     await browser.close();
   }

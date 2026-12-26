@@ -56,9 +56,11 @@ async function run() {
     const pane = (i) => page.locator(`.grid .pane[data-slot="${i}"]`);
     const split = page.getByRole("button", { name: "오른쪽으로 나누기", exact: true });
     const last = split.last();
+    // A narrow header can have no room for the button, but the board still decides.
+    const room = page.locator(".split:not([hidden])");
     const checkHeader = async () => {
       const controls = await last.evaluate((button) =>
-        Array.from(button.closest(".pane-head").querySelectorAll(":scope>button"))
+        Array.from(button.closest(".pane-head").querySelectorAll("button"))
           .slice(-3)
           .map((el) => ({
             label: el.getAttribute("aria-label"),
@@ -67,7 +69,7 @@ async function run() {
       );
       assert.deepEqual(
         controls.map((item) => item.label),
-        ["오른쪽으로 나누기", "분할 및 배치", "분할에서 빼기"],
+        ["오른쪽으로 나누기", "분할 및 배치", "칸 빼기"],
       );
       const [add, layout, close] = controls.map((item) => item.rect);
       assert.ok(add.right <= layout.left && (!close.width || layout.right <= close.left));
@@ -103,7 +105,7 @@ async function run() {
     assert.equal(await split.count(), 1);
     await page.keyboard.press("Escape");
     for (let count = 3; count < 8; ++count) {
-      assert.equal(await split.count(), count, "every pane splits at " + count + " panes");
+      assert.equal(await room.count(), count, "every pane splits at " + count + " panes");
       await add();
       assert.equal(await page.locator(".grid .pane:visible").count(), count + 1);
       await page.keyboard.press("Escape");
@@ -114,7 +116,7 @@ async function run() {
     assert.deepEqual((await readLayout()).slots, full);
     await pane(7).locator(".close").click();
     assert.deepEqual((await readLayout()).slots, full.slice(0, 7));
-    assert.equal(await split.count(), 7);
+    assert.equal(await room.count(), 7);
     await checkHeader();
     assert.equal(await draft.inputValue(), "작성 중인 초안");
 
@@ -139,8 +141,6 @@ async function run() {
     assert.equal(await choices.count(), 8);
     await page.keyboard.press("8");
     assert.deepEqual((await readLayout()).slots, full);
-    // The header has no room for the button at this width, but the board still decides.
-    const room = page.locator(".split:not([hidden])");
     assert.equal(await room.count(), 0);
     await pane(7).locator(".layout-trigger").click();
     await page.keyboard.press("7");
