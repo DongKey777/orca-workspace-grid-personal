@@ -168,6 +168,43 @@ async function run(){
     assert.ok(await timed.page.evaluate(n=>probe.reports.slice(-70).every(r=>r.chats.length===n),slots.length),"No input in Grid never releases its panes");
     console.log("PASS minutes without input in Grid keep the panes; idle time is the worker's to judge");
 
+    const busy = await open();
+    await busy.mount(true);
+    await busy.shown(...slots);
+    await busy.page.evaluate(() => {
+      const request = orca.plugin.request;
+      const get = orca.storage.get;
+      const seen = new Set();
+      function refuseOnce(key) {
+        if (seen.has(key)) return;
+        seen.add(key);
+        throw { code: "rate_limited", retryAfterMs: 20 };
+      }
+      orca.storage.get = async (key) => {
+        if (key !== "grid.presets.v1") return get(key);
+        refuseOnce(key);
+        return JSON.stringify([{
+          name: "세 칸", active: 0,
+          layout: JSON.stringify({ version: 2, slots: [null, null, null], splits: {} }),
+        }]);
+      };
+      orca.plugin.request = async (method, input, options) => {
+        if (method === "grid.imageCache") {
+          refuseOnce(method);
+          return { enabled: true };
+        }
+        if (method === "grid.quiet" && input.action === "status") refuseOnce(method);
+        return request(method, input, options);
+      };
+    });
+    await busy.page.keyboard.press("Meta+Alt+KeyL");
+    await busy.page.getByRole("button", { name: "세 칸", exact: true }).waitFor();
+    await busy.page.locator(".preview-switch").waitFor();
+    assert.equal(await busy.page.locator(".menu-error").textContent(), "");
+    assert.equal(await busy.page.locator("#grid-quiet-warning").textContent(), "");
+    await busy.page.close();
+    console.log("PASS menu reads recover after Orca refuses the first request for each setting");
+
     const retry=await open(true);
     await retry.mount(true,true,()=>{probe.statusDown=true;});
     await retry.page.waitForFunction(()=>probe.calls.some(c=>c.action==="status"));
