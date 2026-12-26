@@ -92,6 +92,7 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
   function createLatest(rate = limiter(4, 500)) {
     let newest: (() => Promise<unknown>) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let generation = 0;
     let refusals = 0;
     function flush() {
       const report = newest;
@@ -111,16 +112,18 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
         return;
       }
       const report = newest;
+      const sent = generation;
       newest = undefined;
       void report().catch((error) => {
         const again = retryAfter(error);
-        if (again === undefined || newest || timer !== undefined || ++refusals > 2) return;
+        if (again === undefined || sent !== generation || ++refusals > 2) return;
         newest = report;
         timer = setTimeout(run, again);
       });
     }
     return {
       send(report: () => Promise<unknown>) {
+        generation++;
         newest = report;
         refusals = 0;
         if (timer === undefined) run();
@@ -129,6 +132,7 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
       flush,
       /** Replaces what waits and sends it at once. */
       now(report: () => Promise<unknown>) {
+        generation++;
         newest = report;
         flush();
       },

@@ -189,3 +189,22 @@ test("only the newest of a quick series of reports goes out, and leaving the scr
   await settle();
   assert.equal(sent.filter((id) => id === "failed").length, 1);
 });
+
+test("a late refusal cannot bring back an older report", async () => {
+  for (const mode of ["send", "now"] as const) {
+    const latest = createBudget().createLatest(() => 0);
+    const sent: string[] = [];
+    let refuse!: () => void;
+    latest.send(() => {
+      sent.push("old");
+      return new Promise<void>((_, reject) => {
+        refuse = () => reject({ code: "rate_limited" });
+      });
+    });
+    latest[mode](async () => sent.push("new"));
+    refuse();
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve));
+    assert.deepEqual(sent, ["old", "new"]);
+  }
+});
