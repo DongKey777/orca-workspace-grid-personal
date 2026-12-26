@@ -204,7 +204,8 @@ export function followLayout(
     const wanted = names.filter((name) => changed.has(name) || !link.known.has(name));
     const now = performance.now();
     // Saves go first. A read that is held back happens at one of the next calls to `resume`.
-    if (now < eager && budget.canPoll()) link.spend(wanted.length);
+    const peerChange = wanted.some((name) => link.unseen.has(name));
+    if (now < eager && (peerChange || budget.canPoll())) link.spend(wanted.length);
     else if (link.hold(wanted.length, SAVE_RESERVE)) return;
     eager = Math.min(eager, now + 1000);
     reading = true;
