@@ -130,12 +130,11 @@ export function createRail(
   }
 
   let marked = new Set<string>();
-  let mode: "readonly" | "busy" | "ready" = "readonly";
+  let markedWritable = false;
   function markSlots(redraw = false) {
     const text = active + 1 + "번 칸";
     if (targetText.data !== text) targetText.data = text;
     const unavailable = !removed.available();
-    const blocked = busy();
     if (reopenButton.hidden !== unavailable) reopenButton.hidden = unavailable;
     if (reopenButton.disabled !== !writable) reopenButton.disabled = !writable;
     const places = placeNames(board, active);
@@ -143,10 +142,9 @@ export function createRail(
       const marker = places.get(id) ?? "";
       const unassigned = !marker;
       const current = id === board.slots[active];
-      const disabled = !writable || (blocked && unassigned);
       const menuDisabled = !writable || sending.has(id);
       if (row.ariaCurrent !== String(current)) row.ariaCurrent = String(current);
-      if (row.disabled !== disabled) row.disabled = disabled;
+      if (row.disabled !== !writable) row.disabled = !writable;
       if (more.disabled !== menuDisabled) more.disabled = menuDisabled;
       if (add.hidden === unassigned) add.hidden = !unassigned;
       if (add.disabled !== !writable) add.disabled = !writable;
@@ -155,8 +153,7 @@ export function createRail(
     }
 
     const next = new Set([...sending, ...places.keys()]);
-    const nextMode = !writable ? "readonly" : blocked ? "busy" : "ready";
-    if (redraw || mode !== nextMode) visible.forEach(markRow);
+    if (redraw || markedWritable !== writable) visible.forEach(markRow);
     else {
       for (const id of next) marked.add(id);
       for (const id of marked) {
@@ -165,7 +162,7 @@ export function createRail(
       }
     }
     marked = next;
-    mode = nextMode;
+    markedWritable = writable;
   }
 
   function makeRow(id: string) {

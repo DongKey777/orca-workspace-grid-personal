@@ -178,7 +178,7 @@ async function run() {
       sending.add(slots[1]);
       update(1);
       check(
-        !initial[0].disabled && initial[2].disabled && more(1).disabled && !more(2).disabled,
+        !initial[0].disabled && !initial[2].disabled && more(1).disabled && !more(2).disabled,
         "sending restrictions",
       );
       sending.clear();
@@ -211,7 +211,9 @@ async function run() {
       );
       sending.add(slots[0]);
       update();
-      check(!initial[3].disabled && initial[5].disabled, "a tab opens while another chat sends");
+      check(!initial[3].disabled && !initial[5].disabled, "a tab opens while another chat sends");
+      initial[5].dispatchEvent(new MouseEvent("click", { metaKey: true }));
+      check(testRail.newTabs.at(-1) && picks.at(-1).id === "session-5", "new tab during send");
       sending.clear();
       slots.pop();
       testRail.take();
