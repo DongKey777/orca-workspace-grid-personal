@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 78fb3a7a2d7fc3b6733a63b731a253b9c03dbf116c8480b7547faba93e471b80
-// Payload SHA-256 a2dc68a4fb62455329e1db0f02424f32c5c1539eeb73863f1cdafb37eb1c91a6
+// Sources SHA-256 e328f2c5887ecffb80218b8318ef99d0ff2404d0ab1e727abf67df001bc41e22
+// Payload SHA-256 99caade99b31aef19659eb85daa5abf1b21e08a4a51541678223ba99ce15ed6a
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -3707,9 +3707,11 @@ function createWriter(store2, budget = frameBudget) {
     link.writes++;
     const save = newest.get(key2);
     const list = changes(key2);
-    const merged = list.length > 1 && list.some(([name2]) => unseen.has(name2)) ? mergePanes(key2, save) : void 0;
+    const tabs = tabsKey(key2);
+    const peerChange = unseen.has(key2) || unseen.has(tabs);
+    const merged = peerChange && list.some(([name2]) => name2 === tabs) ? mergePanes(key2, save) : void 0;
     const writes = list.map(async ([name2, value]) => {
-      const other = name2 === key2 ? tabsKey(key2) : key2;
+      const other = name2 === key2 ? tabs : key2;
       const version = unseen.get(name2);
       const paired = unseen.get(other);
       const current = () => newest.get(key2) === save && unseen.get(name2) === version && (list.length > 1 || unseen.get(other) === paired);
