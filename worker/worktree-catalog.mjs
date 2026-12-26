@@ -330,8 +330,25 @@ function project(data, preferences) {
       ...(Number.isFinite(row.lastActivityAt) ? { lastActivityAt: row.lastActivityAt } : {}),
     });
   }
-  const result = { worktrees, ...(view ? { view } : {}), ...(partial ? { partial } : {}) };
-  if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESPONSE) throw failure("too_large");
+  return boundedCatalog({ worktrees, ...(view ? { view } : {}), ...(partial ? { partial } : {}) });
+}
+
+function boundedCatalog(result) {
+  const fits = () => Buffer.byteLength(JSON.stringify(result)) <= MAX_RESPONSE;
+  if (fits()) return result;
+  for (const row of result.worktrees) {
+    delete row.labelRank;
+    delete row.createdAt;
+    delete row.manualOrder;
+  }
+  if (fits()) return result;
+  for (const row of result.worktrees) {
+    delete row.attention;
+    delete row.statusGroup;
+    delete row.prGroup;
+    if (result.view?.projectOrderBy === "recent") delete row.projectRank;
+  }
+  if (!fits()) throw failure("too_large");
   return result;
 }
 

@@ -575,3 +575,52 @@ test("an oversized projection cannot reach the panel", async () => {
   );
   await assert.rejects(catalog(large), { code: "too_large" });
 });
+
+test("workspaces with many agents expose the same bounded aggregate as one agent", async (t) => {
+  t.mock.method(Date, "now", () => 123);
+  const first = agent("blocked", 120);
+  const large = agent("working", 119, {
+    prompt: "private".repeat(1024),
+    toolInput: "/private/file",
+    subagents: [{ id: "private" }],
+    stateHistory: [{ state: "waiting", startedAt: Infinity }],
+  });
+  const many = await catalog([row("one", { agents: [first, ...Array(100).fill(large)] })]);
+  assert.deepEqual(many, await catalog([row("one", { agents: [first] })]));
+  assert.equal(many.worktrees[0].attention.cls, 1);
+  assert.doesNotMatch(JSON.stringify(many), /private|secret|stateHistory|toolInput/);
+});
+
+test("extra sort data yields to the catalog byte limit before dropping any workspaces", async (t) => {
+  const now = 1_800_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  const read = async (count) => {
+    const worktrees = Array.from({ length: count }, (_, i) =>
+      row("점검 " + i, {
+        sortOrder: count - i,
+        manualOrder: i,
+        createdAt: now - 1500,
+        lastActivityAt: now - 500,
+        workspaceStatus: "in-review",
+        linkedPR: { state: "OPEN" },
+        agents: [agent("working", now - 300)],
+      }),
+    );
+    const result = await createWorktreeCatalog(
+      async () => ({ worktrees }),
+      async () => ({ worktreeOrder: "smart", projectOrderBy: "manual", projectIds: ["r"] }),
+    )();
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 850_000);
+    assert.equal(result.worktrees.length, count);
+    assert.equal(result.worktrees.at(-1).sidebarRank, count - 1);
+    assert.equal(result.worktrees.at(-1).projectRank, 0);
+    assert.equal(result.view.sortBy, "smart");
+    return result.worktrees.at(-1);
+  };
+  assert.equal((await read(1000)).labelRank, 999);
+  const active = await read(2000);
+  assert.equal(active.attention.cls, 3);
+  assert.equal(active.statusGroup.label, "검토 중");
+  assert.equal(active.prGroup, "in-review");
+  await read(3500);
+});
