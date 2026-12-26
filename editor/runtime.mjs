@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 23de8ff6ef077b6e7b1dc5ba01456144ee224fc0c0d178ee5156b2a741ea1d65
-// Payload SHA-256 b51191bb16f8c13841f18f5e6ebe09f2e3af17f7fa822e9956d4b1af15744b41
+// Sources SHA-256 13768b4595e32cbb3001eda96aa19c8da45bc0cc4590c9acc5485371a98d39d7
+// Payload SHA-256 b7822fe3963d91e6a2185d41f99f1b6c9cc132cae40eac945a1748cdf5e29813
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1138,7 +1138,7 @@ var workerDockCss = `
 var LIMIT = 120;
 var WINDOW = 1e4;
 var READS = 92;
-var SPARE = 8;
+var SPARE = 12;
 var SAVE_RESERVE = 6;
 var pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function windowOf(limit) {
@@ -1203,7 +1203,7 @@ function createBudget(now = () => performance.now(), sleep = pause) {
       return 0;
     };
   }
-  function createLatest2(rate = limiter(3, 1e3, SPARE + SAVE_RESERVE)) {
+  function createLatest2(rate = limiter(2, 1200, LIMIT - READS)) {
     let newest;
     let timer;
     let generation = 0;
@@ -1293,6 +1293,14 @@ async function readWithRetry(run, wait = pause) {
       await wait(Math.max(again ?? 0, limited ? 450 * 2 ** attempt : 300));
     }
   }
+}
+function readMenuSetting(menu, read2) {
+  const open = () => !menu.aborted;
+  return readWithRetry(async () => {
+    await requestSlot(open);
+    if (!open()) throw { code: "cancelled" };
+    return read2();
+  });
 }
 
 // editor/shortcuts.ts
@@ -3538,12 +3546,13 @@ function followLayout(store2, key2, ready, current, apply, budget = frameBudget)
   const names = [key2, tabsKey(key2)];
   const changed = /* @__PURE__ */ new Set();
   let eager = 0;
+  let checked = -Infinity;
   let reading = false, disposed = false, generation = 0;
   async function flush() {
     if (!changed.size || reading || disposed || !ready()) return;
     const wanted = names.filter((name2) => changed.has(name2) || !link.known.has(name2));
     const now = performance.now();
-    if (now < eager) link.spend(wanted.length);
+    if (now < eager && budget.canPoll()) link.spend(wanted.length);
     else if (link.hold(wanted.length, SAVE_RESERVE)) return;
     eager = Math.min(eager, now + 1e3);
     reading = true;
@@ -3559,8 +3568,10 @@ function followLayout(store2, key2, ready, current, apply, budget = frameBudget)
       const board2 = current();
       const next = normalize({ ...layout2, groups: readTabs(tabs) });
       const same = raw === snapshot(board2) && tabsValue(next.groups) === tabsValue(board2.groups);
-      if (same || apply(next)) learn(link, key2, raw, tabs);
-      else for (const name2 of wanted) changed.add(name2);
+      if (same || apply(next)) {
+        learn(link, key2, raw, tabs);
+        checked = performance.now();
+      } else for (const name2 of wanted) changed.add(name2);
     } finally {
       reading = false;
       if (request2 !== generation || written !== link.writes) resume();
@@ -3576,8 +3587,9 @@ function followLayout(store2, key2, ready, current, apply, budget = frameBudget)
     resume();
   }
   function refresh() {
+    if (!changed.size && performance.now() - checked < 1e3) return;
     eager = Infinity;
-    hear(...names);
+    hear(...changed.size ? changed : names);
   }
   const subscription = store2.onDidChange((change) => {
     if (!names.includes(change.key)) return;
@@ -13003,17 +13015,18 @@ function visibleWorkspaces(stage3, panes) {
       void refresh();
     }, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
   }
-  async function refresh() {
+  async function refresh(menu) {
     if (saving2) {
       resync = true;
       return;
     }
     const generation = ++revision2;
     try {
-      const next = await orca.plugin.request("grid.quiet", { action: "status" });
+      const read2 = () => orca.plugin.request("grid.quiet", { action: "status" });
+      const next = menu ? await readMenuSetting(menu, read2) : await read2();
       if (!signal.aborted && generation === revision2) accept(next);
     } catch {
-      if (!signal.aborted && generation === revision2 && status2)
+      if (!signal.aborted && !menu?.aborted && generation === revision2 && status2)
         accept({ ...status2, issue: "unavailable" });
     }
     if (generation === revision2) plan();
@@ -13045,7 +13058,7 @@ function visibleWorkspaces(stage3, panes) {
       if (listener === draw2) listener = void 0;
     }, { once: true });
     draw2(status2, saving2);
-    if (!saving2) void refresh();
+    if (!saving2) void refresh(menu);
   }
   function input() {
     if (heartbeat === void 0 && active3()) reconcile2();
@@ -14593,7 +14606,7 @@ function openLayout(anchor, options) {
   async function updatePreviews(enabled) {
     remember.setAttribute("aria-disabled", "true");
     try {
-      const result = await orca.plugin.request("grid.imageCache", enabled === void 0 ? {} : { enabled });
+      const result = enabled === void 0 ? await readMenuSetting(signal, () => orca.plugin.request("grid.imageCache", {})) : await orca.plugin.request("grid.imageCache", { enabled });
       if (signal.aborted || typeof result?.enabled !== "boolean") return;
       remember.setAttribute("aria-checked", String(result.enabled));
       previewCache.hidden = false;
@@ -14657,7 +14670,7 @@ function openLayout(anchor, options) {
   place();
   const first = list.querySelector("[aria-pressed=true]:enabled");
   (first ?? pop.querySelector("button:enabled"))?.focus({ preventScroll: true });
-  void orca.storage.get(presetsKey).then((raw) => {
+  void readMenuSetting(signal, () => orca.storage.get(presetsKey)).then((raw) => {
     if (signal.aborted) return;
     const data = raw === null ? [] : JSON.parse(String(raw));
     if (!Array.isArray(data) || !data.every(
@@ -14667,7 +14680,9 @@ function openLayout(anchor, options) {
     all = data;
     draw2();
     save.disabled = !input.value.trim();
-  }).catch(() => issue("배치 목록을 읽지 못했어요."));
+  }).catch(() => {
+    if (!signal.aborted) issue("배치 목록을 읽지 못했어요.");
+  });
   document.addEventListener(
     "pointerdown",
     (e) => {
