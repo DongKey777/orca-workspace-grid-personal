@@ -30,6 +30,8 @@ Orca 1.4.311의 이름 비교, 최근 활동 보정, 에이전트 활동 우선�
 
 ## 화면 테스트
 
+`node tools/session-indicator.test.cjs`는 제목 왼쪽의 점이 하나만 보이는지, 다른 칸을 보거나 스크롤을 올렸을 때 답변 완료와 읽음이 구분되는지 검사합니다. 실시간 답변과 지연된 응답이 섞일 때도 확인합니다.
+
 `tools/ui-smoke.cjs`는 모의 세션을 사용합니다. 브라우저 네트워크를 차단한 상태에서 연결 건너뛰기, 세션 선택, 파일 열기, 첨부 미리보기, 한글 조합 중 전송 방지와 배치 복원을 확인합니다.
 
 ```sh
@@ -51,6 +53,7 @@ node tools/arrangement.test.cjs
 node tools/motion.test.cjs
 node tools/session-tree.test.cjs
 node tools/session-order.test.cjs
+node tools/session-indicator.test.cjs
 node tools/ui-smoke.cjs
 ```
 
