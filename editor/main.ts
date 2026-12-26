@@ -646,24 +646,24 @@ function splitPane(axis: Axis, index = active) {
 }
 async function changeCount(count: number) {
   const before = board;
-  const focused = active;
   const menu = menuClose;
-  const current = () =>
-    menu === menuClose && board === before && active === focused && writeable() && !muted && !keysBlocked();
   let remembered;
-  if (count > 1 && (count > 3 || !board.splits[count])) {
+  let missed = false;
+  if (count > 1) {
     try {
       remembered = await widths.read(storageKey, count);
     } catch {
-      if (current()) showNote("저장한 칸 너비를 읽지 못했어요. 다시 시도하세요.");
-      return;
+      missed = true;
     }
-    if (!current()) return;
+    if (menu !== menuClose || board !== before || !writeable() || muted || keysBlocked()) return;
   }
   const next = selectColumns(board, count, active, remembered);
   const selected = board.slots[active];
   const index = selected ? next.slots.indexOf(selected) : active;
-  if (setBoard({ board: next, active: index }, "bulk")) giveFocus(active);
+  if (!setBoard({ board: next, active: index }, "bulk")) return;
+  giveFocus(active);
+  // After taking chats off, the note says how to bring them back.
+  if (missed && count >= before.slots.length) showNote("저장한 칸 너비를 읽지 못했어요.");
 }
 function toggleZoom(index: number) {
   if (cells.length < 2) return;

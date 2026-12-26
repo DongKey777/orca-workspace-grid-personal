@@ -1,6 +1,7 @@
 import { assert, test } from "orca/testing";
 import { balance, boardTree, movePane, saveTree, selectColumns, type Board } from "./board";
 import { columnWidths } from "./column-widths";
+import { fakeClock } from "./test-grid";
 import { columns } from "./tiling";
 
 const original: Board = {
@@ -75,6 +76,19 @@ test("a later reset takes effect while an older width save is in progress", asyn
   await writing;
   assert.deepEqual(await onReload, columns(5));
   assert.deepEqual(await columnWidths(store).read("a", 5), columns(5));
+});
+
+test("a busy Orca does not hold up the choice of a pane count", async () => {
+  const clock = fakeClock();
+  try {
+    const store = storage();
+    store.get = async () => { throw { code: "rate_limited", retryAfterMs: 6000 }; };
+    const reading = columnWidths(store).read("a", 5).then(() => "read", () => "gave up");
+    await clock.advance(1000);
+    assert.equal(await Promise.race([reading, "waiting"]), "gave up");
+  } finally {
+    clock.restore();
+  }
 });
 
 test("a failed write keeps the new widths in this window until the next successful save", async () => {

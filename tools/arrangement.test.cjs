@@ -223,6 +223,24 @@ async function run() {
     await sizesAre("width", kept);
     console.log("PASS closing a pane keeps the widths on screen after an earlier choice of three");
 
+    await mount(4);
+    await page.evaluate(() => {
+      const { get } = orca.storage;
+      orca.storage.get = (key) =>
+        key.includes(".widths.")
+          ? Promise.reject({ code: "rate_limited", retryAfterMs: 6000 })
+          : get(key);
+    });
+    await page.locator(".grid .pane .layout-trigger").first().click();
+    await page.locator('.layout-list [data-count="6"]').click();
+    await input(2).click();
+    await page.waitForFunction(() => document.querySelectorAll(".grid .pane").length === 6);
+    assert.equal(
+      await input(2).evaluate((field) => field === document.activeElement),
+      true,
+    );
+    console.log("PASS a refused width read delays neither the pane count nor the person");
+
     await mountStrip("x", [190, 230, 190, 250, 596]);
     const borrow = await pullDivider(1, 30);
     await sizesAre("width", [220, 200, 190, 250, 596]);

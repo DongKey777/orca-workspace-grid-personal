@@ -9,6 +9,10 @@ type Store = {
 
 const widthKey = (layout: string, count: number) => layout + ".widths." + count;
 
+/** A busy Orca can refuse a read for seconds. The choice of a pane count must not wait that long. */
+const tooLate = () =>
+  new Promise<never>((_, reject) => setTimeout(reject, 1000, Error("Widths took too long")));
+
 export function columnWidths(store: Store, budget = frameBudget) {
   const pending = new Map<string, { widths: number[]; writing?: Promise<void> }>();
 
@@ -51,14 +55,16 @@ export function columnWidths(store: Store, budget = frameBudget) {
 
   async function read(layout: string, count: number) {
     const key = widthKey(layout, count);
-    const widths =
-      pending.get(key)?.widths ??
-      (await readWithRetry(() => {
-        budget.spend();
-        return store.get(key);
-      }));
+    const widths = pending.get(key)?.widths ?? (await Promise.race([stored(key), tooLate()]));
     if (!Array.isArray(widths) || widths.length !== count) return;
     return readTile({ axis: "x", parts: widths.map((width, i) => [width, i]) }, count);
+  }
+
+  function stored(key: string) {
+    return readWithRetry(() => {
+      budget.spend();
+      return store.get(key);
+    });
   }
 
   function flush() {
