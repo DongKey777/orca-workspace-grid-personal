@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 612cbe98e50f832b12673a46f98cbb85f946f528d7471ed56e4dcfde9922863b
-// Payload SHA-256 f0bfd4f4cb365ffbda3847aad98dee7532247b99ba4e5be3dd43e2742a0ecc89
+// Sources SHA-256 1ccc9255912ef34f0272d420cf93280a7c6711474ac8565cad81a19a644529d1
+// Payload SHA-256 c25345f8d890e2514b3cbb0a83da5c7574b69ffe6684b6e9782b7a611fe0fd3f
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -1253,11 +1253,14 @@ function createBudget(now = () => performance.now(), sleep = pause) {
       }
     };
   }
+  function requestSeries() {
+    const until = now() + 1e3;
+    return (current) => pending = pending.then(() => acquire(until, current));
+  }
   return {
-    // Serialize admission only. A slow session never holds up other responses.
+    requestSeries,
     requestSlot(current) {
-      const until = now() + 1e3;
-      return pending = pending.then(() => acquire(until, current));
+      return requestSeries()(current);
     },
     canPoll: () => !sent.wait(now(), LIMIT - READS + 1),
     key: () => sent.add(now(), 2),
@@ -7363,9 +7366,9 @@ var findCss = `
 function fail(code = "unavailable") {
   throw Object.assign(Error(code), { code });
 }
-async function request(input) {
+async function request(input, slot = requestSlot) {
   try {
-    await requestSlot();
+    await slot();
     const result = await orca.plugin.request("grid.backup", input);
     return result ?? fail();
   } catch (error) {
@@ -7417,18 +7420,22 @@ async function store(location2, before, draft) {
     }
   }
   const nonce = newId();
+  const slot = frameBudget.requestSeries();
   for (let offset = 0; offset <= bytes.length; offset += chunkBytes) {
     const chunk = bytes.slice(offset, offset + chunkBytes);
-    const reply = await request({
-      ...location2,
-      action: "write",
-      revision: revision2,
-      nonce,
-      size: bytes.length,
-      offset,
-      content: base64(chunk.buffer),
-      ...draft.metadata !== void 0 ? { metadata: draft.metadata } : {}
-    });
+    const reply = await request(
+      {
+        ...location2,
+        action: "write",
+        revision: revision2,
+        nonce,
+        size: bytes.length,
+        offset,
+        content: base64(chunk.buffer),
+        ...draft.metadata !== void 0 ? { metadata: draft.metadata } : {}
+      },
+      slot
+    );
     if (reply.received !== offset + chunk.length) fail();
     if (reply.received === bytes.length) return reply;
   }
