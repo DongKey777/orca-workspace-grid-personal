@@ -268,14 +268,15 @@ test("a tab held down, then ten chords, stay inside Orca's message budget", asyn
 
     // ⌘ and ⌥ go down, then fifteen taps of "next tab" while they stay down.
     grid.press(2);
-    const before = grid.frame.sent.length;
+    const calls = () => grid.frame.sent.filter(({ name }) => name !== "key").length;
+    const before = calls();
     for (let i = 0; i < 15; i++) {
       grid.press(1);
       if (i === 0) grid.apply(addTab(grid.board, 0, g)!);
       else grid.step();
       await clock.advance(660);
     }
-    const perStep = (grid.frame.sent.length - before) / 15;
+    const perStep = (calls() - before) / 15;
 
     // Ten separate chords: each one presses ⌘, ⌥ and a key.
     for (let i = 0; i < 10; i++) {
@@ -292,7 +293,8 @@ test("a tab held down, then ten chords, stay inside Orca's message budget", asyn
     assert.equal(host.values[focusName], "0");
     assert.ok(grid.frame.busiest() <= 120, `${grid.frame.busiest()} messages in 10 s`);
     assert.ok(idle <= 24, `${idle} messages per idle 10 s`);
-    assert.ok(perStep <= 7, `${perStep} messages per tab step`);
+    // The Grid sent eight calls per tab step before this, plus the two Orca posts for the key.
+    assert.ok(perStep <= 6, `${perStep} calls per tab step`);
   } finally {
     clock.restore();
   }
