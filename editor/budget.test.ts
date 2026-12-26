@@ -293,6 +293,10 @@ test("a tab held down, then ten chords, stay inside Orca's message budget", asyn
     assert.equal(host.values[focusName], "0");
     assert.ok(grid.frame.busiest() <= 120, `${grid.frame.busiest()} messages in 10 s`);
     assert.ok(idle <= 24, `${idle} messages per idle 10 s`);
+    // Coalescing may not swallow the reports, or a chat behind a tab would never stream or mute.
+    const count = (name: string) => grid.frame.sent.filter((m) => m.name === name).length;
+    assert.ok(count("grid.visible") >= 15, `${count("grid.visible")} visible reports`);
+    assert.ok(count("grid.quiet") >= 15, `${count("grid.quiet")} quiet reports`);
     // The Grid sent eight calls per tab step before this, plus the two Orca posts for the key.
     assert.ok(perStep <= 6, `${perStep} calls per tab step`);
   } finally {
