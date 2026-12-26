@@ -168,7 +168,7 @@ test("persisted manual order accepts only unique, bounded IDs and no extra data"
     { projects: good.slice(1) },
     { workspaces: ["C".repeat(24), good[0]] },
     { workspaces: [...good, good[1]] },
-    { projects: [good[1], "/home/secret"] },
+    { projects: [good[1], "/tmp/example-session"] },
     { chats: [...chats, "term_00000"] },
     { chats: [...chats, null] },
     { chats: ["session-1", "session-1"] },

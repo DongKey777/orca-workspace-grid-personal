@@ -38,7 +38,7 @@ test("only opaque worktree and project IDs and selectable chats are movable", ()
   assert.equal(manualId("workspaces", project.children[0]), hash(1));
   assert.equal(manualId("chats", chat(1)), "session-1");
   assert.equal(manualId("projects", chat(1)), undefined);
-  for (const key of ["all:", "pr:done", "working:", "pinned:", '["server"]', '["/home/alice"]'])
+  for (const key of ["all:", "pr:done", "working:", "pinned:", '["server"]', '["/tmp/example-project"]'])
     assert.equal(manualId("projects", { ...project, key }), undefined);
   for (const id of ["short", "term_123456", "/tmp/private", "x".repeat(129)])
     assert.equal(manualId("chats", { ...chat(1), id }), undefined);
@@ -51,7 +51,7 @@ test("bad targets, duplicate rows and drops beside the same row leave the prefer
   const move = (ids: string[], slot: number) => moveInList(followOrca, "workspaces", ids, a, slot);
   for (const slot of [0, 1, -1, 3, NaN, Infinity, 1.5])
     assert.equal(move([a, b], slot), followOrca);
-  for (const list of [[], [a, a], [b, hash(3)], [a, "/Users/name"], [a, "server"]])
+  for (const list of [[], [a, a], [b, hash(3)], [a, "/var/example-project"], [a, "server"]])
     assert.equal(move(list, 2), followOrca);
   assert.equal(
     moveInList(followOrca, "chats", ["session-1", "term_2345"], "session-1", 2),
