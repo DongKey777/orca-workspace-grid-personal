@@ -52,9 +52,8 @@ export function createUpdates(
   } = {},
 ) {
   const key = profile && isAbsolute(profile) && ownKey(root, profile);
-  let checking,
-    installing = false,
-    offered;
+  const build = basename(root);
+  let checking, installing;
 
   // `plugin list` omits the Git ref. Never update a branch, a commit pin or another build.
   async function installed(requireRunningBuild = true) {
@@ -62,7 +61,7 @@ export function createUpdates(
     const data = await readFile(join(profile, "plugins", "plugins.lock.json"), "utf8");
     const lock = JSON.parse(data);
     const entry = lock.plugins?.[key];
-    if (lock.version !== 1 || !entry || (requireRunningBuild && entry.contentHash !== basename(root))) return;
+    if (lock.version !== 1 || !entry || (requireRunningBuild && entry.contentHash !== build)) return;
     const source = entry.source;
     if (source?.kind !== "git" || typeof source.url !== "string" || !isSameGitRepository(source.url, gridUrl) || !stableTag(source.ref)) return;
     if (stableTag(entry.version) && compareAppVersions(source.ref, entry.version) === 0)
@@ -74,19 +73,29 @@ export function createUpdates(
     if (!attempt || !stableTag(attempt.current) || (from && attempt.current !== from)) return {};
     const version = await installed(false);
     if (version && compareAppVersions(version, attempt.current) > 0) return { updated: true };
-    if (attempt.approval && attempt.until > now()) return { approval: true };
-    return attempt.until > now() ? { pendingUntil: attempt.until } : {};
+    if (version !== attempt.current || (attempt.build && attempt.build !== build)) return {};
+    if (!(attempt.until > now() && attempt.until <= now() + installWindow)) return {};
+    const latest = stableTag(attempt.latest) ? attempt.latest : undefined;
+    if (attempt.approval) return { approval: true, latest };
+    return { pendingUntil: attempt.until, latest };
   }
 
+  async function status(from) {
+    const saved = await attemptStatus(from);
+    if (!installing || saved.pendingUntil || saved.updated || saved.approval) return saved;
+    return { pendingUntil: installing.until, latest: installing.version };
+  }
+
+  const fresh = (cache) => cache?.until > now() && cache.until <= now() + day;
+
   async function check() {
-    offered = undefined;
-    const status = await attemptStatus();
-    if (status.pendingUntil) return status;
+    const attempt = await status();
+    if (attempt.pendingUntil) return { pendingUntil: attempt.pendingUntil };
     const current = await installed();
     if (!current) return {};
     let cache = await storage.get(cacheKey);
-    if (!(cache?.until > now() && cache.until <= now() + day)) {
-      cache = { until: now() + day };
+    if (!fresh(cache)) {
+      cache = { until: now() + day, current, build };
       try {
         cache.version = newestTag(await tags());
       } catch {
@@ -94,53 +103,74 @@ export function createUpdates(
       }
       await storage.set(cacheKey, cache);
     }
-    if (stableTag(cache.version) && compareAppVersions(cache.version, current) > 0) {
-      offered = { current, latest: cache.version, until: cache.until };
-      return status.approval ? { ...offered, approval: true } : offered;
+    if (!stableTag(cache.version)) return { failed: true, until: cache.until };
+    if (compareAppVersions(cache.version, current) > 0) {
+      if (cache.current !== current || cache.build !== build)
+        await storage.set(cacheKey, { ...cache, current, build });
+      const offer = { current, latest: cache.version, until: cache.until };
+      return attempt.approval ? { ...offer, approval: true } : offer;
     }
     return { until: cache.until };
+  }
+
+  async function install(version) {
+    const cache = await storage.get(cacheKey);
+    if (
+      cache?.version !== version ||
+      cache.build !== build ||
+      !stableTag(cache.current) ||
+      compareAppVersions(version, cache.current) <= 0
+    )
+      throw Error("invalid_params");
+    const current = cache.current;
+    const prior = await attemptStatus(current);
+    if (prior.pendingUntil) throw Error("install_pending");
+    if ((await installed()) !== current) throw Error("unavailable");
+    if (prior.approval) return { approval: true };
+    if (!fresh(cache)) return { failed: true, refresh: true };
+    const attempt = { current, build, latest: version, until: now() + installWindow };
+    try {
+      await storage.set(attemptKey, attempt);
+    } catch {
+      return { failed: true };
+    }
+    // The CLI follows the source in the lockfile, which may change during the storage write.
+    if ((await installed().catch(() => undefined)) !== current || !fresh(cache)) {
+      await storage.delete(attemptKey);
+      return { failed: true, refresh: true };
+    }
+    try {
+      // Never take a CLI target or an approval fingerprint from the editor.
+      await cli(["plugin", "update", key]);
+    } catch (error) {
+      if (error.code === "approval_required") {
+        await storage.set(attemptKey, { ...attempt, until: now() + installWindow, approval: true });
+        return { approval: true };
+      }
+      if (error.code !== "update_failed") throw error;
+    }
+    // Orca has answered. Without a newer version, nothing is left to wait for.
+    if ((await attemptStatus(current)).updated) return {};
+    await storage.delete(attemptKey);
+    return { failed: true };
   }
 
   return async (input, { panel }) => {
     if (panel.surface !== "editor" || panel.contributionId !== "workspace-grid")
       throw Error("invalid_params");
-    if (input?.action === "status") return attemptStatus(input.current);
+    if (input?.action === "status") return status(input.current);
     if (input?.action === "check")
       return (checking ??= check().finally(() => {
         checking = undefined;
       }));
-    if (
-      input?.action !== "install" ||
-      installing ||
-      !offered ||
-      input.version !== offered.latest ||
-      now() >= offered.until
-    )
-      throw Error("invalid_params");
-    const current = offered.current;
-    installing = true;
-    try {
-      const attempt = await attemptStatus(current);
-      if (attempt.pendingUntil) throw Error("install_pending");
-      if (attempt.approval) return { approval: true };
-      if ((await installed()) !== current) throw Error("unavailable");
-      // Never take a CLI target or an approval fingerprint from the editor.
-      await storage.set(attemptKey, { current, until: now() + installWindow });
-      try {
-        await cli(["plugin", "update", key]);
-      } catch (error) {
-        if (error.code === "approval_required") {
-          await storage.set(attemptKey, { current, until: now() + installWindow, approval: true });
-          return { approval: true };
-        }
-        if (error.code !== "update_failed") throw error;
-      }
-      // Orca has answered. Without a newer version, nothing is left to wait for.
-      if ((await attemptStatus(current)).updated) return {};
-      await storage.delete(attemptKey);
-      return { failed: true };
-    } finally {
-      installing = false;
-    }
+    if (input?.action !== "install" || !stableTag(input.version)) throw Error("invalid_params");
+    const { version } = input;
+    if (installing && installing.version !== version) throw Error("invalid_params");
+    installing ??= {
+      version,
+      until: now() + installWindow,
+      result: install(version).finally(() => { installing = undefined; }),
+    };
+    return installing.result;
   };
 }

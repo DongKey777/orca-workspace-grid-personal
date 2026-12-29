@@ -163,6 +163,36 @@ export async function openGridEditor({ pluginKey, filePath }, signal, fallback) 
   return request(target, "plugins.open", { pluginKey, filePath }, signal, 12000);
 }
 
+// Orca can select a workspace before it creates the editor tab.
+export async function readGridTab({ workspaceId, filePath }, signal) {
+  const target = availableProfile(signal);
+  if (!target) return "unknown";
+  const worktree = workspaceId.startsWith("identity:") ? workspaceId : "id:" + workspaceId;
+  let frame;
+  try {
+    frame = await request(target, "session.tabs.list", { worktree }, signal, 1500);
+  } catch {
+    if (signal?.aborted) throw failure("cancelled");
+    return "unknown";
+  }
+  if (frame.worktree !== workspaceId || !Array.isArray(frame.tabs)) return "unknown";
+  if (!frame.tabs.length && frame.activeTabId == null) return "inactive";
+  if (!frame.activeTabId) return "unknown";
+  const active = frame.tabs.find((tab) => tab?.id === frame.activeTabId);
+  if (!active?.type) return "unknown";
+  if (active.type !== "file") return "inactive";
+  if (typeof active.filePath !== "string" || !isAbsolute(active.filePath)) return "unknown";
+  return active.filePath.normalize("NFC") === filePath.normalize("NFC") ? "active" : "inactive";
+}
+
+// Orca 1.4.321 flattens editor_unavailable into invalid_argument on the wire.
+export function editorUnavailable(error) {
+  return (
+    error?.code === "editor_unavailable" ||
+    (error?.code === "invalid_argument" && error.message === "The editor did not open.")
+  );
+}
+
 // Keep personal settings, checkout paths and credentials inside the worker.
 export async function readSidebarView(signal) {
   if (signal.aborted) throw failure("cancelled");
@@ -312,6 +342,8 @@ function request(target, method, params, signal, defaultTimeoutMs = 7000) {
           return stop(inventory ? "action_failed" : "unavailable");
         }
         if (row?.id !== id || row._meta?.runtimeId !== target.runtimeId) return stop("conflict");
+        if (method === "plugins.open" && row.ok === false && editorUnavailable(row.error))
+          return stop("editor_unavailable");
         if (row.ok !== true || !row.result)
           return stop(inventory ? inventoryError(row.error?.code) : "action_failed");
         return stop(null, row.result);

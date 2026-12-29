@@ -3,7 +3,7 @@ import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { failure } from "./grid.mjs";
-import { readLocalInventory } from "./local.mjs";
+import { editorUnavailable, readLocalInventory } from "./local.mjs";
 import { WORKTREE_LIMIT } from "./worktree-catalog.mjs";
 
 function installedCli(home) {
@@ -124,6 +124,11 @@ function execute(args, signal) {
         response?.result?.status === "timed_out";
       if ((error && !pendingTurn) || response?.ok !== true || !response.result) {
         const code = response?.error?.code;
+        if (
+          args[0] === "plugin" && args[1] === "open" &&
+          response?.ok === false && editorUnavailable(response.error)
+        )
+          return reject(failure("editor_unavailable"));
         reject(failure((updating ? updateError : cliError)(error, code)));
       } else {
         resolve(

@@ -5,7 +5,7 @@ import childProcess from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import { readWorktrees, runCLI, runLocalOrca } from "./cli.mjs";
-import { callNative, callProfile, openGridEditor, readSidebarView } from "./local.mjs";
+import { callNative, callProfile, openGridEditor, readGridTab, readSidebarView } from "./local.mjs";
 import { createWorktreeCatalog } from "./worktree-catalog.mjs";
 
 const profile = "/private/synthetic-orca";
@@ -399,6 +399,68 @@ test("Grid opens its editor through the local profile without exposing a general
     code: "not_permitted",
   });
   assert.deepEqual(state.requests, [{ method: "plugins.open", params }]);
+});
+
+test("the shortcut distinguishes an empty workspace from its active Grid editor", async (t) => {
+  const state = fixture(t);
+  const filePath = "/private/Grid/Café/Grid.workspace-grid";
+  const workspaceId = "project::/private/Grid/Café";
+  const tab = { id: "a", type: "file", filePath: filePath.normalize("NFD") };
+  const read = () => readGridTab({ workspaceId, filePath });
+  state.result = { worktree: workspaceId, tabs: [] };
+  assert.equal(await read(), "inactive");
+  assert.deepEqual(state.requests, [
+    { method: "session.tabs.list", params: { worktree: "id:" + workspaceId } },
+  ]);
+  state.result = { worktree: workspaceId, activeTabId: "a", tabs: [tab] };
+  assert.equal(await read(), "active");
+  state.result.tabs.push({ ...tab, id: "b", filePath: "/unrelated/Grid.workspace-grid" });
+  state.result.activeTabId = "b";
+  assert.equal(await read(), "inactive");
+  state.result.tabs = [{ ...tab, id: "b", type: "terminal" }];
+  assert.equal(await read(), "inactive");
+  assert.deepEqual(state.commands, []);
+});
+
+test("an unconfirmed tab inventory is never mistaken for a closed editor", async (t) => {
+  const state = fixture(t);
+  const workspaceId = "project::/private/Grid";
+  const filePath = "/private/Grid/Grid.workspace-grid";
+  const read = (signal) => readGridTab({ workspaceId, filePath }, signal);
+  for (const frame of [
+    { worktree: "unrelated", tabs: [] },
+    { worktree: workspaceId },
+    { worktree: workspaceId, activeTabId: "missing", tabs: [] },
+    { worktree: workspaceId, tabs: [{ id: "a", type: "file", filePath }] },
+    { worktree: workspaceId, activeTabId: "a", tabs: [{ id: "a", type: "file" }] },
+  ]) {
+    state.result = frame;
+    assert.equal(await read(), "unknown");
+  }
+  state.refuse = "method_not_found";
+  assert.equal(await read(), "unknown");
+  state.fileError = "ENOENT";
+  assert.equal(await read(), "unknown");
+  await assert.rejects(read(AbortSignal.abort()), { code: "cancelled" });
+  assert.deepEqual(state.commands, []);
+});
+
+test("only a confirmed refusal to create an editor reports an unavailable editor", async (t) => {
+  const state = fixture(t);
+  const pluginKey = "dongkey777.workspace-grid", filePath = "/private/Grid/Grid.workspace-grid";
+  const problem = { code: "invalid_argument", message: "The editor did not open." };
+  state.respond = (socket, { id }) =>
+    socket.push(JSON.stringify({ id, _meta: { runtimeId: state.runtimeId }, ok: false, error: problem }) + "\n");
+  state.execute = (finish) => finish(Error("refused"), JSON.stringify({ ok: false, error: problem }));
+  const check = async (code) => {
+    await assert.rejects(openGridEditor({ pluginKey, filePath }, undefined, assert.fail), { code });
+    await assert.rejects(runLocalOrca(["plugin", "open", pluginKey, "--editor", filePath]), { code });
+  };
+  await check("editor_unavailable");
+  problem.message = "Other invalid request";
+  await check("action_failed");
+  assert.equal(state.requests.length, 2);
+  assert.equal(state.commands.length, 2);
 });
 
 test("an editor launch falls back only before dispatch and never after a refusal or lost reply", async (t) => {

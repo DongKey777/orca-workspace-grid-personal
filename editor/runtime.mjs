@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 09671f19310d22990b5445c085be73853a0bd57a7622aa651471b99d6d5f2cd8
-// Payload SHA-256 e2825aee98052c44bdc7a93d8c3b30d80148166a9d515bcc193d1368b3e99d43
+// Sources SHA-256 66526d8466d07a04550b62e50ab48128627050515c161b1fd6fd741b2cccc97d
+// Payload SHA-256 470ce6017aef47646ab0036855f739028a188a389825e34600f3e627a9798b74
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -13154,19 +13154,31 @@ function updateNotice(frame2, blocked, flush) {
   document.body.append(bar);
   let next = 0, version = "", current = "", busy = false;
   function lock(value) {
-    frame2.inert = install.disabled = close.disabled = value;
+    frame2.inert = install.disabled = copy2.disabled = close.disabled = value;
   }
   function showApproval() {
     install.hidden = true;
     copy2.hidden = false;
     message.textContent = "추가 권한이 필요해요. 명령을 복사해 터미널에서 확인해 주세요.";
   }
+  function manualCheck() {
+    bar.hidden = false;
+    message.textContent = "업데이트 상태를 확인하지 못했어요. 설치된 버전을 확인한 뒤 터미널에서 다시 시도하세요.";
+    install.hidden = true;
+    copy2.hidden = false;
+    next = Date.now() + 6e4;
+  }
+  const readOffer = () => orca.plugin.request("grid.update", { action: "check" }, { timeoutMs: 2e4 });
   async function confirmInstall(deadline, from) {
     bar.hidden = false;
+    copy2.hidden = true;
     message.textContent = "설치 상태 확인 중…";
     do {
       const status2 = await orca.plugin.request("grid.update", { action: "status", current: from }, { timeoutMs: 5e3 }).catch(() => void 0);
       if (status2?.approval) {
+        version = status2.latest || version;
+        if (!version) version = (await readOffer().catch(() => void 0))?.latest ?? "";
+        bar.hidden = !!version && await orca.storage.get(dismissedVersion) === version;
         showApproval();
         return;
       }
@@ -13179,13 +13191,18 @@ function updateNotice(frame2, blocked, flush) {
       if (status2 && !status2.pendingUntil) break;
       await new Promise((resolve) => setTimeout(resolve, 3e3));
     } while (Date.now() < deadline);
-    message.textContent = "설치 여부를 확인하지 못했어요. Orca에서 설치된 버전을 확인해 주세요.";
-    install.hidden = true;
-    next = Date.now() + 864e5;
+    manualCheck();
   }
   async function check4() {
     next = Date.now() + 6e4;
-    const result = await orca.plugin.request("grid.update", { action: "check" }, { timeoutMs: 2e4 });
+    const result = await readOffer();
+    if (result.failed && !bar.hidden && version) {
+      manualCheck();
+      next = result.until ?? next;
+      return;
+    }
+    version = result.latest ?? "";
+    current = result.current ?? "";
     if (result.pendingUntil) {
       lock(true);
       try {
@@ -13196,8 +13213,6 @@ function updateNotice(frame2, blocked, flush) {
       return;
     }
     next = result.until ?? Infinity;
-    version = result.latest ?? "";
-    current = result.current ?? "";
     install.hidden = false;
     copy2.hidden = true;
     bar.hidden = !version || await orca.storage.get(dismissedVersion) === version;
@@ -13234,6 +13249,10 @@ function updateNotice(frame2, blocked, flush) {
       message.textContent = "Grid 업데이트 중…";
       const deadline = Date.now() + 11 * 6e4;
       const result = await orca.plugin.request("grid.update", { action: "install", version }, { timeoutMs: 11e4 }).catch(() => void 0);
+      if (result?.refresh) {
+        await check4().catch(manualCheck);
+        return;
+      }
       if (result?.approval) {
         showApproval();
         return;

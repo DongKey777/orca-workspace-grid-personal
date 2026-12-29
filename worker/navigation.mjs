@@ -6,7 +6,7 @@ import { join, dirname, relative, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { runLocalOrca } from "./cli.mjs";
-import { openGridEditor } from "./local.mjs";
+import { openGridEditor, readGridTab } from "./local.mjs";
 
 const command = "grid.toggle";
 const label = "⊞ Grid";
@@ -96,6 +96,8 @@ const explanations = {
   identity: "이 Mac의 Grid 전용 작업 공간을 확인하지 못했어요.",
   partial:
     "목록 일부가 빠져 Grid 전용 작업 공간을 확인하지 못했어요. 기존 프로젝트는 그대로 뒀어요.",
+  editor_unavailable:
+    "Orca가 Grid 탭을 열지 못했어요. 저장 중단 안내가 있었다면 여유 공간을 확인하고 Orca를 다시 시작하세요.",
   moved: "작업 공간이 바뀌어 전환을 멈췄어요.",
   no_return: "이전 작업 공간이 없어요. 왼쪽에서 프로젝트를 선택하세요.",
   cancelled: "Grid 전환이 취소됐어요.",
@@ -106,6 +108,7 @@ export function createNavigation(
   {
     cli = runLocalOrca,
     openEditor = openGridEditor,
+    readTab = readGridTab,
     home = homedir(),
     profile = process.env.ORCA_USER_DATA_PATH,
     root = dirname(dirname(fileURLToPath(import.meta.url))),
@@ -145,10 +148,18 @@ export function createNavigation(
     if ((await active()) !== id) fail("moved");
     if (signal?.aborted) fail("cancelled");
   }
+  async function rememberOrigin(id) {
+    try {
+      if (id) await orca.storage.set(lastKey, hash(id));
+      else await orca.storage.delete(lastKey);
+    } catch {
+      // Orca's workspace history still works when plugin storage is unavailable.
+    }
+  }
   async function leave(origin, signal, spaces) {
     let target;
     if (spaces) {
-      const prior = await orca.storage.get(lastKey);
+      const prior = await orca.storage.get(lastKey).catch(() => null);
       if (prior) target = spaces.find((x) => x.id !== origin && hash(x.id) === prior);
     }
     await unchanged(origin, signal);
@@ -162,12 +173,31 @@ export function createNavigation(
       const next = await active();
       if (next && next !== origin) {
         openedGrid = undefined;
-        await orca.storage.delete(lastKey);
+        await rememberOrigin(null);
         return "returned";
       }
     }
     openedGrid = undefined;
     fail("no_return");
+  }
+  async function confirmEditor(origin, workspaceId, filePath, signal) {
+    // Older Orca builds acknowledge the editor before its tab is visible.
+    let sawInactiveTab = false;
+    for (const ms of [0, 100, 200, 400, 650]) {
+      if (ms) await wait(ms);
+      if (signal?.aborted) fail("cancelled");
+      const next = await active();
+      if (next !== workspaceId) {
+        if (next && (next !== origin || sawInactiveTab)) fail("moved");
+        continue;
+      }
+      const tab = await readTab({ workspaceId, filePath }, signal);
+      if (tab === "inactive") sawInactiveTab = true;
+      if (sawInactiveTab && tab !== "active") continue;
+      await unchanged(workspaceId, signal);
+      return;
+    }
+    fail(sawInactiveTab ? "editor_unavailable" : "identity");
   }
   async function toggle(signal) {
     if (!profile || !isAbsolute(profile)) fail("directory");
@@ -176,10 +206,14 @@ export function createNavigation(
       active(),
       prepare(home, profile, pluginKey),
     ]);
-    if (origin && origin === openedGrid) return leave(origin, signal);
-    let state = await inventory(folder);
-    if (state.workspace && origin === state.workspace.id)
-      return leave(origin, signal, state.spaces);
+    const returning = origin && origin === openedGrid;
+    let state = returning ? undefined : await inventory(folder);
+    if (returning || (origin && origin === state.workspace?.id)) {
+      const tab = await readTab({ workspaceId: origin, filePath: file }, signal);
+      if (tab !== "inactive") return leave(origin, signal, state?.spaces);
+      state ??= await inventory(folder);
+      if (state.workspace?.id !== origin) fail("identity");
+    }
     if (!state.project) {
       await unchanged(origin, signal);
       const { repo } = await cli(["repo", "add", "--path", folder, "--kind", "folder"], signal);
@@ -211,20 +245,11 @@ export function createNavigation(
       !same(result.filePath, file)
     )
       fail("identity");
-    let confirmed = false;
-    for (const ms of [0, 100, 200, 400, 650]) {
-      if (ms) await wait(ms);
-      const next = await active();
-      if (next === state.workspace.id) {
-        confirmed = true;
-        break;
-      }
-      if (next && next !== origin) fail("moved");
+    await confirmEditor(origin, state.workspace.id, file, signal);
+    if (origin !== state.workspace.id) {
+      openedGrid = origin ? state.workspace.id : undefined;
+      await rememberOrigin(origin);
     }
-    if (!confirmed) fail("identity");
-    openedGrid = origin ? state.workspace.id : undefined;
-    if (origin) await orca.storage.set(lastKey, hash(origin));
-    else await orca.storage.delete(lastKey);
     return "opened";
   }
   async function status(tone, tooltip) {

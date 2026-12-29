@@ -19,7 +19,7 @@ export function updateNotice(frame: HTMLElement, blocked: () => string | undefin
   let next = 0, version = "", current = "", busy = false;
 
   function lock(value: boolean) {
-    frame.inert = install.disabled = close.disabled = value;
+    frame.inert = install.disabled = copy.disabled = close.disabled = value;
   }
 
   function showApproval() {
@@ -28,13 +28,28 @@ export function updateNotice(frame: HTMLElement, blocked: () => string | undefin
     message.textContent = "추가 권한이 필요해요. 명령을 복사해 터미널에서 확인해 주세요.";
   }
 
+  function manualCheck() {
+    bar.hidden = false;
+    message.textContent = "업데이트 상태를 확인하지 못했어요. 설치된 버전을 확인한 뒤 터미널에서 다시 시도하세요.";
+    install.hidden = true;
+    copy.hidden = false;
+    next = Date.now() + 60_000;
+  }
+
+  const readOffer = () =>
+    orca.plugin.request("grid.update", { action: "check" }, { timeoutMs: 20000 });
+
   async function confirmInstall(deadline: number, from?: string) {
     bar.hidden = false;
+    copy.hidden = true;
     message.textContent = "설치 상태 확인 중…";
     do {
       const status = await orca.plugin.request("grid.update", { action: "status", current: from }, { timeoutMs: 5000 })
         .catch(() => undefined);
       if (status?.approval) {
+        version = status.latest || version;
+        if (!version) version = (await readOffer().catch(() => undefined))?.latest ?? "";
+        bar.hidden = !!version && (await orca.storage.get(dismissedVersion)) === version;
         showApproval();
         return;
       }
@@ -47,14 +62,19 @@ export function updateNotice(frame: HTMLElement, blocked: () => string | undefin
       if (status && !status.pendingUntil) break;
       await new Promise((resolve) => setTimeout(resolve, 3000));
     } while (Date.now() < deadline);
-    message.textContent = "설치 여부를 확인하지 못했어요. Orca에서 설치된 버전을 확인해 주세요.";
-    install.hidden = true;
-    next = Date.now() + 86_400_000;
+    manualCheck();
   }
 
   async function check() {
     next = Date.now() + 60_000;
-    const result = await orca.plugin.request("grid.update", { action: "check" }, { timeoutMs: 20000 });
+    const result = await readOffer();
+    if (result.failed && !bar.hidden && version) {
+      manualCheck();
+      next = result.until ?? next;
+      return;
+    }
+    version = result.latest ?? "";
+    current = result.current ?? "";
     if (result.pendingUntil) {
       lock(true);
       try { await confirmInstall(result.pendingUntil); }
@@ -62,8 +82,6 @@ export function updateNotice(frame: HTMLElement, blocked: () => string | undefin
       return;
     }
     next = result.until ?? Infinity;
-    version = result.latest ?? "";
-    current = result.current ?? "";
     install.hidden = false;
     copy.hidden = true;
     bar.hidden = !version || (await orca.storage.get(dismissedVersion)) === version;
@@ -103,6 +121,10 @@ export function updateNotice(frame: HTMLElement, blocked: () => string | undefin
       const deadline = Date.now() + 11 * 60_000;
       const result = await orca.plugin.request("grid.update", { action: "install", version }, { timeoutMs: 110000 })
         .catch(() => undefined);
+      if (result?.refresh) {
+        await check().catch(manualCheck);
+        return;
+      }
       if (result?.approval) {
         showApproval();
         return;
