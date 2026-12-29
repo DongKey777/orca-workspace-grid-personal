@@ -1,8 +1,8 @@
 # Orca Workspace Grid (Personal)
 
-I use this build of [Orca Workspace Grid](https://github.com/DongKey777/orca-workspace-grid) for **real-time streaming**. I can follow replies as they're written in up to eight chats across different projects and worktrees.
+Workspace Grid Personal brings up to eight Orca chats from different projects and worktrees into one window.
 
-Streaming is optional. You can skip pairing and read messages as Orca saves them. The [community edition](https://orca.dev/plugins/dongkey777/orca-workspace-grid) uses saved history and requires no pairing.
+Pair Grid with Orca for **real-time streaming**, or skip pairing and read messages as Orca saves them.
 
 ## A 27-second tour
 
@@ -30,27 +30,31 @@ Grid runs a Node.js worker with your macOS account's permissions. This build als
 
 ## Install
 
-Install Personal directly from GitHub with the Orca CLI. You'll need macOS, Orca 1.4.310 or later, and Git. If you use the community edition, save your work and disable it first. Both editions use the same shortcut.
+You'll need macOS, Orca 1.4.310 or later, the Orca CLI, and Git. Install Personal directly from GitHub.
 
 ```sh
 orca plugin install DongKey777/orca-workspace-grid-personal
 ```
 
-Orca selects the latest stable version tag. Check the repository and requested permissions. If you agree, run the command Orca prints with `--approve`. To stream replies, [pair Grid with Orca](STREAMING.md).
+Orca selects the latest stable tag. Check that the repository is `DongKey777/orca-workspace-grid-personal` and review the requested permissions. If you agree, run the command Orca prints with `--approve`. Run `orca plugin list` to check that `dongkey777.workspace-grid` is running. To stream replies, [pair Grid with Orca](STREAMING.md).
 
 ### Update
 
-Grid checks for a new stable tag once a day while open. Save your work, then click **최신 정식 버전으로 업데이트** in the notice. You can also check for updates immediately from the terminal.
+Grid checks for a new stable tag once a day while visible. Save your files and finish pending messages, answers, and attachments in every tab. Click **최신 정식 버전으로 업데이트** in the notice, or run the following command to update immediately. Updating in place keeps your layout and saved settings. Uninstalling Grid removes its data.
 
 ```sh
 orca plugin update dongkey777.workspace-grid
 ```
 
-If the notice shows **명령 복사**, run the copied command in a terminal. Orca keeps the current version running until you review the new access and run the approval command it prints. Creating worktrees requires the [`workspace:create` permission](SECURITY.md).
+If Orca requests more access, use **명령 복사** and run the copied command in a terminal. Review the new access before you run the approval command Orca prints. Creating worktrees requires the [`workspace:create` permission](SECURITY.md).
+
+If the update loses its connection to Orca, Grid checks the installed version before allowing another attempt. Run `orca plugin list` to check the version before retrying.
 
 ## Open Grid
 
 Click **⊞ Grid** in the status bar or press <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>G</kbd>. Choose a chat in each pane or open your recent chats. Press the shortcut again to return to your previous workspace.
+
+If you close the editor tab inside Grid's workspace, the same shortcut reopens it. If Orca reports that it has stopped saving, copy unsaved work somewhere safe, check free disk space, and restart Orca. Check `orca plugin list` after the restart. If Grid needs approval, run `orca plugin enable dongkey777.workspace-grid` and review the command Orca prints.
 
 ### Start a project or chat
 

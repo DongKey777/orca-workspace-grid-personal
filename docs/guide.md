@@ -235,13 +235,13 @@ CSV·TSV 표, SVG와 노트북의 텍스트 결과를 미리 볼 수 있습니�
 
 ### GitHub에서 설치하기
 
-macOS에서 Orca 1.4.310 이상과 Orca CLI, Git을 준비하세요. 커뮤니티판이 켜져 있다면 단축키가 겹치므로 작업을 저장하고 먼저 비활성화하세요. 다음 명령으로 GitHub에서 최신 정식 버전을 설치합니다.
+macOS에서 Orca 1.4.310 이상과 Orca CLI, Git을 준비하세요. 다음 명령으로 GitHub에서 최신 정식 버전을 설치합니다.
 
 ```sh
 orca plugin install DongKey777/orca-workspace-grid-personal
 ```
 
-저장소 주소와 [요청 권한](../SECURITY.md)을 확인하세요. 동의하면 Orca가 출력한 `--approve` 명령을 실행하세요. **⌘⌥G**로 Grid를 열어 배치를 설정하고, 실시간 응답을 사용하려면 [Orca와 연결](../STREAMING.md)하세요.
+저장소가 `DongKey777/orca-workspace-grid-personal`인지 확인하고 [요청 권한](../SECURITY.md)을 검토하세요. 동의하면 Orca가 출력한 `--approve` 명령을 실행하세요. `orca plugin list`에서 `dongkey777.workspace-grid`가 실행 중이면 **⌘⌥G**로 Grid를 열 수 있습니다. 답변을 실시간으로 보려면 [Orca와 연결](../STREAMING.md)하세요.
 
 ### 업데이트하기
 
@@ -251,7 +251,15 @@ Grid를 열어 두면 [하루에 한 번 새 정식 버전을 확인](../SECURIT
 orca plugin update dongkey777.workspace-grid
 ```
 
-알림에 **명령 복사**가 나타나면 복사한 명령을 터미널에서 실행하세요. Orca가 추가 권한과 승인 명령을 보여 줍니다. 새 워크트리를 만드는 기능은 `workspace:create` 권한을 요청합니다. 변경에 동의하면 Orca가 출력한 `--approve` 명령을 실행하세요. 승인하기 전까지 기존 버전이 유지됩니다.
+추가 권한이 필요하면 **명령 복사**를 눌러 터미널에서 실행하세요. Orca가 추가 권한과 승인 명령을 보여 줍니다. 새 워크트리를 만드는 기능은 `workspace:create` 권한을 요청합니다. 변경에 동의하면 Orca가 출력한 `--approve` 명령을 실행하세요. 승인하기 전까지 기존 버전이 유지됩니다.
+
+업데이트 중 연결이 끊기면 Grid가 설치 상태를 다시 확인합니다. 확인이 끝나지 않으면 `orca plugin list`에서 설치된 버전을 먼저 확인하세요. 기존 설치를 업데이트하면 배치와 설정이 유지됩니다. 플러그인을 제거하면 저장한 데이터도 삭제됩니다.
+
+### Grid 탭이 열리지 않을 때
+
+전용 작업 공간에서 편집기 탭만 닫았다면 **⌘⌥G**를 누르세요. 탭이 다시 열립니다.
+
+Orca가 프로필 저장을 중단했다고 알리면 새 탭을 만들 수 없습니다. 저장하지 않은 내용을 별도 파일에 복사하고 디스크 여유 공간을 확인한 뒤 Orca를 다시 시작하세요. `orca plugin list`에서 Grid가 승인 대기 중이면 `orca plugin enable dongkey777.workspace-grid`를 실행하고 요청 권한을 검토하세요.
 
 ### 제거하기
 
