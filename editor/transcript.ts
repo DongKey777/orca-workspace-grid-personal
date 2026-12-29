@@ -1,7 +1,14 @@
 import { glyph, replyIcon, fileIcon } from "./glyph";
 import { copyText } from "./clipboard";
 import { commandPreview } from "./command-preview";
-import { appendMarkdown, element, fileButton, markdown, setMarkdownContext } from "./markdown";
+import {
+  appendMarkdown,
+  canKeepMarkdown,
+  element,
+  fileButton,
+  markdown,
+  setMarkdownContext,
+} from "./markdown";
 import { fileHref } from "./file-links";
 import { attachmentCard } from "./attachment-preview";
 import { imageStrip, type ImageRef } from "./images";
@@ -685,7 +692,13 @@ function messageContent(entry: Entry, mode: Controls, onReply?: ReplyTo, context
   return row;
 }
 
-type Item = { node: HTMLElement; signature?: string | null; source: Entry[]; messageKey?: string };
+type Item = {
+  node: HTMLElement;
+  signature?: string | null;
+  source: Entry[];
+  messageKey?: string;
+  activeReply?: { ids: (string | undefined)[]; entry: Entry };
+};
 type Mounted = {
   rows: Item[];
   liveRun?: { item: Item; prefix: Entry[]; unreadFrom?: number; reply: boolean };
@@ -694,6 +707,9 @@ type Mounted = {
   ownerToken?: string;
 };
 const mounted = new WeakMap<HTMLElement, Mounted>();
+const replyFields = new Set([
+  "kind", "role", "itemId", "turn", "text", "sequence", "revision", "timestamp",
+]);
 
 // The normal closedRun check establishes that each row is still pending.
 // A disclosure, edit, removal or reorder invalidates that result immediately.
@@ -775,19 +791,22 @@ export function appendTranscript(container: HTMLElement, before: Entry, after: E
     !after.text.startsWith(before.text)
   )
     return false;
-  const keys = Object.keys(before) as (keyof Entry)[];
-  if (
-    keys.length !== Object.keys(after).length ||
-    keys.some((key) => key !== "text" && before[key] !== after[key])
-  )
-    return false;
   const item = mounted.get(container)?.rows.find((row) => row.messageKey && row.source[0] === before);
   if (!item || item.node.parentElement !== container || item.node.hidden) return false;
+  const displayed = item.activeReply?.entry ?? before;
+  const keys = Object.keys(displayed) as (keyof Entry)[];
+  if (
+    displayed.text !== before.text ||
+    keys.length !== Object.keys(after).length ||
+    keys.some((key) => key !== "text" && (!Object.hasOwn(after, key) || displayed[key] !== after[key]))
+  )
+    return false;
   const body = item.node.querySelector<HTMLElement>(":scope > .prose");
   if (!body) return false;
   appendMarkdown(body, before.text, after.text);
   const actions = actionSources.get(item.node);
   if (actions) actions.text = after.text;
+  if (item.activeReply) item.activeReply.entry.text = after.text;
   item.source[0] = after;
   item.signature = undefined;
   return true;
@@ -924,15 +943,16 @@ export function renderTranscript(
       });
     }
     if (!same) continue;
+    const displayed = item.activeReply?.entry ?? source[0];
     const signature = item.signature === null
       ? "live" + JSON.stringify(source)
-      : item.signature ?? (item.messageKey && item.messageKey + JSON.stringify(source[0]));
+      : item.signature ?? (item.messageKey && item.messageKey + JSON.stringify(displayed));
     if (!signature) continue;
     const list = cache.get(signature) ?? [];
     list.push(node);
     cache.set(signature, list);
-    if (item.messageKey && source[0].itemId)
-      messages.set(source[0].itemId, { item, available: list });
+    if (item.messageKey && displayed.itemId)
+      messages.set(displayed.itemId, { item, available: list });
   }
   const rows: Item[] = [];
   function add(signature: string, create: () => HTMLElement, source: Entry[] = []) {
@@ -975,6 +995,39 @@ export function renderTranscript(
   });
   const modeKey = (i: number) =>
     controls[i] === "none" ? "none" : "actions" + Boolean(options.onReply);
+  function finishReply(entry: Entry) {
+    if (
+      !same || !context?.id || !context.scope || !ownerToken ||
+      options.state !== "done" || options.activeTurn
+    ) return;
+    const live = entry.itemId && messages.get(entry.itemId);
+    if (!live || live.item.messageKey !== "none" || live.available[0] !== live.item.node) return;
+    const { node, activeReply } = live.item;
+    if (!activeReply || activeReply.ids.length !== entries.length) return;
+    const { entry: before, ids } = activeReply;
+    const body = node.firstChild;
+    if (
+      node.hidden || node.nextElementSibling !== container.lastElementChild ||
+      !(body instanceof HTMLElement) || !body.classList.contains("prose") || body.nextSibling
+    ) return;
+    const keys = Object.keys(before) as (keyof Entry)[];
+    if (
+      keys.length + (entry.settled ? 1 : 0) !== Object.keys(entry).length ||
+      keys.some((key) => !Object.hasOwn(entry, key) || before[key] !== entry[key]) ||
+      new Set(ids).size !== ids.length ||
+      ids.some((id, i) => {
+        const row = entries[i];
+        return (
+          !id || id !== row.itemId ||
+          (row.turn === entry.turn && row.settled && row.settled.outcome !== "done")
+        );
+      })
+    ) return;
+    if (!canKeepMarkdown(body)) return;
+    live.available.shift();
+    messageActions(node, body, entry, "latest", options.onReply);
+    return node;
+  }
   const detailsByTurn = new Map<string, { button: HTMLButtonElement; children: HTMLElement[] }>();
   const started = options.startedAt;
   let afterPrompt = 0;
@@ -1117,6 +1170,10 @@ export function renderTranscript(
       add(
         messageKey + JSON.stringify(entry),
         () => {
+          if (!next && controls[index] === "latest" && !fold?.has(index)) {
+            const finished = finishReply(entry);
+            if (finished) return finished;
+          }
           // Keep the selected text and the code scroll position when a full read
           // recovers an append, even if an unread divider moved the row.
           const prior = !fold && entry.itemId && messages.get(entry.itemId);
@@ -1138,6 +1195,13 @@ export function renderTranscript(
       );
       const row = rows[rows.length - 1];
       if (!fold) row.messageKey = messageKey;
+      if (
+        !next && working && options.activeTurn && entry.turn === options.activeTurn &&
+        entry.kind === "message" && entry.role === "assistant" && entry.itemId &&
+        Object.keys(entry).every((key) => replyFields.has(key))
+      ) {
+        row.activeReply = { ids: entries.map((e) => e.itemId), entry: { ...entry } };
+      }
       row.node.classList.toggle("continues", continues);
     }
     const details = turn && fold?.has(index) ? detailsByTurn.get(turn) : undefined;

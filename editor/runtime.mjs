@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 66526d8466d07a04550b62e50ab48128627050515c161b1fd6fd741b2cccc97d
-// Payload SHA-256 470ce6017aef47646ab0036855f739028a188a389825e34600f3e627a9798b74
+// Sources SHA-256 c455934ee55e4fba9fd491bf5497bd439977a3a1be1d49f0c8ac1206ffa8a9f2
+// Payload SHA-256 cefe3888a9bb5b9bb07087ec9153e902def16575ae85bf9c02f78b6b46018b27
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -642,12 +642,22 @@ function inline(el, text2) {
   }
   prose(el, text2.slice(cursor));
 }
+var copyCodeLabel = "복사";
+function canKeepMarkdown(body) {
+  if (!body.firstChild || body.querySelector(
+    ".plain-block, .md-formula, [data-markdown-image], .md-link:not(.md-file), [aria-busy]"
+  )) return false;
+  for (const bar of body.querySelectorAll(".md-bar")) {
+    if (bar.firstChild?.textContent?.toLowerCase() === "mermaid" || bar.lastChild?.textContent !== copyCodeLabel) return false;
+  }
+  return true;
+}
 function codeBlock(text2, language, closed) {
   const kind = language.toLowerCase();
   if (closed && kind === "math") return { node: formula("$$" + text2 + "$$", true) };
   const section = element("div", "md-block");
   const bar = element("div", "md-bar");
-  const copy2 = element("button", "", "복사");
+  const copy2 = element("button", "", copyCodeLabel);
   copy2.type = "button";
   copy2.setAttribute("aria-label", "코드 복사");
   const pre = element("pre");
@@ -664,7 +674,7 @@ function codeBlock(text2, language, closed) {
       copy2.textContent = selection ? "선택됨 · 복사 키 사용" : "직접 선택해 주세요";
     }
     setTimeout(() => {
-      copy2.textContent = "복사";
+      copy2.textContent = copyCodeLabel;
     }, 2e3);
   };
   bar.append(element("span", "", language || "코드"), copy2);
@@ -700,6 +710,15 @@ var embedded = /* @__PURE__ */ new WeakMap();
 function canExtendParagraph(previous, line2) {
   return line2.length <= maxLineLength && /^\s*\p{L}/u.test(previous) && !/[\r\n|$\\]/.test(line2);
 }
+function growLiteral(text2, value) {
+  const selection = document.getSelection();
+  const highlights = globalThis.CSS?.highlights;
+  if (!selection || selection.anchorNode === text2 || selection.focusNode === text2 || highlights?.size && [...highlights.values()].some((layer) => layer.size)) {
+    text2.appendData(value.slice(text2.length));
+  } else {
+    text2.data = value;
+  }
+}
 function appendMarkdown(body, before, after) {
   const tail = body.lastElementChild;
   if (tail instanceof HTMLParagraphElement && body.childNodes.length === 1 && !embedded.has(body)) {
@@ -714,11 +733,19 @@ function appendMarkdown(body, before, after) {
   const line2 = after.slice(start2);
   if (after.length <= maxMarkdownLength && canExtendParagraph(previous, line2) && tail instanceof HTMLParagraphElement && !tail.className) {
     const text2 = tail.lastChild;
-    if (text2 instanceof Text && text2.data === previous && !/[*/\x60~\[]/.test(line2)) {
+    if (text2 instanceof Text && text2.length === previous.length && text2.data === previous && !/[*/\x60~\[]/.test(line2)) {
       text2.appendData(after.slice(before.length));
       return;
     }
     if (!tail.querySelector("br")) {
+      if (text2 instanceof Text && !line2.includes("/")) {
+        const tag3 = text2.previousSibling?.nodeName;
+        const suffixStart = previous.length - text2.length;
+        if ((tag3 === "STRONG" || tag3 === "EM" || tag3 === "CODE") && previous[suffixStart - 1] === (tag3 === "CODE" ? "`" : "*") && !/[~\[]/.test(line2) && !/[*\x60]/.test(line2.slice(suffixStart)) && previous.endsWith(text2.data) && !tail.querySelector("button")) {
+          growLiteral(text2, line2.slice(suffixStart));
+          return;
+        }
+      }
       tail.replaceChildren();
       inline(tail, line2);
       return;
@@ -6849,6 +6876,16 @@ function messageContent(entry, mode, onReply, context) {
   return row;
 }
 var mounted = /* @__PURE__ */ new WeakMap();
+var replyFields = /* @__PURE__ */ new Set([
+  "kind",
+  "role",
+  "itemId",
+  "turn",
+  "text",
+  "sequence",
+  "revision",
+  "timestamp"
+]);
 var checkedLists = /* @__PURE__ */ new WeakMap();
 function rememberList(list, rows, from) {
   const saved = checkedLists.get(list);
@@ -6906,16 +6943,18 @@ function appendTranscript(container, before, after) {
   if (before.kind === "tool") return appendTool(container, before, after);
   if (!before.itemId || before.kind !== "message" || before.role !== "assistant" && before.role !== "reasoning" || before.shortened || before.settled || before.agentKey || before.roster?.length || before.changed?.length || before.embeddedCalls?.length || !before.text?.trim() || !after.text || after.text.length <= before.text.length || !after.text.startsWith(before.text))
     return false;
-  const keys2 = Object.keys(before);
-  if (keys2.length !== Object.keys(after).length || keys2.some((key2) => key2 !== "text" && before[key2] !== after[key2]))
-    return false;
   const item = mounted.get(container)?.rows.find((row) => row.messageKey && row.source[0] === before);
   if (!item || item.node.parentElement !== container || item.node.hidden) return false;
+  const displayed = item.activeReply?.entry ?? before;
+  const keys2 = Object.keys(displayed);
+  if (displayed.text !== before.text || keys2.length !== Object.keys(after).length || keys2.some((key2) => key2 !== "text" && (!Object.hasOwn(after, key2) || displayed[key2] !== after[key2])))
+    return false;
   const body = item.node.querySelector(":scope > .prose");
   if (!body) return false;
   appendMarkdown(body, before.text, after.text);
   const actions2 = actionSources.get(item.node);
   if (actions2) actions2.text = after.text;
+  if (item.activeReply) item.activeReply.entry.text = after.text;
   item.source[0] = after;
   item.signature = void 0;
   return true;
@@ -7001,13 +7040,14 @@ function renderTranscript(container, entries, options) {
       });
     }
     if (!same) continue;
-    const signature = item.signature === null ? "live" + JSON.stringify(source) : item.signature ?? (item.messageKey && item.messageKey + JSON.stringify(source[0]));
+    const displayed = item.activeReply?.entry ?? source[0];
+    const signature = item.signature === null ? "live" + JSON.stringify(source) : item.signature ?? (item.messageKey && item.messageKey + JSON.stringify(displayed));
     if (!signature) continue;
     const list = cache.get(signature) ?? [];
     list.push(node);
     cache.set(signature, list);
-    if (item.messageKey && source[0].itemId)
-      messages2.set(source[0].itemId, { item, available: list });
+    if (item.messageKey && displayed.itemId)
+      messages2.set(displayed.itemId, { item, available: list });
   }
   const rows = [];
   function add(signature, create, source = []) {
@@ -7049,6 +7089,25 @@ function renderTranscript(container, entries, options) {
     }
   });
   const modeKey = (i) => controls3[i] === "none" ? "none" : "actions" + Boolean(options.onReply);
+  function finishReply(entry) {
+    if (!same || !context?.id || !context.scope || !ownerToken || options.state !== "done" || options.activeTurn) return;
+    const live = entry.itemId && messages2.get(entry.itemId);
+    if (!live || live.item.messageKey !== "none" || live.available[0] !== live.item.node) return;
+    const { node, activeReply } = live.item;
+    if (!activeReply || activeReply.ids.length !== entries.length) return;
+    const { entry: before, ids } = activeReply;
+    const body = node.firstChild;
+    if (node.hidden || node.nextElementSibling !== container.lastElementChild || !(body instanceof HTMLElement) || !body.classList.contains("prose") || body.nextSibling) return;
+    const keys2 = Object.keys(before);
+    if (keys2.length + (entry.settled ? 1 : 0) !== Object.keys(entry).length || keys2.some((key2) => !Object.hasOwn(entry, key2) || before[key2] !== entry[key2]) || new Set(ids).size !== ids.length || ids.some((id, i) => {
+      const row = entries[i];
+      return !id || id !== row.itemId || row.turn === entry.turn && row.settled && row.settled.outcome !== "done";
+    })) return;
+    if (!canKeepMarkdown(body)) return;
+    live.available.shift();
+    messageActions(node, body, entry, "latest", options.onReply);
+    return node;
+  }
   const detailsByTurn = /* @__PURE__ */ new Map();
   const started = options.startedAt;
   let afterPrompt = 0;
@@ -7154,6 +7213,10 @@ function renderTranscript(container, entries, options) {
       add(
         messageKey + JSON.stringify(entry),
         () => {
+          if (!next && controls3[index] === "latest" && !fold2?.has(index)) {
+            const finished = finishReply(entry);
+            if (finished) return finished;
+          }
           const prior2 = !fold2 && entry.itemId && messages2.get(entry.itemId);
           if (prior2 && prior2.item.messageKey === messageKey && prior2.available[0] === prior2.item.node && appendTranscript(container, prior2.item.source[0], entry)) {
             prior2.available.shift();
@@ -7168,6 +7231,9 @@ function renderTranscript(container, entries, options) {
       );
       const row = rows[rows.length - 1];
       if (!fold2) row.messageKey = messageKey;
+      if (!next && working && options.activeTurn && entry.turn === options.activeTurn && entry.kind === "message" && entry.role === "assistant" && entry.itemId && Object.keys(entry).every((key2) => replyFields.has(key2))) {
+        row.activeReply = { ids: entries.map((e) => e.itemId), entry: { ...entry } };
+      }
       row.node.classList.toggle("continues", continues);
     }
     const details = turn && fold2?.has(index) ? detailsByTurn.get(turn) : void 0;

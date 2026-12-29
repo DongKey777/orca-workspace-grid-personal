@@ -502,15 +502,14 @@ export function replyAppend(before, after, event) {
   )
     return;
   const base = prev.trim();
-  const text = next.trim();
-  if (!base || !text.startsWith(base)) return;
+  if (!base) return;
   return {
     from: before.liveRevision,
     to: after.liveRevision,
     itemId: item.itemId,
     role: item.body.role,
     offset: base.length,
-    text: text.slice(base.length),
+    text: next.trim().slice(base.length),
   };
 }
 

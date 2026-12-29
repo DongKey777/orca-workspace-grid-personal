@@ -100,12 +100,30 @@ function inline(el: HTMLElement, text: string) {
   prose(el, text.slice(cursor));
 }
 
+const copyCodeLabel = "복사";
+
+export function canKeepMarkdown(body: HTMLElement) {
+  if (
+    !body.firstChild ||
+    body.querySelector(
+      ".plain-block, .md-formula, [data-markdown-image], .md-link:not(.md-file), [aria-busy]",
+    )
+  ) return false;
+  for (const bar of body.querySelectorAll(".md-bar")) {
+    if (
+      bar.firstChild?.textContent?.toLowerCase() === "mermaid" ||
+      bar.lastChild?.textContent !== copyCodeLabel
+    ) return false;
+  }
+  return true;
+}
+
 function codeBlock(text: string, language: string, closed: boolean) {
   const kind = language.toLowerCase();
   if (closed && kind === "math") return { node: formula("$$" + text + "$$", true) };
   const section = element("div", "md-block");
   const bar = element("div", "md-bar");
-  const copy = element("button", "", "복사");
+  const copy = element("button", "", copyCodeLabel);
   copy.type = "button";
   copy.setAttribute("aria-label", "코드 복사");
   const pre = element("pre");
@@ -122,7 +140,7 @@ function codeBlock(text: string, language: string, closed: boolean) {
       copy.textContent = selection ? "선택됨 · 복사 키 사용" : "직접 선택해 주세요";
     }
     setTimeout(() => {
-      copy.textContent = "복사";
+      copy.textContent = copyCodeLabel;
     }, 2000);
   };
   bar.append(element("span", "", language || "코드"), copy);
@@ -175,6 +193,21 @@ function canExtendParagraph(previous: string, line: string) {
   return line.length <= maxLineLength && /^\s*\p{L}/u.test(previous) && !/[\r\n|$\\]/.test(line);
 }
 
+// Replacing a Text node's data can move selection and search ranges. Keep
+// those offsets intact while a range is anchored in the growing text.
+function growLiteral(text: Text, value: string) {
+  const selection = document.getSelection();
+  const highlights = globalThis.CSS?.highlights;
+  if (
+    !selection || selection.anchorNode === text || selection.focusNode === text ||
+    (highlights?.size && [...highlights.values()].some((layer) => layer.size))
+  ) {
+    text.appendData(value.slice(text.length));
+  } else {
+    text.data = value;
+  }
+}
+
 export function appendMarkdown(body: HTMLElement, before: string, after: string) {
   const tail = body.lastElementChild;
   // An append cannot make an oversized chat fit the Markdown limits again.
@@ -207,11 +240,31 @@ export function appendMarkdown(body: HTMLElement, before: string, after: string)
     !tail.className
   ) {
     const text = tail.lastChild;
-    if (text instanceof Text && text.data === previous && !/[*/\x60~\[]/.test(line)) {
+    if (
+      text instanceof Text &&
+      text.length === previous.length &&
+      text.data === previous &&
+      !/[*/\x60~\[]/.test(line)
+    ) {
       text.appendData(after.slice(before.length));
       return;
     }
     if (!tail.querySelector("br")) {
+      if (text instanceof Text && !line.includes("/")) {
+        const tag = text.previousSibling?.nodeName;
+        const suffixStart = previous.length - text.length;
+        if (
+          (tag === "STRONG" || tag === "EM" || tag === "CODE") &&
+          previous[suffixStart - 1] === (tag === "CODE" ? "`" : "*") &&
+          !/[~\[]/.test(line) &&
+          !/[*\x60]/.test(line.slice(suffixStart)) &&
+          previous.endsWith(text.data) &&
+          !tail.querySelector("button")
+        ) {
+          growLiteral(text, line.slice(suffixStart));
+          return;
+        }
+      }
       tail.replaceChildren();
       inline(tail, line);
       return;
