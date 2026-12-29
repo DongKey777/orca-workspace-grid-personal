@@ -2154,6 +2154,41 @@ async function run() {
     assert.equal((await actions()).length, 2);
     console.log("PASS failed backup or update restores editing and permission approval copies the CLI command");
 
+    await mount({ seen: true, release: "0.18.34" }, false, {}, () => {
+      const request = orca.plugin.request;
+      orca.plugin.request = async (method, args) => {
+        if (method === "grid.update" && args.action === "install") {
+          testGrid.actions.push(args);
+          testGrid.storage.release = "0.18.35";
+          return { failed: true, refresh: true };
+        }
+        return request(method, args);
+      };
+    });
+    await update.locator(".apply").click();
+    await update.getByText(/0\.18\.35/).waitFor();
+    assert.deepEqual(await actions(), [{ action: "install", version: "0.18.34" }]);
+    assert.equal(await update.locator(".apply").isEnabled(), true);
+    assert.equal(await at(".grid-frame[inert]").count(), 0);
+    console.log("PASS an expired offer refreshes without installing a different version");
+
+    await mount({ seen: true }, false, {}, () => {
+      const request = orca.plugin.request;
+      orca.plugin.request = async (method, args) => {
+        if (method !== "grid.update") return request(method, args);
+        if (args.action === "check") return { pendingUntil: Date.now() + 60000 };
+        if (args.action === "status") return { approval: true, latest: "0.18.34" };
+        throw Error("unexpected install");
+      };
+    });
+    await update.getByText(/추가 권한이 필요해요/).waitFor();
+    await update.locator(".icon").click();
+    const dismissed = await page.evaluate(() => testGrid.storage);
+    assert.equal(dismissed["grid.update.dismissed.v1"], "0.18.34");
+    await mount({ ...dismissed, release: "0.18.34" });
+    assert.equal(await update.isVisible(), false);
+    console.log("PASS approval discovered while reopening can be dismissed for that version");
+
     await mount();
     await start.waitFor();
     assert.deepEqual(await opened(), []);

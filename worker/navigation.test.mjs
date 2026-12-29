@@ -6,7 +6,7 @@ import { createNavigation, launcher, ownKey } from "./navigation.mjs";
 
 const folder = "/test/space/Grid",
   file = folder + "/Grid.workspace-grid";
-function fixture() {
+function fixture(key = "local.workspace-grid") {
   const calls = [],
     saved = new Map();
   const previous = {
@@ -39,6 +39,8 @@ function fixture() {
     waits: [],
     inventories: 0,
     tones: [],
+    tab: "active",
+    probes: [],
   };
   const orca = {
     commands: {
@@ -97,11 +99,14 @@ function fixture() {
       if (state.switching) state.active = "other";
       return { repo: project };
     }
-    if (!state.wrongOwner) state.active = grid.id;
+    if (!state.wrongOwner) {
+      state.active = grid.id;
+      state.tab = "active";
+    }
     state.time += state.openTime ?? 0;
     return {
       kind: "editor",
-      pluginKey: "local.workspace-grid",
+      pluginKey: key,
       editorId: "workspace-grid",
       filePath: file,
     };
@@ -110,8 +115,12 @@ function fixture() {
     createNavigation(orca, {
       cli,
       openEditor,
+      readTab: async (target, signal) => {
+        state.probes.push(target);
+        return state.probe ? state.probe(signal) : state.tab;
+      },
       profile: "/test/profile",
-      root: "/test/build",
+      root: join("/test/profile/plugins", key, "a".repeat(64)),
       prepare: async () => ({ folder, file }),
       wait: async (ms) => {
         state.waits.push(ms);
@@ -120,7 +129,15 @@ function fixture() {
       },
       now: () => state.time,
     });
-  return { create, state, grid, project, calls, saved };
+  return { create, state, grid, project, calls, saved, storage: orca.storage };
+}
+function inGrid() {
+  const f = fixture("dongkey777.workspace-grid");
+  f.project.hidden = true;
+  f.state.projects.push(f.project);
+  f.state.workspaces.push(f.grid);
+  f.state.active = f.grid.id;
+  return f;
 }
 test("first shortcut creates one private non-Git folder, hides only that project and coalesces double activation", async () => {
   const { create, state, calls, project, saved } = fixture();
@@ -161,6 +178,165 @@ test("a confirmed switch accepts a quick return without waiting for a poll", asy
   assert.equal(await nav.run(), "returned");
   assert.deepEqual(state.waits, []);
   nav.dispose();
+});
+test("a GitHub Grid workspace without its active file opens it once and keeps the prior route", async () => {
+  const { create, state, calls, grid, saved } = inGrid();
+  state.active = "original";
+  assert.equal(await create().run(), "opened");
+  const savedOrigin = [...saved.entries()];
+  calls.length = 0;
+  state.tab = "inactive";
+  const nav = create();
+  const opening = nav.run();
+  assert.equal(nav.run(), opening);
+  assert.equal(await opening, "opened");
+  assert.ok(state.probes.length);
+  for (const probe of state.probes)
+    assert.deepEqual(probe, { workspaceId: grid.id, filePath: file });
+  assert.deepEqual(calls, [["plugin", "open", "dongkey777.workspace-grid", "--editor", file]]);
+  assert.deepEqual([...saved.entries()], savedOrigin);
+  assert.equal(await nav.run(), "busy");
+  state.time += 200;
+  assert.equal(await nav.run(), "returned");
+  assert.equal(state.active, "original");
+  assert.deepEqual(calls.at(-1), ["workspace.open", { workspaceId: "original" }]);
+  nav.dispose();
+});
+test("closing a confirmed Grid tab lets the next shortcut reopen it instead of leaving", async () => {
+  const { create, state, calls, grid, saved } = fixture();
+  const nav = create();
+  assert.equal(await nav.run(), "opened");
+  const savedOrigin = [...saved.entries()];
+  state.tab = "inactive";
+  state.time += 200;
+  calls.length = 0;
+  assert.equal(await nav.run(), "opened");
+  assert.equal(state.active, grid.id);
+  assert.deepEqual(calls, [["plugin", "open", "local.workspace-grid", "--editor", file]]);
+  assert.deepEqual([...saved.entries()], savedOrigin);
+  const before = state.inventories;
+  state.time += 200;
+  assert.equal(await nav.run(), "returned");
+  assert.equal(state.inventories, before);
+  assert.equal(state.active, "original");
+  nav.dispose();
+});
+test("a closed tab cannot reuse a workspace whose owner has changed", async () => {
+  const { create, state, calls, grid, saved } = fixture();
+  const nav = create();
+  assert.equal(await nav.run(), "opened");
+  const savedOrigin = [...saved.entries()];
+  state.time += 200;
+  state.tab = "inactive";
+  grid.projectId = "another-project";
+  calls.length = 0;
+  assert.match(await nav.run(), /확인하지 못/);
+  assert.deepEqual(calls, []);
+  assert.deepEqual([...saved.entries()], savedOrigin);
+  nav.dispose();
+});
+test("an inconclusive tab check keeps the existing return behavior", async () => {
+  const { create, state, calls } = inGrid();
+  state.tab = "unknown";
+  const nav = create();
+  assert.equal(await nav.run(), "returned");
+  assert.deepEqual(calls, [["commands.run", { action: "worktree.history.back" }]]);
+  nav.dispose();
+});
+test("a change of workspace or cancellation during the tab check prevents either action", async () => {
+  for (const cancel of [true, false]) {
+    const { create, state, calls, saved } = inGrid();
+    const controller = new AbortController();
+    state.probe = (signal) => {
+      assert.equal(signal, controller.signal);
+      if (cancel) controller.abort();
+      else state.active = "somewhere-else";
+      return "inactive";
+    };
+    const nav = create();
+    assert.match(await nav.run(controller.signal), cancel ? /취소/ : /바뀌어/);
+    assert.deepEqual(calls, []);
+    assert.equal(saved.size, 0);
+    nav.dispose();
+  }
+});
+test("a refused editor reports a safe warning and waits for a new action after a partial switch", async () => {
+  const { create, state, calls, grid, saved } = inGrid();
+  state.active = "original";
+  const requests = [];
+  const nav = create(async (params) => {
+    requests.push(params);
+    state.active = grid.id;
+    state.tab = requests.length > 1 ? "active" : "inactive";
+    if (state.tab === "inactive")
+      throw Object.assign(new Error("sensitive host detail"), { code: "editor_unavailable" });
+    return { ...params, kind: "editor", editorId: "workspace-grid" };
+  });
+  assert.equal(await nav.run(), "Orca가 Grid 탭을 열지 못했어요. 저장 중단 안내가 있었다면 여유 공간을 확인하고 Orca를 다시 시작하세요.");
+  assert.equal(requests.length, 1);
+  assert.equal(saved.size, 0);
+  assert.deepEqual(calls, []);
+  state.time += 200;
+  assert.equal(await nav.run(), "opened");
+  assert.equal(requests.length, 2);
+  assert.deepEqual(calls, []);
+  assert.equal(saved.size, 0);
+  assert.deepEqual(state.tones, ["warning", "neutral"]);
+  nav.dispose();
+});
+test("a host that acknowledges a workspace before its editor cannot turn an empty tab into success", async () => {
+  for (const appears of [false, true]) {
+    const { create, state, calls, grid, saved } = inGrid();
+    state.active = "original";
+    let attempts = 0;
+    const nav = create(async (params) => {
+      attempts++;
+      state.active = grid.id;
+      state.probe = () => (appears && state.time > 0 ? "active" : "inactive");
+      return { ...params, kind: "editor", editorId: "workspace-grid" };
+    });
+    const outcome = await nav.run();
+    if (appears) assert.equal(outcome, "opened");
+    else assert.match(outcome, /Grid 탭을 열지 못/);
+    assert.equal(saved.size, appears ? 1 : 0);
+    assert.equal(attempts, 1);
+    assert.deepEqual(calls, []);
+    nav.dispose();
+  }
+});
+test("a timed-out open is never replayed and cannot displace a newer selection", async () => {
+  const { create, state, calls, saved } = inGrid();
+  state.active = "original";
+  let attempts = 0;
+  const nav = create(async () => {
+    attempts++;
+    state.active = "another-workspace";
+    throw Object.assign(new Error("private detail"), { code: "timeout" });
+  });
+  assert.match(await nav.run(), /Grid를 열지 못/);
+  assert.equal(attempts, 1);
+  assert.equal(state.active, "another-workspace");
+  assert.equal(saved.size, 0);
+  assert.deepEqual(calls, []);
+  nav.dispose();
+});
+test("lost origin storage leaves a successful switch intact and allows a return via history", async () => {
+  const { create, state, calls, storage } = fixture();
+  storage.get = storage.set = storage.delete = async () => { throw Error("unavailable"); };
+  const nav = create();
+  assert.equal(await nav.run(), "opened");
+  state.time += 200;
+  assert.equal(await nav.run(), "returned");
+  assert.equal(state.active, "original");
+  state.time += 200;
+  assert.equal(await nav.run(), "opened");
+  const restarted = create();
+  assert.equal(await restarted.run(), "returned");
+  assert.equal(state.active, "original");
+  assert.equal(calls.filter(([method]) => method === "commands.run").length, 2);
+  assert.deepEqual(state.tones, []);
+  nav.dispose();
+  restarted.dispose();
 });
 test("leaving Grid manually makes the next shortcut verify the destination again", async () => {
   const { create, state, grid, calls } = fixture();

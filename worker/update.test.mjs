@@ -29,6 +29,7 @@ function fixture(t) {
   };
   const state = {
     plugin,
+    storage,
     time: day,
     requests: 0,
     installs: [],
@@ -195,6 +196,28 @@ test("an unconfirmed install expires without starting another install", async (t
   assert.equal(f.installs.length, 1);
 });
 
+test("a stale attempt cannot lock or ask for approval after a pin or downgrade", async (t) => {
+  for (const approval of [false, true]) {
+    const f = fixture(t), run = f.start();
+    await run(check);
+    f.install = async () => {
+      throw Object.assign(Error("unconfirmed"), { code: approval ? "approval_required" : "timeout" });
+    };
+    await run(apply).catch(() => undefined);
+    f.plugin.source.ref = "main";
+    f.write();
+    assert.deepEqual(await f.start()(check), {});
+    assert.deepEqual(await run({ action: "status" }), {});
+    f.plugin.source.ref = f.plugin.version = "0.18.8";
+    f.write();
+    const next = await f.start()(check);
+    assert.equal(next.current, "0.18.8");
+    assert.equal(next.approval, undefined);
+    assert.equal(next.pendingUntil, undefined);
+    assert.equal(f.installs.length, 1);
+  }
+});
+
 test("an update that Orca refused or had nothing to install can be tried again at once", async (t) => {
   for (const install of [
     async () => { throw Object.assign(Error("refused"), { code: "update_failed" }); },
@@ -220,4 +243,99 @@ test("a confirmed update keeps its result for a Grid that lost the reply", async
   };
   assert.deepEqual(await run(apply), {});
   assert.deepEqual(await run({ action: "status" }), { updated: true });
+});
+
+test("checking in another window does not revoke a displayed offer", async (t) => {
+  const f = fixture(t), run = f.start();
+  await run(check);
+  await Promise.all([run(check), run(apply)]);
+  assert.deepEqual(f.installs, [["plugin", "update", key]]);
+  assert.equal(f.requests, 1);
+});
+
+test("a replacement worker can resume a displayed offer only for the same installation", async (t) => {
+  const f = fixture(t), run = f.start();
+  await run(check);
+  const restarted = f.start();
+  await assert.rejects(restarted({ action: "install", version: "0.18.11" }));
+  await restarted(apply);
+  assert.equal(f.installs.length, 1);
+  f.plugin.source.ref = f.plugin.version = "0.18.8";
+  f.write();
+  await assert.rejects(f.start()(apply));
+  assert.equal(f.installs.length, 1);
+  assert.equal(f.requests, 1);
+});
+
+test("a raw tag cache is not an offer and an expired offer cannot silently install", async (t) => {
+  const f = fixture(t), run = f.start();
+  await f.storage.set("grid.update.tags.v1", { version: apply.version, until: f.time + day });
+  await assert.rejects(run(apply));
+  const offer = await run(check);
+  f.time = offer.until;
+  assert.deepEqual(await run(apply), { failed: true, refresh: true });
+  assert.deepEqual(f.installs, []);
+  assert.equal(f.requests, 0);
+});
+
+test("concurrent clicks share one installation and expose pending status before the CLI starts", async (t) => {
+  const f = fixture(t), run = f.start();
+  await run(check);
+  const release = Promise.withResolvers();
+  f.install = async () => {
+    await release.promise;
+    throw Object.assign(Error("approval"), { code: "approval_required" });
+  };
+  const clicks = Promise.allSettled([run(apply), run(apply)]);
+  const status = await run({ action: "status", current: "0.18.9" });
+  release.resolve();
+  const results = await clicks;
+  assert.ok(status.pendingUntil > f.time);
+  assert.equal(status.latest, apply.version);
+  for (const result of results)
+    assert.deepEqual(result, { status: "fulfilled", value: { approval: true } });
+  assert.equal(f.installs.length, 1);
+  const reopened = f.start();
+  const approved = await reopened({ action: "status", current: "0.18.9" });
+  assert.equal(approved.approval, true);
+  assert.equal(approved.latest, apply.version);
+});
+
+test("the installation and offer must still match when the attempt has been saved", async (t) => {
+  for (const change of ["branch", "build", "expired"]) {
+    const f = fixture(t), run = f.start();
+    const offer = await run(check);
+    const set = f.storage.set;
+    f.storage.set = async (key, value) => {
+      await set(key, value);
+      if (change === "branch") f.plugin.source.ref = "main";
+      if (change === "build") f.plugin.contentHash = "b".repeat(64);
+      if (change === "expired") f.time = offer.until;
+      f.write();
+    };
+    assert.deepEqual(await run(apply), { failed: true, refresh: true }, change);
+    assert.deepEqual(await run({ action: "status" }), {});
+    assert.deepEqual(f.installs, []);
+  }
+});
+
+test("a storage error before dispatch is a known failure, not a lost CLI response", async (t) => {
+  const f = fixture(t), run = f.start();
+  await run(check);
+  f.storage.set = async () => { throw Error("storage unavailable"); };
+  assert.deepEqual(await run(apply), { failed: true });
+  assert.deepEqual(f.installs, []);
+});
+
+test("an expired offer can report an offline refresh without a second GitHub request", async (t) => {
+  const f = fixture(t), run = f.start();
+  f.time = (await run(check)).until;
+  f.refs = null;
+  assert.deepEqual(await run(apply), { failed: true, refresh: true });
+  const offline = await run(check);
+  assert.equal(offline.failed, true);
+  assert.equal(offline.until, f.time + day);
+  assert.deepEqual(await f.start()(check), offline);
+  assert.equal(f.requests, 2);
+  assert.deepEqual(f.installs, []);
 });
