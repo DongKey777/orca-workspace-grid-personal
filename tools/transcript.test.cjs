@@ -9,7 +9,11 @@ const { chromium } = require("playwright");
 async function run() {
   const bundle = await build({
     stdin: {
-      contents: 'import * as transcript from "./transcript"; window.transcript = transcript;',
+      contents: `
+        import * as transcript from "./transcript";
+        import { createFind } from "./find";
+        window.transcript = { ...transcript, createFind };
+      `,
       resolveDir: join(__dirname, "../editor"),
     },
     bundle: true,
@@ -120,7 +124,35 @@ async function run() {
       );
       check(!appendTranscript(stream, current, missed), "accepted an outdated source after recovery");
       current = missed;
+      for (const markup of ["**강조**", "*강조*", "`강조`"]) {
+        append("\n\n지금 " + markup + " 내용");
+        const paragraph = article.querySelector(".prose > p:last-child");
+        const selection = getSelection();
+        selection.setBaseAndExtent(paragraph.firstElementChild.firstChild, 0, paragraph.lastChild, 3);
+        append("이");
+        append(" 이어집니다. 💬");
+        check(selection.toString() === "강조 내용", "lost selection after " + markup);
+        const tail = paragraph.lastChild;
+        selection.setBaseAndExtent(tail, 3, tail, 1);
+        append(" 뒤로 선택");
+        check(selection.anchorOffset === 3 && selection.toString() === "내용", "backward range");
+        selection.collapse(tail, 2);
+        append(" 커서");
+        check(selection.anchorNode === tail && selection.anchorOffset === 2, "caret moved");
+        selection.removeAllRanges();
+        const hit = new Range();
+        hit.setStart(tail, 1);
+        hit.setEnd(tail, 3);
+        CSS.highlights.set("grid-find-active", new Highlight(hit));
+        append(" 찾기");
+        check(hit.toString() === "내용", "lost highlighted text");
+        CSS.highlights.delete("grid-find-active");
+        append(" 선택 해제");
+        check(tail.isConnected && tail.data.endsWith("선택 해제"), "replaced the literal suffix");
+      }
       for (const [initialText, ...deltas] of [
+        ["확인 **완료** 안내", " *추가", "*", " [문서](guide.md", ")", " src/a.", "ts:3"],
+        ["확인 `완료` 안내", " https://", "example.org", "/path", " **강조**", " | 표", "\n--|--"],
         ["시작\n\n$$\nx", "\n\ny", "\n$$", "\n\n끝"],
         ["시작\n\n\\[\nx", "\n\n끝", "\n\\]"],
         ["처음\n\n~~~js\n", "a\n\n", "b\n~~~", "\n\n끝"],
@@ -408,9 +440,173 @@ async function run() {
     assert.equal(await page.evaluate(() => window.copied), codeText);
     await copies.last().click();
     assert.equal(await page.evaluate(() => window.copied), "let second = 2;");
+    const finished = await page.evaluate(async () => {
+      const { appendTranscript, createFind, renderTranscript } = window.transcript;
+      const check = (ok, why) => { if (!ok) throw Error(why); };
+      const stream = document.querySelector("#code-stream");
+      const context = { id: "chat", scope: "scope" };
+      const done = {
+        state: "done", truncated: false, context, ownerToken: "owner",
+        onReply: (author, text, row) => {
+          window.reply = { author, text, current: row === stream.querySelector(".reply") };
+        },
+      };
+      const live = {
+        ...done, state: "working", activeTurn: "a",
+        onReply: () => { throw Error("stale reply"); },
+      };
+      const code = "const value = " + "1".repeat(150);
+      const first = {
+        itemId: "answer", kind: "message", role: "assistant", turn: "a",
+        sequence: 2, revision: 3, timestamp: 1735704000000,
+        text: "[안내](docs/a.md)\n\n```ts\n" + code + "\n```",
+      };
+      const answer = { ...first, text: first.text + "\n\n마지막 문장" };
+      const thought = { ...first, itemId: "thought", sequence: 1, role: "reasoning", text: "생각" };
+      const settled = { seconds: 5, outcome: "done" };
+      const fallback = (before, after, start = live, end = done, edit) => {
+        const frame = document.createElement("div");
+        renderTranscript(frame, before, start);
+        const old = [...frame.querySelectorAll(".reply")].at(-1);
+        edit?.(old);
+        renderTranscript(frame, after, end);
+        const fresh = document.createElement("div");
+        renderTranscript(fresh, after, end);
+        check(!frame.contains(old), "unsafe completion " + after.map((row) => row.itemId));
+        check(frame.innerHTML === fresh.innerHTML, "stale completion");
+      };
+      for (const changed of [
+        { ownerToken: "other" }, { context: { id: "other", scope: context.scope } },
+        { context: { ...context, scope: "other" } },
+      ]) fallback([first], [first], live, { ...done, ...changed });
+      for (const missing of [{ ownerToken: undefined }, { context: undefined }])
+        fallback([first], [first], { ...live, ...missing }, { ...done, ...missing });
+      for (const patch of [
+        { text: "수정된 답변" }, { turn: "b" }, { itemId: "new" }, { revision: 4 },
+        { timestamp: first.timestamp + 1000 }, { sequence: 4 }, { shortened: true },
+        { files: [{ name: "a.md", key: "attachment" }] }, { images: [{ key: "one" }] },
+        { embeddedCalls: [{ kind: "tool", name: "shell" }] },
+        { visuals: [{ line: 0, file: "chart.html", title: "chart" }] },
+      ]) fallback([first], [{ ...first, ...patch }]);
+      for (const text of [
+        "반복된 $x$ 수식",
+        "```math\ny = x + 1\n```",
+        "~~~mermaid\nflowchart LR\nA-->B\n~~~",
+        "그림 ![도면](docs/figure.png)",
+        "전체 " + "가".repeat(11000),
+      ]) {
+        const entry = { ...first, text };
+        fallback([entry], [{ ...entry, settled }]);
+      }
+      const duplicate = { ...thought, itemId: first.itemId };
+
+      const reused = [duplicate, first];
+      const reusedFrame = document.createElement("div");
+      renderTranscript(reusedFrame, reused, live);
+      const original = reusedFrame.querySelector(".reply");
+      reused[0] = thought;
+      renderTranscript(reusedFrame, reused, done);
+      check(!reusedFrame.contains(original), "a reused input array concealed an earlier duplicate ID");
+      fallback([duplicate, first], [duplicate, first]);
+      fallback([duplicate, first], [thought, first]);
+      fallback([thought, first], [duplicate, first]);
+      const tool = { kind: "tool", itemId: "tool", name: "shell", turn: first.turn };
+      fallback([first, tool, first], [thought, tool, first]);
+      fallback([first, tool], [first, tool]);
+      const visual = { ...first, visuals: [{ line: 0, file: "chart.html", title: "chart" }] };
+      fallback([visual], [visual]);
+      fallback([first, thought], [thought, first]);
+      for (const change of [
+        (row) => { row.hidden = true; },
+        (row) => row.querySelector(".md-file").setAttribute("aria-busy", "true"),
+        (row) => { row.querySelector(".md-bar button").textContent = "복사됨"; },
+      ]) fallback([first], [first], live, done, change);
+      const external = { ...first, text: "주소 https://example.org" };
+      window.orca = { shell: { openExternal() { throw Error("unexpected action"); } } };
+      fallback([external], [external], live, done, (row) => {
+        row.querySelector(".md-link").title = "실패";
+      });
+      delete window.orca;
+      for (const outcome of ["failed", "stopped"]) {
+        const status = { ...settled, outcome };
+        fallback([first], [{ ...first, settled: status }]);
+        fallback([thought, first], [{ ...thought, settled: status }, first]);
+      }
+      for (const stage of ["initial", "appended", "refreshed"]) {
+        const item = { ...first };
+        const list = [item];
+        const target = document.createElement("div");
+        renderTranscript(target, list, live);
+        if (stage !== "initial") {
+          list[0] = { ...answer };
+          check(appendTranscript(target, item, list[0]), "snapshot append");
+        }
+        list[0].text = "최종 교정";
+        if (stage === "refreshed") renderTranscript(target, list, live);
+        renderTranscript(target, list, done);
+        check(target.querySelector(".prose").textContent === "최종 교정", "stale mutable reply");
+      }
+      const changed = { ...first, text: "원문\n\n마지막" };
+      const box = document.createElement("div");
+      renderTranscript(box, [changed], live);
+      changed.text = "교정\n\n마지막";
+      const continued = { ...changed, text: changed.text + " 문장" };
+      appendTranscript(box, changed, continued);
+      renderTranscript(box, [continued], done);
+      check(box.querySelector(".prose").textContent === "교정마지막 문장", "missed edit before append");
+      const retitled = { ...first };
+      renderTranscript(box, [retitled], live);
+      retitled.itemId = "other";
+      const other = { ...retitled, text: answer.text };
+      renderTranscript(box, [other], live);
+      renderTranscript(box, [other], done);
+      check(box.querySelector(".reply").dataset.messageId === "other", "inherited a stale identity");
+      for (const kind of ["controls", "timed", "folded"]) {
+        const before = kind === "folded" ? [thought, first] : [kind === "controls" ? answer : first];
+        const end = kind === "timed" ? { ...done, onReply: undefined } : done;
+        renderTranscript(stream, before, {
+          ...live, startedAt: kind === "controls" ? undefined : Date.now(),
+        });
+        const row = stream.querySelector(".reply");
+        check(!row.querySelector(".message-actions"), "premature actions");
+        if (kind !== "controls") check(appendTranscript(stream, first, answer), "last append");
+        const link = row.querySelector(".md-file");
+        const pre = row.querySelector("pre");
+        getSelection().selectAllChildren(link);
+        pre.scrollLeft = 90;
+        const after = kind === "folded" ? [{ ...thought, settled }, answer]
+          : [kind === "timed" ? { ...answer, settled } : answer];
+        renderTranscript(stream, structuredClone(after), end);
+        renderTranscript(stream, structuredClone(after), end);
+        check(link.isConnected && getSelection().toString() === "안내", kind + " lost selection");
+        check(pre.isConnected && pre.scrollLeft === 90, kind + " lost code scroll");
+        const fresh = document.createElement("div");
+        renderTranscript(fresh, after, end);
+        check(stream.innerHTML === fresh.innerHTML, kind + " changed the completed message");
+      }
+      const finder = createFind(
+        stream, () => ({ ...context, entries: [thought, answer], active: true, older: false }),
+        () => {}, () => {},
+      );
+      stream.before(finder.bar);
+      finder.open();
+      finder.update();
+      await new Promise(requestAnimationFrame);
+      check([...CSS.highlights.get("grid-find-active")][0].toString() === "안내", "lost search hit");
+      finder.dispose();
+      return { code, text: answer.text };
+    });
+    await page.locator("#code-stream .md-bar button").click();
+    assert.equal(await page.evaluate(() => window.copied), finished.code);
+    await page.locator('#code-stream [aria-label="메시지 복사"]').click();
+    assert.equal(await page.evaluate(() => window.copied), finished.text);
+    await page.locator('#code-stream [aria-label="답장"]').click();
+    assert.deepEqual(await page.evaluate(() => window.reply), {
+      author: "assistant", text: finished.text, current: true,
+    });
     assert.deepEqual(errors, []);
     console.log(
-      "PASS transcript appends, Markdown parity, selection, controls and row observation",
+      "PASS transcript appends, completion, Markdown parity, selection, controls and row observation",
     );
   } finally {
     await browser.close();

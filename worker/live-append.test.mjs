@@ -1,5 +1,6 @@
 import { assert, test } from "orca/testing";
 import { createChatLinks } from "./chat-links.mjs";
+import { replyAppend } from "./live-append.mjs";
 import { chatScope } from "./native-chat.mjs";
 import { createLive } from "./stream.mjs";
 
@@ -79,6 +80,21 @@ async function fixture(t) {
   assert.deepEqual(flush(), [["grid.changed", { ids: [id] }]]);
   return { live, current, confirm, confirmed, receive, flush };
 }
+
+test("reply appends preserve interior whitespace and require an exact raw prefix", () => {
+  function patch(previous, next) {
+    const event = batch({}, { items: [item(next)] });
+    const before = { ...snapshot().page, working: true, liveRevision: "a", items: [item(previous)] };
+    const after = { ...before, liveRevision: "b", items: event.batch.items };
+    return replyAppend(before, after, event);
+  }
+  const prefix = "\uFEFF  첫😀\n\t";
+  const delta = { from: "a", to: "b", itemId: "reply", role: "assistant", offset: 3 };
+  assert.deepEqual(patch(prefix, prefix + "둘  "), { ...delta, text: "\n\t둘" });
+  assert.deepEqual(patch(prefix, prefix + " "), { ...delta, text: "" });
+  assert.equal(patch(prefix, "첫😀\n\t둘"), undefined);
+  assert.equal(patch(" \n", " \n첫"), undefined);
+});
 
 test("a same-cursor heartbeat between real text appends preserves one targeted update", async (t) => {
   const { current, confirm, confirmed, receive, flush } = await fixture(t);
