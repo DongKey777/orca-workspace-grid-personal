@@ -1,4 +1,5 @@
 import { createAttachments, type Attachment } from "./attachments";
+import { preventCompositionBreak } from "./composer-input";
 import { withUploads } from "./upload";
 import { element as el, markdown } from "./markdown";
 import { glyph } from "./glyph";
@@ -6,6 +7,7 @@ import { newId } from "./sync";
 
 export type QuestionPrompt = {
   key: string;
+  draftKey?: string;
   kind: "async" | "blocking";
   pending?: boolean;
   questions: {
@@ -24,7 +26,14 @@ export type QuestionPrompt = {
 };
 export type Answer = { selected: number[]; other?: string; attachments?: string[] };
 type Choice = { selected: number[]; text: string; typed: boolean; files?: Attachment[] };
-type Form = { index: number; choices: Choice[]; owner: string | null; initial: string[]; closed: boolean };
+type Form = {
+  id: string;
+  index: number;
+  choices: Choice[];
+  owner: string | null;
+  initial: string[];
+  closed: boolean;
+};
 const draftForms = new Map<string, Form>();
 const check = "M20 6 9 17l-5-5";
 
@@ -60,18 +69,28 @@ export function pendingQuestionSession(listed: (id: string | null) => boolean) {
   for (const form of draftForms.values()) if (hasUnsentAnswer(form) && listed(form.owner)) return form.owner;
 }
 
+function formId(owner: string | null, prompt: QuestionPrompt) {
+  return JSON.stringify([owner, prompt.draftKey ?? prompt.key]);
+}
+
 // Keep the answer. A late rejection can bring the same question back.
-export function closeQuestions(owner: string, activeKey?: string) {
-  for (const [key, form] of draftForms) {
-    if (form.owner === owner && key !== activeKey) form.closed = true;
+export function closeQuestions(owner: string, active?: QuestionPrompt) {
+  const keep = active && formId(owner, active);
+  for (const form of draftForms.values()) {
+    if (form.owner === owner && form.id !== keep) form.closed = true;
   }
 }
 
 function formFor(prompt: QuestionPrompt, owner: string | null) {
-  const saved = draftForms.get(prompt.key);
+  const id = formId(owner, prompt);
+  const saved = draftForms.get(id);
   if (saved) return saved;
   const form: Form = {
-    index: 0, owner, closed: false, initial: prompt.questions.map((q) => q.initialValue ?? ""),
+    id,
+    index: 0,
+    owner,
+    closed: false,
+    initial: prompt.questions.map((q) => q.initialValue ?? ""),
     choices: prompt.questions.map((q) => ({
       selected: [],
       text: q.initialValue ?? "",
@@ -85,7 +104,7 @@ function formFor(prompt: QuestionPrompt, owner: string | null) {
       break;
     }
   }
-  draftForms.set(prompt.key, form);
+  draftForms.set(id, form);
   return form;
 }
 
@@ -109,6 +128,7 @@ export function createQuestions(
   const list = el("div", "ask-list");
   const free = el("label", "ask-free");
   const field = el("textarea");
+  const nativeSizing = CSS.supports("field-sizing", "content");
   field.rows = 1;
   field.dataset.nativeChatAnswerField = "";
   field.placeholder = "답변을 입력하세요";
@@ -152,9 +172,9 @@ export function createQuestions(
     note.hidden = !text;
   }
   function dimensions() {
+    if (nativeSizing) return;
     field.style.height = "auto";
-    const multiline = !!prompt?.questions[form.index].multiline;
-    field.rows = multiline ? 3 : 1;
+    const multiline = field.rows === 3;
     field.style.height =
       Math.min(multiline ? 240 : 120, Math.max(multiline ? 64 : 20, field.scrollHeight)) + "px";
   }
@@ -194,6 +214,7 @@ export function createQuestions(
     rows.forEach((button, i) => {
       button.disabled = blocked();
       const selected = choice.selected.includes(i);
+      if (button.getAttribute("aria-pressed") === String(selected)) return;
       button.setAttribute("aria-pressed", String(selected));
       button.firstElementChild!.replaceChildren(selected ? glyph(check) : String(i + 1));
       const preview = button.querySelector<HTMLElement>("pre");
@@ -211,7 +232,8 @@ export function createQuestions(
   async function submit(action: "answer" | "skip") {
     cancel();
     if (!interactive() || !prompt) return;
-    const { key } = prompt;
+    const { key, kind } = prompt;
+    const submitted = form;
     if (action === "skip" && prompt.kind !== "async") return;
     if (action === "answer" && prompt.kind === "blocking") {
       const missing = prompt.questions.findIndex((q, i) => !q.skippable && !answered(i));
@@ -256,11 +278,11 @@ export function createQuestions(
           },
         );
       } else await submitAnswers();
-      const submitted = draftForms.get(key);
-      if (submitted) submitted.closed = true;
-      if (disposed || prompt?.key !== key) return;
+      submitted.closed = true;
       // Async sends can be rejected or withdrawn after the host receives them.
-      if (action === "skip" || prompt.kind === "blocking") draftForms.delete(key);
+      if ((action === "skip" || kind === "blocking") && draftForms.get(submitted.id) === submitted)
+        draftForms.delete(submitted.id);
+      if (disposed || !prompt || form !== submitted) return;
       node.hidden = true;
       if (hadFocus)
         requestAnimationFrame(() => {
@@ -271,7 +293,7 @@ export function createQuestions(
             ?.focus({ preventScroll: true });
         });
     } catch (e) {
-      if (disposed || prompt?.key !== key) return;
+      if (disposed || !prompt || form !== submitted) return;
       const code = (e as { code?: string })?.code;
       issue(
         code === "conflict"
@@ -281,10 +303,10 @@ export function createQuestions(
             : "응답을 확인하지 못했어요. 원본 채팅을 확인하세요.",
       );
     } finally {
-      if (!disposed && prompt?.key === key) {
+      if (!disposed) {
         busy = false;
         paint();
-        refresh();
+        if (form === submitted) refresh();
       }
     }
   }
@@ -314,7 +336,12 @@ export function createQuestions(
       choice.selected = picked ? [] : [i];
     }
     paint();
-    if (!q.multi && !picked && !preview) timer = setTimeout(proceed, 200);
+    if (!q.multi && !picked && !preview) {
+      const from = document.activeElement;
+      timer = setTimeout(() => {
+        if (document.hasFocus() && document.activeElement === from) proceed();
+      }, 200);
+    }
   }
   function go(i: number) {
     if (!prompt || !prompt.questions[i] || blocked()) return;
@@ -390,6 +417,7 @@ export function createQuestions(
     list.replaceChildren(...rows);
     field.placeholder = q.placeholder || "답변을 입력하세요";
     field.setAttribute("aria-label", field.placeholder);
+    field.rows = q.multiline ? 3 : 1;
     field.value = form.choices[index].text;
     attachments?.dispose();
     attachments?.node.remove();
@@ -420,6 +448,7 @@ export function createQuestions(
     paint();
     dimensions();
   }
+  node.addEventListener("focusout", cancel);
   free.addEventListener("pointerdown", cancel);
   free.addEventListener("click", (e) => {
     if (!prompt || !e.isTrusted || blocked()) return;
@@ -443,20 +472,24 @@ export function createQuestions(
   field.addEventListener("compositionend", () => {
     composing = false;
   });
+  field.addEventListener("beforeinput", (event) => preventCompositionBreak(event, composing));
   field.oninput = () => {
     if (!prompt || blocked()) return;
     cancel();
-    issue();
+    if (!note.hidden) issue();
+    const q = prompt.questions[form.index];
     const choice = form.choices[form.index];
-    if (!prompt.questions[form.index].multiline && /[\r\n\u2028\u2029]/.test(field.value)) {
+    if (!q.multiline && /[\r\n\u2028\u2029]/.test(field.value)) {
       const at = field.selectionEnd;
       field.value = field.value.replace(/[\r\n\u2028\u2029]/g, " ");
       field.setSelectionRange(at, at);
     }
+    const wasTyped = choice.typed && typedAnswer(choice, q) !== undefined;
     choice.text = field.value;
     choice.typed = !!choice.text.trim();
-    if (choice.typed && !prompt.questions[form.index].multi) choice.selected = [];
-    paint();
+    const clearChoice = choice.typed && !q.multi && choice.selected.length > 0;
+    if (clearChoice) choice.selected = [];
+    if (clearChoice || wasTyped !== choice.typed) paint();
     dimensions();
   };
   confirm.onclick = (e) => {
@@ -538,20 +571,20 @@ export function createQuestions(
   return {
     node,
     keydown,
-    update(next: QuestionPrompt | undefined, canAnswer: boolean) {
+    update(next: QuestionPrompt | undefined, canAnswer: boolean, allowFocus: boolean) {
       const availabilityChanged = enabled !== canAnswer;
       enabled = canAnswer;
       if (!enabled) cancel();
       if (node.hidden && next === prompt) return;
-      if (next?.key === prompt?.key && (!next || !node.hidden)) {
-        const changed = next?.pending !== prompt?.pending;
+      if (next && prompt && !node.hidden && (next === prompt || form.id === formId(session(), next))) {
+        const changed = next.pending !== prompt.pending;
+        // A delayed single choice may only run against the grant the user saw.
+        if (next.pending || next.key !== prompt.key) cancel();
         prompt = next;
-        if (next?.pending) cancel();
-        if (prompt && (availabilityChanged || changed)) paint();
+        if (availabilityChanged || changed) paint();
         return;
       }
       cancel();
-      busy = false;
       composing = false;
       issue();
       prompt = next;
@@ -571,12 +604,8 @@ export function createQuestions(
       form = formFor(next, session());
       form.closed = false;
       draw();
-      // Blocking questions replace the active composer. Async cards never steal focus.
-      if (
-        next.kind === "blocking" &&
-        current() &&
-        node.closest(".pane")?.contains(document.activeElement)
-      ) {
+      // An Enter intended for chat must not submit a prefilled or restored answer.
+      if (next.kind === "blocking" && allowFocus && current() && !answered(form.index)) {
         if (!next.questions[form.index].options.length && next.questions[form.index].allowText)
           field.focus({ preventScroll: true });
         else node.focus({ preventScroll: true });
@@ -618,7 +647,7 @@ export const questionCss = `
 .ask-preview{margin:6px 0 0;white-space:pre-wrap;font-size:12px}
 .ask-free{margin:8px 14px 0;width:auto;padding-block:8px}
 .ask-free:not(.picked) .ask-number{box-shadow:none;background:none;color:var(--muted)}
-.ask-free textarea[rows="3"]{min-height:64px;max-height:240px}.ask-footer .attachment-trigger{margin-right:auto}.ask-card>.attachment-list{padding:5px 14px 0}.ask-free textarea{min-width:0;min-height:20px;max-height:120px;padding:1px 0;resize:none;line-height:20px;scrollbar-width:thin}
+.ask-free textarea[rows="3"]{min-height:64px;max-height:240px}.ask-footer .attachment-trigger{margin-right:auto}.ask-card>.attachment-list{padding:5px 14px 0}.ask-free textarea{field-sizing:content;min-width:0;min-height:20px;max-height:120px;padding:1px 0;resize:none;line-height:20px;scrollbar-width:thin}
 .ask-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 14px 14px}
 .ask-error{min-width:0;font-size:12px;color:var(--danger);overflow-wrap:anywhere}
 .ask-confirm{flex:none;min-width:92px;height:32px;padding:0 12px;border-radius:10px;font-weight:600}

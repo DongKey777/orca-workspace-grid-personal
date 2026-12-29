@@ -1,3 +1,4 @@
+import { withCurrentTarget } from "./session-scope.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { fingerprint } from "./queue-model.mjs";
 
@@ -15,8 +16,8 @@ function refuse(code) {
 function check(signal) {
   if (signal?.aborted) refuse("cancelled");
 }
-function ownerKey(id, { runtimeId, sessionId, agent, worktreeId }) {
-  return hash([runtimeId, id, sessionId, agent, worktreeId]);
+function ownerKey(id, { runtimeId, sessionId, agent, worktreeId, ownerToken }) {
+  return hash([runtimeId, id, sessionId, agent, worktreeId, ownerToken]);
 }
 
 function choices(rows, key) {
@@ -249,7 +250,9 @@ export function createOptions(call, targetFor) {
         expectedRuntimeFence: before.fence,
         payloadFingerprint: fingerprint(method, sessionId, fields),
       };
-      const result = await call(runtimeId, method, { envelope, ...fields }, signal);
+      const result = await withCurrentTarget(target, signal, () =>
+        call(runtimeId, method, { envelope, ...fields }, signal),
+      );
       if (result?.ok !== true || result.value?.key !== key || result.value?.value !== value)
         refuse("action_failed");
       check(signal);

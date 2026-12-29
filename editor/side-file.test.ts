@@ -6,8 +6,23 @@ import {
   isPreviewable,
   delimitedRows,
   notebookCells,
+  sameFileSource,
 } from "./side-file";
 const source = { id: "test_chat", scope: "example", href: "docs/files.md" };
+test("file reads match equivalent grants but isolate every source boundary", () => {
+  const message = { ...source, fromMessage: "first" };
+  assert.ok(sameFileSource(message, { ...message }));
+  for (const field of ["id", "scope", "href", "fromMessage"] as const) {
+    assert.equal(sameFileSource(message, { ...message, [field]: "different" }), false);
+  }
+  assert.equal(sameFileSource(message, source), false);
+  assert.equal(sameFileSource(source, { ...source, fromChange: true }), false);
+  const file = { key: "key", name: "file.md" };
+  assert.ok(sameFileSource(file, { ...file }));
+  assert.equal(sameFileSource(file, source), false);
+  assert.equal(sameFileSource(file, { ...file, name: "other" }), false);
+  assert.equal(sameFileSource(file, { ...file, key: "other" }), false);
+});
 test("resolve links from the open document within the original worktree", () => {
   assert.deepEqual(documentLink(source, "docs/files.md", "../README.md#L3"), {
     ...source,

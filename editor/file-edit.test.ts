@@ -247,3 +247,15 @@ test("deleting the entire document while saving queues an explicit empty string"
   assert.equal(await done, true);
   assert.equal(copy.text, "");
 });
+
+test("a size refusal explains both disk limits without dropping edits", async () => {
+  const { copy, writes } = fixture();
+  copy.update("가".repeat(90_000));
+  const saving = copy.save();
+  await Promise.resolve();
+  writes[0].reject({ code: "too_large" });
+  assert.equal(await saving, false);
+  assert.ok(copy.dirty && copy.canSave);
+  assert.ok(copy.error.includes("512 KiB") && copy.error.includes("256 KiB"));
+  assert.equal(copy.text, writes[0].text);
+});

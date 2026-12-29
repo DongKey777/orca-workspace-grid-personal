@@ -100,6 +100,12 @@ async function run() {
         .locator(".grid .pane")
         .filter({ has: page.locator(".choose").filter({ hasText: titles[i] }) });
     const area = (i) => pane(i).boundingBox();
+    const gridArea = () => page.locator(".grid").boundingBox();
+    const midline = async () => {
+      const { y, height } = await gridArea();
+      return y + height / 2;
+    };
+    const layoutButton = page.locator(".grid-toolbar .layout-trigger");
     const near = (left, right) =>
       assert.ok(Math.abs(left - right) <= 1.1, JSON.stringify({ left, right }));
     const snap = async (name) => {
@@ -107,7 +113,7 @@ async function run() {
         await page.screenshot({ path: join(process.env.GRID_LAYOUT_CAPTURE, name + ".png") });
     };
     const line = async (n) => {
-      const grid = await page.locator(".grid").boundingBox();
+      const grid = await gridArea();
       const boxes = await Promise.all(titles.slice(0, n).map((_, i) => area(i)));
       for (const [i, b] of boxes.entries()) {
         near(b.y, grid.y);
@@ -184,7 +190,7 @@ async function run() {
     );
 
     const chooseCount = async (count) => {
-      await page.locator(".grid .pane .layout-trigger").first().click();
+      await layoutButton.click();
       await page.locator('.layout-list [data-count="' + count + '"]').click();
       await page.waitForFunction(
         ([key, n]) => JSON.parse(testGrid.storage[key]).slots.length === n,
@@ -210,7 +216,7 @@ async function run() {
     await mount(4);
     await chooseCount(3);
     await chooseCount(4);
-    await page.locator(".grid .pane .layout-trigger").first().click();
+    await layoutButton.click();
     await page.locator(".layout-menu [data-recent]").click();
     for (const divider of [1, 3]) {
       await pullDivider(divider, -150);
@@ -231,7 +237,7 @@ async function run() {
           ? Promise.reject({ code: "rate_limited", retryAfterMs: 6000 })
           : get(key);
     });
-    await page.locator(".grid .pane .layout-trigger").first().click();
+    await layoutButton.click();
     await page.locator('.layout-list [data-count="6"]').click();
     await input(2).click();
     await page.waitForFunction(() => document.querySelectorAll(".grid .pane").length === 6);
@@ -267,11 +273,13 @@ async function run() {
     assert.equal(await grip(1).getAttribute("aria-valuemax"), "48");
     assert.equal(await grip(1).getAttribute("aria-valuemin"), "13");
     await mountStrip("y", [185, 185, 185, 345]);
+    const lastHeight = (await gridArea()).height - 285 - 185 - 185;
     await pullDivider(1, 100);
     await page.mouse.up();
-    await sizesAre("height", [285, 185, 185, 245]);
+    await sizesAre("height", [285, 185, 185, lastHeight]);
     await grip(3).press("ArrowUp");
-    await sizesAre("height", [276.4, 185, 185, 253.6]);
+    const step = (185 + lastHeight) * 0.02;
+    await sizesAre("height", [285 - step, 185, 185, lastHeight + step]);
     assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
     console.log("PASS nearest first, reverse drag, vertical transfer and keyboard limits");
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -316,7 +324,8 @@ async function run() {
       assert.equal(await pane(from).locator("textarea:focus").count(), 1);
     };
     const layout = async (i) => {
-      await pane(i).locator(".layout-trigger").click();
+      await input(i).focus();
+      await layoutButton.click();
       await page.locator(".layout-menu").waitFor();
     };
     const row = async (i) => {
@@ -326,16 +335,16 @@ async function run() {
     const draft = await input(5).elementHandle();
     await input(5).fill("Keep this draft");
     await move(5, 1, 0.5, 0.92, "down", "local-preview");
-    near((await area(1)).height, 450);
+    near((await area(1)).height, (await gridArea()).height / 2);
     near((await area(5)).x, (await area(1)).x);
-    near((await area(5)).y, 450);
-    for (const i of [0, 2, 3, 4]) near((await area(i)).height, 900);
+    near((await area(5)).y, await midline());
+    for (const i of [0, 2, 3, 4]) near((await area(i)).height, (await gridArea()).height);
     await snap("stacked");
     const horizontal = page.locator('[data-grid-divider][aria-orientation="horizontal"]');
     const oldHeight = (await area(1)).height;
     const fixed = await area(0);
     await horizontal.press("Shift+ArrowDown");
-    near((await area(1)).height, oldHeight + 90);
+    near((await area(1)).height, oldHeight + (await gridArea()).height * 0.1);
     assert.deepEqual(await area(0), fixed);
     await horizontal.dblclick();
     near((await area(1)).height, oldHeight);
@@ -364,7 +373,7 @@ async function run() {
     await page.locator(".save-preset").click();
     await page.locator(".apply-preset").waitFor();
     await page.locator(".row-layout").click();
-    near((await area(5)).height, 900);
+    near((await area(5)).height, (await gridArea()).height);
     await layout(0);
     await page.locator(".apply-preset").click();
     assert.equal(await saved(), nested);
@@ -379,36 +388,37 @@ async function run() {
     near(joined.width, 1440 / 4);
     assert.ok(joined.width > bottomLeft.width);
     await pane(5).locator(".close").click();
-    near((await area(1)).height, 900);
+    near((await area(1)).height, (await gridArea()).height);
     console.log(
       "PASS nested splits, adjacent resize, navigation, cancel, preset, reload and close",
     );
     await mount(4);
     await move(3, 3, 0.5, 0.94, "down", "whole-preview");
     near((await area(3)).width, 1440);
-    near((await area(3)).y, 450);
+    near((await area(3)).y, await midline());
     await snap("whole-row");
     await move(0, 3, 0.45, 0.54, "center");
     near((await area(0)).width, 1440);
     near((await area(3)).x, 0);
-    await pane(2).locator(".split").click();
+    await layout(2);
+    await page.locator(".layout-menu").getByRole("button", { name: /오른쪽으로 나누기/ }).click();
     await page.locator(".picker input:focus").waitFor();
     await page.keyboard.press("Escape");
     // The new pane joins the row of the one it was split from, and that row stays even.
     const added = await page.locator(".grid .pane:has(.choose:focus)").boundingBox();
-    near(added.height, 450);
+    near(added.height, (await gridArea()).height / 2);
     near(added.x, (await area(2)).x + (await area(2)).width);
     near(added.width, 1440 / 4);
     near((await area(2)).width, 1440 / 4);
-    near((await area(0)).height, 450);
+    near((await area(0)).height, (await gridArea()).height / 2);
     await row(0);
-    near((await area(0)).height, 900);
+    near((await area(0)).height, (await gridArea()).height);
     await mount(3);
     await move(0, 2, 0.5, 0.12, "up");
-    near((await area(2)).y, 450);
+    near((await area(2)).y, await midline());
     near((await area(0)).x, (await area(2)).x);
     await move(0, 2, 0.05, 0.5, "left");
-    near((await area(0)).height, 900);
+    near((await area(0)).height, (await gridArea()).height);
     near((await area(0)).x + (await area(0)).width, (await area(2)).x);
     await mount(2);
     await pane(0).locator(".maximize").click();
@@ -420,10 +430,11 @@ async function run() {
     const startX = start.x + start.width / 2;
     await page.mouse.move(startX, start.y + start.height / 2);
     await page.mouse.down();
-    await page.mouse.move(startX, 860, { steps: 5 });
+    const two = await gridArea();
+    await page.mouse.move(startX, two.y + two.height - 40, { steps: 5 });
     await page.locator('[data-grid-drop="down"][data-outer]').waitFor();
     await page.mouse.up();
-    near((await area(0)).y, 450);
+    near((await area(0)).y, await midline());
     near((await area(0)).width, 1440);
     await removeGhost();
     await mount(4);
@@ -434,7 +445,7 @@ async function run() {
     await page.mouse.up();
     await page.keyboard.up("Alt");
     near((await area(2)).width, 1440);
-    near((await area(2)).y, 450);
+    near((await area(2)).y, await midline());
     await removeGhost();
     await page.setViewportSize({ width: 740, height: 680 });
     await mount(6);
@@ -442,15 +453,16 @@ async function run() {
     const first = await pane(0).locator(".choose").boundingBox();
     await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
     await page.mouse.down();
-    await page.mouse.move(737, 390, { steps: 6 });
+    const viewport = await page.locator(".stage").boundingBox();
+    await page.mouse.move(viewport.x + viewport.width - 3, await midline(), { steps: 6 });
     await page.waitForFunction(() => document.querySelector(".stage").scrollLeft > 375);
     const last = await area(5);
-    await page.mouse.move(last.x + last.width / 2, 615, { steps: 4 });
+    await page.mouse.move(last.x + last.width / 2, last.y + last.height * 0.9, { steps: 4 });
     await page.locator('[data-grid-drop="down"]').waitFor();
     await page.mouse.up();
     await removeGhost();
     near((await area(0)).x, (await area(5)).x);
-    near((await area(0)).y, 340);
+    near((await area(0)).y, await midline());
     await snap("narrow");
 
     await mount(8);
@@ -528,18 +540,18 @@ async function run() {
     await move(7, 1, 0.5, 0.92, "down");
     await move(6, 7, 0.97, 0.5, "right");
     const eight = await saved();
-    near((await area(7)).y, 450);
-    near((await area(6)).y, 450);
+    near((await area(7)).y, await midline());
+    near((await area(6)).y, await midline());
     near((await area(1)).width, (await area(7)).width + (await area(6)).width);
     await snap("eight-nested");
     await mount(8, { [layoutKey]: eight });
-    near((await area(6)).y, 450);
+    near((await area(6)).y, await midline());
     near((await area(7)).x, (await area(1)).x);
     await row(1);
     assert.deepEqual(JSON.parse(await saved()).slots, [
       ids[0], ids[1], ids[7], ids[6], ids[2], ids[3], ids[4], ids[5],
     ]);
-    near((await area(7)).height, 900);
+    near((await area(7)).height, (await gridArea()).height);
     console.log("PASS eight columns, horizontal scroll, keyboard wrap, nested splits and reload");
 
     await page.setViewportSize({ width: 1440, height: 900 });

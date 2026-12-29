@@ -12,6 +12,7 @@ import {
 const STORED = "grid-local-v1:";
 const timeout = 8000;
 const fail = (code) => Object.assign(new Error(code), { code });
+const denied = (code) => ["unauthorized", "runtime_access_denied", "not_permitted"].includes(code);
 
 function parseLocal(input, port) {
   if (
@@ -57,7 +58,7 @@ export function appendCapabilities(supported) {
 
 function checkStatus(reply, runtimeId) {
   if (!reply?.ok)
-    throw fail(reply?.error?.code === "unauthorized" ? "not_permitted" : "unavailable");
+    throw fail(denied(reply?.error?.code) ? "not_permitted" : "unavailable");
   const status = reply.result;
   if (reply._meta?.runtimeId !== runtimeId || status?.runtimeId !== runtimeId)
     throw fail("conflict");
@@ -72,9 +73,9 @@ function checkStatus(reply, runtimeId) {
   return status;
 }
 
-async function verify(offer, runtimeId) {
+async function verify(offer, runtimeId, send) {
   try {
-    const reply = await sendRemoteRuntimeRequestOnOwnSocket(
+    const reply = await send(
       pairedRuntimeConnectionFromOffer(offer),
       "status.get",
       undefined,
@@ -87,18 +88,22 @@ async function verify(offer, runtimeId) {
     return checkStatus(reply, runtimeId);
   } catch (err) {
     if (err?.code === "conflict") throw fail("conflict");
-    if (err?.code === "unauthorized" || err?.code === "not_permitted") throw fail("not_permitted");
+    if (denied(err?.code)) throw fail("not_permitted");
     throw fail("unavailable");
   }
 }
 
 // Only the worker calls this with the profile's own runtime id and WebSocket port.
 // Store the returned credential with secrets:own. Never forward it to the editor.
-export async function connectLocal(input, { runtimeId, port, onDrop }) {
+export async function connectLocal(
+  input,
+  { runtimeId, port, onDrop },
+  { send = sendRemoteRuntimeRequestOnOwnSocket, listen = subscribeRemoteRuntimeTransport } = {},
+) {
   if (typeof runtimeId !== "string" || !runtimeId) throw fail("unavailable");
   port = Number(port);
   const { saved, offer } = parseLocal(input, port);
-  const status = await verify(offer, runtimeId);
+  let status = await verify(offer, runtimeId, send);
   const original = encodePairingOffer(offer);
   const code = saved
     ? original
@@ -106,14 +111,15 @@ export async function connectLocal(input, { runtimeId, port, onDrop }) {
         pairingCode: original,
         offer,
         hostCapabilities: status.capabilities,
-        send: sendRemoteRuntimeRequestOnOwnSocket,
+        send,
         timeoutMs: timeout,
       });
   const current = code === original ? offer : parseLocal(code, port).offer;
-  if (code !== original) await verify(current, runtimeId);
+  if (code !== original) status = await verify(current, runtimeId, send);
   const appendRules = appendCapabilities(status.capabilities);
   const connection = pairedRuntimeConnectionFromOffer(current);
   const open = new Set();
+  const receiving = new Set();
   let closed = false;
   function close() {
     if (closed) return;
@@ -137,8 +143,9 @@ export async function connectLocal(input, { runtimeId, port, onDrop }) {
     const controller = new AbortController();
     let stream;
     const watchdog = setTimeout(() => drop(), timeout * 2);
-    function cancel() {
+    function cancel(unsubscribe = true) {
       if (!open.delete(cancel)) return;
+      receiving.delete(cancel);
       clearTimeout(watchdog);
       const handle = stream;
       if (!handle) {
@@ -147,7 +154,7 @@ export async function connectLocal(input, { runtimeId, port, onDrop }) {
       }
       // Every subscription owns a dedicated socket. Unsubscribe on that same
       // socket and close even if the host has already forgotten the subscription.
-      if (!handle.sendRequest) return handle.close();
+      if (!unsubscribe || !handle.sendRequest) return handle.close();
       void handle
         .sendRequest(
           "agentSession.unsubscribe",
@@ -158,9 +165,22 @@ export async function connectLocal(input, { runtimeId, port, onDrop }) {
     }
     open.add(cancel);
     const stopped = () => !open.has(cancel) || closed;
-    const error = (e) => {
-      if (!stopped()) drop(e?.code === "unauthorized" ? "not_permitted" : "unavailable");
-    };
+    function end() {
+      cancel(false);
+      onEvent({ type: "end", sessionId });
+    }
+    // A dedicated socket can fail on its own. Only reuse a client with another
+    // confirmed stream. The last loss or a failed handshake rechecks the host.
+    function interrupted() {
+      if (stopped()) return;
+      if (!receiving.has(cancel) || receiving.size < 2) return drop();
+      end();
+    }
+    function error(e) {
+      if (stopped()) return;
+      if (denied(e?.code)) return drop("not_permitted");
+      drop(e?.code === "conflict" ? "conflict" : "unavailable");
+    }
     const params = {
       sessionId,
       capabilities: {
@@ -171,7 +191,7 @@ export async function connectLocal(input, { runtimeId, port, onDrop }) {
         liveTextViewer: { id: randomUUID(), shown: true, seq: 1 },
       },
     };
-    void subscribeRemoteRuntimeTransport(
+    void listen(
       connection,
       "agentSession.subscribe",
       params,
@@ -179,31 +199,34 @@ export async function connectLocal(input, { runtimeId, port, onDrop }) {
       {
         onResponse(reply) {
           if (stopped()) return;
-          if (!reply.ok) {
-            if (reply.error?.code === "unauthorized") return error(reply.error);
-            cancel();
-            onEvent({ type: "end" });
-            return;
+          if (!reply?.ok) {
+            const code = reply?.error?.code;
+            const source = reply?._meta?.runtimeId;
+            if (source != null && source !== runtimeId) return drop("conflict");
+            if (source === runtimeId && (code === "not_found" || code === "rate_limited"))
+              return end();
+            return error(reply?.error);
           }
           if (reply._meta?.runtimeId !== runtimeId) return drop("conflict");
           const event = reply.result;
-          if (event?.type === "end") {
-            cancel();
-            onEvent(event);
-            return;
-          }
-          if (
-            !event ||
-            event.sessionId !== sessionId ||
-            (event.page && event.page.sessionId !== sessionId)
-          )
-            return drop("conflict");
+          if (!event || (event.page && event.page.sessionId !== sessionId)) return drop("conflict");
+          if (event.type === "end" && event.sessionId === undefined) return end();
+          if (event.sessionId !== sessionId) return drop("conflict");
+          if (event.type === "end") return end();
           if (!["snapshot", "reset", "batch"].includes(event.type)) return drop();
           clearTimeout(watchdog);
+          if (event.type !== "batch" && event.page) receiving.add(cancel);
           onEvent(event);
         },
-        onError: error,
-        onClose: () => error(),
+        onError(e) {
+          if (e?.code === "remote_runtime_unavailable" && e.closeCode === undefined)
+            return interrupted();
+          error(e);
+        },
+        onClose(code, reason) {
+          if (code === 1006 && !reason) return interrupted();
+          error();
+        },
       },
       { signal: controller.signal, clientCapabilities: capabilities, perMessageDeflate: false },
     ).then((handle) => {

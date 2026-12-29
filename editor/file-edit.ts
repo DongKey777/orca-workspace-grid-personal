@@ -47,7 +47,7 @@ function saveError(reason: unknown) {
     case "conflict":
       return "원본 파일이나 채팅이 바뀌어 저장하지 못했어요.";
     case "too_large":
-      return "파일이 커서 저장할 수 없어요. 최대 크기는 512 KiB입니다.";
+      return "파일이 커서 저장할 수 없어요. 줄바꿈과 BOM을 포함해 작업 공간 파일은 최대 512 KiB, 외부 아티팩트는 최대 256 KiB입니다.";
     case "not_permitted":
       return "이 파일에 쓸 수 없어요. 파일과 작업 공간의 권한을 확인하세요.";
     case "invalid_params":

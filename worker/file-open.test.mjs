@@ -8,6 +8,7 @@ import {
   mkdtemp,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   unlink,
@@ -79,6 +80,7 @@ async function fixture(run, mode = "git") {
       }
       assert.equal(method, "agentSession.history");
       assert.equal(args.sessionId, sessionId);
+      await result.onHistory?.();
       return { ok: true, page };
     };
     const cli = async (args) => {
@@ -99,6 +101,7 @@ async function fixture(run, mode = "git") {
       native,
       undefined,
       cli,
+      () => result.gridWorkspace?.(),
     );
     const { scope } = await grid.read({ id });
     const open = (href, fields, signal) => grid.openFile({ id, scope, href, ...fields }, signal);
@@ -543,6 +546,38 @@ test("HTML splits right in the visible Grid and never activates the source proje
     assert.equal(calls.filter(([command]) => command === "file").length, 0);
   }, "folder"));
 
+test("a replaced chat cannot open a browser tab after an asynchronous workspace check", () =>
+  fixture(async ({ root, agents, grid, result, open, calls }) => {
+    await writeFile(join(root, "page.html"), "<title>test</title>");
+    let checks = 0;
+    result.gridWorkspace = async () => {
+      if (++checks === 2) {
+        const owner = agents.pop();
+        await grid.list({ fresh: true });
+        agents.push(owner);
+        await grid.list({ fresh: true });
+      }
+      return "folder:grid";
+    };
+    await assert.rejects(open("page.html", { destination: "browser" }), { code: "conflict" });
+    assert.equal(calls.some(([action]) => action === "tab"), false);
+  }));
+
+test("a replaced file cannot open a browser tab after an asynchronous workspace check", () =>
+  fixture(async ({ root, result, open, calls }) => {
+    const path = join(root, "page.html");
+    const next = join(root, "next.html");
+    await writeFile(path, "<title>test</title>");
+    await writeFile(next, "<title>replacement</title>");
+    let checks = 0;
+    result.gridWorkspace = async () => {
+      if (++checks === 2) await rename(next, path);
+      return "folder:grid";
+    };
+    await assert.rejects(open("page.html", { destination: "browser" }), { code: "conflict" });
+    assert.equal(calls.some(([action]) => action === "tab"), false);
+  }));
+
 test("attachment actions require a canonical path and never expose launch errors", () =>
   fixture(async ({ root, calls }) => {
     const path = join(root, "a b.md");
@@ -772,7 +807,7 @@ function editFixture(run, mode) {
       return { ok: true };
     };
     const writes = () => calls.filter(([name]) => name === "write").map(([, args]) => args);
-    await run({ read, chunk, path, root, writes, page, result, agents });
+    await run({ read, chunk, path, root, writes, page, result, agents, grid });
   }, mode);
 }
 
@@ -850,6 +885,140 @@ test("text revisions never authorize another URL, pane, session epoch or replace
     await writeFile(path, "sample");
     await assert.rejects(chunk(revision, "new"), { code: "conflict" });
     assert.equal(writes().length, 0);
+  }));
+
+test("saturated partial edits still allow complete saves without reusing a pending nonce", () =>
+  editFixture(async ({ read, chunk, writes, path }) => {
+    const { revision } = await read();
+    const pending = Array.from({ length: 16 }, () => ({ nonce: randomUUID(), size: 2 }));
+    for (const key of pending)
+      assert.deepEqual(await chunk(revision, "a", key), { received: 1 });
+    await assert.rejects(chunk(revision, "a", { size: 2 }), { code: "rate_limited" });
+    await assert.rejects(chunk(revision, "z", { nonce: pending[0].nonce }), { code: "conflict" });
+    const saved = await chunk(revision, "변경");
+    assert.equal(saved.received, 6);
+    await assert.rejects(chunk(revision, "b", { ...pending[0], offset: 1 }), { code: "conflict" });
+    assert.equal(writes().length, 1);
+    assert.equal(await readFile(path, "utf8"), "변경");
+  }));
+
+test("eight panels can interleave edits with the same nonce and split UTF-8 at the chunk boundary", () =>
+  editFixture(async ({ root, read, chunk, result, writes }) => {
+    const nonce = randomUUID();
+    const boundary = 36 * 1024;
+    const files = await Promise.all(Array.from({ length: 8 }, async (_, i) => {
+      const href = `draft-${i}.md`;
+      const panel = `panel-${i}`;
+      const path = join(root, href);
+      await writeFile(path, "\uFEFF원본\r\n");
+      const { revision } = await read(href, panel);
+      const text = "x".repeat(boundary - 1) + (i % 2 ? "가" : "📝") + i + "\n";
+      const bytes = Buffer.from(text);
+      const send = (offset) => chunk(
+        revision,
+        bytes.subarray(offset, offset + boundary),
+        { nonce, href, offset, size: bytes.length },
+        panel,
+      );
+      return { send, path, text, size: bytes.length };
+    }));
+    result.write = async ({ relativePath, content }) => {
+      await writeFile(join(root, relativePath), content);
+      return { ok: true };
+    };
+    await Promise.all(files.map(({ send }) => send(0)));
+    assert.equal(writes().length, 0);
+    await Promise.all(files.reverse().map(async ({ send, path, text, size }) => {
+      const saved = await send(boundary);
+      assert.equal(saved.received, size);
+      assert.equal(await readFile(path, "utf8"), "\uFEFF" + text.replace("\n", "\r\n"));
+    }));
+    assert.equal(writes().length, 8);
+  }));
+
+test("a visible tab reopened with the same path and epoch cannot use the old edit grant", () =>
+  editFixture(async ({ read, chunk, writes, agents, grid }) => {
+    const before = await read();
+    const owner = agents.pop();
+    await grid.list({ fresh: true });
+    agents.push(owner);
+    await grid.list({ fresh: true });
+    await assert.rejects(chunk(before.revision, "old owner"), { code: "conflict" });
+    assert.equal(writes().length, 0);
+    const current = await read();
+    await chunk(current.revision, "new owner");
+    assert.equal(writes().length, 1);
+  }));
+
+test("a chat replaced while reading a file cannot receive its preview or write the old edit", async () => {
+  for (const saving of [false, true])
+    await editFixture(async ({ read, chunk, writes, path, result, agents, grid }) => {
+      const { revision } = await read();
+      result.onReadChunk = async (part) => {
+        const owner = agents.pop();
+        await grid.list({ fresh: true });
+        agents.push(owner);
+        await grid.list({ fresh: true });
+        return part;
+      };
+      await assert.rejects(saving ? chunk(revision, "stale") : read(), { code: "conflict" });
+      assert.equal(writes().length, 0);
+      assert.equal(await readFile(path, "utf8"), "sample");
+    });
+});
+
+test("clearing the conversation during a file read stops a queued write before disk mutation", () =>
+  editFixture(async ({ read, chunk, writes, result, page, path }) => {
+    const { revision } = await read();
+    result.onReadChunk = (part) => {
+      page.epoch = "replacement";
+      return part;
+    };
+    await assert.rejects(chunk(revision, "stale"), { code: "conflict" });
+    assert.equal(writes().length, 0);
+    assert.equal(await readFile(path, "utf8"), "sample");
+  }));
+
+test("a file preview in flight cannot reveal the previous conversation after /clear", () =>
+  editFixture(async ({ read, result, page }) => {
+    result.onReadChunk = (part) => {
+      page.epoch = "replacement";
+      return part;
+    };
+    await assert.rejects(read(), { code: "conflict" });
+  }));
+
+test("a replaced inode with identical text fails even during the final conversation check", () =>
+  editFixture(async ({ read, chunk, root, path, result, writes }) => {
+    const { revision } = await read();
+    const next = join(root, "replacement.md");
+    await writeFile(next, "sample");
+    result.onReadChunk = (part) => {
+      result.onHistory = async () => {
+        result.onHistory = undefined;
+        await rename(next, path);
+      };
+      return part;
+    };
+    await assert.rejects(chunk(revision, "wrong file"), { code: "conflict" });
+    assert.equal(writes().length, 0);
+    assert.equal(await readFile(path, "utf8"), "sample");
+  }));
+
+test("a host write finishing after tab replacement does not issue a new owner's edit grant", () =>
+  editFixture(async ({ read, result, chunk, path, agents, grid, writes }) => {
+    const { revision } = await read();
+    result.write = async ({ content }) => {
+      await writeFile(path, content);
+      const owner = agents.pop();
+      await grid.list({ fresh: true });
+      agents.push(owner);
+      await grid.list({ fresh: true });
+      return { ok: true };
+    };
+    await assert.rejects(chunk(revision, "saved"), { code: "conflict" });
+    assert.equal(writes().length, 1);
+    assert.equal(await readFile(path, "utf8"), "saved");
   }));
 
 test("mixed line endings, private files, symlinks and read-only files receive no edit grant", () =>
@@ -1323,7 +1492,11 @@ async function outsideLinks(run) {
     const env = { owner, source: worktree, readonly: false };
     const native = async (_, method, args) => {
       calls.push(method);
-      if (method === "files.readChunk") return workspaceChunk(remote, "id:" + owner.id, args);
+      if (method === "files.readChunk") {
+        const part = await workspaceChunk(remote, "id:" + owner.id, args);
+        env.onChunk?.();
+        return part;
+      }
       if (method === "agentSession.history") return { ok: true, page };
       if (method === "agentSession.item")
         return { item: args.itemId === item.itemId ? item : undefined };
@@ -1517,6 +1690,43 @@ test("a file outside all projects uses the host grant only inside the worker", (
     env.readonly = true;
     assert.equal((await open(outside)).revision, undefined);
     await assert.rejects(save(outside, file.revision), { code: "not_permitted" });
+  }));
+
+test("a removed citation cannot authorize an external save after file inspection", () =>
+  outsideLinks(async ({ open, doc, item, env, save, writes }) => {
+    const { revision } = await open(doc);
+    env.onChunk = () => {
+      item.revision++;
+      item.body.blocks[0].text = "Link removed";
+    };
+    await assert.rejects(save(doc, revision), /file_outside/);
+    assert.deepEqual(writes, []);
+    assert.equal(await readFile(doc, "utf8"), "# First");
+  }));
+
+test("a terminal artifact edit that exceeds 256 KiB after restoring BOM and CRLF never writes", () =>
+  outsideLinks(async ({ open, grid, panel, outside, source, writes }) => {
+    const original = "\uFEFFa\r\n";
+    await writeFile(outside, original);
+    const { revision } = await open(outside);
+    const bytes = Buffer.from("a".repeat(256 * 1024 - 4) + "\n");
+    const nonce = randomUUID();
+    const send = async () => {
+      for (let offset = 0; offset < bytes.length; offset += 36 * 1024) {
+        const part = bytes.subarray(offset, offset + 36 * 1024);
+        await grid.saveFile({
+          ...source(outside),
+          revision,
+          nonce,
+          offset,
+          size: bytes.length,
+          content: part.toString("base64"),
+        }, undefined, panel);
+      }
+    };
+    await assert.rejects(send(), { code: "too_large" });
+    assert.deepEqual(writes, []);
+    assert.equal(await readFile(outside, "utf8"), original);
   }));
 
 test("only a cited path from the same panel, current chat and local host may cross the workspace", () =>

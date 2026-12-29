@@ -394,7 +394,7 @@ test("foreign settings, permission changes and malformed or unsupported choices 
 });
 
 test("send rechecks the workspace, chat, listing, effort, speed and runtime fence", async () => {
-  const { agents, send, host, sends, page, row, read, inventory } = fixture();
+  const { agents, send, host, sends, page, row, read, inventory, grid } = fixture();
   await agents();
   host.disabled = ["claude"];
   await assert.rejects(send(), { code: "not_permitted" });
@@ -425,15 +425,19 @@ test("send rechecks the workspace, chat, listing, effort, speed and runtime fenc
   row.agent = "claude";
   await assert.rejects(send(), { code: "conflict" });
   row.agent = "codex";
+  await assert.rejects(send(choice, { key: current }), { code: "conflict" });
   host.onCall = (method) => {
     if (method === "agentSession.modelCatalog") row.paneKey = pane("replacement");
   };
   await assert.rejects(send(), { code: "conflict" });
   row.paneKey = pane(sessionId);
+  await grid.list({ fresh: true });
+  const restored = (await read()).queue.key;
+  assert.notEqual(restored, current);
   host.onCall = (method) => {
     if (method === "agentSession.modelCatalog") inventory.agents = [];
   };
-  await assert.rejects(send(choice, { key: current }), { code: "not_permitted" });
+  await assert.rejects(send(choice, { key: restored }), { code: "not_permitted" });
   assert.deepEqual(sends, []);
 });
 

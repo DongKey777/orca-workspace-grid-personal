@@ -12,13 +12,13 @@ export function pageHidden() {
   return document.hidden || (document as Document & { webkitVisibilityState?: string }).webkitVisibilityState === "hidden";
 }
 
-function visible(stream: HTMLElement, stage: DOMRect) {
-  if (!stream.isConnected || !stream.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
-  const box = stream.getBoundingClientRect();
+export function visibleInStage(element: HTMLElement, stage: DOMRect) {
+  if (!element.isConnected || !element.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
+  const box = element.getBoundingClientRect();
   const left = Math.max(0, stage.left, box.left), right = Math.min(innerWidth, stage.right, box.right);
   const top = Math.max(0, stage.top, box.top), bottom = Math.min(innerHeight, stage.bottom, box.bottom);
   if (right - left < 1 || bottom - top < 1) return false;
-  const exposed = (x:number, y:number) => stream.contains(document.elementFromPoint(x,y));
+  const exposed = (x:number, y:number) => element.contains(document.elementFromPoint(x,y));
   return exposed((left+right)/2,(top+bottom)/2) ||
     exposed(left+1,top+1) || exposed(right-1,top+1) ||
     exposed(left+1,bottom-1) || exposed(right-1,bottom-1);
@@ -83,7 +83,7 @@ export function visibleWorkspaces(stage: HTMLElement, panes: () => Pane[]) {
         intersections.observe(stream);
         sizes.observe(stream);
       }
-      if (observed.get(stream) && visible(stream, bounds)) chats.push({ id, scope });
+      if (observed.get(stream) && visibleInStage(stream, bounds)) chats.push({ id, scope });
     }
     report(chats, renew);
   }

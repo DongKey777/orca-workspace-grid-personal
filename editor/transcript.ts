@@ -141,26 +141,35 @@ function toolType(name = ""): keyof typeof toolKinds {
   return "tool";
 }
 
-export function toolSummary(items: Entry[], live?: boolean) {
+export function toolSummary(items: Entry[], live?: boolean, retained = 0) {
+  return summarize(items, live, retained, 0);
+}
+
+function summarize(items: Entry[], live: boolean | undefined, retained: number, completedShells: number) {
   let failed = 0,
     interrupted = 0,
     completed = 0;
   const counts = new Map<keyof typeof toolKinds, number>();
-  const lines = items.map((item) => {
+  const lines = [];
+  if (completedShells) counts.set("command", completedShells);
+  for (let i = completedShells; i < items.length; i++) {
+    const item = items[i];
     const kind = toolType(item.name);
     counts.set(kind, 1 + (counts.get(kind) ?? 0));
     const state = statuses.get(item.state ?? "") ?? "미확인";
     if (state === "실패") failed++;
     if (state === "중단") interrupted++;
     if (state === "완료") completed++;
+    // The summary counts the whole group. Only the new lines need previews.
+    if (live && i < retained && i < items.length - 1) continue;
     const name = item.name || "도구";
     const detail = item.detail || item.text || "";
     const preview =
       kind === "command"
         ? commandPreview(detail) || name
         : [name, detail].filter(Boolean).join(" ");
-    return { kind, state, name, detail, preview, output: item.output };
-  });
+    lines.push({ kind, state, name, detail, preview, output: item.output });
+  }
   const active = live ?? lines.some(({ state }) => state === "실행 중" || state === "대기");
   const pieces = Array.from(counts, ([kind, n]) => {
     if (kind === "plan" && n === 1) return active ? "계획 업데이트 중" : "계획을 업데이트했습니다";
@@ -232,20 +241,134 @@ function changedRows(files: ChangeSet, context: HistoryContext | undefined, open
 }
 
 type Disclosure = { scroll?: number[] };
-function renderRun(
-  items: Entry[],
-  live: boolean,
-  expanded: Map<string, Disclosure>,
-  context?: HistoryContext,
-) {
-  const group = element("details", "tool-group");
-  const summary = element("summary");
-  const list = element("div", "tool-log");
-  const { sentence, lines, latest, icon, failed, interrupted, succeeded } = toolSummary(
-    items,
-    live,
+const pendingTool = new WeakMap<HTMLDetailsElement, Entry>();
+// Extra fields (including files, truncation and subagents) use normal rendering.
+const shellFields = new Set([
+  "kind",
+  "name",
+  "itemId",
+  "sequence",
+  "turn",
+  "revision",
+  "state",
+  "detail",
+  "output",
+  "timestamp",
+]);
+
+function shellIds(rows: Entry[], turn: string) {
+  const ids = new Set<string>();
+  let last = -1;
+  for (const row of rows) {
+    if (
+      row.kind !== "tool" ||
+      row.name !== "shell" ||
+      row.turn !== turn ||
+      !row.itemId ||
+      ids.has(row.itemId) ||
+      row.sequence === undefined ||
+      !Number.isSafeInteger(row.sequence) ||
+      row.sequence <= last ||
+      Object.keys(row).some((field) => !shellFields.has(field))
+    )
+      return;
+    ids.add(row.itemId);
+    last = row.sequence;
+  }
+  return ids;
+}
+
+function sameShell(a: Entry, b: Entry) {
+  if (a === b) return true;
+  const keys = Object.keys(a) as (keyof Entry)[];
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key])
   );
-  if (live) group.classList.add("live");
+}
+
+// The history window can advance by several commands between reads. The old
+// last command can also finish, so always draw it again with the new tail.
+export function shellOverlap(before: Entry[], after: Entry[], firstInWindow: boolean) {
+  const turn = after[0]?.turn;
+  if (!turn || before.length < 2 || before[0].turn !== turn) return;
+  const drop = before.findIndex((row) => row.itemId === after[0].itemId);
+  const overlap = before.length - drop;
+  if (drop < 0 || (drop > 0 && !firstInWindow) || overlap < 2 || overlap >= after.length) return;
+  const incoming = shellIds(after, turn);
+  if (!incoming || !shellIds(before, turn)) return;
+  for (let i = 0; i < drop; i++) if (incoming.has(before[i].itemId!)) return;
+  const keep = overlap - 1;
+  for (let i = 0; i < keep; i++) if (!sameShell(before[drop + i], after[i])) return;
+  const last = before[before.length - 1];
+  if (
+    last.itemId !== after[keep].itemId ||
+    last.sequence !== after[keep].sequence ||
+    last.detail !== after[keep].detail
+  )
+    return;
+  return { drop, keep };
+}
+
+function closedRun(
+  prior: Item,
+  items: Entry[],
+  firstInWindow: boolean,
+  expanded: Map<string, Disclosure>,
+  staged = false,
+) {
+  const { node: group, source } = prior;
+  if (!(group instanceof HTMLDetailsElement) || group.open || group.hidden) return;
+  const summary = group.firstElementChild;
+  const list = group.lastElementChild;
+  if (
+    summary?.localName !== "summary" ||
+    !list?.classList.contains("tool-log") ||
+    list.childElementCount !== source.length
+  )
+    return;
+  const checked = staged && prior.signature === null &&
+    checkedSplice(list, source, items, firstInWindow);
+  const overlap = checked || shellOverlap(source, items, firstInWindow);
+  if (!overlap || (expanded.size && items.some((row) => expanded.has(row.itemId!)))) return;
+  // A closed group can contain previously opened details with their own
+  // selection or scroll position. Leave those to the normal disclosure path.
+  let line = list.firstElementChild;
+  for (const row of checked ? [] : source) {
+    if (
+      !(line instanceof HTMLDetailsElement) ||
+      line.open ||
+      line.getAttribute("data-tool-id") !== row.itemId ||
+      line.getAttribute("data-item-id") !== row.itemId
+    )
+      return;
+    const pending = pendingTool.get(line);
+    if (!pending || !sameShell(pending, row)) return;
+    line = line.nextElementSibling;
+  }
+  return { ...overlap, group, summary, list };
+}
+
+function runSummary(view: ReturnType<typeof toolSummary>, prior?: Element) {
+  const { sentence, latest, icon, failed, interrupted, succeeded } = view;
+  if (prior && icon === "command" && latest && !failed && !interrupted && !succeeded) {
+    const symbol = prior.firstElementChild;
+    const title = symbol?.nextElementSibling;
+    const label = title?.nextElementSibling;
+    if (
+      prior.childNodes.length === 3 &&
+      symbol?.localName === "svg" &&
+      symbol.firstElementChild?.getAttribute("d") === toolKinds.command[3] &&
+      title instanceof HTMLSpanElement && title.className === "tool-title" && !title.childElementCount &&
+      label instanceof HTMLSpanElement && label.className === "tool-latest" && !label.childElementCount
+    ) {
+      if (title.textContent !== sentence) title.textContent = sentence;
+      if (label.textContent !== latest) label.textContent = latest;
+      if (label.title !== latest) label.title = latest;
+      return prior;
+    }
+  }
+  const summary = element("summary");
   summary.setAttribute("aria-live", "polite");
   summary.append(glyph(toolKinds[icon][3]), element("span", "tool-title", sentence));
   const marks = [failed && failed + " 실패", interrupted && interrupted + " 중단됨"].filter(
@@ -262,7 +385,30 @@ function renderRun(
     label.title = latest;
     summary.append(label);
   }
-  for (const [index, { kind, state, name, detail, preview, output }] of lines.entries()) {
+  return summary;
+}
+
+function renderRun(
+  items: Entry[],
+  live: boolean,
+  expanded: Map<string, Disclosure>,
+  context?: HistoryContext,
+  reuse?: ReturnType<typeof closedRun>,
+) {
+  const group = reuse?.group ?? element("details", "tool-group");
+  const list = reuse ? document.createDocumentFragment() : element("div", "tool-log");
+  const retained = reuse?.keep ?? 0;
+  const view = summarize(
+    items,
+    live,
+    retained,
+    reuse && "checked" in reuse ? retained : 0,
+  );
+  const { lines } = view;
+  const summary = runSummary(view, live ? reuse?.summary : undefined);
+  if (live && !reuse) group.classList.add("live");
+  for (let index = retained; index < items.length; index++) {
+    const { kind, state, name, detail, preview, output } = lines[index - retained];
     const id = items[index].itemId;
     const previous = id ? expanded.get(id) : undefined;
     if (previous) group.open = true;
@@ -286,10 +432,12 @@ function renderRun(
       const line = element("details", "tool-entry");
       if (id) line.dataset.toolId = line.dataset.itemId = id;
       line.append(head);
+      pendingTool.set(line, items[index]);
       const showDetails = () => {
-        const path = items[index].file;
-        if (path) line.append(fileRow(path));
-        line.append(...toolDetail(items[index], context));
+        const current = pendingTool.get(line)!;
+        pendingTool.delete(line);
+        if (current.file) line.append(fileRow(current.file));
+        line.append(...toolDetail(current, context));
       };
       const scroll = previous?.scroll;
       if (scroll) {
@@ -308,7 +456,13 @@ function renderRun(
       list.append(head);
     }
   }
-  group.append(summary, list);
+  if (reuse) {
+    // Keep the summary itself focused and leave searchable line nodes in place.
+    if (summary !== reuse.summary) reuse.summary.replaceChildren(...Array.from(summary.childNodes));
+    for (let i = 0; i < reuse.drop; i++) reuse.list.firstElementChild!.remove();
+    reuse.list.lastElementChild!.remove();
+    reuse.list.append(list);
+  } else group.append(summary, list);
   return group;
 }
 
@@ -531,11 +685,80 @@ function messageContent(entry: Entry, mode: Controls, onReply?: ReplyTo, context
   return row;
 }
 
-type Item = { node: HTMLElement; signature?: string; source: Entry[]; messageKey?: string };
-const mounted = new WeakMap<HTMLElement, Item[]>();
-const sessions = new WeakMap<HTMLElement, string | undefined>();
+type Item = { node: HTMLElement; signature?: string | null; source: Entry[]; messageKey?: string };
+type Mounted = {
+  rows: Item[];
+  liveRun?: { item: Item; prefix: Entry[]; unreadFrom?: number; reply: boolean };
+  id?: string;
+  scope?: string;
+  ownerToken?: string;
+};
+const mounted = new WeakMap<HTMLElement, Mounted>();
+
+// The normal closedRun check establishes that each row is still pending.
+// A disclosure, edit, removal or reorder invalidates that result immediately.
+const checkedLists = new WeakMap<Element, { rows: Entry[]; watch: MutationObserver }>();
+
+function rememberList(list: Element, rows: Entry[], from: number) {
+  const saved = checkedLists.get(list);
+  for (let i = from; i < rows.length; i++) {
+    if (!rows[i].detail || rows[i].state !== (i === rows.length - 1 ? "running" : "completed")) {
+      saved?.watch.disconnect();
+      checkedLists.delete(list);
+      return;
+    }
+  }
+  if (saved) {
+    saved.rows = rows;
+    saved.watch.takeRecords();
+    return;
+  }
+  const watch = new MutationObserver(() => {
+    checkedLists.delete(list);
+    watch.disconnect();
+  });
+  watch.observe(list, { subtree: true, childList: true, attributes: true, characterData: true });
+  checkedLists.set(list, { rows, watch });
+}
+
+// applyShellRun already checked identifiers, revisions, order and the new
+// shell rows. The retained entries must be the very same immutable objects.
+function checkedSplice(list: Element, before: Entry[], after: Entry[], first: boolean) {
+  const saved = checkedLists.get(list);
+  if (saved?.rows !== before || saved.watch.takeRecords().length) return;
+  const drop = before.indexOf(after[0]);
+  const keep = before.length - drop - 1;
+  if (drop < 0 || (drop && !first) || keep < 1 || keep + 1 >= after.length) return;
+  for (let i = 0; i < keep; i++) if (before[i + drop] !== after[i]) return;
+  const tip = before[before.length - 1];
+  if (tip.itemId !== after[keep].itemId || tip.sequence !== after[keep].sequence ||
+      tip.detail !== after[keep].detail) return;
+  return { drop, keep, checked: true };
+}
+
+function appendTool(container: HTMLElement, before: Entry, after: Entry): boolean {
+  const item = mounted.get(container)?.rows.find((row) => row.source.includes(before));
+  if (!item || item.node.parentElement !== container || item.node.hidden) return false;
+  const index = item.source.indexOf(before);
+  const line = item.node.querySelectorAll<HTMLDetailsElement>(
+    ".tool-group:not(.embedded) > .tool-log > *",
+  )[index];
+  if (!line || line.dataset.toolId !== before.itemId || !before.output || !after.output) return false;
+  if (pendingTool.has(line)) {
+    pendingTool.set(line, after);
+  } else {
+    const pre = line.querySelector(".tool-detail-body > pre.tool-detail:last-of-type");
+    const text = pre?.firstChild;
+    if (!(text instanceof Text) || text.data !== before.output) return false;
+    text.appendData(after.output.slice(before.output.length));
+  }
+  item.source[index] = after;
+  item.signature = undefined;
+  return true;
+}
 
 export function appendTranscript(container: HTMLElement, before: Entry, after: Entry): boolean {
+  if (before.kind === "tool") return appendTool(container, before, after);
   if (
     !before.itemId ||
     before.kind !== "message" ||
@@ -558,7 +781,7 @@ export function appendTranscript(container: HTMLElement, before: Entry, after: E
     keys.some((key) => key !== "text" && before[key] !== after[key])
   )
     return false;
-  const item = mounted.get(container)?.find((row) => row.messageKey && row.source[0] === before);
+  const item = mounted.get(container)?.rows.find((row) => row.messageKey && row.source[0] === before);
   if (!item || item.node.parentElement !== container || item.node.hidden) return false;
   const body = item.node.querySelector<HTMLElement>(":scope > .prose");
   if (!body) return false;
@@ -603,8 +826,10 @@ export function renderTranscript(
   options: {
     state: string;
     observer?: ResizeObserver;
+    stagedRun?: boolean;
     activeTurn?: string;
     context?: HistoryContext;
+    ownerToken?: string;
     onReply?: ReplyTo;
     truncated: boolean;
     older?: boolean;
@@ -613,11 +838,48 @@ export function renderTranscript(
     activity?: string;
   },
 ): void {
-  const { context } = options;
+  const { context, ownerToken } = options;
   setMarkdownContext(container, context);
-  const same = sessions.get(container) === context?.scope;
-  sessions.set(container, context?.scope);
-  const previous = same ? (mounted.get(container) ?? []) : [];
+  const prior = mounted.get(container);
+  const sameChat = prior?.id === context?.id && prior?.scope === context?.scope;
+  const same = sameChat && prior?.ownerToken === ownerToken;
+  const previous = same && prior ? prior.rows : [];
+  // A change of agent can keep the conversation. Preserve disclosure intent
+  // only for a matching command, never the old DOM, output or event handlers.
+  const revalidated =
+    sameChat && !same && context?.id && context.scope && prior?.ownerToken && ownerToken
+      ? new Map(entries.map((row) => [row.itemId, row]))
+      : undefined;
+  const previousRun = same && context?.id && context.scope && ownerToken ? prior?.liveRun : undefined;
+  const oldRun = previousRun?.item;
+  const expanded = new Map<string, Disclosure>();
+  // Only stageRun has verified a pure transition. A new divider or a change
+  // before the group can move controls and requires the normal layout pass.
+  if (
+    options.stagedRun && previousRun && oldRun &&
+    options.state === "working" && options.activeTurn &&
+    oldRun.source[0]?.turn === options.activeTurn &&
+    previousRun.unreadFrom === options.unreadFrom &&
+    previousRun.reply === !!options.onReply &&
+    (previous[0]?.signature === "limit") === (!options.older && options.truncated) &&
+    previous.length === container.childElementCount &&
+    previous.every((row, i) => row.node === container.children[i]) &&
+    previousRun.prefix.every((row, i) => row === entries[i])
+  ) {
+    const start = previousRun.prefix.length;
+    // The cell replaces entries in place before appendTool looks up the previous row.
+    const run = entries.slice(start);
+    const reuse = closedRun(oldRun, run, start === 0, expanded, true);
+    if (reuse) {
+      renderRun(run, true, expanded, context, reuse);
+      rememberList(reuse.list, run, "checked" in reuse ? reuse.keep : 0);
+      oldRun.source = run;
+      // Only a full read needs the serialized cache key.
+      oldRun.signature = null;
+      return refreshElapsed(container);
+    }
+  }
+  let liveRun: Mounted["liveRun"];
   const openedAgents = new Set(
     same
       ? [...container.querySelectorAll<HTMLElement>(".agent-log[open]")].map((x) => x.dataset.agent)
@@ -633,18 +895,27 @@ export function renderTranscript(
       : [],
   );
   const cache = new Map<string, HTMLElement[]>();
-  const expanded = new Map<string, Disclosure>();
-  for (const item of previous) {
+  const messages = new Map<string, { item: Item; available: HTMLElement[] }>();
+  for (const item of revalidated ? prior!.rows : previous) {
     const { node, source } = item;
     if (node.parentElement !== container) continue;
-    const signature = item.signature ?? item.messageKey + JSON.stringify(source[0]);
     if (node.matches("details[open], .reply:has(> .tool-group[open])")) {
       // The first entry can slide out of the history window while the group is open.
       const lines = node.querySelectorAll<HTMLDetailsElement>(
         ".tool-group:not(.embedded) > .tool-log > *",
       );
-      source.forEach(({ itemId }, n) => {
+      source.forEach((row, n) => {
+        const { itemId } = row;
         if (!itemId) return;
+        if (revalidated) {
+          const fresh = revalidated.get(itemId);
+          if (
+            !fresh || row.kind !== "tool" || fresh.kind !== "tool" ||
+            row.name !== "shell" || fresh.name !== "shell" || !row.detail ||
+            row.detail !== fresh.detail || row.turn !== fresh.turn ||
+            row.sequence !== fresh.sequence || row.agentKey || fresh.agentKey
+          ) return;
+        }
         const child = lines[n];
         const scroll = child?.open
           ? Array.from(child.querySelectorAll("pre"), (block) => block.scrollTop)
@@ -652,9 +923,16 @@ export function renderTranscript(
         expanded.set(itemId, { scroll });
       });
     }
+    if (!same) continue;
+    const signature = item.signature === null
+      ? "live" + JSON.stringify(source)
+      : item.signature ?? (item.messageKey && item.messageKey + JSON.stringify(source[0]));
+    if (!signature) continue;
     const list = cache.get(signature) ?? [];
     list.push(node);
     cache.set(signature, list);
+    if (item.messageKey && source[0].itemId)
+      messages.set(source[0].itemId, { item, available: list });
   }
   const rows: Item[] = [];
   function add(signature: string, create: () => HTMLElement, source: Entry[] = []) {
@@ -789,13 +1067,17 @@ export function renderTranscript(
         (live ? "live" : "settled") +
         JSON.stringify(run) +
         (lead ? modeKey(index) + JSON.stringify(entry) : "");
-      const images = [
-        ...new Map(run.flatMap((e) => e.images ?? []).map((ref) => [ref.key, ref])).values(),
-      ];
+      const images = run.some((e) => e.images?.length)
+        ? [...new Map(run.flatMap((e) => e.images ?? []).map((ref) => [ref.key, ref])).values()]
+        : [];
       add(
         signature,
         () => {
-          const group = renderRun(run, live, expanded, context);
+          const reuse =
+            live && !lead && !fold && oldRun?.node.parentElement === container
+              ? closedRun(oldRun, run, index === 0, expanded)
+              : undefined;
+          const group = renderRun(run, live, expanded, context, reuse);
           if (!entry.itemId) {
             const old = previous[rows.length]?.node;
             if (
@@ -813,6 +1095,14 @@ export function renderTranscript(
         },
         run,
       );
+      if (live && !lead && !fold) {
+        liveRun = {
+          item: rows[rows.length - 1],
+          prefix: entries.slice(0, index),
+          unreadFrom: options.unreadFrom,
+          reply: !!options.onReply,
+        };
+      }
       if (!lead && images.length)
         add("images:" + JSON.stringify(images), () => imageStrip(images, "tool"));
     } else if (entry.kind !== "subagent") {
@@ -827,6 +1117,18 @@ export function renderTranscript(
       add(
         messageKey + JSON.stringify(entry),
         () => {
+          // Keep the selected text and the code scroll position when a full read
+          // recovers an append, even if an unread divider moved the row.
+          const prior = !fold && entry.itemId && messages.get(entry.itemId);
+          if (
+            prior &&
+            prior.item.messageKey === messageKey &&
+            prior.available[0] === prior.item.node &&
+            appendTranscript(container, prior.item.source[0], entry)
+          ) {
+            prior.available.shift();
+            return prior.item.node;
+          }
           const message = renderMessage(entry, controls[index], options.onReply, context);
           if (message instanceof HTMLDetailsElement && entry.itemId && expanded.has(entry.itemId))
             message.open = true;
@@ -845,7 +1147,8 @@ export function renderTranscript(
         ?.classList.toggle("hover-strip", controls[index] === "hover");
     for (let n = start; n < rows.length; n++) {
       const node = rows[n].node;
-      node.hidden = !!details && details.button.getAttribute("aria-expanded") !== "true";
+      const hidden = !!details && details.button.getAttribute("aria-expanded") !== "true";
+      if (node.hidden !== hidden) node.hidden = hidden;
       details?.children.push(node);
     }
     for (let n = index; n < i; n++) {
@@ -883,7 +1186,7 @@ export function renderTranscript(
   } else if (!entries.length && !options.truncated) {
     add("empty", () => element("div", "notice history-note", "아직 대화가 없습니다."));
   }
-  mounted.set(container, rows);
+  mounted.set(container, { rows, liveRun, id: context?.id, scope: context?.scope, ownerToken });
   // Reuse untouched nodes to keep text selections, expanded tools and copied snippets intact.
   if (
     rows.length === container.childElementCount &&
@@ -924,7 +1227,7 @@ export const transcriptCss =
   color:var(--text);background:var(--paper);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;
 }
 .transcript > *{margin:0;min-width:0}
-.transcript > *+*{margin-top:calc(var(--step)*4)}
+.transcript > :where(:not(:first-child)){margin-top:calc(var(--step)*4)}
 .transcript > :is(.turn-elapsed,.turn-status)+:is(.tool-group,.thought),.transcript > .continues:not([hidden])+:is(.reply,.tool-group,.thought){margin-top:calc(var(--step)*2)}
 .transcript :is(.prompt,.reply){position:relative}
 .transcript .reply{display:flow-root;line-height:1.625}
@@ -938,6 +1241,7 @@ export const transcriptCss =
 .transcript .prose{line-height:var(--chat-prose-line-height,var(--chat-line))}
 .transcript :is(.prose,.request-body) :is(p,blockquote,li){white-space:normal}
 .transcript :is(.prose,.request-body) p.plain-block{white-space:pre-wrap}
+.transcript p.plain-block[data-wrapped]>span{display:inline-block;width:100%;vertical-align:top}
 .transcript :is(p,ul,ol){margin:calc(var(--step)*2.5) 0}
 .transcript :is(h1,h2,h3,h4,h5,h6){font-weight:600;line-height:inherit;font-size:inherit;margin:calc(var(--step)*3) 0 var(--step)}
 .transcript :is(h1,h2,h3){line-height:1.25;margin-bottom:calc(var(--step)*2)}
@@ -1043,12 +1347,28 @@ export const transcriptCss =
 .transcript .turn-status[aria-expanded=true] svg{transform:rotate(90deg)}
 .transcript .working-spinner{display:inline-flex;flex:none;color:var(--quiet)}
 .transcript .working-spinner svg:first-child{display:none}
-@keyframes grid-chat-pulse{0%,100%{opacity:1}50%{opacity:.5}}
+@keyframes grid-request-pulse{0%,100%{opacity:1}50%{opacity:.5}}
+@keyframes grid-chat-pulse{
+  0%,97.9165%,100%{opacity:1}
+  2.0835%,93.75%{opacity:.993}
+  6.25%,89.5835%{opacity:.97}
+  10.4165%,85.4165%{opacity:.932}
+  14.5835%,81.25%{opacity:.881}
+  18.75%,77.0835%{opacity:.818}
+  22.9165%,72.9165%{opacity:.75}
+  27.0835%,68.75%{opacity:.682}
+  31.25%,64.5835%{opacity:.619}
+  35.4165%,60.4165%{opacity:.568}
+  39.5835%,56.25%{opacity:.53}
+  43.75%,52.0835%{opacity:.507}
+  47.9165%{opacity:.5}
+}
 @keyframes grid-chat-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:no-preference){
   .transcript .working-spinner svg:first-child{display:block}
   .transcript .working-spinner svg:last-child{display:none}
-  .transcript .live .tool-title,.transcript .request-label.live{animation:grid-chat-pulse 2s cubic-bezier(.4,0,.6,1) infinite}
+  .transcript .live .tool-title{animation:grid-chat-pulse 2s steps(1,end) infinite}
+  .transcript .request-label.live{animation:grid-request-pulse 2s cubic-bezier(.4,0,.6,1) infinite}
   .transcript .working-spinner{animation:grid-chat-spin 1s steps(12) infinite}
 }
 `;

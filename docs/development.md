@@ -43,15 +43,19 @@ node tools/image-recovery.test.cjs
 node tools/file-preview.test.cjs
 node tools/composer-input.test.cjs
 node tools/transcript.test.cjs
+node tools/tool-reuse.test.cjs
+node tools/shell-window.test.cjs
 node tools/visual.test.cjs
 node tools/rail.test.cjs
 node tools/visible-workspaces.test.cjs
 node tools/plus.test.cjs
 node tools/tabs.test.cjs
 node tools/shortcuts.test.cjs
+node tools/ime-boundaries.test.cjs
 node tools/arrangement.test.cjs
 node tools/motion.test.cjs
 node tools/session-tree.test.cjs
+node tools/creation.test.cjs
 node tools/session-order.test.cjs
 node tools/session-indicator.test.cjs
 node tools/ui-smoke.cjs
@@ -60,6 +64,10 @@ node tools/ui-smoke.cjs
 `tools/tabs.test.cjs`는 초안과 전송 상태, 탭 이동과 복원, 창 사이의 동기화를 확인합니다. 탭을 키보드로 전환한 뒤에는 캐시에서 빠진 채팅의 입력창이 메모리에서 해제되는지도 검사합니다. `tools/shortcuts.test.cjs`는 한글 조합을 모사해 마지막 글자가 원래 채팅에 남는지 확인합니다.
 
 이미 Chromium이 설치돼 있다면 `CHROME_PATH`에 실행 파일을 지정할 수 있습니다. 실제 Orca에서 확인할 때는 빈 테스트 프로필과 테스트용 세션을 사용하세요. 프로젝트별로 같은 이름의 파일을 만들고 각 칸에서 올바른 파일과 줄이 열리는지, Grid로 돌아온 뒤 배치가 유지되는지 확인하세요.
+
+`tools/ime-boundaries.test.cjs`는 Chrome의 조합 입력을 사용해 일시적인 목록 누락, 대화 교체, 문서 재통지와 권한 변경을 검사합니다. `tools/ui-smoke.cjs`는 첫 키, 전송 응답과 검색창 포커스, 질문 갱신 및 전송 중 복구를 검사합니다. macOS의 실제 한글 입력기 전환은 별도로 확인해야 합니다.
+
+`tools/tool-reuse.test.cjs`는 최근 100행의 경계가 이동할 때 명령 표시, 검색, 펼침 상태와 소유자 변경을 확인합니다. `tools/shell-window.test.cjs`는 패키지의 편집기에서 이전 기록을 요청할 때 새 경계에 맞는 커서를 받고, 조회가 거절되면 다시 시도할 수 있는지 검사합니다.
 
 ## 응답 속도 비교
 
@@ -73,7 +81,9 @@ GRID_RESULTS=test-results/mixed GRID_COUNTS=1,2,6 node tools/browser/benchmark.c
 
 각 창 구성에서 두 빌드의 실행 순서를 매번 바꿔 5회씩 측정합니다. 모의 세션 108개 중 각 칸에 97개 기록을 불러오고, 답변을 18번 갱신한 뒤 한글 입력과 세션 전환을 확인합니다. 사용자 계정이나 실제 대화는 사용하지 않습니다.
 
-긴 대화에서는 마지막 몇 턴이 먼저 그려집니다. `tools/motion.test.cjs`는 위로 스크롤할 때 읽던 위치가 유지되는지, 검색에서 첫 답변도 찾을 수 있는지 확인합니다. 8분할에서는 본문과 초안 요청 순서, 가려진 탭의 구독 해제와 복귀 후 갱신, 동작 줄이기 설정도 검사합니다.
+긴 대화에서는 마지막 몇 턴이 먼저 그려집니다. `tools/motion.test.cjs`는 위로 스크롤할 때 읽던 위치가 유지되는지, 검색에서 첫 답변도 찾을 수 있는지 확인합니다. 읽지 않은 메시지가 있는 칸의 링크를 누르는 중에 출력이 늘어도 클릭과 드래그 취소가 구별돼야 합니다. 8분할에서는 본문과 초안 요청 순서, 가려진 탭의 구독 해제와 복귀 후 갱신, 동작 줄이기 설정도 검사합니다. 탭 복귀 시 표시 요청의 응답을 지연시키거나 중단해 이력 조회가 재개되는지도 확인합니다.
+
+한 줄이 10,000자를 넘는 등 Markdown 표시 한도를 넘어선 답변은 일반 텍스트로 이어집니다. `tools/transcript.test.cjs`는 이 경계에서 선택한 글과 원문이 유지되는지 검사합니다. `tools/tool-reuse.test.cjs`는 브라우저가 이미 줄바꿈한 부분을 재사용할 때도 경계를 넘는 검색과 복사, 너비와 글자 크기 변경, 양방향 문자 추가를 확인합니다.
 
 `runs.json`의 시간 단위는 밀리초입니다. `first.ready`는 모든 칸에 마지막 메시지가 보이고 입력할 수 있을 때까지 걸린 시간입니다. 모델 버튼까지 준비되는 시간을 비교하려면 각 실행의 `readyButtons.extra`를 더하세요. `streamSync`는 한 번의 동시 갱신을 처리한 시간의 중앙값이고, `stream.TaskDuration`은 측정 구간 전체에서 브라우저 메인 스레드가 작업한 시간입니다. 네트워크나 모델의 응답 대기 시간은 포함하지 않습니다.
 
@@ -97,11 +107,10 @@ GRID_RESULTS=test-results/resize GRID_COUNTS=3,8 GRID_SAMPLES=9 GRID_INTERACTION
 
 `worker/stream-delivery.test.mjs`는 모의 시계로 게시 간격과 마지막 알림을 검사합니다. `worker/live-append.test.mjs`는 새 내용이 없는 이벤트가 답변을 끊는지 확인합니다. `tools/ui-smoke.cjs`의 `inFlightAppends`는 기록 조회를 86ms 늦추고 그사이에 도착한 글자가 누락되거나 두 번 표시되는지 확인합니다.
 
-## 설치용 압축 파일
+## 배포 전 소스 검사
 
-```sh
-python3 -B tools/release.py
-(cd dist && shasum -a 256 -c *.zip.sha256)
-```
+Personal은 [GitHub 직접 설치](guide.md#github에서-설치하기)로 배포합니다. Orca는 Git 트리에서 플러그인을 읽습니다. `.gitattributes`는 소스 압축본에서 설치에 필요한 `orca-plugin.json`을 제외합니다. 릴리스에 별도 설치 파일을 첨부하지 않습니다.
 
-도구가 Git 인덱스와 작업 파일에서 개인 경로, 인증 정보로 보이는 문자열, 심볼릭 링크를 검사합니다. 검사만으로 모든 민감한 정보를 찾을 수는 없습니다. 공개 전에 실제 변경 사항과 이미지도 직접 검토하세요. 압축 파일에는 편집기와 워커, 테스트, 문서, 라이선스를 담습니다. 검증 도구와 빌드에 사용한 원본 코드는 저장소에서 확인할 수 있습니다.
+새 버전을 배포할 때 `orca-plugin.json`의 버전을 먼저 올리고, 예정한 태그로 `python3 -B tools/release.py --check --tag vX.Y.Z`를 실행하세요. `vX.Y.Z`는 실제 태그로 바꾸세요. 이 명령은 태그를 만들지 않습니다. 버전과 기본 배치, 실행 파일, 라이선스 고지를 확인한 뒤 배포할 변경이 모두 들어간 커밋에 태그를 붙이세요. Grid는 공개된 정식 태그를 보고 업데이트를 알리므로 릴리스 설명을 게시하기 전에도 알림이 뜰 수 있습니다.
+
+도구가 Git 인덱스와 작업 파일에서 개인 경로, 인증 정보로 보이는 문자열, 심볼릭 링크를 검사합니다. 검사만으로 모든 민감한 정보를 찾을 수는 없습니다. 공개 전에 실제 변경 사항과 이미지도 직접 검토하세요.

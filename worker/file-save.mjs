@@ -1,5 +1,5 @@
 import { isUtf8 } from "node:buffer";
-import { readChatSide } from "./file-open.mjs";
+import { maxArtifactBytes, readChatSide } from "./file-open.mjs";
 import { contents, maxBytes } from "./side-file.mjs";
 
 const chunkBytes = 36 * 1024;
@@ -21,7 +21,7 @@ export function diskSignature(text) {
   return [a >>> 0, b >>> 0, text.length].map((n) => n.toString(16)).join("-");
 }
 
-function encodeEdit(bytes, disk, preview) {
+function encodeEdit(bytes, disk, preview, limit) {
   if (!isUtf8(bytes)) fail("invalid_params");
   const text = bytes.toString("utf8");
   if (text.includes("\r") || text.startsWith("\uFEFF")) fail("invalid_params");
@@ -29,7 +29,7 @@ function encodeEdit(bytes, disk, preview) {
     (disk.startsWith("\uFEFF") ? "\uFEFF" : "") +
     (disk.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text);
   const encoded = Buffer.from(content);
-  if (encoded.length > maxBytes) fail("too_large");
+  if (encoded.length > limit) fail("too_large");
   const next = contents(encoded);
   if (next.kind !== "text") fail("not_permitted");
   if (Buffer.byteLength(JSON.stringify({ ...preview, text: next.text })) >= 850000)
@@ -85,6 +85,7 @@ export function createFileSaves(targetFor, native, cli, changes) {
     let state = partial.get(key);
     if (!state) {
       if (offset !== 0) fail("conflict");
+      if (bytes.length === size) return bytes;
       if (partial.size >= 16) fail("rate_limited");
       state = { identity, received: 0, bytes: Buffer.alloc(size) };
     }
@@ -110,45 +111,38 @@ export function createFileSaves(targetFor, native, cli, changes) {
         if (error.message === "file_missing") fail("conflict");
         throw error;
       });
-    const { preview, disk, selector, runtimeId, artifact } = await inspect();
+    const { preview, disk, selector, runtimeId, artifact, ownerToken, authorized } = await inspect();
     if (!preview.revision) fail("not_permitted");
     if (input.revision !== preview.revision || writing.has(preview.path)) fail("conflict");
-    const content = encodeEdit(bytes, disk, preview);
+    const content = encodeEdit(bytes, disk, preview, artifact ? maxArtifactBytes : maxBytes);
     if (signal?.aborted) fail("cancelled");
     writing.add(preview.path);
     try {
       // Never fall back to an unconditional write, even on an older host.
-      const result = artifact
-        ? await native(
-            runtimeId,
-            "files.writeTerminalArtifact",
-            {
-              worktree: selector,
-              grantId: artifact.grantId,
-              absolutePath: preview.path,
-              content,
+      const method = artifact ? "files.writeTerminalArtifact" : "files.writeIfUnchanged";
+      const params = artifact
+        ? { worktree: selector, grantId: artifact.grantId, absolutePath: preview.path, content }
+        : {
+            worktree: selector,
+            relativePath: preview.relative,
+            content,
+            expectedExecutionHostId: "local",
+            diskPrecondition: {
+              expectedSignature: diskSignature(disk),
+              requireLosslessUtf8: true,
             },
-            signal,
-          )
-        : await native(
-            runtimeId,
-            "files.writeIfUnchanged",
-            {
-              worktree: selector,
-              relativePath: preview.relative,
-              content,
-              expectedExecutionHostId: "local",
-              diskPrecondition: {
-                expectedSignature: diskSignature(disk),
-                requireLosslessUtf8: true,
-              },
-            },
-            signal,
-          );
+          };
+      const result = await authorized(() => native(runtimeId, method, params, signal));
       if (result?.diskConflict) fail("conflict");
       if (result?.ok !== true) fail("action_failed");
       const after = await inspect();
-      if (after.disk !== content || after.preview.path !== preview.path || !after.preview.revision)
+      if (
+        after.disk !== content ||
+        after.preview.path !== preview.path ||
+        after.selector !== selector ||
+        after.ownerToken !== ownerToken ||
+        !after.preview.revision
+      )
         fail("conflict");
       return {
         received: bytes.length,

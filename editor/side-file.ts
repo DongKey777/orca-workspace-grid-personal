@@ -18,6 +18,19 @@ export type FileSource =
 export type FileOpenHint = { previewMarkdown?: true };
 export type FollowFile = (child: FileSource, hint?: FileOpenHint) => void;
 
+// Resolve the same path through a different chat or message and the grant can change.
+export function sameFileSource(a: FileSource, b: FileSource) {
+  if ("key" in a || "key" in b)
+    return "key" in a && "key" in b && a.key === b.key && a.name === b.name;
+  return (
+    a.id === b.id &&
+    a.scope === b.scope &&
+    a.href === b.href &&
+    a.fromChange === b.fromChange &&
+    a.fromMessage === b.fromMessage
+  );
+}
+
 export type SideFile = {
   path: string;
   relative: string;
@@ -29,13 +42,18 @@ export type SideFile = {
   | { kind: "unsupported"; reason: "private" | "large" | "binary"; pdf?: boolean }
 );
 
-export async function loadSideFile(source: FileSource): Promise<SideFile> {
+export async function loadSideFile(source: FileSource, signal?: AbortSignal): Promise<SideFile> {
+  const read = <T>(request: () => Promise<T>) =>
+    readWithRetry(() => {
+      signal?.throwIfAborted();
+      return request();
+    });
   if ("key" in source) {
     const kind = nativeChatAttachmentPreviewKind(source.name);
     if (kind === "text" || kind === "csv") {
       try {
-        const { text } = await readWithRetry(() =>
-          orca.plugin.request("grid.preview", { key: source.key }),
+        const { text } = await read(() =>
+          orca.plugin.request("grid.preview", { key: source.key }, { signal }),
         );
         return { kind: "text", path: source.name, relative: source.name, text };
       } catch (error) {
@@ -43,14 +61,18 @@ export async function loadSideFile(source: FileSource): Promise<SideFile> {
           throw error;
       }
     }
-    const page = await readWithRetry(() =>
-      orca.plugin.request("grid.attachmentAction", { key: source.key, destination: "side" }),
+    const page = await read(() =>
+      orca.plugin.request(
+        "grid.attachmentAction",
+        { key: source.key, destination: "side" },
+        { signal },
+      ),
     );
     if (!("kind" in page)) throw Error("unavailable");
     return page;
   }
-  const page = await readWithRetry(() =>
-    orca.plugin.request("grid.openFile", { ...source, destination: "side" }),
+  const page = await read(() =>
+    orca.plugin.request("grid.openFile", { ...source, destination: "side" }, { signal }),
   );
   if (!("kind" in page)) throw Error("unavailable");
   return page;
@@ -327,7 +349,7 @@ export async function loadFileMedia(source: FileSource, mime: string, signal?: A
   try {
     do {
       signal?.throwIfAborted();
-      await requestSlot();
+      await requestSlot(() => !signal?.aborted);
       signal?.throwIfAborted();
       const chunk = await orca.plugin.request(
         "grid.fileMedia",

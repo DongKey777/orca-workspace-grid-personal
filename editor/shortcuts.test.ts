@@ -5,6 +5,7 @@ import {
   type Action,
   ariaKeys,
   gridKeysHeld,
+  hintKey,
   keyText,
   matchShortcut,
   sheetGroups,
@@ -35,12 +36,14 @@ const actions = Object.keys(shortcuts) as Action[];
 test("every key does the action of the approved table", () => {
   const expected: [string, Action][] = [
     ["⌘⌥KeyN", "new-tab"],
+    ["⌘⌥KeyO", "add-pane"],
+    ["⌘⌥KeyU", "balance"],
+    ["⌘⌥KeyY", "one-row"],
     ["⌘⌥Comma", "previous-tab"],
     ["⌘⌥Period", "next-tab"],
     ["⌘⌥Minus", "remove-tab"],
     ["⌘⌥NumpadSubtract", "remove-tab"],
-    ["⌘⌥⇧Minus", "remove-pane"],
-    ["⌘⌥⇧NumpadSubtract", "remove-pane"],
+    ["⌘⌥KeyJ", "remove-pane"],
     ["⌘⌥KeyZ", "restore"],
     ["⌘⌥KeyK", "change-session"],
     ["⌘⌥KeyS", "split-right"],
@@ -56,7 +59,7 @@ test("every key does the action of the approved table", () => {
   for (const row of ["Digit", "Numpad"]) {
     for (let pane = 1; pane <= MAX_PANES; pane++)
       assert.deepEqual(press("⌘⌥" + row + pane), { action: "go-pane", repeat: false });
-    for (const other of [0, 9]) assert.equal(press("⌘⌥" + row + other), undefined);
+    assert.equal(press("⌘⌥" + row + "9"), undefined);
   }
 });
 
@@ -70,7 +73,10 @@ test("the modifiers must match exactly", () => {
         assert.equal(press(wrong + code), undefined, wrong + code);
     }
   }
-  assert.equal(press("⌘⌥⇧KeyN"), undefined);
+  for (const letter of "OJUYZ") {
+    assert.equal(press("⌘⌥⇧Key" + letter), undefined);
+    assert.equal(press("⌃⌥Key" + letter), undefined);
+  }
   assert.equal(press("⌘⌥⇧Digit1"), undefined);
 });
 
@@ -78,13 +84,22 @@ test("the physical key counts, whatever character the layout or ⌥ makes of it"
   // ⌥N is a dead key and a Korean layout reports ㅜ for the same key.
   for (const key of ["Dead", "ㅜ", "n", "˜"])
     assert.equal(press("⌘⌥KeyN", { key } as object)?.action, "new-tab");
+  assert.equal(press("⌘⌥KeyO", { key: "ㅐ" } as object)?.action, "add-pane");
+  assert.equal(press("⌘⌥KeyJ", { key: "ㅓ" } as object)?.action, "remove-pane");
+  assert.equal(press("⌘⌥KeyU", { key: "ㅕ" } as object)?.action, "balance");
+  assert.equal(press("⌘⌥KeyY", { key: "ㅛ" } as object)?.action, "one-row");
+  assert.equal(press("⌘⌥⇧KeyN", { key: "ㅜ" } as object)?.action, "add-pane");
+  assert.equal(press("⌘⌥⇧Digit0", { key: ")" } as object)?.action, "one-row");
   assert.equal(press("⌘⌥KeyX", { key: "n" } as object), undefined);
 });
 
 test("handled events are left alone, and a held key is only swallowed", () => {
   for (const chord of ["⌘⌥KeyN", "⌃⌥KeyK", "⌃⌥ArrowLeft"])
     assert.equal(press(chord, { defaultPrevented: true }), undefined);
-  assert.equal(press("⌘⌥Minus", { repeat: true })?.repeat, true);
+  for (const chord of ["⌘⌥Minus", "⌘⌥KeyO", "⌘⌥KeyJ", "⌘⌥KeyU", "⌘⌥KeyY", "⌘⌥⇧Minus"]) {
+    assert.equal(press(chord, { repeat: true })?.repeat, true);
+    assert.equal(press(chord, { defaultPrevented: true }), undefined);
+  }
   assert.equal(press("⌃⌥KeyK", { repeat: true })?.repeat, true);
   assert.equal(press("⌃⌥ArrowLeft", { repeat: true })?.repeat, false);
 });
@@ -111,6 +126,13 @@ test("a plain key is told apart from one of Grid's", () => {
 
 test("the keys of earlier versions still work", () => {
   const old: [string, Action][] = [
+    ["⌘⌥⇧KeyN", "add-pane"],
+    ["⌘⌥Digit0", "balance"],
+    ["⌘⌥Numpad0", "balance"],
+    ["⌘⌥⇧Digit0", "one-row"],
+    ["⌘⌥⇧Numpad0", "one-row"],
+    ["⌘⌥⇧Minus", "remove-pane"],
+    ["⌘⌥⇧NumpadSubtract", "remove-pane"],
     ["⌃⌥KeyK", "change-session"],
     ["⌃⌥Enter", "zoom"],
     ["⌃⌥KeyB", "session-list"],
@@ -127,11 +149,11 @@ test("the keys of earlier versions still work", () => {
 test("no two actions share a key, and none takes a key of Orca, macOS or the Grid toggle", () => {
   const chords = actions.flatMap((name) => {
     const { codes, shift, old } = shortcuts[name];
-    return [...codes.map((code) => (shift ? "⌘⌥⇧" : "⌘⌥") + code), ...(old ? [old] : [])];
+    return [...codes.map((code) => (shift ? "⌘⌥⇧" : "⌘⌥") + code), ...(old ?? [])];
   });
   assert.equal(new Set(chords).size, chords.length);
   const taken = [
-    ..."BPTWADHMIQG".split("").map((letter) => "Key" + letter),
+    ..."BPTWADHMIQGXRFC".split("").map((letter) => "Key" + letter),
     ...["BracketLeft", "BracketRight", "ArrowLeft", "ArrowRight", "Escape", "Space"],
   ];
   for (const code of taken) {
@@ -142,10 +164,17 @@ test("no two actions share a key, and none takes a key of Orca, macOS or the Gri
 
 test("labels name the key, and the sheet lists every action once", () => {
   assert.equal(keyText("split-down"), "⌘⌥⇧S");
+  assert.equal(hintKey("new-tab"), "N");
+  assert.equal(hintKey("add-pane"), "O");
+  assert.equal(hintKey("remove-pane"), "J");
+  assert.equal(hintKey("balance"), "U");
+  assert.equal(hintKey("one-row"), "Y");
+  assert.equal(ariaKeys("add-pane"), "Meta+Alt+O");
+  assert.equal(ariaKeys("balance", "one-row"), "Meta+Alt+U Meta+Alt+Y");
   assert.equal(tooltip("새 탭", "new-tab"), "새 탭 (⌘⌥N)");
   assert.equal(ariaKeys("split-right", "split-down"), "Meta+Alt+S Meta+Alt+Shift+S");
   assert.equal(ariaKeys("zoom"), "Meta+Alt+Enter");
-  assert.equal(ariaKeys("remove-pane"), "Meta+Alt+Shift+-");
+  assert.equal(ariaKeys("remove-pane"), "Meta+Alt+J");
   assert.equal(ariaKeys("go-pane").split(" ").length, MAX_PANES);
   const listed = sheetGroups.flatMap(([, rows]) => rows.flat());
   assert.deepEqual(listed.sort(), [...actions].sort());

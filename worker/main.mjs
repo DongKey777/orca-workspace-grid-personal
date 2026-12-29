@@ -2,10 +2,11 @@ import { createBackup } from "./backup.mjs";
 import { createImageStore } from "./image-store.mjs";
 import { imageRetention } from "./image-retention.mjs";
 import { createGrid } from "./grid.mjs";
-import { callNative, callProfile, readSidebarView } from "./local.mjs";
+import { callCreation, callNative, callProfile, creationInventory, readSidebarView } from "./local.mjs";
+import { createExplorer, targetsFor } from "./creation.mjs";
 import { createQuiet, quietJournal } from "./quiet.mjs";
 import { readWorktrees, runCLI, runLocalOrca } from "./cli.mjs";
-import { createWorktreeCatalog } from "./worktree-catalog.mjs";
+import { createWorktreeCatalog, WORKTREE_LIMIT } from "./worktree-catalog.mjs";
 import { createLive } from "./stream.mjs";
 import { createUpdates } from "./update.mjs";
 import { createNavigation } from "./navigation.mjs";
@@ -49,7 +50,19 @@ export default function activate(orca) {
     orca.storage,
     async (workspaceId) => orca.host.call("workspace.open", { workspaceId }),
     previews,
+    async (runtimeId, signal) => {
+      const data = await creationInventory(WORKTREE_LIMIT, signal);
+      if (data.runtimeId !== runtimeId) throw Object.assign(new Error("conflict"), { code: "conflict" });
+      return targetsFor(data);
+    },
   );
+  const create = createExplorer({
+    inventory: creationInventory,
+    native: callCreation,
+    host: orca.host,
+    grid,
+  });
+  orca.panels.handle("grid.creation", (input, { signal, panel }) => create(input, signal, panel.id));
   const visibleMutes = createQuiet({
     storage: orca.storage,
     journal: quietJournal(),

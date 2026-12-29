@@ -79,9 +79,9 @@ function scan(container: HTMLElement, entries: Entry[], query: string) {
         );
       }
     } else {
-      // A result cannot span unrelated paragraphs. Highlighted code, however, is a single run.
+      // Highlighted code and a streamed plain-text fallback each form one search segment.
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      let lastCode: HTMLElement | undefined;
+      let lastRun: HTMLElement | undefined;
       for (
         let n = walk.nextNode() as Text | null;
         n && found.length < 20000;
@@ -89,11 +89,11 @@ function scan(container: HTMLElement, entries: Entry[], query: string) {
       ) {
         const parent = n.parentElement;
         if (!parent || parent.closest(".md-bar,style,script")) continue;
-        const code = parent.closest("code");
-        if (!code) add(parent, id, n.data, undefined, n);
-        else if (code !== lastCode) {
-          lastCode = code;
-          add(code, id, code.textContent ?? "");
+        const run = parent.closest<HTMLElement>("code,p.plain-block");
+        if (!run) add(parent, id, n.data, undefined, n);
+        else if (run !== lastRun) {
+          lastRun = run;
+          add(run, id, run.textContent ?? "");
         }
       }
     }
@@ -394,6 +394,7 @@ export function createFind(
       if (scope !== read().scope) input.value = "";
       prior = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
       bar.hidden = false;
+      bar.parentElement?.classList.add("searching");
       scope = read().scope;
       trigger.setAttribute("aria-expanded", "true");
       const selected = document.getSelection();
@@ -415,6 +416,7 @@ export function createFind(
     clear();
     hideArchive();
     bar.hidden = true;
+    bar.parentElement?.classList.remove("searching");
     trigger.setAttribute("aria-expanded", "false");
     hits = [];
     request = undefined;
@@ -481,8 +483,8 @@ export function createFind(
 }
 
 export const findCss = `
-.body:has(>.find-dock:not([hidden])){display:flex;flex-direction:column}
-.body:has(>.find-dock:not([hidden]))>.transcript{width:100%;min-height:0;flex:1}
+.body.searching{display:flex;flex-direction:column}
+.body.searching>.transcript{width:100%;min-height:0;flex:1}
 .find-dock{flex:none;z-index:3}
 .find-bar{display:flex;align-items:center;gap:3px;min-width:0;height:36px;padding:4px 6px;border-bottom:1px solid var(--line);background:var(--bg)}
 .find-bar input{flex:1;width:0;min-width:0;padding:2px 6px;font-size:13px;border-radius:6px;height:26px;border:1px solid var(--line)}

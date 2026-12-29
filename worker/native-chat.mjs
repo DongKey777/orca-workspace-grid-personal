@@ -17,7 +17,7 @@ import { splitFiles, formatFile } from "./file-refs.mjs";
 import { visualLines, withoutPendingVisual } from "./visual-lines.mjs";
 import { readSkillRefs, resolveSkills, sameTargetGeneration } from "./skill-refs.mjs";
 import { validAgentId } from "./catalog.mjs";
-import { chatScope, tail } from "./session-scope.mjs";
+import { actionKey, chatScope, tail, withCurrentTarget } from "./session-scope.mjs";
 
 export { chatScope, tail };
 
@@ -206,8 +206,7 @@ function queueView(target, page, imageRef, attachments) {
     attachments,
   });
   if (!Number.isSafeInteger(page.fence) || page.fence < 1 || !page.epoch) refuse("unavailable");
-  // Discard prior controls on an app restart, conversation replacement or host fence change.
-  const key = hash([target.runtimeId, target.sessionId, page.epoch, page.fence]);
+  const key = actionKey(target, page);
   const messages = page.queuedMessages;
   const blocked =
     typeof page.working !== "boolean" ||
@@ -272,7 +271,7 @@ const currentTurnKey = (target, page) => {
     turn.turnId &&
     page.working &&
     page.fence > 0 &&
-    hash([target.runtimeId, target.sessionId, page.epoch, page.fence, turn.turnId])
+    hash([actionKey(target, page), turn.turnId])
   );
 };
 export async function stopTurn(call, target, key, signal) {
@@ -281,19 +280,14 @@ export async function stopTurn(call, target, key, signal) {
   if (currentTurnKey(target, page) !== key) refuse();
   const method = "agentSession.cancel",
     fields = { turnId: page.latestTurn.turn.turnId };
-  const result = await call(
-    target.runtimeId,
-    method,
-    {
-      envelope: {
-        sessionId: target.sessionId,
-        clientOperationId: Date.now() + "-" + randomUUID().replaceAll("-", ""),
-        expectedRuntimeFence: page.fence,
-        payloadFingerprint: fingerprint(method, target.sessionId, fields),
-      },
-      ...fields,
-    },
-    signal,
+  const envelope = {
+    sessionId: target.sessionId,
+    clientOperationId: Date.now() + "-" + randomUUID().replaceAll("-", ""),
+    expectedRuntimeFence: page.fence,
+    payloadFingerprint: fingerprint(method, target.sessionId, fields),
+  };
+  const result = await withCurrentTarget(target, signal, () =>
+    call(target.runtimeId, method, { envelope, ...fields }, signal),
   );
   if (!result?.ok || !result.value?.cancelled || result.value.turnId !== fields.turnId) refuse();
   return { stopped: true };
@@ -302,6 +296,46 @@ export async function stopTurn(call, target, key, signal) {
 // write context separately, leaving the uncheckpointed transcript intact.
 export function liveContext(call) {
   const cache = new Map();
+  function query({ runtimeId, sessionId }, key, at) {
+    const observed = cache.get(sessionId)?.observed;
+    if (!cache.has(sessionId) && cache.size >= 24) cache.delete(cache.keys().next().value);
+    const entry = { key, at, observed };
+    cache.set(sessionId, entry);
+    entry.pending = tail(call, { runtimeId, sessionId }, 1)
+      .then((page) => {
+        const { epoch, fence, working, queuePause, latestTurn } = page;
+        entry.observed = { epoch, fence };
+        return { epoch, fence, working, paused: !!queuePause, turn: latestTurn?.turn?.turnId };
+      })
+      .catch(() => null);
+    return entry;
+  }
+  // Keep only scalar identities and the tail check. The live page may contain the entire transcript.
+  function approval({ runtimeId, sessionId }, slot, expected, ttl) {
+    const fenceCurrent = () => {
+      const age = Date.now() - slot.at;
+      return cache.get(sessionId) === slot && age >= 0 && age <= ttl;
+    };
+    const superseded = () => {
+      const latest = cache.get(sessionId)?.observed;
+      return latest && (latest.epoch !== expected.epoch || latest.fence !== expected.fence);
+    };
+    const renewFence = (within) => {
+      const now = Date.now();
+      if (cache.get(sessionId) !== slot || now < slot.at || now - slot.at + within <= ttl) return;
+      const fresh = query({ runtimeId, sessionId }, slot.key, now);
+      void fresh.pending.then((next) => {
+        if (
+          next?.epoch === expected.epoch &&
+          next.fence === expected.fence &&
+          next.working === true &&
+          !next.paused &&
+          next.turn === expected.turn
+        ) slot = fresh;
+      });
+    };
+    return { fenceCurrent, superseded, renewFence };
+  }
   return async (target, live, generation) => {
     const key = hash([
       generation,
@@ -313,21 +347,21 @@ export function liveContext(call) {
       live.latestTurn?.turn?.turnId,
       live.queuePause?.reason,
     ]);
+    const ttl = live.queuePause ? 320 : 2500;
     const old = cache.get(target.sessionId);
-    if (!old || key !== old.key || Date.now() - old.at > (live.queuePause ? 320 : 2500)) {
-      if (cache.size >= 24) cache.delete(cache.keys().next().value);
-      cache.set(target.sessionId, {
-        key,
-        at: Date.now(),
-        pending: tail(call, target, 1)
-          .then((page) => ({ epoch: page.epoch, fence: page.fence }))
-          .catch(() => null),
-      });
-    }
-    const current = await cache.get(target.sessionId).pending;
+    const now = Date.now();
+    const checked = !old || key !== old.key || now < old.at || now - old.at > ttl
+      ? query(target, key, now)
+      : old;
+    const current = await checked.pending;
     if (!current || current.epoch !== live.epoch || !Number.isSafeInteger(current.fence))
       return null;
-    return { ...live, fence: current.fence };
+    const proof = approval(target, checked, current, ttl);
+    if (
+      live.working !== true || current.working !== true ||
+      live.queuePause || current.paused || current.turn !== live.latestTurn?.turn?.turnId
+    ) proof.renewFence = undefined;
+    return { ...live, fence: current.fence, ...proof };
   };
 }
 export function readSuggestion(page) {
@@ -455,6 +489,7 @@ export async function nativeHistory(
       ? { draftKey: hash(["draft-v1", target.sessionId, target.worktreeId, page.epoch]) }
       : {}),
     epoch: page.epoch,
+    fence: page.fence,
     firstSequence: historyBoundary(page),
     live: !!livePage,
     ...(promptSuggestion ? { promptSuggestion } : {}),
@@ -641,7 +676,6 @@ export function queueActions(call, targetFor, resolveFiles) {
         runtimeFence = page.fence;
       }
       if (signal?.aborted) refuse("cancelled");
-      if (action === "update" && current.expires <= Date.now()) refuse();
       const { method, params } = queueParams({
         action,
         sessionId: target.sessionId,
@@ -654,7 +688,11 @@ export function queueActions(call, targetFor, resolveFiles) {
         images,
         skills,
       });
-      const result = await call(target.runtimeId, method, params, signal);
+      const dispatch = () => {
+        if (action === "update" && current.expires <= Date.now()) refuse();
+        return call(target.runtimeId, method, params, signal);
+      };
+      const result = action === "release" ? await dispatch() : await withCurrentTarget(target, signal, dispatch);
       if (action === "release") {
         leases.delete(lock);
         return {};

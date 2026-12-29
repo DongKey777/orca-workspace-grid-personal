@@ -3,7 +3,14 @@ import { openFileError } from "./file-links";
 import type { editor } from "./monaco-local.mjs";
 import type { RichCommand } from "./rich-local.mjs";
 import { element as el, webLink } from "./markdown";
-import { documentLink, fileName, isMarkdown, loadSideFile, type FollowFile } from "./side-file";
+import {
+  documentLink,
+  fileName,
+  isMarkdown,
+  loadSideFile,
+  sameFileSource,
+  type FollowFile,
+} from "./side-file";
 import type { WorkingCopy } from "./file-edit";
 
 export type EditorMode = "source" | "rich" | "changes" | "git";
@@ -266,24 +273,44 @@ async function richSurface(
     true,
   );
   // Inert placeholders keep local image bytes out of the Markdown document.
+  // Switching tabs can keep this editor alive; only disposal ends its reads.
+  const pictures = new AbortController();
   void (async () => {
+    // A periodic disk check reconstructs the source even when its grant is unchanged.
+    const source = { ...copy.source };
+    const revision = (copy.conflict ?? copy.base).revision;
+    const active = () =>
+      !pictures.signal.aborted &&
+      sameFileSource(source, copy.source) &&
+      (copy.conflict ?? copy.base).revision === revision;
+    const targets = new Map<string, HTMLElement[]>();
     for (const item of [...host.querySelectorAll<HTMLElement>("[data-local-image]")].slice(0, 4)) {
       const href = item.dataset.localImage!;
       if (!/\.(?:png|jpe?g|gif|webp|bmp)$/i.test(href) || href.includes("..")) continue;
-      const src = documentLink(copy.source, relative, href);
+      const list = targets.get(href);
+      if (list) list.push(item);
+      else targets.set(href, [item]);
+    }
+    for (const [href, items] of targets) {
+      if (!active()) return;
+      const src = documentLink(source, relative, href);
       if (!src) continue;
       try {
-        const image = await loadSideFile(src);
-        if (!host.contains(item)) return;
+        const image = await loadSideFile(src, pictures.signal);
+        if (!active()) return;
         if (image.kind !== "image") continue;
         const picture = new Image();
         picture.src = "data:" + image.mime + ";base64," + image.content;
         await picture.decode();
-        item.classList.add("rich-picture");
-        item.title = item.textContent ?? "";
-        item.style.backgroundImage = "url(" + picture.src + ")";
-        item.style.maxWidth = picture.naturalWidth + "px";
-        item.style.aspectRatio = picture.naturalWidth + " / " + picture.naturalHeight;
+        if (!active()) return;
+        for (const item of items) {
+          if (!host.contains(item) || item.dataset.localImage !== href) continue;
+          item.classList.add("rich-picture");
+          item.title = item.textContent ?? "";
+          item.style.backgroundImage = "url(" + picture.src + ")";
+          item.style.maxWidth = picture.naturalWidth + "px";
+          item.style.aspectRatio = picture.naturalWidth + " / " + picture.naturalHeight;
+        }
       } catch {}
     }
   })();
@@ -292,6 +319,7 @@ async function richSurface(
     mode: "rich",
     focus: () => rich.focus(),
     dispose() {
+      pictures.abort();
       document.removeEventListener("selectionchange", update);
       rich.destroy();
     },

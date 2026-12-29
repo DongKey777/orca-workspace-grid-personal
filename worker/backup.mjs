@@ -10,6 +10,7 @@ const secret = "grid.backup.key.v1";
 const maxBytes = 512 * 1024;
 const chunkBytes = 30 * 1024;
 const maxRecord = maxBytes + 2 * 8192 + 64;
+const maxRecords = 64;
 const names = /^(?:file|chat)-[0-9a-f]{64}\.bin$/;
 const revision = /^[0-9a-f]{64}$/;
 const nonce = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -111,7 +112,7 @@ export async function readRecord(file, limit = maxRecord) {
   }
 }
 
-export async function replaceRecord(path, bytes, timestamp) {
+export async function replaceRecord(path, bytes, timestamp, commit = rename) {
   const tmp = path + "." + id();
   const handle = await open(tmp, "wx", 0o600);
   try {
@@ -125,7 +126,7 @@ export async function replaceRecord(path, bytes, timestamp) {
     } finally {
       await handle.close();
     }
-    await rename(tmp, path);
+    await commit(tmp, path);
   } catch (e) {
     await unlink(tmp).catch(() => {});
     throw e;
@@ -156,6 +157,51 @@ async function storage(orca, profile, root, create) {
   if (create) return { key: randomBytes(32), memory: new Map() };
 }
 
+// Keep each identity in arrival order across panels. A stalled save must not
+// occupy a read slot, even when all eight panes are saving at once.
+function backupQueue() {
+  const waiting = new Set();
+  const active = new Set();
+  let writers = 0;
+  function drain() {
+    if (!waiting.size) return;
+    const taken = new Set(active);
+    for (const job of waiting) {
+      if (taken.has(job.key)) continue;
+      // Reserve order even if this job must wait for its class of slot.
+      taken.add(job.key);
+      if ((job.write ? writers : active.size - writers) >= 8) continue;
+      waiting.delete(job);
+      job.signal?.removeEventListener("abort", job.cancel);
+      active.add(job.key);
+      if (job.write) writers++;
+      job.run()
+        .finally(() => {
+          active.delete(job.key);
+          if (job.write) writers--;
+          drain();
+        })
+        .then(job.resolve, job.reject);
+    }
+  }
+  return (key, write, signal, run) => {
+    // The frame caps each packet at 64 KiB. Bound the backlog across views
+    // while allowing a read and a save for every possible record.
+    if (waiting.size + active.size >= 2 * maxRecords) fail("rate_limited");
+    return new Promise((resolve, reject) => {
+      const cancel = () => {
+        if (!waiting.delete(job)) return;
+        reject(Object.assign(Error("cancelled"), { code: "cancelled" }));
+        drain();
+      };
+      const job = { key, write, signal, run, resolve, reject, cancel };
+      signal?.addEventListener("abort", cancel, { once: true });
+      waiting.add(job);
+      drain();
+    });
+  };
+}
+
 export function createBackup(
   orca,
   {
@@ -163,8 +209,19 @@ export function createBackup(
     root = dirname(dirname(fileURLToPath(import.meta.url))),
   } = {},
 ) {
-  let vault,
-    tail = Promise.resolve();
+  let vault;
+  const enqueue = backupQueue();
+  // Only the committed directory is shared. Keep the count and rename in
+  // one turn with lists and deletes. Never hold this lock across a file sync.
+  let directoryTail = Promise.resolve();
+  function catalog(run) {
+    const result = directoryTail.then(run);
+    directoryTail = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
   const incomplete = new Map();
   const missing = new Map();
   async function openVault(create) {
@@ -209,6 +266,10 @@ export function createBackup(
     let record = incomplete.get(key);
     if (!record) {
       if (offset !== 0) fail("conflict");
+      if (part.length === size) {
+        check(isUtf8(part));
+        return part;
+      }
       if (incomplete.size >= 16) fail("rate_limited");
       record = { signature, received: 0, data: Buffer.alloc(size) };
     }
@@ -228,15 +289,8 @@ export function createBackup(
   }
 
   async function execute(input, caller, signal) {
+    if (signal?.aborted) fail("cancelled");
     const { kind, identity, metadata, action } = input;
-    check(
-      ["file", "chat"].includes(kind) &&
-        ["read", "write", "splice", "clear", "list"].includes(action),
-    );
-    if (action !== "list") check(validLabel(identity) && identity.length > 0);
-    if (action === "write" || action === "splice" || action === "clear")
-      check(typeof input.revision === "string" && revision.test(input.revision));
-    check(metadata === undefined || validLabel(metadata));
     let data = action === "write" ? assemble(input, caller) : undefined;
     if (typeof data === "number") return { received: data };
     const { key, folder, memory } = await openVault(true);
@@ -257,21 +311,26 @@ export function createBackup(
         .digest("hex") +
       ".bin";
     if (action === "list") {
-      const identities = [];
-      for (const name of (await listNames())
-        .filter((name) => name.startsWith(kind + "-"))
-        .slice(0, 64)) {
-        try {
-          const record = await load(name);
-          if (!record) continue;
-          const id = unseal(key, name, record).identity;
-          if (keyOf(id) === name) identities.push(id);
-        } catch {}
-      }
-      return { identities, persistent };
+      return catalog(async () => {
+        const identities = [];
+        for (const name of (await listNames())
+          .filter((name) => name.startsWith(kind + "-"))
+          .slice(0, maxRecords)) {
+          if (signal?.aborted) fail("cancelled");
+          try {
+            const record = await load(name);
+            if (!record) continue;
+            const id = unseal(key, name, record).identity;
+            if (keyOf(id) === name) identities.push(id);
+          } catch {}
+        }
+        if (signal?.aborted) fail("cancelled");
+        return { identities, persistent };
+      });
     }
     const name = keyOf(identity);
     const old = await load(name);
+    if (signal?.aborted) fail("cancelled");
     const current = old ? digest(old) : emptyRevision(name);
     if (action === "read") {
       if (!old) return { persistent, revision: current };
@@ -285,14 +344,16 @@ export function createBackup(
       };
     }
     if (current !== input.revision) fail("conflict");
-    if (signal?.aborted) fail("cancelled");
     if (action === "clear") {
-      if (old) {
-        if (memory) memory.delete(name);
-        else await unlink(join(folder, name));
+      return catalog(async () => {
+        if (signal?.aborted) fail("cancelled");
+        if (old) {
+          if (memory) memory.delete(name);
+          else await unlink(join(folder, name));
+        }
         missing.delete(name);
-      }
-      return { persistent, revision: emptyRevision(name) };
+        return { persistent, revision: emptyRevision(name) };
+      });
     }
     if (action === "splice") {
       if (!old) fail("conflict");
@@ -310,39 +371,48 @@ export function createBackup(
       data = Buffer.concat([previous.subarray(0, start), part, previous.subarray(end)]);
       check(isUtf8(data));
     }
-    if (!old && (await listNames()).length >= 64) fail("too_large");
     const record = seal(key, name, identity, metadata, data);
-    if (memory) memory.set(name, record);
-    else await replaceRecord(join(folder, name), record);
+    const commit = (tmp, path) =>
+      catalog(async () => {
+        if (!old && (await listNames()).length >= maxRecords) fail("too_large");
+        if (signal?.aborted) fail("cancelled");
+        if (memory) memory.set(name, record);
+        else await rename(tmp, path);
+      });
+    if (memory) await commit();
+    else await replaceRecord(join(folder, name), record, undefined, commit);
     missing.delete(name);
     return { persistent, revision: digest(record), received: data.length };
   }
 
-  function handle(input, { panel, signal }) {
-    const run = async () => {
-      if (panel?.surface !== "editor" || panel.contributionId !== "workspace-grid" || !panel.id)
-        fail("not_permitted");
-      check(input && typeof input === "object" && !Array.isArray(input));
-      if (signal?.aborted) fail("cancelled");
-      try {
-        return await execute(input, panel.id, signal);
-      } catch (error) {
-        if (
-          ["invalid_params", "too_large", "conflict", "cancelled", "rate_limited"].includes(
-            error?.code,
-          )
-        )
-          fail(error.code);
-        fail();
-      }
-    };
-    // A worker serves all views. Compare and replace as one turn, including clears.
-    const result = tail.then(run, run);
-    tail = result.then(
-      () => {},
-      () => {},
+  async function handle(input, { panel, signal }) {
+    if (panel?.surface !== "editor" || panel.contributionId !== "workspace-grid" || !panel.id)
+      fail("not_permitted");
+    check(input && typeof input === "object" && !Array.isArray(input));
+    if (signal?.aborted) fail("cancelled");
+    const request = { ...input };
+    const { kind, identity, metadata, action } = request;
+    check(
+      ["file", "chat"].includes(kind) &&
+        ["read", "write", "splice", "clear", "list"].includes(action),
     );
-    return result;
+    if (action !== "list") check(validLabel(identity) && identity.length > 0);
+    const write = action !== "read" && action !== "list";
+    if (write) check(typeof request.revision === "string" && revision.test(request.revision));
+    check(metadata === undefined || validLabel(metadata));
+    const key = action === "list" ? kind : kind + ":" + identity;
+    const caller = panel.id;
+    try {
+      return await enqueue(key, write, signal, () => execute(request, caller, signal));
+    } catch (error) {
+      if (
+        ["invalid_params", "too_large", "conflict", "cancelled", "rate_limited"].includes(
+          error?.code,
+        )
+      )
+        fail(error.code);
+      fail();
+    }
   }
   return {
     register() {

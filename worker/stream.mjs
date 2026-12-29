@@ -1,7 +1,9 @@
 import { retainedRoster } from "./history-detail.mjs";
-import { trimRetainedItems } from "./file-policy.mjs";
 import { randomUUID } from "node:crypto";
-import { replyAppend, joinAppend, unchangedBatch } from "./live-append.mjs";
+import {
+  replyAppend, joinAppend, unchangedBatch, matchesOutput, retainLiveItems, shellStep, shellCompletion,
+} from "./live-append.mjs";
+import { shellWindow, mergeRun, projectRun, advanceRun } from "./shell-run.mjs";
 import { connectLocal } from "./stream-client.mjs";
 import { createAgentSessionTextAppendReader } from "./stream-text.mjs";
 import { localEndpoint } from "./local.mjs";
@@ -14,12 +16,104 @@ const rememberKey = "grid.live.remember";
 const gatherMs = 12;
 const postIntervalMs = 56;
 const refreshIntervalMs = 134;
-const retainedOwnItems = 200;
-const retainedItems = 400;
-const liveTrimSlack = 25;
+// Once a busy pane has batched several commands, give its neighbours
+// room for a frame before shipping another batch.
+const busyRunIntervalMs = 83;
+const verifyAfterMs = 500;
 const failure = (code) => Object.assign(new Error(code), { code });
 
+const currentRevision = (prior, item) => (prior?.revision ?? -1) <= item.revision;
+
+function appendRoom(ids, runs = false, checks) {
+  const envelope = runs ? { ids, appends: [], runs: [] } : { ids, appends: [] };
+  if (checks?.length) envelope.checks = checks;
+  return 240 * 1024 - Buffer.byteLength(JSON.stringify(envelope));
+}
+
+function retainedRows(page, batch) {
+  const byId = new Map();
+  for (const row of page.items) byId.set(row.itemId, row);
+  for (const id of batch.removedItemIds) byId.delete(id);
+  return byId;
+}
+
+// The append reader updates its base before the journal checks row revisions.
+function admittedEvent(page, wire) {
+  if (!page || wire.type !== "batch" || !wire.batch.items.length) return wire;
+  const { items, removedItemIds } = wire.batch;
+  // Distinct rows cannot take their append base or revision from each other.
+  const pair = items.length === 2 && Array.isArray(removedItemIds) &&
+    typeof items[0].itemId === "string" && typeof items[1].itemId === "string" &&
+    items[0].itemId !== items[1].itemId;
+  const byId = items.length > 1 && !pair ? retainedRows(page, wire.batch) : null;
+  let accepted;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    let prior;
+    if (byId) prior = byId.get(item.itemId);
+    else if (!removedItemIds.includes(item.itemId))
+      prior = page.items.findLast((row) => row.itemId === item.itemId);
+    if (!prior && "textAppend" in item) return null;
+    if (currentRevision(prior, item)) {
+      accepted?.push(item);
+      byId?.set(item.itemId, item);
+    } else accepted ??= items.slice(0, i);
+  }
+  return accepted ? { ...wire, batch: { ...wire.batch, items: accepted } } : wire;
+}
+
+// Only an untruncated output with the original length and digest is verifiable.
+// A damaged suffix must retire this reader before any full read can reuse it.
+function intactAppends(packet, event) {
+  if (packet.type !== "batch") return true;
+  return event.batch.items.every(({ body }, i) => {
+    if (body.kind !== "tool-call" || !packet.batch.items[i].textAppend) return true;
+    const output = body.output;
+    return (
+      output?.truncated !== false ||
+      output.byteLength === undefined ||
+      output.digest === undefined ||
+      matchesOutput(output.head, output)
+    );
+  });
+}
+
+// A common batch replaces the final row in place and adds one new ID.
+// Only normalized pages have already deduplicated and ordered the prefix.
+function advanceTail(items, changes) {
+  if (changes.length !== 2) return;
+  const prior = items.at(-1);
+  const [closed, next] = changes;
+  if (
+    !prior || typeof closed.itemId !== "string" || closed.itemId !== prior.itemId ||
+    closed.sequence !== prior.sequence || closed.sequenceIndex !== prior.sequenceIndex ||
+    !Number.isSafeInteger(next.sequence) || next.sequence !== prior.sequence + 1 ||
+    typeof next.itemId !== "string" ||
+    !currentRevision(prior, closed) || !currentRevision(undefined, next)
+  )
+    return;
+  let sequence = -1;
+  for (const row of items) {
+    if (!Number.isSafeInteger(row.sequence) || row.sequence <= sequence || row.itemId === next.itemId)
+      return;
+    sequence = row.sequence;
+  }
+  const rows = items.slice(0, -1);
+  rows.push(closed, next);
+  return rows;
+}
+
+function orderedRows(page, batch) {
+  const byId = retainedRows(page, batch);
+  for (const item of batch.items)
+    if (currentRevision(byId.get(item.itemId), item)) byId.set(item.itemId, item);
+  return [...byId.values()].sort(
+    (a, b) => a.sequence - b.sequence || (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0),
+  );
+}
+
 function updateJournal(page, batch, normalized) {
+  let rows;
   if (normalized && batch.removedItemIds.length === 0 && batch.submissions.length === 0) {
     if (batch.items.length === 0) return { ...page, liveCursor: batch.cursor };
     if (batch.items.length === 1) {
@@ -27,23 +121,14 @@ function updateJournal(page, batch, normalized) {
       const index = page.items.findLastIndex((row) => row.itemId === item.itemId);
       const prior = page.items[index];
       if (prior && prior.sequence === item.sequence && prior.sequenceIndex === item.sequenceIndex) {
-        const items =
-          (prior.revision ?? -1) <= item.revision ? page.items.with(index, item) : page.items;
+        const items = currentRevision(prior, item) ? page.items.with(index, item) : page.items;
         return { ...page, items, liveCursor: batch.cursor };
       }
     }
+    rows = advanceTail(page.items, batch.items);
   }
-  const byId = new Map(page.items.map((row) => [row.itemId, row]));
-  for (const id of batch.removedItemIds) byId.delete(id);
-  for (const item of batch.items)
-    if ((byId.get(item.itemId)?.revision ?? -1) <= item.revision) byId.set(item.itemId, item);
-  const rows = [...byId.values()].sort(
-    (a, b) => a.sequence - b.sequence || (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0),
-  );
-  const items =
-    rows.length <= retainedOwnItems + liveTrimSlack
-      ? rows
-      : trimRetainedItems(rows, retainedOwnItems, retainedItems, liveTrimSlack);
+  rows ??= orderedRows(page, batch);
+  const items = retainLiveItems(rows);
   const evicted = rows.length - items.length;
   const subs = new Map((page.submissions ?? []).map((s) => [s.clientMessageId, s]));
   for (const s of batch.submissions) subs.set(s.clientMessageId, s);
@@ -211,7 +296,36 @@ export function createLive(
   const hostRetry = createRetry(clock, setTimer, clearTimer, () => {
     if (!disposed && !offline && runtime && isShown()) void ensure(runtime);
   });
-  function confirm(id, panel, frame) {
+  // Only the latest read started under the same visible lease may grant output.
+  // Reserve it before any inventory or native request can suspend the read.
+  function beginRead(id, panel) {
+    const lease = visible.get(panel);
+    const shown = lease?.ids.has(id) && lease.until > clock();
+    const ticket = {
+      kind: "pending",
+      revision: lease?.confirmed.get(id)?.revision,
+      sole: shown && visible.size === 1,
+      current(frame, edge, live) {
+        const now = visible.get(panel);
+        if (shown && (!now?.ids.has(id) || now.until <= clock())) return false;
+        if (shown ? now.confirmed.get(id) !== ticket : now?.confirmed.has(id)) return false;
+        const page = subscriptions.get(id)?.page;
+        if (!live) {
+          // Native history can be newer than a stalled stream, but a snapshot
+          // received while history was in flight may already replace its owner.
+          if (!page || (frame?.epoch === page.epoch && frame?.fence === page.fence)) return true;
+          return page.epoch === edge?.epoch && page.fence === edge?.fence;
+        }
+        return (
+          !offline && page && page.epoch === frame.epoch &&
+          (page.fence === frame.fence || page.fence === edge.fence)
+        );
+      },
+    };
+    if (shown) lease.confirmed.set(id, ticket);
+    return ticket;
+  }
+  function confirm(id, panel, frame, ticket, projection) {
     const lease = visible.get(panel);
     const sub = subscriptions.get(id);
     const pending = dirty.get(id);
@@ -226,18 +340,42 @@ export function createLive(
       !lease?.ids.has(id) ||
       lease.until <= clock() ||
       !frame?.liveRevision ||
+      (ticket !== undefined && ticket !== lease.confirmed.get(id)) ||
       !sub?.page ||
       (sub.page !== frame && !catchUp) ||
-      lease.confirmed.get(id) === frame.liveRevision ||
       (inventory &&
         (inventory.runtimeId !== runtime || !sameTarget(inventory.targets.get(id), sub)))
     )
       return;
-    lease.confirmed.set(id, frame.liveRevision);
+    const prior = lease.confirmed.get(id);
+    const proof = { kind: "links", revision: frame.liveRevision };
+    if (!ticket) {
+      proof.kind = "frame";
+    } else if (ticket.sole && visible.size === 1 && projection?.room > 0 && projection.current?.()) {
+      proof.kind = "projection";
+      proof.current = projection.current;
+      proof.renew = projection.renew;
+      proof.room = projection.room;
+      proof.rows = new Map();
+      if (lease.shellRuns) proof.window = shellWindow(frame, projection);
+      for (const row of projection.entries) {
+        if (!row.itemId || row.shortened || row.settled || row.agentKey) continue;
+        if (row.kind === "tool" && row.name === "shell" && row.state === "running" &&
+            row.output && row.revision)
+          proof.rows.set(row.itemId, {
+            role: "tool-output", revision: row.revision, offset: row.output.length,
+          });
+        else if (row.kind === "message" && row.text &&
+                 (row.role === "assistant" || row.role === "reasoning"))
+          proof.rows.set(row.itemId, { role: row.role, offset: row.text.length });
+      }
+    }
+    lease.confirmed.set(id, proof);
+    if (prior?.revision === frame.liveRevision) return;
     if (catchUp) schedule(postClock() + gatherMs);
     else if (visible.size === 1 && pending?.revision === frame.liveRevision) {
       dirty.delete(id);
-      if (!dirty.size) cancelPost();
+      if (!dirty.size && !lease.verify) cancelPost();
     }
   }
   let availableAt = -Infinity;
@@ -266,72 +404,291 @@ export function createLive(
     );
     pending.handle?.unref?.();
   }
-  function wake(id, append, revision, before) {
+  function renewalWindow() {
+    // A neighbouring pane can advance a run, but not the global post limit.
+    const wait = Math.floor(availableAt - postClock());
+    return Math.max(gatherMs, Math.min(postIntervalMs, wait));
+  }
+  function wake(id, append, revision, before, batch) {
     if (disposed) return;
     const previous = dirty.get(id);
     const patch = previous ? joinAppend(previous.patch, append) : append;
     const lease = visible.size === 1 ? visible.values().next().value : undefined;
-    const confirmed = patch && lease?.confirmed.get(id) === patch.from;
+    const proof = lease?.confirmed.get(id);
+    const sub = subscriptions.get(id);
+    let run, completion;
+    if (
+      lease?.shellRuns && proof?.window && lease.ids.has(id) &&
+      !offline && lease.until > clock() && sub?.page && before &&
+      (previous ? previous.runProof === proof || previous.patch : proof.revision === before.liveRevision)
+    ) {
+      const held = previous?.completion;
+      const step = batch && !append && shellStep(before, sub.page, batch, held);
+      if (!held && batch && !append && !step) {
+        completion = shellCompletion(before, sub.page, batch);
+        if (completion) completion.pending = previous;
+      }
+      run = mergeRun(held ? held.pending : previous, step, append);
+      if (run && run.from !== proof.revision) run = undefined;
+      if ((run || completion) && !previous && inventory?.current?.()) proof.renew(renewalWindow());
+    }
+    // A repeat read carries the previous revision but has no grant yet. Keep
+    // its exact base so confirm() can catch up if that read wins the race.
+    const confirmed = patch && proof?.kind !== "pending" && proof?.revision === patch.from;
+    // Recheck within the existing wait for delivery. A slow or failed
+    // check still publishes the ID alone, and grid.read shares the pending tail.
+    if (
+      confirmed && !previous && proof.renew && !offline && lease.until > clock() &&
+      inventory?.current?.() && matchesRow(proof, patch)
+    ) proof.renew(renewalWindow());
     let base;
     if (patch && !confirmed && lease?.ids.has(id))
       base = previous ? previous.base : { page: before, owner: lease.confirmed };
-    dirty.set(id, { patch, revision, base });
-    const after = confirmed ? -Infinity : (subscriptions.get(id)?.readAfter ?? -Infinity);
+    // Joining more text does not give a displaced suffix another retry.
+    dirty.set(id, {
+      patch, run, completion, runProof: run || completion ? proof : undefined,
+      revision, base, deferred: previous?.deferred,
+    });
+    const after = (run ? sub.runAfter : confirmed ? undefined : sub?.readAfter) ?? -Infinity;
     schedule(Math.max(postClock() + gatherMs, after));
+  }
+  function granted(proof, patch, bytes) {
+    if (proof?.kind === "frame") return patch.role !== "tool-output";
+    if (proof?.kind !== "projection") return false;
+    return bytes <= proof.room && matchesRow(proof, patch) && proof.current();
+  }
+  function matchesRow(proof, patch) {
+    const row = proof.rows.get(patch.itemId);
+    return (
+      row?.role === patch.role &&
+      row.offset === patch.offset &&
+      (patch.role !== "tool-output" || row.revision === patch.fromRevision)
+    );
+  }
+  let nextFirst;
+  function deliveryOrder() {
+    if (nextFirst === undefined) return [...dirty];
+    const ordered = [...dirty];
+    const start = ordered.findIndex(([id]) => id === nextFirst);
+    nextFirst = undefined;
+    if (start > 0) ordered.push(...ordered.splice(0, start));
+    const retry = [], fresh = [];
+    for (const entry of ordered) (entry[1].deferred ? retry : fresh).push(entry);
+    return retry.concat(fresh);
   }
   function publish(now) {
     const [panel, lease] = visible.size === 1 ? visible.entries().next().value : [];
-    const allowText = !offline && lease && lease.until > clock() && orca.panels?.post;
+    const allowText =
+      !offline && lease && lease.until > clock() && orca.panels?.post &&
+      (!inventory?.current || inventory.current());
     const ids = [];
     const appends = [];
+    const prepared = [];
+    const checks = [];
     const refresh = [];
-    let next = Infinity;
-    let room =
-      240 * 1024 - Buffer.byteLength(JSON.stringify({ ids: [...dirty.keys()], appends: [] }));
-    for (const [id, update] of dirty) {
+    // Rapid tab replacement can leave IDs for many retired subscriptions.
+    // Even 1,024 maximum-length IDs fit with room left for current updates.
+    const batch = deliveryOrder();
+    if (batch.length > 1024) batch.length = 1024;
+    let next = batch.length < dirty.size ? now : Infinity;
+    // A post has no acknowledgement. Check just the revision after the
+    // last patch. A full read supersedes this proof and cancels the check.
+    if (lease?.verify) {
+      for (const [id, proof] of lease.confirmed) {
+        const at = proof.verifyAt;
+        if (at === undefined) continue;
+        if (at > now && !dirty.has(id)) {
+          next = Math.min(next, at);
+          continue;
+        }
+        delete proof.verifyAt;
+        if (dirty.has(id)) continue;
+        const revision = subscriptions.get(id)?.page?.liveRevision;
+        if (revision && revision === proof.revision) checks.push({ id, revision });
+        // A final ID-only invalidation was never followed by a read.
+        else if (revision) ids.push(id);
+      }
+    }
+    // Once one run is due, pack other ready commands in the same post.
+    // Otherwise two staggered deadlines can cost each pane two post intervals.
+    const runDue = batch.some(
+      ([id, change]) => change.run && !(subscriptions.get(id)?.runAfter > now),
+    );
+    const packedIds = ids.concat(batch.map(([id]) => id));
+    for (const check of checks) packedIds.push(check.id);
+    let room = appendRoom(packedIds, batch.some(([, change]) => change.run), checks);
+    for (const [id, update] of batch) {
       const sub = subscriptions.get(id);
       const { patch } = update;
+      const proof = lease?.confirmed.get(id);
+      if (
+        allowText && lease.shellRuns && lease.ids.has(id) && update.run && proof?.window &&
+        proof === update.runProof && proof.revision === update.run.from &&
+        sub?.page?.liveRevision === update.run.to &&
+        proof.current()
+      ) {
+        if (!runDue && sub.runAfter > now) {
+          next = Math.min(next, sub.runAfter);
+          continue;
+        }
+        const part = projectRun(id, proof, update.run, sub.page);
+        if (part) {
+          const bytes = part.bytes + (prepared.length ? 1 : 0);
+          if (bytes < room) {
+            room -= bytes;
+            prepared.push({ ...part, proof });
+            ids.push(id);
+            dirty.delete(id);
+            continue;
+          }
+          if (part.bytes < appendRoom([id], true)) {
+            nextFirst ??= id;
+            if (!update.deferred) {
+              update.deferred = true;
+              next = now;
+              continue;
+            }
+          }
+        }
+      }
       if (
         allowText &&
         patch &&
         lease.ids.has(id) &&
-        lease.confirmed.get(id) === patch.from &&
+        lease.confirmed.get(id)?.revision === patch.from &&
         sub?.page?.liveRevision === patch.to
       ) {
         const candidate = { id, ...patch };
-        const bytes = Buffer.byteLength(JSON.stringify(candidate)) + (appends.length ? 1 : 0);
-        if (bytes < room) {
+        const single = Buffer.byteLength(JSON.stringify(candidate));
+        const bytes = single + (appends.length ? 1 : 0);
+        // Even if the stream is newer, the target row must be in the granted page.
+        // The wire patch bounds the growth of its projected JSON entry.
+        if (bytes < room && granted(proof, patch, bytes)) {
           room -= bytes;
-          appends.push(candidate);
+          appends.push({ patch: candidate, bytes, proof });
           ids.push(id);
           dirty.delete(id);
           continue;
         }
+        // Only a valid suffix displaced by another pane may wait one post.
+        // Recheck its grant and size on delivery. On a second miss, send the
+        // ID as usual and start the next burst with the first displaced pane.
+        if (
+          (appends.length || prepared.length) && bytes >= room && single < appendRoom([id]) &&
+          granted(proof, patch, single)
+        ) {
+          nextFirst ??= id;
+          if (!update.deferred) {
+            update.deferred = true;
+            next = now; // schedule() enforces the gap from the actual post.
+            continue;
+          }
+        }
       }
       if (sub?.readAfter > now) {
-        if (!allowText || !lease.ids.has(id) || update.base?.owner !== lease.confirmed) {
+        update.completion = undefined;
+        if (
+          update.deferred || !allowText || !lease.ids.has(id) ||
+          update.base?.owner !== lease.confirmed
+        ) {
           update.patch = undefined;
+          update.run = update.runProof = undefined;
           update.base = undefined;
         }
         next = Math.min(next, sub.readAfter);
         continue;
       }
-      if (sub) refresh.push(sub);
+      if (sub) refresh.push({ id, sub, retry: update.retry });
       ids.push(id);
       dirty.delete(id);
     }
-    if (ids.length) {
+    if (ids.length || checks.length) {
       const postedAt = postClock();
       availableAt = postedAt + postIntervalMs;
-      for (const sub of refresh) sub.readAfter = postedAt + refreshIntervalMs;
-      if (appends.length) {
-        orca.panels.post("grid.changed", { ids, appends }, { panel });
-        for (const { id, to } of appends) lease.confirmed.set(id, to);
-      } else orca.panels?.post("grid.changed", { ids });
+      // A large UTF-8 batch can cross a lease or fence deadline while packing.
+      const current = (id, to, proof) =>
+        lease.confirmed.get(id) === proof &&
+        subscriptions.get(id)?.page?.liveRevision === to &&
+        (proof.kind === "frame" || proof.current());
+      const mayDeliver =
+        allowText && visible.size === 1 && visible.get(panel) === lease &&
+        lease.until > clock() && !offline && (!inventory?.current || inventory.current());
+      const suffixes = mayDeliver
+        ? appends.filter(({ patch, proof }) => current(patch.id, patch.to, proof))
+        : [];
+      const runs = mayDeliver
+        ? prepared.filter(({ run, proof }) => current(run.id, run.to, proof))
+        : [];
+      const confirmed = mayDeliver
+        ? checks.filter(({ id, revision }) => {
+            const proof = lease.confirmed.get(id);
+            return proof?.revision === revision && current(id, revision, proof);
+          })
+        : [];
+      function arrangeCheck(proof) {
+        if (!lease?.verify || proof?.kind !== "projection") return;
+        proof.verifyAt = postedAt + verifyAfterMs;
+        next = Math.min(next, proof.verifyAt);
+      }
+      for (const { id, sub, retry } of refresh) {
+        sub.readAfter = postedAt + refreshIntervalMs;
+        if (!retry) arrangeCheck(lease?.confirmed.get(id));
+      }
+      function post(data, route) {
+        try {
+          if (route) orca.panels.post("grid.changed", data, route);
+          else orca.panels?.post("grid.changed", data);
+          return true;
+        } catch {
+          // A rejected post must not commit a revision. Retry only an ID
+          // and at most once. The regular poll remains the last fallback.
+          for (const [id, update] of batch) {
+            if (update.retry || dirty.has(id) || !subscriptions.has(id) || disposed) continue;
+            dirty.set(id, { retry: true });
+            next = Math.min(next, availableAt);
+          }
+          return false;
+        }
+      }
+      if (suffixes.length || runs.length || confirmed.length) {
+        const data = { ids };
+        if (confirmed.length) {
+          for (const check of confirmed) ids.push(check.id);
+          data.checks = confirmed;
+        }
+        if (suffixes.length) data.appends = suffixes.map(({ patch }) => patch);
+        if (runs.length) data.runs = runs.map(({ run }) => run);
+        if (!post(data, { panel })) {
+          if (next < Infinity) schedule(next);
+          return;
+        }
+        for (const part of runs) {
+          const { id, from, rows } = part.run;
+          const proof = lease.confirmed.get(id);
+          if (proof !== part.proof || proof.revision !== from || !proof.window) continue;
+          advanceRun(proof, part);
+          arrangeCheck(proof);
+          const sub = subscriptions.get(id);
+          if (sub) sub.runAfter = rows.length > 2 ? postedAt + busyRunIntervalMs : undefined;
+        }
+        for (const { patch, proof, bytes } of suffixes) {
+          if (proof !== lease.confirmed.get(patch.id) || proof.revision !== patch.from) continue;
+          if (proof.rows) proof.room -= bytes;
+          proof.revision = patch.to;
+          arrangeCheck(proof);
+          const row = proof.rows?.get(patch.itemId);
+          if (row) {
+            row.offset += patch.text.length;
+            if (patch.role === "tool-output") row.revision = patch.revision;
+            if (proof.window?.ids.at(-1) === patch.itemId) proof.window.revision = row.revision;
+          }
+        }
+      } else if (ids.length) post({ ids });
     }
     if (next < Infinity) schedule(next);
   }
   function stop(id) {
+    if (nextFirst === id) nextFirst = undefined;
     const sub = subscriptions.get(id);
     if (!sub) return;
     subscriptions.delete(id);
@@ -358,7 +715,16 @@ export function createLive(
   }
   const cleanup = setInterval(prune, 5000);
   cleanup.unref?.();
-  function show({ ids }, panel) {
+  function invalidateAppends() {
+    // Two panels may still finish their own reads, but neither may redirect
+    // a pending suffix to the last remaining panel.
+    for (const lease of visible.values())
+      for (const [id, proof] of lease.confirmed) {
+        if (proof.kind === "pending") proof.sole = false;
+        else lease.confirmed.set(id, { kind: "links", revision: proof.revision });
+      }
+  }
+  function show({ ids, shellRuns, verify }, panel) {
     if (
       !panel ||
       !Array.isArray(ids) ||
@@ -373,9 +739,17 @@ export function createLive(
     if (ids.length) {
       const confirmed = visible.get(panel)?.confirmed ?? new Map();
       for (const id of confirmed.keys()) if (!ids.includes(id)) confirmed.delete(id);
-      visible.set(panel, { ids: new Set(ids), until: clock() + 30000, confirmed });
+      for (const proof of confirmed.values()) {
+        if (shellRuns !== true) delete proof.window;
+        if (verify !== true) delete proof.verifyAt;
+      }
+      visible.set(panel, {
+        ids: new Set(ids), until: clock() + 30000, confirmed,
+        shellRuns: shellRuns === true, verify: verify === true,
+      });
     } else visible.delete(panel);
     prune();
+    if (visible.size > 1) invalidateAppends();
     if (!wasShown && ids.length && !offline) hostRetry.resume();
     return {};
   }
@@ -487,7 +861,8 @@ export function createLive(
     return ready;
   }
   const sameTarget = (a, b) =>
-    !!a && !!b && a.sessionId === b.sessionId && a.worktreeId === b.worktreeId;
+    !!a && !!b && a.sessionId === b.sessionId && a.worktreeId === b.worktreeId &&
+    a.agent === b.agent && a.generation === b.generation;
   function watch(id, target, caller) {
     const lease = visible.get(caller);
     if (
@@ -513,6 +888,8 @@ export function createLive(
     const sub = {
       sessionId: target.sessionId,
       worktreeId: target.worktreeId,
+      agent: target.agent,
+      generation: target.generation,
       page: null,
       stream: 0,
       retry: createRetry(clock, setTimer, clearTimer, subscribe),
@@ -536,9 +913,11 @@ export function createLive(
         const dispose = owner.subscribe(target.sessionId, (wire) => {
           if (!current() || sub.stream !== stream) return;
           try {
-            const event = decode(wire);
-            if (!event || event.sessionId !== target.sessionId) return lost();
-            const unchanged = unchangedBatch(sub.page, event);
+            const packet = admittedEvent(sub.page, wire);
+            const event = packet && decode(packet);
+            if (!event || event.sessionId !== target.sessionId || !intactAppends(packet, event))
+              return lost();
+            const unchanged = unchangedBatch(sub.page, wire);
             const next = unchanged ? sub.page : mergeEvent(sub.page, event, normalized);
             if (!next) return lost();
             hostRetry.delivered();
@@ -550,9 +929,9 @@ export function createLive(
             normalized = event.type === "batch";
             next.liveRevision = randomUUID();
             const prior = sub.page;
-            const append = replyAppend(prior, next, event);
+            const append = packet === wire ? replyAppend(prior, next, event) : undefined;
             sub.page = next;
-            wake(id, append, next.liveRevision, prior);
+            wake(id, append, next.liveRevision, prior, packet === wire ? event : undefined);
           } catch {
             lost();
           }
@@ -567,10 +946,10 @@ export function createLive(
     subscribe();
     return sub.page;
   }
-  function reconcile(runtimeId, targets) {
+  function reconcile(runtimeId, targets, current) {
     if (disposed) return;
     if (attempt && runtimeId !== attempt.runtimeId) attempt.controller.abort();
-    inventory = { runtimeId, targets };
+    inventory = { runtimeId, targets, current };
     const back = offline;
     offline = false;
     if (runtime && runtimeId !== runtime) {
@@ -588,6 +967,7 @@ export function createLive(
   function hostUnavailable() {
     if (disposed) return;
     offline = true;
+    invalidateAppends();
     hostRetry.pause();
     for (const sub of subscriptions.values()) sub.retry.pause();
   }
@@ -680,6 +1060,7 @@ export function createLive(
     show,
     welcome: welcome.request,
     watch,
+    beginRead,
     confirm,
     confirmedFrame(id, target, panel) {
       const lease = visible.get(panel);
@@ -692,7 +1073,7 @@ export function createLive(
         sameTarget(sub, target) &&
         lease?.until > clock() &&
         lease.ids.has(id) &&
-        lease.confirmed.get(id) === sub.page.liveRevision
+        lease.confirmed.get(id)?.revision === sub.page.liveRevision
       )
         return sub.page;
     },

@@ -1,5 +1,6 @@
 import { assert, test } from "orca/testing";
-import { createBudget, errorCode, readWithRetry } from "./requests";
+import { createBudget, errorCode, readWithRetry, SAVE_RESERVE } from "./requests";
+import { fakeClock } from "./test-grid";
 import { describeError } from "./protocol";
 
 test("six busy chats leave room for file and send actions in every 10-second window", async () => {
@@ -19,6 +20,29 @@ test("six busy chats leave room for file and send actions in every 10-second win
   assert.equal(calls.filter((at) => at === 0).length, 24);
   for (const time of calls)
     assert.ok(calls.filter((t) => t > time - 10000 && t <= time).length <= 92);
+});
+
+test("checking whether to combine edits honors the read pace and keys without reserving slots", async () => {
+  let now = 0;
+  const budget = createBudget(() => now, async (delay) => { now += delay; });
+  for (let i = 0; i < 24; i++) {
+    assert.equal(budget.canBatchDraft(), true);
+    await budget.requestSlot();
+  }
+  assert.equal(now, 0);
+  assert.equal(budget.canBatchDraft(), false);
+  now = 134;
+  assert.equal(budget.canBatchDraft(), true);
+  for (let i = 0; i < 50; i++) budget.key();
+  assert.equal(budget.canBatchDraft(), false);
+  await budget.requestSlot();
+  assert.equal(now, 1134);
+  now += 10000;
+  assert.equal(budget.canBatchDraft(), true);
+  budget.spend(102);
+  assert.equal(budget.canBatchDraft(), false);
+  await budget.requestSlot();
+  assert.equal(now, 21134);
 });
 
 test("six history, model and draft reads allow an immediate switch within the host budget", async () => {
@@ -241,4 +265,57 @@ test("queued reads of tabs that went out of sight leave their places free", asyn
   await Promise.all(queued);
   for (let i = 0; i < 24; i++) await budget.requestSlot();
   assert.equal(now, 0);
+});
+
+test("a draft and its send can borrow two read slots and leave the remaining readers in order", async () => {
+  const clock = fakeClock();
+  try {
+    const budget = createBudget();
+    for (let i = 0; i < 24; i++) await budget.requestSlot();
+    const first: [string, number][] = [];
+    const when = (name: string, slot: Promise<void>) =>
+      slot.then(() => first.push([name, performance.now()]));
+    const queue = [
+      when("read", budget.requestSlot()),
+      when("draft", budget.draftSlot(false)),
+      when("other draft", budget.draftSlot(false)),
+      when("send", budget.draftSlot(true)),
+      when("other send", budget.draftSlot(true)),
+    ];
+    await clock.advance(1000);
+    await Promise.all(queue);
+    assert.deepEqual(first, [
+      ["draft", 0],
+      ["send", 0],
+      ["read", 402],
+      ["other draft", 536],
+      ["other send", 670],
+    ]);
+    const remaining = Array.from({ length: 92 - 24 - queue.length }, () => budget.requestSlot());
+    await clock.advance(8500);
+    await Promise.all(remaining);
+    const last = budget.draftSlot(true).then(() => performance.now());
+    await clock.advance(1000);
+    assert.equal(await last, 10_000);
+  } finally {
+    clock.restore();
+  }
+});
+
+test("priority saves preserve the layout and user action reserve", async () => {
+  let at = 0;
+  const budget = createBudget(() => at, async (ms) => {
+    at += ms;
+  });
+  budget.spend(101);
+  await budget.draftSlot(true);
+  assert.equal(at, 0);
+  // Another send has a burst credit but would consume the layout reserve.
+  await budget.draftSlot(true);
+  assert.equal(at, 10_000);
+  budget.spend(99);
+  await budget.draftSlot(false);
+  await budget.draftSlot(true);
+  assert.equal(at, 10_000);
+  assert.equal(budget.limiter(16, 1000)(SAVE_RESERVE), 0);
 });

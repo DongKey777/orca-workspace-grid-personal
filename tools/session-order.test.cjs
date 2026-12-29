@@ -548,6 +548,24 @@ async function run() {
     assert.equal(await results.first().textContent(), "정리 10");
     assert.equal(await railRows.first().textContent(), "정리 10");
     await trigger(box).click();
+    await press("End");
+    assert.ok(await focused(reset));
+    await page.setViewportSize({ width: 620, height: 278 });
+    await page.clock.runFor(200);
+    const resetVisible = () => page.waitForFunction(() => {
+      const reset = document.activeElement;
+      const menu = reset.closest('[role="menu"]');
+      if (!menu) return false;
+      const item = reset.getBoundingClientRect();
+      const bounds = menu.getBoundingClientRect();
+      return item.top >= bounds.top && item.bottom <= bounds.bottom;
+    });
+    await resetVisible();
+    assert.ok(await focused(reset));
+    await menu.evaluate((node) => { node.scrollTop = 0; });
+    await press("End");
+    await resetVisible();
+    await press("Home");
     for (const [width, height] of [
       [325, 364],
       [190, 168],

@@ -11,6 +11,7 @@ import { fileRequest } from "./file-menu";
 import {
   loadSideFile,
   renderSideFile,
+  sameFileSource,
   fileName,
   isMarkdown,
   isPreviewable,
@@ -190,6 +191,12 @@ export function createFilePane(
   const documents: Tab[] = [];
   let selected: Tab | undefined;
   let ticket = 0;
+  let opening: {
+    source: FileSource;
+    controller: AbortController;
+    result: Promise<SideFile>;
+    revisions: Map<string, string>;
+  } | undefined;
   let mountController: AbortController | undefined;
   let owner: HTMLElement | undefined;
   let closing = false;
@@ -203,6 +210,28 @@ export function createFilePane(
     disposed = false;
   const life = new AbortController();
 
+  function cancelOpen() {
+    opening?.controller.abort();
+    opening = undefined;
+  }
+  function readFile(source: FileSource, reload: boolean) {
+    if (opening && !reload && sameFileSource(opening.source, source)) return opening;
+    cancelOpen();
+    const controller = new AbortController();
+    // The resolved path may match another chat's editor. Remember its grant
+    // at dispatch, including when a second click joins the same read.
+    const revisions = new Map<string, string>();
+    for (const tab of documents) {
+      if (tab.copy) revisions.set(tab.file.path, tab.copy.base.revision);
+    }
+    const result = loadSideFile(source, controller.signal);
+    opening = { source, controller, result, revisions };
+    const release = () => {
+      if (opening?.controller === controller) opening = undefined;
+    };
+    void result.then(release, release);
+    return opening;
+  }
   function makeTab(source: FileSource, file: SideFile, mode: Tab["mode"]): Tab {
     const tab: Tab = Object.assign(
       new PaneDocument(source, file, {
@@ -253,7 +282,10 @@ export function createFilePane(
   }
   function resume(id: string, scope: string) {
     scopes.set(id, scope);
-    for (const tab of documents) if (tab.draft?.source.id === id) void tab.check(scope);
+    for (const tab of documents) {
+      if (tab === selected && panel.hasAttribute("aria-busy")) continue;
+      if (tab.draft?.source.id === id) void tab.check(scope);
+    }
   }
   function observe() {
     if (
@@ -367,6 +399,7 @@ export function createFilePane(
   async function close(tab?: Tab) {
     if (closing || (tab && !documents.includes(tab))) return;
     ++ticket;
+    cancelOpen();
     panel.removeAttribute("aria-busy");
     closing = true;
     try {
@@ -663,6 +696,7 @@ export function createFilePane(
   }
   function activate(tab: Tab, jump = false, takeFocus = true) {
     ++ticket;
+    cancelOpen();
     mountController?.abort();
     mountController = new AbortController();
     remember();
@@ -689,10 +723,15 @@ export function createFilePane(
     anchor?: HTMLElement,
     { refresh, previewMarkdown }: FileOpenHint & { refresh?: Tab } = {},
   ) {
-    if (closing) return;
+    if (closing || disposed) return;
     const turn = ++ticket;
     const focusBefore = document.activeElement;
+    const takeFocus = () =>
+      document.activeElement === focusBefore && !(focusBefore instanceof HTMLTextAreaElement);
     const refreshText = refresh?.text;
+    // A background disk change must not reactivate the old tab while the
+    // user's newer request is reading the file or recovering its draft.
+    selected?.cancelCheck();
     if (anchor) owner = anchor;
     panel.hidden = false;
     panel.setAttribute("aria-busy", "true");
@@ -703,19 +742,28 @@ export function createFilePane(
     }
     reveal();
     try {
-      const [file] = await Promise.all([loadSideFile(source), loading]);
+      const read = readFile(source, !!refresh);
+      const [file] = await Promise.all([read.result, loading]);
       if (turn !== ticket) return;
       const match = documents.findIndex((t) =>
         matchesFile(source, t.source, file.path, t.file.path),
       );
       const existing = documents[match];
-      if (refresh && (refresh !== existing || refresh.text !== refreshText || busy(refresh))) {
+      const revision = read.revisions.get(file.path);
+      const changed = existing?.copy && revision && revision !== existing.copy.base.revision;
+      if (
+        refresh &&
+        (refresh !== existing || refresh.text !== refreshText || busy(refresh) || changed)
+      ) {
         panel.removeAttribute("aria-busy");
         report("편집 중인 내용이 바뀌어 새로고침을 멈췄어요.");
         return;
       }
-      const takeFocus =
-        document.activeElement === focusBefore && !(focusBefore instanceof HTMLTextAreaElement);
+      if (changed) {
+        if (existing !== selected) activate(existing, false, takeFocus());
+        else panel.removeAttribute("aria-busy");
+        return;
+      }
       const editable = !!snapshot(file) && "href" in source && writable();
       const markdown = isMarkdown(file.relative) && !file.line;
       const preview = previewMarkdown && markdown && file.kind === "text";
@@ -729,7 +777,7 @@ export function createFilePane(
       if (existing) {
         if (preview && editable && existing.copy) existing.mode = "preview";
         if (busy(existing)) {
-          activate(existing, false, takeFocus);
+          activate(existing, false, takeFocus());
           return;
         }
         if (editable && (existing.copy || existing.draft)) {
@@ -741,11 +789,11 @@ export function createFilePane(
             if (recovering || existing.mode === "changes") existing.mode = mode;
           }
           if (file.line && !refresh) existing.mode = "source";
-          activate(existing, !!file.line && !refresh, takeFocus);
+          activate(existing, !!file.line && !refresh, takeFocus());
           return;
         }
         if (dirty(existing)) {
-          activate(existing, false, takeFocus);
+          activate(existing, false, takeFocus());
           report("원본 파일을 확인할 수 없어 편집한 내용을 유지했어요.");
           return;
         }
@@ -766,7 +814,7 @@ export function createFilePane(
       if (match >= 0) {
         if (dirty(existing) || busy(existing)) {
           tab.stop();
-          activate(existing, false, takeFocus);
+          activate(existing, false, takeFocus());
           return;
         }
         existing.stop();
@@ -787,7 +835,7 @@ export function createFilePane(
         }
         documents.push(tab);
       }
-      activate(tab, !refresh, takeFocus);
+      activate(tab, !refresh, takeFocus());
     } catch (error) {
       if (turn !== ticket) return;
       panel.removeAttribute("aria-busy");
@@ -858,6 +906,7 @@ export function createFilePane(
     hasPendingChanges: () => documents.some((tab) => dirty(tab) || busy(tab)),
     dispose() {
       disposed = true;
+      cancelOpen();
       mountController?.abort();
       life.abort();
       stopResizing();
@@ -922,7 +971,8 @@ export const filePaneCss =
 .file-tab.dirty:not(:hover):not(:focus-within) .icon svg{visibility:hidden}
 .file-tab.dirty .icon{position:relative}
 .file-tab.dirty:not(:hover):not(:focus-within) .icon::after{content:"";position:absolute;width:6px;height:6px;border-radius:50%;background:currentColor}
-.file-tab.saving .icon{animation:pulse 1s linear infinite}
+@keyframes grid-file-pulse{50%{opacity:.45}}
+.file-tab.saving .icon{animation:grid-file-pulse 1s linear infinite}
 .file-modes{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;gap:0}
 .file-modes .icon{height:22px;width:24px;border-radius:0;padding:0}
 .file-tools [aria-pressed=true]{background:color-mix(in srgb,var(--fg) 10%,transparent);color:var(--fg)}

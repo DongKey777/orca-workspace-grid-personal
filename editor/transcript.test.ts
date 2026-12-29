@@ -1,5 +1,5 @@
 import { assert, test } from "orca/testing";
-import { toolSummary, turnDuration } from "./transcript";
+import { shellOverlap, toolSummary, turnDuration, type Entry } from "./transcript";
 import { webLink } from "./markdown";
 
 test("tool groups show counts, active call and failures separately", () => {
@@ -86,4 +86,62 @@ test("turn clock formats elapsed time on the native second, minute and hour boun
   assert.equal(turnDuration(25.99), "25s");
   assert.equal(turnDuration(60), "1m 0s");
   assert.equal(turnDuration(3665), "1h 1m 5s");
+});
+
+function commands(first: number, last: number): Entry[] {
+  return Array.from({ length: last - first + 1 }, (_, index) => {
+    const sequence = first + index;
+    return {
+      kind: "tool",
+      name: "shell",
+      itemId: "job" + sequence,
+      turn: "same",
+      sequence,
+      state: sequence === last ? "running" : "completed",
+      detail: "task " + sequence,
+      output: "line " + sequence,
+      revision: sequence === last ? 1 : 2,
+    };
+  });
+}
+
+test("a growing or sliding shell run keeps only the unchanged overlap", () => {
+  const before = commands(1, 100);
+  assert.deepEqual(shellOverlap(before, commands(1, 103), false), { drop: 0, keep: 99 });
+  assert.deepEqual(shellOverlap(before, commands(2, 101), true), { drop: 1, keep: 98 });
+  assert.deepEqual(shellOverlap(before, commands(12, 111), true), { drop: 11, keep: 88 });
+  assert.equal(shellOverlap(before, commands(2, 101), false), undefined);
+  assert.equal(shellOverlap(before, commands(2, 100), true), undefined);
+  assert.equal(shellOverlap(before, commands(100, 199), true), undefined);
+  assert.equal(shellOverlap(before, commands(101, 200), true), undefined);
+});
+
+test("shell reuse rejects ambiguous order, stale rows and richer tool data", () => {
+  for (const change of [
+    { itemId: undefined },
+    { itemId: "job4" },
+    { sequence: undefined },
+    { sequence: 4 },
+    { turn: "other" },
+    { state: "failed" },
+    { output: "rewritten" },
+    { detail: "another command" },
+    { revision: 3 },
+    { name: "search" },
+    { shortened: true },
+    { hostTruncated: true },
+    { file: "docs/file.md" },
+    { changed: [{ path: "docs/file.md" }] },
+    { agentKey: "child" },
+  ]) {
+    const after = commands(2, 6);
+    Object.assign(after[1], change);
+    assert.equal(shellOverlap(commands(1, 5), after, true), undefined);
+  }
+  const before = commands(1, 5);
+  const after = commands(2, 6);
+  after[4].itemId = "job1";
+  assert.equal(shellOverlap(before, after, true), undefined);
+  before[0].itemId = "job2";
+  assert.equal(shellOverlap(before, commands(2, 6), true), undefined);
 });

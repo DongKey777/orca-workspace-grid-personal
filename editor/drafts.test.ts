@@ -1,6 +1,7 @@
 import { assert, test } from "orca/testing";
 import {
   createDraftStore,
+  type Draft,
   deliveredPick,
   hasDraft,
   restorePick,
@@ -8,6 +9,63 @@ import {
   skillRefs,
   sendRoute,
 } from "./drafts";
+
+test("a thousand empty conversations leave a bounded history and keep the native fallback route", () => {
+  const select = createDraftStore();
+  const first = select("tab", "before");
+  first.text = "보관해야 하는 초안";
+  select("tab", "current");
+  for (let i = 0; i < 1000; i++) select("tab-" + i, "scope-" + i);
+  assert(Array.from(select.all()).length <= 64);
+  const fallback = select("tab");
+  assert.equal(fallback.scope, "current");
+  assert.equal(fallback.text, "");
+  assert.equal(sendRoute(fallback), "blocked");
+  assert.equal(select("tab", "current"), fallback);
+  assert.equal(select.pendingSession(() => true), undefined);
+  assert.equal(select("tab", "before"), first);
+  assert.equal(select.pendingSession(() => true), "tab");
+});
+
+test("trimming old scopes preserves active cells and every form of pending work", () => {
+  const held = new Set<Draft>();
+  const select = createDraftStore((draft) => held.has(draft));
+  const active = select("tab", "active");
+  active.scroll = { top: 50, following: false };
+  held.add(active);
+  const states: Partial<Draft>[] = [
+    { text: "아직 보내지 않음" },
+    { files: [{ kind: "stored", index: 0, name: "테스트.png" }] },
+    { reply: { author: "assistant", text: "reply" } },
+    { pick: { pickedFromAgent: "codex", agent: "claude" } },
+    { skills: [{ name: "mark", token: "$mark", at: 0 }] },
+    { uncertain: true },
+    { note: "recover" },
+    { turn: { requestId: "in-flight" } },
+  ];
+  const protectedDrafts = states.map((state, i) =>
+    Object.assign(select("tab", "kept-" + i), state),
+  );
+  for (let i = 0; i < 1000; i++) select("tab", "empty-" + i);
+  assert(Array.from(select.all()).length <= 64);
+  for (const d of [...protectedDrafts, active]) assert.equal(select("tab", d.scope), d);
+  held.clear();
+  for (let i = 0; i < 200; i++) select("tab", "new-" + i);
+  assert(!Array.from(select.all()).includes(active));
+  for (const d of protectedDrafts) assert.equal(select("tab", d.scope), d);
+});
+
+test("pressure cannot evict populated scopes even when they outnumber the empty history", () => {
+  const select = createDraftStore();
+  const anchors = Array.from({ length: 150 }, (_, i) => {
+    const draft = select("tab", "keep-" + i);
+    draft.text = "초안 " + i;
+    return draft;
+  });
+  for (let i = 0; i < 1000; i++) select("tab", "discard-" + i);
+  for (const draft of anchors) assert.equal(select("tab", draft.scope), draft);
+  assert(Array.from(select.all()).length <= anchors.length + 64);
+});
 
 test("a selected agent follows the chat across pane moves, never a new chat in the same tab", () => {
   const get = createDraftStore();

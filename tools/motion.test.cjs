@@ -166,6 +166,77 @@ async function run() {
           (n) => n.scrollHeight - n.clientHeight - n.scrollTop < 4,
         ),
       );
+    await mount(4, () => {
+      const read = orca.plugin.request;
+      testGrid.resizeErrors = [];
+      window.addEventListener("error", (event) => {
+        if (event.message.includes("ResizeObserver")) testGrid.resizeErrors.push(event.message);
+      });
+      testGrid.queueText = "처음";
+      orca.plugin.request = async (method, args, options) => {
+        const data = await read(method, args, options);
+        if (method === "grid.read" && args.id === "example-chat-0") {
+          const text = testGrid.queueText;
+          const card = { id: "same", text, fingerprint: text, sendable: true };
+          return { ...data, version: text, queue: { ...data.queue, cards: [card] } };
+        }
+        return data;
+      };
+    });
+    const queueRow = page.locator(".queue-row").first();
+    await queueRow.waitFor();
+    await paint();
+    for (const [text, long] of [
+      ["길어진 대기 메시지 ".repeat(6), true],
+      ["짧은 글", false],
+    ]) {
+      await page.evaluate((text) => {
+        testGrid.queueText = text;
+        testGrid.changed({ ids: ["example-chat-0"] });
+      }, text);
+      await queueRow.getByText(text.trim(), { exact: true }).waitFor();
+      await paint();
+      assert.equal(await queueRow.locator(".queue-expand").isVisible(), long);
+    }
+    assert.deepEqual(await page.evaluate(() => testGrid.resizeErrors), []);
+    console.log("PASS queue updates reveal overflow controls without a resize loop");
+    for (const drag of [true, false]) {
+      await mount(2, () => {
+        const read = orca.plugin.request;
+        orca.plugin.request = async (method, args, options) => {
+          const data = await read(method, args, options);
+          if (method === "grid.read" && data.entries)
+            data.entries.at(-3).text = "[Read the guide](guide.md)";
+          return data;
+        };
+      });
+      await page.locator('[data-slot="1"] .compose textarea').focus();
+      await page.evaluate(() => testGrid.emit(" latest"));
+      const first = page.locator('[data-slot="0"] .transcript');
+      const unread = first.locator(".unread");
+      await unread.waitFor();
+      await checkBottom();
+      const link = first.locator('[data-file-href="guide.md"]');
+      await link.hover();
+      const { y, height } = await link.boundingBox();
+      await page.keyboard.down("Meta");
+      await page.mouse.down();
+      await page.evaluate(() => testGrid.emit(" output during a press".repeat(10)));
+      await paint();
+      assert.equal((await link.boundingBox()).y, y);
+      if (drag) await page.mouse.move(8, y + height / 2, { steps: 3 });
+      await page.mouse.up();
+      await page.keyboard.up("Meta");
+      await paint();
+      const opened = await page.evaluate(() => testGrid.files.map((f) => f.href));
+      assert.deepEqual(opened, drag ? [] : ["guide.md"]);
+      await unread.waitFor({ state: "detached" });
+      await page.waitForFunction(() => {
+        const node = document.querySelector('[data-slot="0"] .body > .transcript');
+        return node.scrollHeight - node.clientHeight - node.scrollTop < 4;
+      });
+    }
+    console.log("PASS marking a pane read respects a link click and a drag away from it");
     await mount(3);
     await checkBottom();
     const pane = page.locator('[data-slot="0"].pane');
@@ -381,7 +452,7 @@ async function run() {
       last.querySelector(".maximize").click();
       last.querySelector(".maximize").click();
       last.querySelector(".close").click();
-      document.querySelector('.pane[data-slot="6"] .split').click();
+      document.querySelector(".grid-toolbar .add-column").click();
       [...document.querySelectorAll(".picker .result")]
         .find((row) => row.querySelector(".picker-name").textContent === "Session 7")
         .click();
@@ -438,6 +509,41 @@ async function run() {
     console.log(
       "PASS immediate zoom, pane motion, menu entrance, reduced motion and draft retention",
     );
+    for (const stalled of [false, true]) {
+      await mount(2, () => {
+        const request = orca.plugin.request;
+        testGrid.earlyReads = 0;
+        orca.plugin.request = async (method, args, options) => {
+          if (testGrid.resuming) {
+            if (method === "grid.visible" && args.ids.length) {
+              await new Promise((resolve) => { testGrid.allowVisible = resolve; });
+              testGrid.resuming = false;
+            }
+            if (method === "grid.list") testGrid.listed = true;
+            if (method === "grid.read") testGrid.earlyReads++;
+          }
+          return request(method, args, options);
+        };
+      });
+      await input.fill("keep while resuming");
+      await page.evaluate(() => {
+        testGrid.show("hidden");
+        testGrid.emit(" while away");
+        testGrid.resuming = true;
+        testGrid.show("visible");
+      });
+      await page.waitForFunction(() => testGrid.allowVisible && testGrid.listed);
+      await paint();
+      assert.equal(await page.evaluate(() => testGrid.earlyReads), 0);
+      if (!stalled) await page.evaluate(() => testGrid.allowVisible());
+      await page.waitForFunction(() =>
+        document.querySelector('[data-slot="0"] [data-message-id="a41"]').textContent.includes("while away"),
+      );
+      if (stalled) await page.evaluate(() => testGrid.allowVisible());
+      assert.equal(await input.inputValue(), "keep while resuming");
+      assert.equal(await page.evaluate(() => testGrid.sends.length), 0);
+    }
+    console.log("PASS returning live panes wait for visibility and recover if its reply stalls");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

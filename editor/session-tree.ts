@@ -47,18 +47,45 @@ function workspaceOrder(a: Worktree, b: Worktree) {
   return right - left || a.name.localeCompare(b.name, undefined, { numeric: true });
 }
 
+export function workspaceCatalog(worktrees: readonly WorkspaceInfo[]) {
+  const catalog = new Map<string, WorkspaceInfo | undefined>();
+  for (const info of worktrees) {
+    const id = info.workspaceId;
+    if (id) catalog.set(id, catalog.has(id) ? undefined : info);
+  }
+  if (!worktrees.some((w) => w.creation)) return catalog;
+  const owners = new Map<string, string | null>();
+  const projectKey = (w: WorkspaceInfo) => JSON.stringify([w.project?.normalize()]);
+  const pairKey = (w: WorkspaceInfo) => JSON.stringify([w.project?.normalize(), w.workspace.normalize()]);
+  function register(key: string, id: string) {
+    if (!owners.has(key)) owners.set(key, id);
+    else if (owners.get(key) !== id) owners.set(key, null);
+  }
+  for (const w of catalog.values()) {
+    if (!w || !w.projectId) continue;
+    register(projectKey(w), w.projectId);
+    register(pairKey(w), w.workspaceId);
+  }
+  for (const w of catalog.values()) {
+    if (!w?.creation || !w.projectId) continue;
+    const project = w.project && owners.get(projectKey(w)) === null
+      ? w.project + " · " + w.projectId.slice(0, 6) : w.project;
+    const workspace = owners.get(pairKey(w)) === null
+      ? w.workspace + " · " + w.workspaceId.slice(0, 6) : w.workspace;
+    if (project !== w.project || workspace !== w.workspace)
+      catalog.set(w.workspaceId, { ...w, project, workspace });
+  }
+  return catalog;
+}
+
 export function sessionTree(
   sessions: readonly Session[],
   current: string | null,
   pins: Set<string>,
   worktrees: readonly WorkspaceInfo[] = [],
 ): Project[] {
-  if (!sessions.length) return [];
-  const catalog = new Map<string, WorkspaceInfo | undefined>();
-  for (const info of worktrees) {
-    const id = info.workspaceId;
-    if (id) catalog.set(id, catalog.has(id) ? undefined : info);
-  }
+  if (!sessions.length && !worktrees.some((w) => w.creation)) return [];
+  const catalog = workspaceCatalog(worktrees);
 
   const entries = new Map<WorkspaceInfo | string, Entry>();
   const chatProjects = new Set<string>();
@@ -71,7 +98,7 @@ export function sessionTree(
     const id = info ?? key;
     const known = entries.get(id);
     if (known) return known.tree;
-    const suffix = "id" in row && row.disambiguator ? " · " + row.disambiguator : "";
+    const suffix = "id" in row && row.disambiguator && !info?.creation ? " · " + row.disambiguator : "";
     const tree: Worktree = {
       kind: "worktree",
       key,
@@ -99,7 +126,7 @@ export function sessionTree(
   }
   for (const { tree } of entries.values()) sortSidebarChats(tree.children, pins);
 
-  const empty = worktrees.filter((w) => catalog.get(w.workspaceId) === w && !entries.has(w));
+  const empty = Array.from(catalog.values()).filter((w): w is WorkspaceInfo => !!w && !entries.has(w));
   empty.sort(
     (a, b) =>
       Number(!!b.pinned) - Number(!!a.pinned) ||
@@ -157,7 +184,7 @@ export function sessionTree(
       const pending = [...project.children];
       for (const node of pending) {
         const id = node.info?.projectId;
-        if (node.children.length || (id && chatProjects.has(id))) return true;
+        if (node.info?.creation || node.children.length || (id && chatProjects.has(id))) return true;
         pending.push(...node.branches);
       }
       return false;

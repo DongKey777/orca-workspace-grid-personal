@@ -1,4 +1,6 @@
 * text=auto eol=lf
+# Orca reads the Git tree directly. Source archives are not installable plugins.
+/orca-plugin.json export-ignore
 *.png binary
 *.woff2 binary
 worker/stream-runtime.mjs -text linguist-generated=true

@@ -273,6 +273,57 @@ test("a lone structured question maps to q1 and forbids made-up answers", async 
   assert.deepEqual(writes[0].params.answers, [{ questionId: "q1", optionIds: ["continue"] }]);
 });
 
+test("a new fence keeps the exact same answer draft but authorizes only the new key", async () => {
+  for (const sync of [false, true]) {
+    const { read, page, answer, writes } = fixture();
+    if (sync) {
+      page.items = [blocking()];
+      page.actionablePromptIds = ["blocking"];
+    }
+    const { version, question: first } = await read();
+    page.fence++;
+    const { question: next } = await read({ ifVersion: version });
+    assert.match(first.draftKey, /^[0-9a-f]{64}$/);
+    assert.equal(next.draftKey, first.draftKey);
+    assert.notEqual(next.key, first.key);
+    const picks = [{ selected: [0] }];
+    for (const key of [first.key, next.draftKey])
+      await assert.rejects(answer(key, picks), { code: "conflict" });
+    assert.equal(writes.length, 0);
+    await answer(next.key, picks);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].params.envelope.expectedRuntimeFence, page.fence);
+  }
+});
+
+test("question drafts cannot cross a new occurrence or a changed answer mapping", async () => {
+  const service = createQuestions();
+  const target = { runtimeId: "host", sessionId, agent: "codex", worktreeId: "project" };
+  const { page } = fixture();
+  const asyncDraft = (await service.view(target, page)).draftKey;
+  page.items[0].body.blocks[1].callId = "other";
+  assert.notEqual((await service.view(target, page)).draftKey, asyncDraft);
+  page.items = [blocking()];
+  page.actionablePromptIds = ["blocking"];
+  const { draftKey } = await service.view(target, page);
+  for (const mutate of [
+    (t) => (t.runtimeId = "other"),
+    (t) => (t.worktreeId = "other"),
+    (t) => (t.agent = "other"),
+    (t, p) => (p.sessionId = t.sessionId = "other"),
+    (_, p) => (p.epoch = "other"),
+    (_, p) => (p.items[0].itemId = p.actionablePromptIds[0] = "other"),
+    (_, p) => p.items[0].revision++,
+    (_, p) => (p.items[0].body.question = "새 질문"),
+    (_, p) => (p.items[0].body.options[0].id = "other"),
+  ]) {
+    const next = structuredClone(target);
+    const changed = structuredClone(page);
+    mutate(next, changed);
+    assert.notEqual((await service.view(next, changed)).draftKey, draftKey);
+  }
+});
+
 test("foreign, stale, revised, cancelled or superseded questions never receive a write", async () => {
   for (const mutate of [
     ({ page }) => page.fence++,

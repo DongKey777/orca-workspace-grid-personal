@@ -1,4 +1,12 @@
-import { normalizeParts, type Axis, type Part, type Tile } from "./tiling";
+import {
+  appendTile,
+  leaves,
+  MAX_PANES,
+  normalizeParts,
+  type Axis,
+  type Part,
+  type Tile,
+} from "./tiling";
 
 export type Box = { x: number; y: number; width: number; height: number };
 type Size = Pick<Box, "width" | "height">;
@@ -38,6 +46,35 @@ function pixelsPerWeight(parts: Part[], minima: number[], extent: number) {
     extent -= fixed.min;
   }
   return 0;
+}
+
+export function pullColumn(
+  root: Tile,
+  width: number,
+  distance: number,
+): { tree: Tile; width: number } | undefined {
+  const id = leaves(root).length;
+  if (id >= MAX_PANES) return;
+  const parts: Part[] =
+    typeof root !== "number" && root.axis === "x" ? root.parts.slice() : [[1, root]];
+  const minima = parts.map(([, child]) => minimum(child).width);
+  const min = minimum(id).width;
+  const available = width - minima.reduce((sum, value) => sum + value, 0);
+  if (available <= min) return { tree: appendTile(root, id), width: min };
+
+  const scale = pixelsPerWeight(parts, minima, width);
+  const size = Math.max(min, Math.min(distance, available));
+  let remaining = size;
+  for (let i = parts.length - 1; i >= 0 && remaining > epsilon; i--) {
+    const [weight, child] = parts[i];
+    const extent = weight * scale;
+    if (extent <= minima[i]) continue;
+    const take = Math.min(remaining, extent - minima[i]);
+    parts[i] = [(extent - take) / scale, child];
+    remaining -= take;
+  }
+  parts.push([size / scale, id]);
+  return { tree: { axis: "x", parts: normalizeParts(parts) }, width: size };
 }
 
 export function geometry(root: Tile, width: number, height: number) {

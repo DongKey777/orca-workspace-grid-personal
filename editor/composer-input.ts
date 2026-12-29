@@ -4,6 +4,12 @@ import type { Entry } from "./transcript";
 export const TEXT_LIMIT = 16000;
 const PASTE_BYTES = 32 * 1024;
 
+// Let the IME handle Enter. Chromium may still try to insert a newline before
+// compositionend, even with isComposing false on the beforeinput event.
+export function preventCompositionBreak(event: InputEvent, composing: boolean) {
+  if (composing && event.inputType === "insertLineBreak") event.preventDefault();
+}
+
 export function shouldAttachText(text: string, retained: number, limit = TEXT_LIMIT) {
   if (!text) return false;
   if (retained + text.length > limit || text.length >= PASTE_BYTES) return true;

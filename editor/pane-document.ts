@@ -14,8 +14,7 @@ export class PaneDocument {
   private timer?: ReturnType<typeof setTimeout>;
   private release?: FileRecovery;
   private checked = 0;
-  private generation = 0;
-  private resuming?: string;
+  private checking?: { scope?: string; controller: AbortController };
   private disposed = false;
   private composing = false;
   private inputDuringComposition = false;
@@ -135,7 +134,7 @@ export class PaneDocument {
   }
   stop() {
     this.disposed = true;
-    this.generation++;
+    this.cancelCheck();
     this.cancelAutosave();
     void this.flush();
   }
@@ -146,7 +145,7 @@ export class PaneDocument {
     if (file.path !== this.file.path || this.busy || this.disposed) return;
     const base = snapshot(file);
     if (!base) return;
-    this.generation++;
+    this.cancelCheck();
     this.checked = Date.now();
     this.problem = "";
     this.source = source;
@@ -164,31 +163,34 @@ export class PaneDocument {
     return state;
   }
 
+  cancelCheck() {
+    this.checking?.controller.abort();
+    this.checking = undefined;
+  }
+
   async check(scope?: string) {
     if (this.disposed || this.busy || this.composing || !("href" in this.source)) return;
+    if (this.checking && this.checking.scope === scope) return;
     if (scope) {
-      if (
-        !this.draft ||
-        scope === this.resuming ||
-        (this.problem && Date.now() - this.checked < 12000)
-      )
-        return;
-      this.resuming = scope;
+      if (!this.draft || (this.problem && Date.now() - this.checked < 12000)) return;
     } else if (!this.copy || Date.now() - this.checked < 1800) return;
+    this.cancelCheck();
     this.checked = Date.now();
-    const generation = ++this.generation;
+    const controller = new AbortController();
+    this.checking = { scope, controller };
     const source = { ...this.source, ...(scope ? { scope } : {}) };
     const previous = this.copy?.base;
     const current = () =>
-      generation === this.generation &&
+      this.checking?.controller === controller &&
       !this.disposed &&
       !this.busy &&
       !this.composing &&
       previous === this.copy?.base;
     try {
-      const disk = await loadSideFile(source);
+      const disk = await loadSideFile(source, controller.signal);
       if (!current()) return;
       if (disk.path !== this.file.path || !snapshot(disk)) throw Error();
+      this.checking = undefined;
       const state = this.update(source, {
         ...disk,
         line: this.file.line,
@@ -198,10 +200,11 @@ export class PaneDocument {
       else this.handlers.notify();
     } catch {
       if (!current()) return;
-      this.resuming = undefined;
       this.problem =
         "원본 파일을 확인하지 못했어요. 채팅에서 파일을 다시 열거나 사본을 저장하세요.";
       this.handlers.notify();
+    } finally {
+      if (this.checking?.controller === controller) this.checking = undefined;
     }
   }
 }

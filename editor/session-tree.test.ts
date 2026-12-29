@@ -1,7 +1,7 @@
 import { assert, test } from "orca/testing";
 import { recent } from "./protocol";
 import { sessionTree } from "./session-tree";
-import { projectLines } from "./lineage";
+import { currentTarget, projectLines, projectTargets, sameTreeRows } from "./lineage";
 
 const base = {
   id: "chat-a",
@@ -75,6 +75,76 @@ const chat = (id: string, workspaceId: string, updatedAt = 1, projectId = "app")
   updatedAt,
   agent: "codex",
   state: "idle",
+});
+
+test("empty projects with a creation target can be found before the first chat", () => {
+  const main = { ...workspace("root"), main: true, creation: "git" as const };
+  const child = { ...workspace("test", "root"), creation: "git" as const };
+  const folder = { ...workspace("folder", undefined, "docs"), creation: "folder" as const };
+  const trees = sessionTree([], null, new Set(), [
+    main, child, folder, workspace("old", undefined, "legacy"),
+  ]);
+  assert.deepEqual(trees.map((p) => p.name), ["app", "docs"]);
+  const lines = projectLines(trees[0], ["test"], (s) => s.id, new Set());
+  assert.deepEqual(lines.map(({ item }) => item.info?.workspaceId), ["root", "test"]);
+  assert.deepEqual(sessionTree([], null, new Set(), [main, { ...main }]), []);
+});
+
+test("project actions use the unique main workspace, otherwise offer explicit targets", () => {
+  const main = { ...workspace("original"), main: true, creation: "git" as const };
+  const branch = { ...workspace("other"), creation: "git" as const };
+  const duplicate = { ...workspace("dupe"), main: true, creation: "git" as const };
+  const [group] = sessionTree([], null, new Set(), [branch, main]);
+  const targets = projectTargets([branch, main, duplicate, duplicate]);
+  assert.deepEqual(targets.get(group.key), [main]);
+  assert.deepEqual(projectTargets([main, duplicate]).get(group.key), [main, duplicate]);
+  assert.deepEqual(projectTargets([branch]).get(group.key), [branch]);
+  assert.equal(targets.get("working:"), undefined);
+  assert.equal(targets.get("pinned:"), undefined);
+  assert.equal(targets.get("status:todo"), undefined);
+});
+
+test("creation targets keep distinct project and workspace labels without changing their IDs", () => {
+  const first = {
+    ...workspace("abc123", undefined, "def456"),
+    project: "Store",
+    workspace: "main",
+    creation: "git" as const,
+  };
+  const other = { ...first, workspaceId: "ghi789", projectId: "jkl012" };
+  const rows = [first, other];
+  const targets = projectTargets(rows);
+  const projects = sessionTree([], null, new Set(), rows);
+  assert.deepEqual(projects.map((p) => p.name), ["Store · def456", "Store · jkl012"]);
+  for (const [index, project] of projects.entries()) {
+    const [row] = project.children;
+    assert.equal(row.name, "main · " + rows[index].workspaceId);
+    assert.equal(row.info?.project, project.name);
+    assert.equal(row.info?.workspace, row.name);
+    assert.equal(row.info?.workspaceId, rows[index].workspaceId);
+    assert.deepEqual(targets.get(project.key), [row.info]);
+  }
+  assert.equal(first.project, "Store");
+  assert.equal(first.workspace, "main");
+});
+
+test("an open action follows a refreshed target but never a replacement with the same name", () => {
+  const initial = { ...workspace("a"), creation: "git" as const, main: true };
+  const replacement = { ...initial, workspaceId: "b" };
+  const current = { ...initial, lastActivityAt: 20 };
+  assert.equal(currentTarget(initial, [replacement, current]), current);
+  assert.equal(currentTarget(initial, [replacement]), undefined);
+  assert.equal(currentTarget(initial, [{ ...initial, projectId: "elsewhere" }]), undefined);
+  assert.equal(currentTarget(initial, [{ ...initial, creation: "folder" }]), undefined);
+  assert.equal(currentTarget(initial, undefined), undefined);
+});
+
+test("a creation permission change refreshes rows even if chat titles stay the same", () => {
+  const source = workspace("root");
+  const sessions = [chat("one", "root")];
+  const previous = sessionTree(sessions, null, new Set(), [source]);
+  const next = sessionTree(sessions, null, new Set(), [{ ...source, creation: "git" }]);
+  assert.equal(sameTreeRows(previous, next), false);
 });
 
 test("only direct chats follow sidebar order, after Grid pins and independent of recent fill", () => {

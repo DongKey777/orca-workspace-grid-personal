@@ -228,7 +228,7 @@ export function reorderProjectsInPlace(
         parent,
         source,
         empty,
-        visible: !!item.children.length,
+        visible: !!item.children.length || (!split && !!item.info?.creation),
         ...activity(item, now),
       });
     }

@@ -8,8 +8,8 @@ export type Shortcut = {
   /** Physical keys, so that a Korean layout or ⌥ characters make no difference. */
   codes: string[];
   shift?: true;
-  /** The key of an earlier version. It still works but is not shown anywhere. */
-  old?: string;
+  /** Physical chords kept for compatibility. Hints show the primary key. */
+  old?: string[];
   /** Does nothing on a board that cannot be written. */
   edits?: true;
   /** Left to the file editor while focus is in the file pane. */
@@ -56,12 +56,38 @@ const table = {
     label: "현재 탭의 세션 바꾸기",
     key: "K",
     codes: ["KeyK"],
-    old: "⌃⌥KeyK",
+    old: ["⌃⌥KeyK"],
     edits: true,
+  },
+  "add-pane": {
+    label: "오른쪽 끝에 칸 추가",
+    short: "새 칸",
+    key: "O",
+    codes: ["KeyO"],
+    old: ["⌘⌥⇧KeyN"],
+    edits: true,
+  },
+  balance: {
+    label: "균등하게 나누기",
+    short: "균등 분할",
+    key: "U",
+    codes: ["KeyU"],
+    old: ["⌘⌥Digit0", "⌘⌥Numpad0"],
+    edits: true,
+    chatOnly: true,
+  },
+  "one-row": {
+    label: "한 줄로 펼치기",
+    short: "한 줄로",
+    key: "Y",
+    codes: ["KeyY"],
+    old: ["⌘⌥⇧Digit0", "⌘⌥⇧Numpad0"],
+    edits: true,
+    chatOnly: true,
   },
   "split-right": {
     label: "오른쪽으로 나누기",
-    short: "나누기",
+    short: "오른쪽 분할",
     key: "S",
     codes: ["KeyS"],
     edits: true,
@@ -82,9 +108,10 @@ const table = {
   },
   "remove-pane": {
     label: "칸 전체 빼기",
-    key: "-",
-    codes: ["Minus", "NumpadSubtract"],
-    shift: true,
+    short: "칸 닫기",
+    key: "J",
+    codes: ["KeyJ"],
+    old: ["⌘⌥⇧Minus", "⌘⌥⇧NumpadSubtract"],
     edits: true,
     chatOnly: true,
   },
@@ -93,19 +120,19 @@ const table = {
     short: "확대",
     key: "↩",
     codes: ["Enter", "NumpadEnter"],
-    old: "⌃⌥Enter",
+    old: ["⌃⌥Enter"],
   },
   "session-list": {
     label: "세션 목록",
     key: "E",
     codes: ["KeyE"],
-    old: "⌃⌥KeyB",
+    old: ["⌃⌥KeyB"],
   },
   "layout-menu": {
     label: "분할 및 배치",
     key: "L",
     codes: ["KeyL"],
-    old: "⌃⌥KeyL",
+    old: ["⌃⌥KeyL"],
   },
   "all-shortcuts": {
     label: "단축키 전체",
@@ -132,16 +159,20 @@ export const sheetGroups: [string, Action[][]][] = [
     [["new-tab"], ["previous-tab", "next-tab"], ["remove-tab"], ["restore"], ["change-session"]],
   ],
   ["칸", [["split-right"], ["split-down"], ["go-pane"], ["remove-pane"], ["zoom"]]],
-  ["보기", [["session-list"], ["layout-menu"], ["all-shortcuts"]]],
-  ["Grid", [["toggle-grid"]]],
+  ["전체 배치", [["add-pane"], ["balance"], ["one-row"], ["layout-menu"]]],
+  ["보기", [["session-list"], ["all-shortcuts"], ["toggle-grid"]]],
 ];
 
 /** The line shown while ⌘⌥ is held. */
 export const holdLine: Action[][] = [
   ["new-tab"],
+  ["add-pane"],
+  ["remove-pane"],
   ["previous-tab", "next-tab"],
   ["remove-tab"],
   ["split-right"],
+  ["balance"],
+  ["one-row"],
   ["go-pane"],
   ["restore"],
   ["all-shortcuts"],
@@ -168,7 +199,7 @@ export function matchShortcut(
   >,
   claimed = event.defaultPrevented,
 ): ShortcutMatch | undefined {
-  if (claimed) return;
+  if (claimed || !gridKeysHeld(event)) return;
   const { code, repeat } = event;
   const held =
     (event.metaKey ? "⌘" : "") +
@@ -177,9 +208,10 @@ export function matchShortcut(
     (event.shiftKey ? "⇧" : "");
   if (held === "⌃⌥" && code.startsWith("Arrow"))
     return { action: "go-neighbor", code, repeat: false };
+  const chord = held + code;
   const action = actions.find((name) => {
     const { codes, shift, old } = shortcuts[name];
-    return held + code === old || (held === (shift ? "⌘⌥⇧" : "⌘⌥") && codes.includes(code));
+    return (held === (shift ? "⌘⌥⇧" : "⌘⌥") && codes.includes(code)) || old?.includes(chord);
   });
   return action && { action, code, repeat };
 }
@@ -200,6 +232,11 @@ export const heldCaps = ["⌘", "⌥"];
 export function keyCaps(action: Action) {
   const { shift, key } = shortcuts[action];
   return [...heldCaps, ...(shift ? ["⇧"] : []), key];
+}
+
+/** Keys that remain to be pressed while ⌘⌥ is held. */
+export function hintKey(action: Action) {
+  return keyCaps(action).slice(heldCaps.length).join("");
 }
 
 /** "⌘⌥N", for running text. */

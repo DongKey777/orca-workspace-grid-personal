@@ -1,14 +1,11 @@
-"""Check the public sources and build a reproducible Workspace Grid archive."""
+"""Check the Workspace Grid sources before tagging a GitHub release."""
 
 import argparse
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
 import subprocess
-import tempfile
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
@@ -93,66 +90,42 @@ def check_index(root):
     return tracked
 
 
-def collect(root):
+def check(root, tag=None):
     root = root.resolve()
     tracked = check_index(root)
     names = REQUIRED | {n for n in OPTIONAL if (root / n).exists() or (root / n).is_symlink()}
     for folder, suffixes in FOLDERS.items():
         path = root / folder
         if path.is_symlink():
-            raise ValueError(f"Symlink in package: {folder}")
+            raise ValueError(f"Symlink in release sources: {folder}")
         if path.exists():
             for f in path.iterdir():
                 if f.suffix in suffixes and not f.name.startswith("."):
                     names.add(f.relative_to(root).as_posix())
-    files = {name: read_file(root, name) for name in sorted(names)}
-    if tracked is not None and names - tracked:
+    if tracked is None:
+        for name in sorted(names):
+            read_file(root, name)
+    elif names - tracked:
         raise ValueError(f"Untracked release files: {sorted(names - tracked)!r}")
-    manifest = json.loads(files["orca-plugin.json"])
+    manifest = json.loads(read_file(root, "orca-plugin.json"))
     version = manifest.get("version")
     if (manifest.get("id") != "workspace-grid" or not isinstance(version, str)
             or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", version, re.ASCII)):
         raise ValueError("Invalid Workspace Grid manifest or version")
-    if json.loads(files["empty.workspace-grid"]) != {"version": 1, "slots": [None] * 3, "splits": {}}:
+    if tag is not None and tag not in (version, "v" + version):
+        raise ValueError(f"Release tag {tag!r} does not match orca-plugin.json version {version}")
+    template = json.loads(read_file(root, "empty.workspace-grid"))
+    if template != {"version": 1, "slots": [None] * 3, "splits": {}}:
         raise ValueError("Grid template must contain three empty slots")
-    return version, files
-
-
-def build(root, check=False):
-    version, files = collect(root)
-    name = f"Workspace-Grid-Plugin-{version}.zip"
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        for member, data in files.items():
-            info = zipfile.ZipInfo(member, (1980, 1, 1, 0, 0, 0))
-            info.create_system = 3
-            info.external_attr = 0o100644 << 16
-            archive.writestr(info, data)
-    with zipfile.ZipFile(buffer) as archive:
-        if archive.namelist() != list(files) or any(archive.read(k) != v for k, v in files.items()):
-            raise ValueError("Archive does not match source files")
-    data = buffer.getvalue()
-    digest = hashlib.sha256(data).hexdigest()
-    checksum = f"{digest}  {name}\n"
-    if not check:
-        dist = root / "dist"
-        if dist.is_symlink():
-            raise ValueError("Output directory is a symlink")
-        dist.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=dist) as stage:
-            for n, contents in [(name, data), (name + ".sha256", checksum.encode())]:
-                tmp = Path(stage) / n
-                tmp.write_bytes(contents)
-                tmp.replace(dist / n)
-                if (dist / n).read_bytes() != contents:
-                    raise ValueError(f"Verification failed: {n}")
-    return checksum
+    return version
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Check in memory without writing dist/")
+    parser.add_argument("--check", action="store_true", help="Check release sources (the default)")
+    parser.add_argument("--tag", help="Check the intended Git tag against the manifest version")
+    args = parser.parse_args()
     try:
-        print(build(ROOT, parser.parse_args().check), end="")
-    except (OSError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
+        print(f"Verified Workspace Grid {check(ROOT, args.tag)}")
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         raise SystemExit(str(exc)) from None

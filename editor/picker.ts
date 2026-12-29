@@ -1,11 +1,15 @@
 import { glyph } from "./glyph";
 import {
   type AgeLabels,
+  type StartCreation,
   ago,
   pickerWidth,
   branchFolds,
+  creationHeading,
+  projectButton,
   projectLines,
   projectMark,
+  projectTargets,
   sameTreeRows,
   terms,
   updateAges,
@@ -40,9 +44,10 @@ function sessionState(state: string) {
   return agentStatusLabel(state) ?? statusLabel(state);
 }
 
+export type AddPaneAction = "add-pane" | "split-right" | "split-down";
 export type PickerTarget = {
-  /** What a pick does to the pane: a tab beside the shown one, that one changed, or its first. */
-  mode: "add" | "change" | "fill";
+  /** A newly created pane has its own shortcut, even though it also starts empty. */
+  mode: "add" | "change" | "fill" | AddPaneAction;
   current: string | null;
   /** Where every open chat is. */
   places: ReadonlyMap<string, string>;
@@ -51,20 +56,26 @@ const modes = {
   add: ["새 탭으로 세션 추가", "new-tab"],
   change: ["현재 탭의 세션 바꾸기", "change-session"],
   fill: ["세션 선택", "new-tab"],
+  "add-pane": ["새 칸에 세션 선택", "add-pane"],
+  "split-right": ["오른쪽 칸에 세션 선택", "split-right"],
+  "split-down": ["아래 칸에 세션 선택", "split-down"],
 } as const;
 
 function chatRow(s: Session, { places, current }: PickerTarget, pick: (s: Session) => void) {
   const row = el("div", "result compact-agent-row worktree-agent-row-hover");
   const agent = formatAgentTypeLabel(s.agent);
-  const name = title(s);
+  let name = title(s);
   const location = places.get(s.id) ?? "";
   if (s.id === current) {
     row.dataset.current = "true";
     row.setAttribute("aria-current", "true");
   }
   const line = el("span", "clip picker-content");
-  line.append(el("span", "picker-name", name));
-  if (agent && agent !== name) line.append(el("span", "picker-agent", " - " + agent));
+  function caption() {
+    line.replaceChildren(el("span", "picker-name", name));
+    if (agent && agent !== name) line.append(el("span", "picker-agent", " - " + agent));
+  }
+  caption();
   let session = s;
   row.onclick = () => pick(session);
   let status = agentStatusGlyph(s.state);
@@ -76,8 +87,13 @@ function chatRow(s: Session, { places, current }: PickerTarget, pick: (s: Sessio
   function update(next: Session) {
     const text = ago(next.updatedAt);
     const changed = session.state !== next.state;
+    const renamed = session.title !== next.title;
     session = next;
-    if (!changed && text === age) return;
+    if (!renamed && !changed && text === age) return;
+    if (renamed) {
+      name = title(next);
+      caption();
+    }
     if (changed) {
       const fresh = agentStatusGlyph(next.state);
       row.replaceChild(fresh, status);
@@ -89,11 +105,11 @@ function chatRow(s: Session, { places, current }: PickerTarget, pick: (s: Sessio
       if (!text) time.remove();
       else if (!time.parentNode) row.append(time);
     }
-    const caption = [pinned.has(s.id) && "고정", agent, sessionState(next.state), text, location]
+    const details = [pinned.has(s.id) && "고정", agent, sessionState(next.state), text, location]
       .filter(Boolean)
       .join(" · ");
-    row.title = name + "\n" + label(s) + " · " + caption;
-    row.setAttribute("aria-label", name + " · " + caption);
+    row.title = name + "\n" + label(next) + " · " + details;
+    row.setAttribute("aria-label", name + " · " + details);
   }
   update(s);
   return { row, update };
@@ -109,6 +125,7 @@ export function picker(
   worktrees: readonly WorkspaceInfo[],
   settings: ListSettings,
   changeOrder: (next: SessionOrder) => void,
+  create?: StartCreation,
 ) {
   const { mode, current, places } = destination;
   const tab = origin.closest(".pane")?.querySelector<HTMLElement>(".choose");
@@ -177,7 +194,7 @@ export function picker(
     moveNotice.textContent = message;
     box.append(moveNotice);
   });
-  const choices: { row: HTMLElement; parent: number; key: string; child?: number }[] = [];
+  const choices: { row: HTMLElement; parent: number; key: string; child?: number; emptyChat?: () => void }[] = [];
   const events = new AbortController();
   const { signal } = events;
   const dismiss = (restore = true) => {
@@ -190,6 +207,12 @@ export function picker(
     origin.setAttribute("aria-expanded", "false");
     if (restore && origin.isConnected) restoreFocus();
   };
+  const launch: StartCreation | undefined = create && ((_, intent) => {
+    if (signal.aborted || !origin.isConnected) return;
+    dismiss(false);
+    create(origin, intent);
+  });
+  if (launch) header.prepend(projectButton(launch));
   function choose(s: Session) {
     if (signal.aborted) return;
     dismiss();
@@ -287,6 +310,7 @@ export function picker(
       group.setAttribute("role", "group");
       heading.setAttribute("aria-owns", group.id);
     }
+    const targets = launch && projectTargets(worktrees);
     for (const project of tree) {
       const lines = projectLines(project, query, searchText, folded);
       if (!lines.length) continue;
@@ -317,7 +341,7 @@ export function picker(
         if (!expanded && project.current) markCurrent(heading, projectIndex);
         heading.append(arrow);
         heading.onclick = () => toggle(project.key);
-        frame.append(heading);
+        frame.append(creationHeading(heading, project, launch, targets));
         move.add(heading, "projects", project, tree);
         if (!expanded) continue;
         group = el("div", "picker-group");
@@ -329,17 +353,18 @@ export function picker(
       const badges = new Map<number, number>();
       for (const line of lines) {
         const { depth, item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "picker", ages);
+        const card = workspaceCard(line, folded, toggle, "picker", ages, launch);
         const row = card.heading;
         group.append(card.row);
         row.setAttribute("aria-level", String(depth + level));
-        if (!line.count && !chats.length) {
+        if (!line.count && !chats.length && !card.emptyChat) {
           row.setAttribute("role", "treeitem");
           row.ariaDisabled = "true";
           continue;
         }
         move.add(row, "workspaces", item, line.parent?.item.branches ?? project.children);
         const index = add(row, parents[depth], item.key);
+        choices[index].emptyChat = card.emptyChat;
         const parentBadge = badges.get(parents[depth]);
         if (parentBadge !== undefined) choices[parentBadge].child ??= index;
         parents[depth + 1] = index;
@@ -373,7 +398,8 @@ export function picker(
       const empty = el(
         "div",
         "picker-empty",
-        sessions.length ? "검색 결과가 없습니다." : "Orca에서 채팅을 먼저 시작하세요.",
+        sessions.length || query.length ? "검색 결과가 없습니다." :
+          launch ? "프로젝트를 추가해 새 채팅을 시작하세요." : "Orca에서 채팅을 먼저 시작하세요.",
       );
       empty.setAttribute("role", "status");
       fragment.append(empty);
@@ -407,6 +433,7 @@ export function picker(
         return (
           before.state === s.state &&
           before.updatedAt === s.updatedAt &&
+          before.ownerToken === s.ownerToken &&
           sameSessionLabels(before, s)
         );
       });
@@ -422,7 +449,7 @@ export function picker(
         const keep = navigated || document.activeElement === input ? choices[cursor]?.key : undefined;
         return draw(keep, false, !keep);
       }
-      if (!sameMode || !sameTreeRows(prior, tree, query.length > 0))
+      if (!sameMode || !sameTreeRows(prior, tree, query.length ? "searchByState" : "patchTitles"))
         return draw(choices[cursor]?.key, true);
     }
     updateAges(ages, worktrees);
@@ -446,7 +473,10 @@ export function picker(
       highlight(cursor + (e.key === "ArrowDown" ? 1 : -1), true);
     } else if (e.key === "Enter" || (e.key === " " && expanded !== null && !input.value)) {
       e.preventDefault();
-      if (!e.repeat) choice.row.click();
+      if (e.repeat) return;
+      if (choice.emptyChat) {
+        if (e.isTrusted) choice.emptyChat();
+      } else choice.row.click();
     } else if (!input.value && e.key === "ArrowLeft") {
       navigated = true;
       e.preventDefault();
@@ -459,20 +489,13 @@ export function picker(
       else if (expanded === "true" && choice.child !== undefined) highlight(choice.child, true);
     }
   };
-  document.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (!box.contains(e.target as Node) && !origin.contains(e.target as Node)) dismiss(false);
-    },
-    { capture: true, signal },
-  );
-  document.addEventListener(
-    "focusin",
-    (e) => {
-      if (!box.contains(e.target as Node) && !origin.contains(e.target as Node)) dismiss(false);
-    },
-    { capture: true, signal },
-  );
+  function outside(e: Event) {
+    const target = e.target;
+    if (!(target instanceof Element) || target.closest(".creation-menu")) return;
+    if (!box.contains(target) && !origin.contains(target)) dismiss(false);
+  }
+  for (const type of ["pointerdown", "focusin"])
+    document.addEventListener(type, outside, { capture: true, signal });
   window.addEventListener("resize", position, { signal });
   document.addEventListener(
     "scroll",
@@ -499,7 +522,8 @@ export const pickerCss = `
 .picker-project+.picker-project{margin-top:4px}
 .picker-heading{display:flex;align-items:center;gap:6px;cursor:pointer;line-height:20px;border-radius:8px}
 .picker-heading>.clip{flex:1}
-.picker-project>.picker-heading{position:sticky;top:-1px;z-index:1;background:var(--tree-bg);height:28px;padding:0 4px 0 10px;font-weight:600;line-height:16px}
+:is(.picker-project,.project-controls)>.picker-heading{background:var(--tree-bg);height:28px;padding:0 4px 0 10px;font-weight:600;line-height:16px}
+.picker-project>.picker-heading{position:sticky;top:-1px;z-index:1}
 .picker-list.has-worktrees{scroll-padding-top:34px}
 .has-worktrees .picker-heading{height:34px;margin-bottom:2px}
 .has-worktrees .picker-heading[aria-expanded=true]:not(:hover,[aria-selected=true]) .picker-chevron{visibility:hidden}
@@ -508,7 +532,7 @@ export const pickerCss = `
 .picker-chevron svg{width:12px;height:12px;stroke-width:2}
 .picker-heading[aria-expanded=false] .picker-chevron svg{transform:rotate(-90deg)}
 .picker-heading:hover .picker-chevron,.picker-heading[aria-selected=true] .picker-chevron{background:var(--tree-hover);color:var(--tree-fg)}
-.picker-project>.picker-heading[aria-selected=true]{background:var(--tree-hover)}
+.picker-heading[aria-selected=true]{background:var(--tree-hover)}
 .picker .result{display:flex;align-items:center;gap:4px;min-width:0;cursor:pointer;padding:0 4px;height:24px;border-radius:6px;color:var(--muted);font-size:11px;line-height:1}
 .picker .result:hover{background:var(--tree-hover)}
 .picker .result:is([data-current],[aria-selected=true]){background:var(--tree-focus)}

@@ -105,6 +105,21 @@ async function run() {
       ])
         append(text);
       check(getSelection().toString() === "파일" && link.isConnected, "replaced a finished block");
+      const missed = { ...current, text: current.text + "\n\n놓친 **추가 응답**" };
+      renderTranscript(stream, [previous, missed], options);
+      check(
+        !mutations.length &&
+          article.isConnected &&
+          link.isConnected &&
+          getSelection().toString() === "파일",
+        "a full refresh lost the selected text in an unchanged paragraph",
+      );
+      check(
+        article.querySelector(".prose > p:last-child > strong")?.textContent === "추가 응답",
+        "the recovered response is missing",
+      );
+      check(!appendTranscript(stream, current, missed), "accepted an outdated source after recovery");
+      current = missed;
       for (const [initialText, ...deltas] of [
         ["시작\n\n$$\nx", "\n\ny", "\n$$", "\n\n끝"],
         ["시작\n\n\\[\nx", "\n\n끝", "\n\\]"],
@@ -225,6 +240,54 @@ async function run() {
         check(frame.innerHTML === fresh.innerHTML, "retained stale Markdown");
         frame.remove();
       }
+      for (const text of ["한글".repeat(5000), "한글".repeat(5001), "한글\n".repeat(1601)]) {
+        const frame = document.createElement("div");
+        document.body.append(frame);
+        const before = { ...initial, text };
+        const after = { ...initial, text: text + " 끝 💬 [guide](docs/a.md)" };
+        const opts = { state: "working", truncated: false };
+        renderTranscript(frame, [before], opts);
+        const node = document.createTreeWalker(frame.querySelector(".prose"), NodeFilter.SHOW_TEXT).nextNode();
+        const range = document.createRange();
+        range.setStart(node, 0);
+        range.setEnd(node, 2);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        check(appendTranscript(frame, before, after), "rejected an oversized append");
+        check(selection.toString() === "한글", "lost selection in a large reply");
+        check(frame.querySelector(".prose").textContent === after.text, "changed a long reply");
+        check(!frame.querySelector(".md-file"), "interpreted plain text as a file link");
+        const fresh = document.createElement("div");
+        renderTranscript(fresh, [after], opts);
+        check(frame.innerHTML === fresh.innerHTML, "oversized Markdown differs after append");
+        frame.remove();
+      }
+      const fallbackRows = document.createElement("div");
+      const firstScope = { ...options, context: { id: "tab", scope: "before" }, observer: undefined };
+      const atFirst = { ...initial, text: "아직 남은 글" };
+      renderTranscript(fallbackRows, [atFirst], firstScope);
+      const original = fallbackRows.querySelector(".reply");
+      const afterDivider = { ...atFirst, text: atFirst.text + "입니다." };
+      renderTranscript(fallbackRows, [afterDivider], { ...firstScope, unreadFrom: 0 });
+      check(
+        original === fallbackRows.querySelector(".unread + .reply") &&
+          original.querySelector(".prose").textContent === afterDivider.text,
+        "an unread divider replaced the growing answer",
+      );
+      const replacement = { ...afterDivider, text: afterDivider.text + " 다른 대화" };
+      renderTranscript(fallbackRows, [replacement], {
+        ...firstScope,
+        context: { id: "tab", scope: "after" },
+      });
+      check(!fallbackRows.contains(original), "the previous scope kept its message actions");
+      renderTranscript(fallbackRows, [{ ...replacement, text: replacement.text + " 진행" }], {
+        ...firstScope,
+        context: { id: "tab", scope: "after" },
+        state: "working",
+        activeTurn: "a",
+      });
+      check(!fallbackRows.querySelector(".message-actions"), "kept stale controls on a live turn");
       const cloned = { ...current };
       renderTranscript(stream, [previous, cloned], options);
       check(!mutations.length && article.isConnected, "reconciliation replaced a matching row");
@@ -321,10 +384,15 @@ async function run() {
       window.extendFence(" line", "next");
       if (comment.textContent !== "// next line" || !comment.isConnected)
         throw Error("replaced growing comment");
+      const recovered = { ...item, text: item.text + " from snapshot" };
+      renderTranscript(stream, [recovered], { state: "working", truncated: false });
+      if (!comment.isConnected || getSelection().toString() !== "next" || pre.scrollLeft !== 90)
+        throw Error("code selection or horizontal scroll lost in a full refresh");
+      item = recovered;
       range.selectNodeContents(first);
       const delta = "\nconst answer = 42;";
       window.extendFence(delta);
-      return initial + " line" + delta;
+      return initial + " line from snapshot" + delta;
     });
     await page.locator("#code-stream .md-bar button").click();
     assert.equal(await page.evaluate(() => window.copied), codeText);

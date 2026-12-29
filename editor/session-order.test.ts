@@ -36,6 +36,24 @@ function roots(...args: Parameters<typeof tree>) {
   return tree(...args).flatMap((p) => p.children.map((w) => w.name));
 }
 
+test("empty local workspaces remain reachable in every grouping without duplicate running rows", () => {
+  const catalogue = [
+    { ...workspace("docs", "guide"), creation: "folder" as const },
+    { ...workspace("main", "app"), creation: "git" as const },
+    workspace("unrelated", "remote"),
+  ];
+  for (const groupBy of ["none", "repo", "workspace-status", "pr-status"] as const) {
+    const settings = { sortBy: "name" as const, groupBy, workingFirst: true };
+    for (const chats of [[], [chat("main", "working")]]) {
+      const projects = tree(chats, settings, catalogue);
+      assert.deepEqual(
+        projects.flatMap((p) => p.children.map((w) => w.info?.workspaceId)).sort(),
+        ["docs", "main"],
+      );
+    }
+  }
+});
+
 test("follow preserves legacy ranks, pins and selection until the host provides a view", () => {
   const chats = [chat("w2"), chat("w10")];
   const catalog = [

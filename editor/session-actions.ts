@@ -8,7 +8,7 @@ declare module "orca" {
   interface PluginRequests {
     "grid.sessionAction": {
       input:
-        | { action: "info"; id: string }
+        | { action: "info"; id: string; ownerToken?: string }
         | { action: "create"; id: string; token: string }
         | { action: "rename"; id: string; token: string; name: string };
       output: Info | { created: string } | { renamed: true };
@@ -101,12 +101,13 @@ export function sessionMenu(
   session: Session,
   events: {
     canRun: () => boolean;
-    pin: () => Promise<void>;
+    pin: (enabled: boolean) => Promise<void>;
     refresh: (id?: string) => Promise<void>;
     notify: (message: string) => void;
   },
 ) {
   const id = session.id;
+  const wasPinned = pinned.has(id);
   const menu = popupMenu(anchor, title(session) + " 세션 메뉴");
   if (!menu) return;
   const { dialog, dismiss } = menu;
@@ -122,10 +123,14 @@ export function sessionMenu(
     dismiss();
     try {
       if (kind === "pin") {
-        await events.pin();
+        await events.pin(!wasPinned);
         return;
       }
-      const info = await orca.plugin.request("grid.sessionAction", { action: "info", id });
+      const info = await orca.plugin.request("grid.sessionAction", {
+        action: "info",
+        id,
+        ownerToken: session.ownerToken,
+      });
       if (!("token" in info) || !events.canRun() || info.agent !== session.agent)
         throw { code: "conflict" };
       if (kind === "open") {
@@ -215,7 +220,7 @@ export function sessionMenu(
   add("원본 채팅 열기", "open", () => void perform("open"));
   add("새 채팅 · " + session.agent, "new", () => void perform("create"));
   add("채팅 이름 변경", "edit", rename);
-  add(pinned.has(id) ? "Grid 고정 해제" : "Grid에 고정", "pin", () => void perform("pin"));
+  add(wasPinned ? "Grid 고정 해제" : "Grid에 고정", "pin", () => void perform("pin"));
   menu.open();
 }
 

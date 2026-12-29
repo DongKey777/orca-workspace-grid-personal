@@ -149,12 +149,29 @@ export function sessionOrderMenu(
   function close() {
     if (isOpen()) menu.hidePopover();
   }
+  function revealFocus() {
+    const item = document.activeElement;
+    if (!item || !menu.contains(item)) return;
+    const top = menu.getBoundingClientRect().top + menu.clientTop;
+    const bottom = top + menu.clientHeight;
+    const rect = item.getBoundingClientRect();
+    if (rect.top < top) menu.scrollTop -= Math.ceil(top - rect.top);
+    else if (rect.bottom > bottom) menu.scrollTop += Math.ceil(rect.bottom - bottom);
+  }
+  const size = new ResizeObserver(revealFocus);
+  function focusItem(item: HTMLElement) {
+    item.focus({ preventScroll: true });
+    revealFocus();
+  }
   function open(first: HTMLElement) {
     menu.showPopover({ source: trigger });
-    first.focus();
+    focusItem(first);
   }
   menu.onbeforetoggle = (event) => {
-    trigger.ariaExpanded = String(event.newState === "open");
+    const opened = event.newState === "open";
+    trigger.ariaExpanded = String(opened);
+    if (opened) size.observe(menu);
+    else size.disconnect();
   };
   trigger.onclick = (event) => {
     event.preventDefault();
@@ -191,11 +208,11 @@ export function sessionOrderMenu(
     if (!forward && !back && key !== "Home" && key !== "End") return;
     event.preventDefault();
     if (!isOpen()) return open(back || key === "End" ? reset : working);
-    if (key === "Home") return working.focus();
-    if (key === "End") return reset.focus();
+    if (key === "Home") return focusItem(working);
+    if (key === "End") return focusItem(reset);
     const items = Array.from(menu.querySelectorAll("button")).filter((b) => !b.closest("[hidden]"));
     const index = items.indexOf(event.target as HTMLButtonElement);
-    items[(index + (forward ? 1 : -1) + items.length) % items.length].focus();
+    focusItem(items[(index + (forward ? 1 : -1) + items.length) % items.length]);
   };
   function dispose() {
     close();

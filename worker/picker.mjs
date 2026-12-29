@@ -1,3 +1,5 @@
+import { chatSelector } from "./session-actions.mjs";
+
 // Orca 1.4.309's NATIVE_CHAT_AGENTS in TUI_AGENT_AUTO_PICK_ORDER.
 const agents = new Map([
   ["claude", "Claude"],
@@ -250,7 +252,7 @@ export function createPicker(call, targetFor) {
           runtimeId,
           "agentSession.createSupport",
           {
-            worktree: "id:" + worktreeId,
+            worktree: chatSelector(target),
             agent,
           },
           signal,
@@ -260,6 +262,20 @@ export function createPicker(call, targetFor) {
     );
     check(signal);
     return { defaults: new Map(supported.filter(Boolean)), defaultTuiAgent };
+  }
+
+  async function creationAgents({ runtimeId, worktreeId, identityKey }, signal, wanted) {
+    check(signal);
+    if (!call || !valid(runtimeId) || !valid(worktreeId, 4096) || (wanted && !agents.has(wanted)))
+      refuse("not_permitted");
+    const { defaults, defaultTuiAgent } = await discover(
+      { runtimeId, worktreeId, identityKey },
+      signal,
+      wanted,
+    );
+    return [...defaults.keys()]
+      .map((id) => ({ id, name: agents.get(id), default: id === defaultTuiAgent }))
+      .sort((a, b) => Number(b.default) - Number(a.default));
   }
 
   function catalog(target, flags, { agent, selectedModel, relist }, signal) {
@@ -359,5 +375,5 @@ export function createPicker(call, targetFor) {
     }
   }
 
-  return { picker, validateSelection };
+  return { picker, validateSelection, creationAgents };
 }

@@ -1,10 +1,11 @@
 import { glyph } from "./glyph";
+import type { CreationIntent } from "./creation";
 import { suggestRepoMonogram } from "./native-picker.mjs";
 import { element as el } from "./markdown";
 import type { Session, WorkspaceInfo } from "./protocol";
-import { workspaceGroup } from "./session-actions";
-import type { Project, Worktree } from "./session-tree";
-import { icon, sameSessionLabels } from "./view";
+import { popupMenu, workspaceGroup } from "./session-actions";
+import { workspaceCatalog, type Project, type Worktree } from "./session-tree";
+import { button, icon, sameSessionLabels } from "./view";
 
 export const pickerWidth = 398;
 const indent = 25;
@@ -41,7 +42,11 @@ export function ago(ts: number) {
   return Math.floor(mins / 1440) + "일";
 }
 
-export function sameTreeRows(before: Project[], after: Project[], searchByState = false) {
+export function sameTreeRows(
+  before: Project[],
+  after: Project[],
+  mode: "labels" | "searchByState" | "patchTitles" = "labels",
+) {
   if (before.length !== after.length) return false;
   const old: Worktree[] = [];
   const next: Worktree[] = [];
@@ -68,11 +73,15 @@ export function sameTreeRows(before: Project[], after: Project[], searchByState 
       a.current !== b.current ||
       a.branches.length !== b.branches.length ||
       a.children.length !== b.children.length ||
-      !a.children.every(
-        (s, k) =>
-          sameSessionLabels(s, b.children[k]) &&
-          (!searchByState || s.state === b.children[k].state),
-      )
+      !a.children.every((s, k) => {
+        const next = b.children[k];
+        if (s.ownerToken !== next.ownerToken || (mode === "searchByState" && s.state !== next.state))
+          return false;
+        // Only an unfiltered list with the same ordering can update titles in place.
+        return sameSessionLabels(s, mode === "patchTitles" && s.title !== next.title
+          ? { ...next, title: s.title }
+          : next);
+      })
     )
       return false;
     const x = a.info,
@@ -82,6 +91,7 @@ export function sameTreeRows(before: Project[], after: Project[], searchByState 
       (x?.workspaceId !== y?.workspaceId ||
         x?.project !== y?.project ||
         x?.projectId !== y?.projectId ||
+        x?.creation !== y?.creation ||
         x?.main !== y?.main ||
         x?.unread !== y?.unread ||
         x?.sleeping !== y?.sleeping ||
@@ -202,6 +212,132 @@ export function projectMark({ key, name }: Project) {
   return mark;
 }
 
+export type StartCreation = (anchor: HTMLElement, intent: CreationIntent) => void;
+
+export function projectButton(create: StartCreation) {
+  const add = button("프로젝트 추가", "icon create-project");
+  add.replaceChildren(glyph("M3 5h6l2 3h10v12H3z M12 11v6 M9 14h6"));
+  add.ariaHasPopup = "dialog";
+  add.onclick = (event) => {
+    if (event.isTrusted && event.detail < 2 && add.isConnected && !add.disabled)
+      create(add, { kind: "project" });
+  };
+  return add;
+}
+
+export function projectTargets(workspaces: readonly WorkspaceInfo[]) {
+  const targets = new Map<string, WorkspaceInfo[]>();
+  for (const w of workspaceCatalog(workspaces).values()) {
+    if (!w?.creation || !w.projectId) continue;
+    const key = JSON.stringify([w.projectId]);
+    const group = targets.get(key);
+    if (group) group.push(w);
+    else targets.set(key, [w]);
+  }
+  for (const [key, group] of targets) {
+    const main = group.filter((w) => w.main);
+    if (main.length === 1) targets.set(key, main);
+  }
+  return targets;
+}
+
+const chatIcon = "M8 12h8M12 8v8M6 3h12a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H9l-6 2V6a3 3 0 0 1 3-3";
+const menuTargets = new WeakMap<HTMLElement, WorkspaceInfo[]>();
+
+export function currentTarget(space: WorkspaceInfo, candidates?: readonly WorkspaceInfo[]) {
+  return candidates?.find((w) =>
+    w.workspaceId === space.workspaceId &&
+    w.projectId === space.projectId &&
+    w.creation === space.creation
+  );
+}
+
+export function creationHeading(
+  heading: HTMLElement,
+  item: Project | Worktree,
+  create?: StartCreation,
+  targets?: Map<string, WorkspaceInfo[]>,
+) {
+  const project = item.kind === "project";
+  const spaces = project ? targets?.get(item.key) : item.info?.creation && [item.info];
+  if (!create || !spaces?.length) return heading;
+  const row = el("div", project ? "creation-row project-controls" : "creation-row");
+  const label = item.name + (project ? "에 대한 프로젝트 작업" : "에 대한 워크스페이스 작업");
+  const more = button(label, project ? "icon project-actions" : "icon workspace-actions");
+  more.replaceChildren(glyph("M5 12h.01M12 12h.01M19 12h.01"));
+  const workspace = spaces[0];
+  const newArea = workspace.creation === "git" ? "새 워크트리 만들기" : "워크스페이스 만들기";
+  const add = button(
+    item.name + "에 대한 " + (project ? newArea : "새 채팅"),
+    project ? "icon create-worktree" : "icon create-chat",
+    "plus",
+  );
+  more.ariaHasPopup = add.ariaHasPopup = "dialog";
+  more.dataset.key = "more:" + item.key;
+  add.dataset.key = "add:" + item.key;
+  menuTargets.set(more, spaces);
+  menuTargets.set(add, spaces);
+  heading.classList.add("creation-heading");
+  row.append(heading, more, add);
+  const showActions = (anchor: HTMLButtonElement, chooseArea = false) => {
+    const list = anchor.closest(".rail-list,.picker-list");
+    if (!list) return;
+    const menu = popupMenu(anchor, anchor.title);
+    if (!menu) return;
+    menu.dialog.classList.add("creation-menu");
+    const option = (name: string, kind: "chat" | "worktree" | "child", space: WorkspaceInfo) => {
+      const action = button(name, "create-" + kind);
+      action.replaceChildren(
+        kind === "chat" ? glyph(chatIcon) : icon("branch"),
+        el("span", "clip", name),
+      );
+      action.onclick = (event) => {
+        if (!event.isTrusted || event.detail > 1 || !menu.dialog.open) return;
+        const current = list.querySelector<HTMLElement>(
+          `button[data-key="${CSS.escape(anchor.dataset.key!)}"]`,
+        );
+        const target = current && currentTarget(space, menuTargets.get(current));
+        if (!current?.isConnected || !target) {
+          const close = button("닫기", "");
+          close.onclick = () => menu.dismiss();
+          menu.dialog.replaceChildren(el("div", "creation-expired", "대상이 바뀌었어요. 다시 선택하세요."), close);
+          close.focus();
+          return;
+        }
+        menu.dismiss();
+        create(current, { kind, workspace: target });
+      };
+      menu.dialog.append(action);
+    };
+    if (project) {
+      for (const w of spaces) {
+        const name = (chooseArea ? newArea : "새 채팅") + " · " + w.workspace;
+        option(name, chooseArea ? "worktree" : "chat", w);
+      }
+    } else {
+      option("새 채팅", "chat", workspace);
+      if (workspace.creation === "git") option("새 하위 워크트리", "child", workspace);
+    }
+    if (spaces.length === 1) option(newArea, "worktree", workspace);
+    menu.open();
+  };
+  more.onclick = (event) => {
+    if (event.isTrusted && event.detail < 2 && row.isConnected) showActions(more);
+  };
+  heading.oncontextmenu = (event) => {
+    if (event.isTrusted && row.isConnected) {
+      event.preventDefault();
+      showActions(more);
+    }
+  };
+  add.onclick = (event) => {
+    if (!event.isTrusted || event.detail > 1 || !row.isConnected) return;
+    if (spaces.length > 1) showActions(add, true);
+    else create(add, { kind: project ? "worktree" : "chat", workspace });
+  };
+  return row;
+}
+
 function guides(row: HTMLElement, line: Line) {
   if (!line.parent) return;
   row.style.setProperty("--indent", line.depth * indent + "px");
@@ -228,6 +364,7 @@ export function workspaceCard(
   toggle: (key: string) => void,
   surface: "picker" | "rail",
   ages: AgeLabels,
+  create?: StartCreation,
 ) {
   const { item, name, branchKey, count, chats } = line;
   const { info } = item;
@@ -237,7 +374,12 @@ export function workspaceCard(
   const childrenOpen = !folded.has(branchKey);
   const expanded = chats.length ? !folded.has(item.key) : childrenOpen;
   const interactive = !!(count || chats.length);
-  const heading = el(!picker && interactive ? "button" : "div", "lineage-title");
+  const emptyChat = !interactive && info?.creation && create
+    ? () => {
+        if (heading.isConnected) create(heading, { kind: "chat", workspace: info });
+      }
+    : undefined;
+  const heading = el(!picker && (interactive || emptyChat) ? "button" : "div", "lineage-title");
   if (heading instanceof HTMLButtonElement) heading.type = "button";
   heading.ariaLabel = heading.title = name;
   if (info?.unread) heading.dataset.unread = "";
@@ -271,7 +413,13 @@ export function workspaceCard(
     else ages.set(info.workspaceId, [age]);
     details.append(age);
   }
-  if (interactive) {
+  if (emptyChat) {
+    heading.title = name + "에서 새 채팅";
+    heading.ariaDescription = [...description, "새 채팅"].join(" · ");
+    heading.onclick = (event) => {
+      if (event.isTrusted && event.detail < 2) emptyChat();
+    };
+  } else if (interactive) {
     const key = chats.length ? item.key : branchKey;
     heading.ariaExpanded = String(expanded);
     heading.onclick = () => toggle(key);
@@ -282,7 +430,7 @@ export function workspaceCard(
     }
   }
   heading.append(details);
-  panel.append(heading);
+  panel.append(creationHeading(heading, item, create));
   let badge: HTMLButtonElement | undefined;
   if (count) {
     badge = el("button", "lineage-toggle");
@@ -305,11 +453,27 @@ export function workspaceCard(
   if (!count && !chats.length) row.classList.add("lineage-empty");
   guides(row, line);
   row.append(panel);
-  return { row, panel, heading, badge, group, expanded };
+  return { row, panel, heading, badge, group, expanded, emptyChat };
 }
 
 export const lineageCss = `
 .picker-list,.rail-list{container-type:inline-size}
+.creation-row{position:relative;display:flex;align-items:center;gap:2px;min-width:0}
+.creation-row>.creation-heading{min-width:0;flex:1}
+.creation-row>.icon{position:absolute;right:0;width:22px;height:22px;padding:3px;opacity:0;pointer-events:none}
+.creation-row>.icon:nth-child(2){right:23px}
+.creation-row :is(.project-actions,.workspace-actions) svg{stroke-width:4}
+.creation-row:is(:hover,:focus-within,:has(>[aria-selected=true]))>.icon,.lineage-empty .create-chat{opacity:1;pointer-events:auto}
+.creation-row:is(:hover,:focus-within,:has(>[aria-selected=true]))>.creation-heading{padding-right:46px}
+.creation-row:is(:hover,:focus-within,:has(>[aria-selected=true])) .lineage-details{display:none}
+.lineage-empty .creation-row:not(:hover,:focus-within,:has(>[aria-selected=true]))>.creation-heading{padding-right:23px}
+.creation-row .icon:enabled:hover{background:color-mix(in srgb,var(--tree-fg) 10%,transparent)}
+.creation-menu button{max-width:100%;min-width:0}
+.creation-menu button span{flex:1}
+.creation-expired{padding:6px 8px;white-space:normal}
+.creation-row.project-controls{position:sticky;top:0;z-index:1;background:var(--tree-bg)}
+.creation-row.project-controls>.icon:last-child{right:4px}
+.creation-row.project-controls>.icon:nth-child(2){right:27px}
 .lineage-other{border-top:1px solid var(--line);margin:6px 6px 0;padding:7px 4px 3px;color:var(--muted);font-size:11px;font-weight:550}
 .lineage-working{color:var(--success)}
 .lineage-mark{flex:none;display:grid;place-items:center;width:16px;height:16px;background:light-dark(#f6dccb,#593824);color:light-dark(#6b3008,#f7d4b7);font:650 10px/1 var(--app-font);border-radius:4px;overflow:hidden}
@@ -325,13 +489,14 @@ export const lineageCss = `
 .lineage-elbow{height:calc(var(--junction) + 1px);width:13px;border-bottom-left-radius:6px;border-left:1px solid var(--rail);border-bottom:1px solid var(--rail)}
 .lineage-card{position:relative;container-type:inline-size;margin-left:calc(var(--offset) + 4px);padding:6px 8px 6px 10px;border:1px solid transparent;border-radius:10px}
 .lineage-empty .lineage-card{padding-block:8px}
-.lineage-card:hover,.lineage-card:has(>.lineage-title[aria-selected=true]){background:color-mix(in srgb,var(--tree-fg) 4.5%,transparent)}
+.lineage-card:hover,.lineage-card:has(.lineage-title[aria-selected=true]){background:color-mix(in srgb,var(--tree-fg) 4.5%,transparent)}
 .lineage-card[data-current]{border-color:var(--orca-worktree-sidebar-active-border,transparent);background:var(--orca-worktree-sidebar-active,light-dark(color-mix(in srgb,var(--tree-fg) 7.5%,var(--tree-bg)),color-mix(in srgb,var(--tree-fg) 9%,var(--tree-bg))))}
 .lineage-card .lineage-title{width:100%;display:flex;align-items:center;justify-content:flex-start;text-align:start;gap:8px;padding:0;font:400 13px/20px var(--app-font);letter-spacing:inherit;color:var(--tree-fg)}
 .lineage-card .lineage-sleeping{color:color-mix(in oklab,var(--tree-fg) 52%,var(--tree-bg));--muted:color-mix(in oklab,var(--tree-fg) 34%,var(--tree-bg))}
 .lineage-card .lineage-title[data-unread]{font-weight:600}
 .lineage-card .lineage-title:enabled:hover{background:transparent}
 .lineage-title[aria-expanded]{cursor:pointer}
+.lineage-empty .creation-row .lineage-title{cursor:pointer}
 .lineage-title svg{width:12px;height:12px;stroke-width:2}
 .lineage-title .lineage-home,.lineage-details{color:var(--muted)}
 .lineage-details,.lineage-arrow{display:flex;align-items:center;flex:none}

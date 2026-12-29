@@ -156,6 +156,10 @@ test("heartbeats do not grant an unseen file link or renew a dropped panel", asy
   assert.equal(await verify(), true);
   receive(batch({ hostNow: 35 }));
   assert.equal(await verify(), true);
+  live.show({ ids: ["other-chat"] }, "other-panel");
+  assert.equal(await verify(), true);
+  live.show({ ids: [] }, "other-panel");
+  assert.equal(await verify(), true);
   live.show({ ids: [] }, panel);
   receive(batch({ hostNow: 50 }));
   assert.equal(await verify(), false);

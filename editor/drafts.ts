@@ -19,25 +19,59 @@ export type Draft = {
 
 // Orca keeps the visible session ID across /clear. A temporary CLI history
 // response has no scope, so it cannot establish a new conversation.
-export function createDraftStore() {
+export function createDraftStore(held: (draft: Draft) => boolean = () => false) {
   const latest = new Map<string, Draft>();
-  const conversations = new Map<string, Draft>();
-  const get = (id: string, scope?: string) => {
+  const scopes = new Map<string, string>();
+  const conversations = new Map<string, { id: string; draft: Draft }>();
+  // Keep recent reading positions. Rotate past protected drafts in bounded
+  // steps so switching conversations never scans a large collection of edits.
+  function trim() {
+    for (let checked = 0; conversations.size >= 64 && checked < 8; checked++) {
+      const [key, entry] = conversations.entries().next().value!;
+      const { id, draft } = entry;
+      conversations.delete(key);
+      if (
+        hasDraft(draft) || draft.skills?.length || draft.turn || draft.uncertain ||
+        draft.note || held(draft)
+      ) {
+        conversations.set(key, entry);
+        continue;
+      }
+      if (latest.get(id) === draft) {
+        latest.delete(id);
+        // A CLI fallback must still be blocked from sending as this native chat.
+        if (draft.scope) scopes.set(id, draft.scope);
+      }
+    }
+  }
+  const prepare = (id: string, scope?: string) => {
     if (!scope) {
       const prior = latest.get(id);
       if (prior) return prior;
+      scope = scopes.get(id);
     }
     const key = JSON.stringify([id, scope]);
-    const draft: Draft = conversations.get(key) ?? { scope, text: "", files: [] };
-    conversations.set(key, draft);
+    const existing = conversations.get(key);
+    if (existing) return existing.draft;
+    trim();
+    const draft: Draft = { scope, text: "", files: [] };
+    conversations.set(key, { id, draft });
+    return draft;
+  };
+  const get = (id: string, scope?: string) => {
+    const draft = prepare(id, scope);
+    scopes.delete(id);
     latest.set(id, draft);
     return draft;
   };
   return Object.assign(get, {
+    prepare,
     pendingSession(listed: (id: string) => boolean) {
       for (const [id, draft] of latest) if (hasDraft(draft) && listed(id)) return id;
     },
-    all: () => conversations.values(),
+    *all() {
+      for (const { draft } of conversations.values()) yield draft;
+    },
   });
 }
 

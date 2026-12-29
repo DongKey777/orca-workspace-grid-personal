@@ -6,6 +6,7 @@ import {
   parseAgentSessionInteractionCommand,
 } from "./native-commands.mjs";
 import { newId } from "./sync";
+import type { PluginRequests } from "orca";
 
 type Command = "clear" | "new" | "compact" | "goal" | "plan" | "default";
 type Action =
@@ -20,6 +21,9 @@ type Submit = {
   pickedSkill: boolean;
   catalog: () => Promise<SessionPart | undefined>;
   canRun: () => boolean;
+  dispatch: (
+    args: PluginRequests["grid.slash"]["input"],
+  ) => Promise<PluginRequests["grid.slash"]["output"]>;
 };
 type Outcome = { accepted: boolean; note?: string; prompt?: string };
 
@@ -103,6 +107,7 @@ export function createSlash(
     pickedSkill,
     catalog,
     canRun,
+    dispatch,
   }: Submit): Promise<Outcome | undefined> {
     if (pickedSkill || !text.startsWith("/")) return;
     if (pending || signal.aborted || !canRun()) return { accepted: false };
@@ -169,11 +174,7 @@ export function createSlash(
         );
         if (ok !== "ok" || signal.aborted || !canRun()) return { accepted: false };
       }
-      const result = await orca.plugin.request(
-        "grid.slash",
-        { id, key, nonce: newId(), command: name, argument, confirmed },
-        { timeoutMs: 110000 },
-      );
+      const result = await dispatch({ id, key, nonce: newId(), command: name, argument, confirmed });
       if (!result.accepted) return refused("명령을 실행하지 못했어요.");
       if (command.prompt) return { accepted: true, prompt: command.prompt };
       refresh();
@@ -183,6 +184,7 @@ export function createSlash(
       if (signal.aborted || !canRun()) return { accepted: false };
       if (name === "model" || name === "effort")
         return refused("모델 설정을 확인할 수 없어요. /model로 다시 확인하세요.");
+      if (code === "draft_failed") return refused("초안을 저장하지 못해 명령을 실행하지 않았어요.");
       if (code === "not_permitted") return await original(name, canRun);
       if (code === "conflict")
         return refused("채팅 상태가 바뀌었거나 작업 중이에요. 원본 채팅을 확인하세요.");

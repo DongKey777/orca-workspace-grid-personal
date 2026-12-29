@@ -3,6 +3,7 @@ import {
   type Action,
   ariaKeys,
   heldCaps,
+  hintKey,
   holdLine,
   keyCaps,
   matchShortcut,
@@ -88,7 +89,7 @@ export function showKey(
   host.title = tooltip(label, action);
   host.setAttribute("aria-keyshortcuts", ariaKeys(action));
   host.dataset.hint = action;
-  host.dataset.hintKey = shortcuts[action].key;
+  host.dataset.hintKey = hintKey(action);
 }
 
 /** Undoes `showKey` for a button that lost its key to another. The caller sets the tooltip. */
@@ -98,13 +99,13 @@ export function clearKey(host: HTMLElement) {
   delete host.dataset.hintKey;
 }
 
-function line(frame: HTMLElement, usable: (action: Action) => boolean) {
+function line(frame: HTMLElement, usable: (action: Action) => boolean, narrow: boolean) {
   const bar = el("div", "hold-line");
   bar.setAttribute("aria-hidden", "true");
   // A usable button that lost its place in a narrow header cannot carry its chip.
   const crowded = Array.from(
     frame.querySelectorAll<HTMLElement>(
-      ":is(.pane.selected *,.grid-toggle)[data-hint]:not([hidden],:disabled)",
+      ":is(.pane.selected *,.grid-toolbar *)[data-hint]:not([hidden],:disabled)",
     ),
   )
     .filter((host) => !host.checkVisibility())
@@ -114,8 +115,9 @@ function line(frame: HTMLElement, usable: (action: Action) => boolean) {
     if (!holdLine.flat().includes(action)) rows.splice(-1, 0, [action]);
   for (const row of rows) {
     if (!usable(row[0])) continue;
+    if (narrow && ["previous-tab", "remove-tab", "restore"].includes(row[0])) continue;
     const item = el("span");
-    const caps = row.map((action) => shortcuts[action].key).join(" ");
+    const caps = row.map(hintKey).join(" ");
     item.append(el("kbd", "", caps), shortcuts[row[0]].short ?? "");
     bar.append(item);
   }
@@ -135,10 +137,13 @@ export function registerHints(
   const { handle } = createHold(allowed, (on) => {
     bar?.remove();
     if (on) {
-      bar = line(frame, usable);
-      bar.style.left = stage.offsetLeft + stage.offsetWidth / 2 + "px";
-      bar.style.maxWidth = stage.offsetWidth - 24 + "px";
+      const width = stage.offsetWidth;
+      bar = line(frame, usable, width < 360);
+      bar.style.left = stage.offsetLeft + width / 2 + "px";
+      bar.style.maxWidth = Math.max(0, width - 24) + "px";
       frame.append(bar);
+      // A wrapped hint bar can cover the number in a short bottom pane.
+      frame.style.setProperty("--hint-clearance", bar.offsetHeight + 16 + "px");
     }
     frame.classList.toggle("hinting", on);
   });
@@ -197,7 +202,7 @@ export function openShortcuts() {
   dialog.focus();
 }
 
-const hinted = ".hinting :is(.pane.selected *,.grid-toggle,:not(.pane *))[data-hint]:not(:disabled)";
+const hinted = ".hinting :is(.pane.selected *,:not(.pane *))[data-hint]:not(:disabled)";
 
 export const shortcutCss = `
 .keys{display:inline-flex;gap:2px;flex:none}
@@ -206,13 +211,21 @@ export const shortcutCss = `
 ${hinted}{opacity:1}
 ${hinted}::before{content:attr(data-hint-key) / "";box-sizing:border-box;position:absolute;z-index:3;top:50%;left:50%;translate:-50% -50%;width:max-content;min-width:min(20px,100%);height:20px;padding:0 5px;display:grid;place-items:center;border-radius:5px;background:var(--accent);color:var(--orca-primary-foreground,var(--bg));font:600 11px/1 var(--app-font)}
 ${hinted}[data-hint-at=start]::before{left:0;translate:0 -50%}
+.grid-toolbar .layout-trigger{position:relative}
+.grid-frame:not(.hinting) .grid-toolbar :is(.add-column,.layout-trigger[aria-expanded=false]):focus-visible:not(:hover)::before{
+  content:attr(title) / "";position:absolute;z-index:20;top:calc(100% + 4px);right:0;width:max-content;
+  max-width:calc(100cqw - 14px);white-space:normal;word-break:keep-all;pointer-events:none;
+  padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--orca-popover,var(--bg));
+  color:var(--orca-popover-foreground,var(--fg));font:12px/1.5 var(--app-font);box-shadow:0 3px 12px #0002
+}
 .hinting .pane[data-number]::before{content:"";position:absolute;z-index:6;inset:36px 0 0;pointer-events:none;background:color-mix(in srgb,var(--chat-canvas) 55%,transparent)}
-.hinting .pane[data-number]::after{content:attr(data-number) / "";box-sizing:border-box;position:absolute;z-index:7;inset:36px 0 0;margin:auto;width:50px;height:50px;pointer-events:none;display:grid;place-items:center;border:1px solid var(--line);border-radius:13px;background:var(--orca-popover,var(--bg));color:var(--fg);box-shadow:0 4px 16px #0002;font:600 24px/1 var(--app-font)}
+.hinting .pane[data-number]::after{content:attr(data-number) / "";box-sizing:border-box;position:absolute;z-index:7;inset-inline:0;margin-inline:auto;top:clamp(36px,50% - 7px,100% - 50px - var(--hint-clearance));width:50px;height:50px;pointer-events:none;display:grid;place-items:center;border:1px solid var(--line);border-radius:13px;background:var(--orca-popover,var(--bg));color:var(--fg);box-shadow:0 4px 16px #0002;font:600 24px/1 var(--app-font)}
 .hinting .pane.selected[data-number]::after{border-color:transparent;background:var(--accent);color:var(--orca-primary-foreground,var(--bg))}
 .hold-line{position:absolute;z-index:20;bottom:12px;transform:translateX(-50%);width:max-content;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 12px;padding:8px 13px;pointer-events:none;border:1px solid var(--line);border-radius:11px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 8px 28px #0002;font-size:12px}
 .hold-tip{padding:0 10px;font-size:12px;line-height:20px;text-align:center;text-wrap:balance;word-break:keep-all}
 .hold-tip .keys{margin-right:3px}
 .hold-line span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+@media(max-width:359px){.hold-line{gap:3px 7px;padding:5px 7px;font-size:11px}.hold-line span{gap:3px}}
 .shortcut-sheet{width:min(620px,calc(100vw - 24px));max-height:calc(100vh - 24px);padding:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;outline:none;border:1px solid var(--line);border-radius:13px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 12px 40px #0002}
 .shortcut-sheet::backdrop{background:color-mix(in srgb,var(--bg) 60%,transparent)}
 .shortcut-card{padding:14px 18px 12px}

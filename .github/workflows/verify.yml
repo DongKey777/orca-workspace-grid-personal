@@ -49,10 +49,16 @@ jobs:
           node tools/vendor/pdf.mjs --check
           node tools/vendor/editor.mjs --check
           node tools/vendor/worker.mjs --check
-      - name: Check the release archive
+      - name: Check the release sources
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
           python3 -B -m unittest tools.test_release
-          python3 -B tools/release.py --check
+          if [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            python3 -B tools/release.py --check --tag "$RELEASE_TAG"
+          else
+            python3 -B tools/release.py --check
+          fi
       - name: Test clicks, attachments and the packaged UI in Chrome
         run: |
           npm ci --prefix tools/browser --ignore-scripts --no-audit --no-fund
@@ -65,15 +71,19 @@ jobs:
           node tools/file-preview.test.cjs
           node tools/composer-input.test.cjs
           node tools/transcript.test.cjs
+          node tools/tool-reuse.test.cjs
+          node tools/shell-window.test.cjs
           node tools/visual.test.cjs
           node tools/rail.test.cjs
           node tools/visible-workspaces.test.cjs
           node tools/plus.test.cjs
           node tools/tabs.test.cjs
           node tools/shortcuts.test.cjs
+          node tools/ime-boundaries.test.cjs
           node tools/arrangement.test.cjs
           node tools/motion.test.cjs
           node tools/session-tree.test.cjs
+          node tools/creation.test.cjs
           node tools/session-order.test.cjs
           node tools/session-indicator.test.cjs
           node tools/ui-smoke.cjs

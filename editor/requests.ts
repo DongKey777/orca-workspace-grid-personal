@@ -42,15 +42,22 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
     sent.add(at, count);
     calls.add(at, count);
   }
+  function chargeRead(time: number) {
+    reads.add(time);
+    pace = Math.max(pace, time - (burst - 1) * interval) + interval;
+  }
+  function readWait(time: number, until: number) {
+    return Math.max(
+      pace - time,
+      reads.wait(time),
+      calls.wait(time, SPARE + SAVE_RESERVE + 1),
+      Math.min(sent.wait(time, SPARE + SAVE_RESERVE + 1), until - time),
+    );
+  }
   const acquire = async (until: number, current?: () => boolean) => {
     while (!current || current()) {
       const time = now();
-      const wait = Math.max(
-        pace - time,
-        reads.wait(time),
-        calls.wait(time, SPARE + SAVE_RESERVE + 1),
-        Math.min(sent.wait(time, SPARE + SAVE_RESERVE + 1), until - time),
-      );
+      const wait = readWait(time, until);
       // Check the time again after sleep. A suspended tab must not flush its entire backlog when
       // macOS wakes up, and anything else may have spent meanwhile.
       if (wait > 0) {
@@ -58,8 +65,7 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
         continue;
       }
       record(time, 1);
-      reads.add(time);
-      pace = Math.max(pace, time - (burst - 1) * interval) + interval;
+      chargeRead(time);
       return;
     }
   };
@@ -147,11 +153,28 @@ export function createBudget(now = () => performance.now(), sleep = pause) {
     return (current?: () => boolean) => (pending = pending.then(() => acquire(until, current)));
   }
 
+  // The intent to send can wait behind an autosave on the same draft. Keep one place for each.
+  // Borrow at most two places from queued reads and charge both to their normal pace.
+  const draft = limiter(2, 1200, SPARE + SAVE_RESERVE);
   return {
+    draftSlot(sending: boolean) {
+      const at = now();
+      const keep = sending ? 0 : 1;
+      if (
+        reads.wait(at, 1 + keep) ||
+        calls.wait(at, SPARE + SAVE_RESERVE + 1 + keep) ||
+        draft(1, keep)
+      )
+        return requestSeries()();
+      chargeRead(at);
+      return Promise.resolve();
+    },
     requestSeries,
     requestSlot(current?: () => boolean) {
       return requestSeries()(current);
     },
+    // A congested queue already combines edits while the autosave waits for admission.
+    canBatchDraft: () => readWait(now(), Infinity) === 0,
     canPoll: () => !sent.wait(now(), LIMIT - READS + 1),
     key: () => sent.add(now(), 2),
     spend,

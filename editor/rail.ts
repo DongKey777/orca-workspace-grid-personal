@@ -10,10 +10,14 @@ import {
 import { glyph } from "./glyph";
 import {
   type AgeLabels,
+  type StartCreation,
   lineageCss,
   branchFolds,
+  creationHeading,
+  projectButton,
   projectLines,
   projectMark,
+  projectTargets,
   sameTreeRows,
   terms,
   updateAges,
@@ -38,6 +42,7 @@ export function createRail(
   sessionFor: (id: string) => Session | undefined,
   removed: { available: () => boolean; restore: () => void },
   changeOrder: (next: SessionOrder) => void,
+  create?: StartCreation,
 ) {
   const node = el("aside", "session-rail");
   node.setAttribute("aria-label", "그리드 세션");
@@ -70,6 +75,8 @@ export function createRail(
   const sort = sessionOrderMenu(settings.order, settings.view, changeOrder, "rail");
   const move = manualList(list, changeOrder, notify);
   field.append(icon("search"), search, sort.node);
+  const addProject = create && projectButton(create);
+  if (addProject) field.append(addProject);
   const notice = el("div", "rail-notice");
   notice.setAttribute("role", "status");
   notice.hidden = true;
@@ -125,8 +132,10 @@ export function createRail(
     return !!id && sending.has(id);
   }
   function refreshPins(value: unknown) {
+    const next = readPinned(value);
+    if (next.size === pinned.size && [...next].every((id) => pinned.has(id))) return;
     pinned.clear();
-    for (const id of readPinned(value)) pinned.add(id);
+    for (const id of next) pinned.add(id);
     dirty = true;
     if (!node.hidden) draw();
   }
@@ -137,10 +146,14 @@ export function createRail(
     .finally(() => {
       loadingPins = false;
     });
-  async function togglePin(id: string) {
+  async function setPin(id: string, enabled: boolean, current: () => boolean) {
     if (loadingPins) throw Error("busy");
-    const next = readPinned(await orca.storage.get(pinKey));
-    if (next.has(id)) next.delete(id);
+    const stored = await orca.storage.get(pinKey);
+    if (!current()) throw { code: "conflict" };
+    const next = readPinned(stored);
+    // A queued action or another window may already have applied this menu choice.
+    if (next.has(id) === enabled) return refreshPins(stored);
+    if (!enabled) next.delete(id);
     else if (next.size >= 128) {
       notify("Grid에 고정한 채팅을 먼저 해제하세요.");
       return;
@@ -222,6 +235,7 @@ export function createRail(
           writable &&
           !sending.has(id) &&
           !!next &&
+          next.ownerToken === s.ownerToken &&
           workspaceGroup(next) === key &&
           next.agent === s.agent &&
           next.title === s.title
@@ -229,8 +243,8 @@ export function createRail(
       };
       sessionMenu(more, s, {
         canRun,
-        pin: () => {
-          const write = pinning.then(() => togglePin(id));
+        pin: (enabled) => {
+          const write = pinning.then(() => setPin(id, enabled, canRun));
           pinning = write.catch(() => {});
           return write;
         },
@@ -264,8 +278,24 @@ export function createRail(
       caption,
       key: "",
       name: "",
+      title: "",
       text: "",
     };
+  }
+
+  function updateTitle(item: Row, s: Session) {
+    const { more, add, caption } = item;
+    const name = title(s);
+    item.title = s.title;
+    item.text = [name, subtitle(s), item.name, s.id].join(" ").normalize().toLowerCase();
+    if (caption.textContent !== name) caption.textContent = name;
+    const menuName = name + " 세션 메뉴";
+    if (more.title !== menuName) {
+      more.title = menuName;
+      more.setAttribute("aria-label", menuName);
+      add.title = name + " 새 탭으로 열기 (⌘클릭)";
+      add.setAttribute("aria-label", name + " 새 탭으로 열기");
+    }
   }
 
   function updateStatus({ indicator, row, name }: Row, session: Session) {
@@ -292,20 +322,11 @@ export function createRail(
     const nextGroups = new Map<string, HTMLElement>();
     for (const s of sessions) {
       const item = rows.get(s.id) ?? makeRow(s.id);
-      const { row, more, add, caption, mark } = item;
-      const name = title(s);
+      const { row, mark } = item;
       const fixed = pinned.has(s.id);
       item.name = label(s);
       item.key = workspaceGroup(s);
-      item.text = [name, subtitle(s), item.name, s.id].join(" ").normalize().toLowerCase();
-      if (caption.textContent !== name) caption.textContent = name;
-      const menuName = name + " 세션 메뉴";
-      if (more.title !== menuName) {
-        more.title = menuName;
-        more.setAttribute("aria-label", menuName);
-        add.title = name + " 새 탭으로 열기 (⌘클릭)";
-        add.setAttribute("aria-label", name + " 새 탭으로 열기");
-      }
+      updateTitle(item, s);
       updateStatus(item, s);
       const pin = row.querySelector(".rail-pin");
       if (fixed && !pin)
@@ -371,6 +392,8 @@ export function createRail(
       draw();
     }
     const sections: HTMLElement[] = [];
+    const launch = writable ? create : undefined;
+    const targets = launch && projectTargets(worktrees);
     for (const project of tree) {
       const lines = projectLines(project, query, (s) => rows.get(s.id)!.text, folded);
       if (!lines.length) continue;
@@ -388,17 +411,17 @@ export function createRail(
         heading.ariaExpanded = String(!folded.has(project.key));
         heading.dataset.key = project.key;
         heading.onclick = () => toggle(project.key);
-        section.append(heading);
+        section.append(creationHeading(heading, project, launch, targets));
         move.add(heading, "projects", project, tree);
         if (folded.has(project.key)) continue;
       }
       for (const line of lines) {
         const { item, chats, branchKey } = line;
-        const card = workspaceCard(line, folded, toggle, "rail", ages);
+        const card = workspaceCard(line, folded, toggle, "rail", ages, launch);
         card.row.classList.add("rail-group");
         card.row.ariaLabel = line.name;
         card.heading.dataset.key = item.key;
-        if (line.count || chats.length)
+        if (line.count || chats.length || card.emptyChat)
           move.add(card.heading, "workspaces", item, line.parent?.item.branches ?? project.children);
         if (card.badge) card.badge.dataset.key = branchKey;
         section.append(card.row);
@@ -426,7 +449,7 @@ export function createRail(
     ages.clear();
     const sections = grouped ? projectSections(query) : flatSections(query);
     if (!sections.length) {
-      const message = sessions.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
+      const message = sessions.length || query.length ? "검색 결과가 없습니다." : "열린 채팅이 없습니다.";
       if (empty.textContent !== message) empty.textContent = message;
     }
     arrange(list, sections.length ? sections : [empty]);
@@ -495,6 +518,10 @@ export function createRail(
       notify();
     }
     sending = inFlight;
+    if (addProject) {
+      addProject.hidden = !enabled;
+      if (enabled !== writable) dirty = true;
+    }
     const orderChanged = settings.order !== preferences.order;
     const reset = orderChanged && settings.order.manual === preferences.order.manual;
     if (orderChanged) dirty = true;
@@ -516,7 +543,7 @@ export function createRail(
         );
       if (dirty && wasGrouped && grouped && !node.hidden) {
         projected = orderedTree(next, null, pinned, catalogue, settings.order, settings.view);
-        dirty = !sameTreeRows(tree, projected);
+        dirty = !sameTreeRows(tree, projected, search.value ? "labels" : "patchTitles");
         if (!dirty) tree = projected;
       }
       if (!dirty) {
@@ -529,7 +556,9 @@ export function createRail(
             dirty = true;
             break;
           }
-          if (item.indicator.dataset.state !== s.state) updateStatus(item, s);
+          const renamed = item.title !== s.title;
+          if (renamed) updateTitle(item, s);
+          if (renamed || item.indicator.dataset.state !== s.state) updateStatus(item, s);
         }
       }
     }
@@ -564,6 +593,7 @@ export const railCss =
 .rail-target,.rail-mark{margin-left:auto;font-weight:400}
 .rail-mark{flex:none}
 .rail-search{height:34px;color:var(--muted);border-bottom:1px solid var(--line)}
+.rail-search .create-project{margin-left:-4px;padding:3px}
 .rail-search input{min-width:0;flex:1;color:var(--fg);font-size:12px}
 .rail-search:focus-within{color:var(--fg);border-color:var(--muted)}
 .rail-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 5px 8px}
@@ -572,6 +602,7 @@ export const railCss =
 .rail-project+.rail-project{margin-top:6px}
 .rail-list:has(.rail-project){scroll-padding-top:34px}
 .rail-project-heading{position:sticky;top:0;z-index:1;display:flex;height:34px;width:100%;margin-bottom:3px;padding:0 8px 0 10px;gap:6px;border-radius:6px;font:600 13px/16px var(--app-font);letter-spacing:.01rem;background:var(--tree-bg)}
+.project-controls>.rail-project-heading{position:static;z-index:auto}
 .rail-project-heading .clip{flex:1;text-align:start}
 .rail-project-heading>svg:first-child{width:16px;height:16px;flex:none}
 .rail-project-heading>svg:last-child{width:12px;height:12px;opacity:.6}

@@ -29,7 +29,15 @@ function mockOrca({ saved, remembered, backups }) {
     stops: [],
   });
   const disposable = () => ({ dispose() {} });
-  const doc = { value: "", readOnly: false, onReplace: disposable, dispose() {} };
+  const doc = {
+    value: "",
+    readOnly: false,
+    onReplace(handler) {
+      test.replaceDocument = handler;
+      return disposable();
+    },
+    dispose() {},
+  };
   window.orca = {
     document: { session: async () => doc },
     host: { has: () => false },
@@ -976,8 +984,12 @@ async function interactiveQuestions(page) {
         return { accepted: true };
       }
       const result = await request(method, a);
-      if (method === "grid.read" && a.id === id)
-        return { ...result, question: state.prompt, version: state.prompt?.key ?? "empty" };
+      if (method === "grid.read" && a.id === id) {
+        const version = state.prompt?.key ?? "empty";
+        if (state.prompt?.draftKey)
+          result.entries = [{ kind: "message", role: "assistant", text: version }];
+        return { ...result, question: state.prompt, version };
+      }
       return result;
     };
   }, id);
@@ -993,14 +1005,15 @@ async function interactiveQuestions(page) {
     multi: false,
     allowText: true,
   };
-  const show = async (key, questions, kind = "async") => {
+  const show = async (key, questions, kind = "async", draftKey) => {
     await page.evaluate(
       ({ id, prompt }) => {
         testGrid.prompt = prompt;
         testGrid.changed({ ids: [id] });
       },
-      { id, prompt: { key, kind, questions } },
+      { id, prompt: { key, kind, questions, draftKey } },
     );
+    if (draftKey) await panel.locator(".transcript").getByText(key, { exact: true }).waitFor();
     await card.filter({ hasText: questions[0].title }).waitFor();
     assert.equal(await page.locator(".ask-card:visible").count(), 1);
   };
@@ -1106,6 +1119,31 @@ async function interactiveQuestions(page) {
   await field.press("Enter");
   await answered("typed", [{ selected: [], other: "직접 답변" }]);
   console.log("PASS choosing the text field cancels a single-choice pending submit");
+
+  const request = [{ ...share, title: "설명", options: [], allowFiles: true }];
+  await show("first grant", request, "blocking", "same question");
+  await field.fill("이전 답변");
+  const picker = page.waitForEvent("filechooser");
+  await card.locator(".attachment-trigger").click();
+  await (await picker).setFiles({ name: "test.txt", mimeType: "text/plain", buffer: Buffer.from("sample") });
+  await card.locator(".attachment-item").waitFor();
+  await field.focus();
+  await field.evaluate((input) => input.setSelectionRange(1, 2));
+  await show("new grant", request, "blocking", "same question");
+  assert.equal(await field.inputValue(), "이전 답변");
+  assert.deepEqual(
+    await field.evaluate((input) => [input === document.activeElement, input.selectionStart, input.selectionEnd]),
+    [true, 1, 2],
+  );
+  assert.equal(await card.locator(".attachment-item").count(), 1);
+  await show("different grant", request, "blocking", "different question");
+  assert.equal(await field.inputValue(), "");
+  assert.equal(await card.locator(".attachment-item").count(), 0);
+  await show("latest grant", request, "blocking", "same question");
+  await card.locator(".attachment-remove").click();
+  await field.press("Enter");
+  await answered("latest grant", [{ selected: [], other: "이전 답변" }]);
+  console.log("PASS a new question grant preserves the exact draft and files without authorizing another question");
 }
 
 async function editableFiles(page) {
@@ -1276,6 +1314,105 @@ async function editableFiles(page) {
   console.log("PASS conflict comparison and cancel/discard preserve the external version");
 }
 
+async function composerFocus(page, mount) {
+  const id = "example-chat-1";
+  const key = "grid.layout.v2.default";
+  const saved = {
+    seen: true,
+    [key]: JSON.stringify({ version: 2, slots: ["example-chat-0", id], splits: {} }),
+    [key + ".focus"]: 1,
+  };
+  const right = page.locator('.grid .pane[data-slot="1"]');
+  const box = right.locator(".compose textarea");
+  const search = right.locator(".find-dock input");
+  const focused = (el) => el.and(page.locator(":focus")).waitFor();
+  const cdp = await page.context().newCDPSession(page);
+  const preedit = (text) =>
+    cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  const commit = (text) => cdp.send("Input.insertText", { text });
+
+  // A final insertText can refocus a recently clicked field. Check the first key independently.
+  await mount(saved);
+  await focused(box);
+  await page.keyboard.press("x");
+  assert.equal(await box.inputValue(), "x");
+
+  const setup = () => {
+    const base = orca.plugin.request;
+    const id = "example-chat-1";
+    testGrid.scope = "a";
+    testGrid.delay = true;
+    testGrid.next = (scope) => {
+      testGrid.scope = scope;
+      testGrid.changed({ ids: [id] });
+    };
+    orca.plugin.request = async (method, input, options) => {
+      if (testGrid.delay && method === "grid.backup" && input.action === "read" && input.identity.includes(id)) {
+        testGrid.delay = false;
+        await new Promise((resolve) => (testGrid.resume = resolve));
+        delete testGrid.resume;
+      }
+      const data = await base(method, input, options);
+      if (method !== "grid.read" || input.id !== id) return data;
+      const scope = testGrid.scope;
+      return {
+        ...data,
+        scope,
+        draftKey: "draft-" + scope,
+        version: scope,
+        entries: [{ kind: "message", itemId: "m", role: "assistant", text: "Conversation " + scope }],
+      };
+    };
+  };
+  await mount(saved, true, {}, setup);
+  await page.waitForFunction(() => !!testGrid.resume);
+  assert.ok(await box.isDisabled());
+  const bounds = await box.boundingBox();
+  await page.mouse.click(bounds.x + 12, bounds.y + 6);
+  await page.keyboard.press("b");
+  await page.evaluate(() => testGrid.resume());
+  await focused(box);
+  assert.equal(await box.inputValue(), "");
+  console.log("PASS opening a saved pane and clicking it before restore keep the first ready key");
+
+  await page.evaluate(() => {
+    testGrid.delay = true;
+    testGrid.next("b");
+  });
+  await page.waitForFunction(() => !!testGrid.resume);
+  await preedit("ㅇ");
+  assert.equal(await box.inputValue(), "ㅇ");
+  await page.evaluate(() => testGrid.resume());
+  await right.locator(".note").filter({ hasText: "입력 조합" }).waitFor();
+  await preedit("아");
+  assert.equal(await box.inputValue(), "아");
+  await commit("아");
+  const transcript = right.locator(".transcript");
+  await transcript.filter({ hasText: "Conversation b" }).waitFor();
+  assert.equal(await box.inputValue(), "");
+  await page.evaluate(() => testGrid.next("a"));
+  await transcript.filter({ hasText: "Conversation a" }).waitFor();
+  assert.equal(await box.inputValue(), "아");
+  assert.equal(await page.evaluate(() => testGrid.sends.length), 0);
+  console.log("PASS a restore already in flight cannot move an unfinished syllable to the next chat");
+
+  await box.press("Enter");
+  await page.waitForFunction(() => !!testGrid.finish);
+  await right.locator(".find-trigger").click();
+  await focused(search);
+  await preedit("ㅇ");
+  await page.evaluate(() => testGrid.finish());
+  await right.locator(".compose textarea:enabled").waitFor();
+  assert.ok(await search.evaluate((field) => document.activeElement === field));
+  await preedit("아");
+  assert.equal(await search.inputValue(), "아");
+  await commit("아");
+  assert.equal(await box.inputValue(), "");
+  assert.deepEqual(await page.evaluate(() => testGrid.sends.map((s) => s.text)), ["아"]);
+  await cdp.detach();
+  console.log("PASS a send receipt does not take a composing search field's focus");
+}
+
 async function switchPane(page, mount) {
   const slots = ["example-chat-0", "example-chat-1"];
   await mount({
@@ -1400,6 +1537,119 @@ async function quietPanes(page, mount) {
   console.log(
     "PASS quiet polls, isolated session and model refresh, offline lock and draft recovery",
   );
+}
+
+async function sendRecovery(page, mount) {
+  const id = "example-chat-0";
+  const saved = {
+    seen: true,
+    "grid.layout.v2.default": JSON.stringify({ version: 2, slots: [id], splits: {} }),
+  };
+  const pane = page.locator('[data-slot="0"]');
+  const input = pane.locator(".compose textarea");
+  const ack = pane.locator(".note .ack");
+  const reload = async (backups = {}) => {
+    await mount(saved, true, backups);
+    await pane.locator(".compose textarea:enabled").waitFor();
+  };
+  const text = "접수된 초안";
+  await reload();
+  await input.fill(text);
+  await input.press("Enter");
+  await page.waitForFunction(() => !!testGrid.finish);
+  const duringSend = await page.evaluate(() => testGrid.backups);
+  // Closing the frame here loses the reply even though the receiver already saw the send.
+  await reload(duringSend);
+  assert.equal(await input.inputValue(), text);
+  assert.equal(await ack.isVisible(), true);
+  await input.press("Enter");
+  assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+  await ack.click();
+  await input.press("Meta+Enter");
+  await page.waitForFunction(() => !!testGrid.finish);
+  assert.deepEqual(await page.evaluate(() => testGrid.sends), [
+    { method: "grid.sendFiles", id, text, steer: true },
+  ]);
+  // A replacement editor may bind the same draft before the original send finishes.
+  const prior = await input.elementHandle();
+  await page.evaluate(() => testGrid.replaceDocument(""));
+  await prior.waitForElementState("hidden");
+  await page.waitForFunction(
+    (text) => document.querySelector('[data-slot="0"] .compose textarea:disabled')?.value === text,
+    text,
+  );
+  await page.evaluate(() => testGrid.finish());
+  await pane.locator(".compose textarea:enabled").waitFor();
+  assert.equal(await input.inputValue(), "");
+  await page.waitForFunction(() =>
+    Object.values(testGrid.backups).every((entry) => !entry.content),
+  );
+  await reload(await page.evaluate(() => testGrid.backups));
+  assert.equal(await input.inputValue(), "");
+  assert.equal(await ack.isVisible(), false);
+
+  // Hold the last save, then change the chat's writable generation before it completes.
+  await input.fill(text);
+  await page.waitForFunction(() => Object.values(testGrid.backups).some((entry) => entry.content));
+  await page.evaluate(() => {
+    const request = orca.plugin.request;
+    testGrid.hold = true;
+    orca.plugin.request = async (method, args, options) => {
+      if (method === "grid.backup" && args.action === "write") {
+        if (testGrid.fail) throw { code: "unavailable" };
+        if (testGrid.hold) {
+          testGrid.hold = false;
+          await new Promise((resolve) => (testGrid.resume = resolve));
+        }
+      }
+      const data = await request(method, args, options);
+      if (method === "grid.read" && testGrid.fence) {
+        data.version = "new";
+        data.queue.key = "b".repeat(64);
+        data.entries = [{ kind: "message", role: "assistant", text: "대화 변경 확인" }];
+      }
+      return data;
+    };
+  });
+  await input.press("Enter");
+  await page.waitForFunction(() => !!testGrid.resume);
+  assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+  await page.evaluate((id) => {
+    testGrid.fence = true;
+    testGrid.changed({ ids: [id] });
+  }, id);
+  await pane.locator(".transcript").getByText("대화 변경 확인").waitFor();
+  await page.evaluate(() => testGrid.resume());
+  await pane.locator(".compose textarea:enabled").waitFor();
+  assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+  assert.equal(await input.inputValue(), text);
+  await page.evaluate(() => (testGrid.fail = true));
+  await input.press("Enter");
+  await pane.locator(".compose textarea:enabled").waitFor();
+  assert.deepEqual(await page.evaluate(() => testGrid.sends), []);
+  assert.equal(await input.inputValue(), text);
+  assert.equal(await ack.isVisible(), false);
+  assert.match(await page.locator("body>.status").textContent(), /전송하지 않았어요/);
+  await page.evaluate(() => (testGrid.fail = false));
+  await input.press("Enter");
+  await page.waitForFunction(() => !!testGrid.finish);
+  await page.evaluate(() => testGrid.finish());
+  await pane.locator(".compose textarea:enabled").waitFor();
+
+  await page.evaluate(() => {
+    const request = orca.plugin.request;
+    orca.plugin.request = async (method, args, options) => {
+      if (method === "grid.slash") throw { code: "timeout" };
+      return request(method, args, options);
+    };
+  });
+  await input.fill("/compact summary");
+  await input.press("Enter");
+  await ack.waitFor();
+  await reload(await page.evaluate(() => testGrid.backups));
+  assert.equal(await ack.isVisible(), true);
+  assert.equal(await input.inputValue(), "/compact summary");
+  console.log("PASS send and command recovery across a lost reply, stale queue and failed backup");
 }
 
 async function deliveryRefresh(page, mount) {
@@ -1714,9 +1964,10 @@ async function run() {
     const at = (selector) => page.locator(selector);
     const start = at(".stream-welcome[open]");
     const input = at('[data-slot="0"] .compose textarea');
-    const mount = async (saved = {}, remembered = false, backups = {}) => {
+    const mount = async (saved = {}, remembered = false, backups = {}, setup) => {
       await page.goto("data:text/html,<!doctype html><html lang=ko><body></body></html>");
       await page.evaluate(mockOrca, { saved, remembered, backups });
+      if (setup) await page.evaluate(setup);
       await page.evaluate(async (source) => {
         const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
         try {
@@ -2245,7 +2496,9 @@ async function run() {
     await at(".stream-remove").click();
     await at(".stream-auto").waitFor();
     assert.deepEqual(await actions(), ["status", "disconnect"]);
+    await composerFocus(page, mount);
     await switchPane(page, mount);
+    await sendRecovery(page, mount);
     await quietPanes(page, mount);
     await deliveryRefresh(page, mount);
     await inFlightAppends(page, mount);

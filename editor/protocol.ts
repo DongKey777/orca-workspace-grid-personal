@@ -2,6 +2,7 @@ import type { WorkerItem } from "./worker-dock";
 import { errorCode } from "./requests";
 import type { QuestionPrompt, Answer } from "./questions";
 import type { Entry } from "./transcript";
+import type { ShellRun } from "./shell-run";
 import type { FileSource, SideFile } from "./side-file";
 import type { FileInfo, FileDestination } from "./file-menu";
 import type { SessionOptions } from "./options";
@@ -37,6 +38,7 @@ export type SessionOrder = {
   manual?: ManualOrder;
 };
 export type WorkspaceInfo = {
+  creation?: "git" | "folder";
   createdAt?: number;
   manualOrder?: number;
   labelRank?: number;
@@ -62,6 +64,7 @@ export type WorkspaceInfo = {
 };
 export type Session = {
   id: string;
+  ownerToken?: string;
   title: string;
   workspace: string;
   project?: string;
@@ -76,18 +79,21 @@ export type Session = {
 export type ReplyAppend = {
   id: string;
   itemId: string;
-  role: "assistant" | "reasoning";
   from: string;
   to: string;
   offset: number;
   text: string;
-};
+} & (
+  | { role: "assistant" | "reasoning" }
+  | { role: "tool-output"; fromRevision: number; revision: number }
+);
 export type OlderPage = { id: string; scope: string; older?: string; entries: Entry[] };
 export type History =
   | {
       id: string;
       version: string;
       unchanged?: false;
+      ownerToken?: string;
       entries: Entry[];
       workers?: WorkerItem[];
       state?: string;
@@ -108,7 +114,12 @@ export type History =
   | { id: string; version: string; unchanged: true };
 declare module "orca" {
   interface PluginPanelEvents {
-    "grid.changed": { ids: string[]; appends?: ReplyAppend[] };
+    "grid.changed": {
+      ids: string[];
+      appends?: ReplyAppend[];
+      runs?: ShellRun[];
+      checks?: { id: string; revision: string }[];
+    };
   }
   interface PluginRequests {
     "grid.toggle": { input: Record<string, never>; output: { outcome: string } };
@@ -203,7 +214,7 @@ declare module "orca" {
       input: { action: "check" } | { action: "status"; current?: string } | { action: "install"; version: string };
       output: { current?: string; latest?: string; until?: number; approval?: boolean; failed?: boolean; updated?: boolean; pendingUntil?: number };
     };
-    "grid.visible": { input: { ids: string[] }; output: {} };
+    "grid.visible": { input: { ids: string[]; shellRuns?: boolean; verify?: boolean }; output: {} };
     "grid.quiet": {
       input:
         | { action: "status" }
@@ -233,7 +244,14 @@ declare module "orca" {
     "grid.stop": { input: { id: string; turnKey: string }; output: { stopped: true } };
     "grid.upload": {
       input:
-        | { id: string; action: "start"; name: string; size: number }
+        | {
+            id: string;
+            action: "start";
+            name: string;
+            size: number;
+            previous?: string;
+            delivery?: { nonce: string; key: string };
+          }
         | { id: string; action: "append"; token: string; offset: number; content: string }
         | { id: string; action: "commit" | "abort"; token: string };
       output: { token?: string; received?: number };
@@ -301,7 +319,7 @@ declare module "orca" {
         | { id: string; done: false; stage: string; blockedOn?: string };
     };
     "grid.send": {
-      input: { id: string; text: string; nonce: string };
+      input: { id: string; text: string; nonce: string; ownerToken?: string };
       output: {
         id: string;
         accepted: true;

@@ -15,7 +15,7 @@ const key = createHash("sha256")
   .update(JSON.stringify([owner.runtimeId, owner.sessionId, "epoch", 1]))
   .digest("hex");
 
-function fixture() {
+function fixture(clock) {
   const files = new Map();
   const sent = [];
   const reads = [];
@@ -25,7 +25,8 @@ function fixture() {
       assert.equal(rid, owner.runtimeId);
       const entry = files.get(args.uploadId);
       if (method === "agentSessionAttachment.uploadStart") {
-        const uploadId = "a0000000-b000-4000-8888-" + String(files.size + 1).padStart(12, "8");
+        if (settings.beforeStart) await settings.beforeStart();
+        const uploadId = "a0000000-b000-4000-8888-" + String(888_888_888_881 + files.size);
         files.set(uploadId, {
           name: args.name,
           path: "/tmp/test profile/agent-session-attachments/" + uploadId + "/" + args.name,
@@ -37,6 +38,7 @@ function fixture() {
       if (method === "agentSessionAttachment.uploadAppend") {
         assert.equal(args.offset, entry.received);
         entry.received += Buffer.from(args.contentBase64, "base64").length;
+        if (settings.beforeAck) await settings.beforeAck();
         return { receivedBytes: entry.received + (settings.extraByte ? 1 : 0) };
       }
       if (method === "agentSessionAttachment.uploadCommit") {
@@ -93,11 +95,12 @@ function fixture() {
       assert.equal(fromAgent, target.agent);
       assert.deepEqual(pick, { agent: "codex", options: { model: "gpt" } });
     },
+    clock,
   );
   const upload = (input, caller = panel) => service.upload({ id, ...input }, undefined, caller);
-  async function add(name = "보기.png", content = "c2FtcGxl") {
+  async function add(name = "보기.png", content = "c2FtcGxl", start = {}) {
     const size = Buffer.from(content, "base64").length;
-    const { token } = await upload({ action: "start", name, size });
+    const { token } = await upload({ action: "start", name, size, ...start });
     assert.deepEqual(await upload({ action: "append", token, offset: 0, content }), {
       received: size,
     });
@@ -440,4 +443,154 @@ test("non-Codex providers must advertise live injection for direct follow-ups", 
   settings.optionsFailure = true;
   await send([], { steer: true });
   assert.equal(sent.at(-1).delivery, "queue-if-active");
+});
+
+function uploadClock() {
+  let time = 0;
+  const timers = new Map();
+  return {
+    now: () => time,
+    setTimer(fn, delay) {
+      timers.set(fn, time + delay);
+      return fn;
+    },
+    clearTimer(fn) {
+      timers.delete(fn);
+    },
+    advance(ms, fire = true) {
+      time += ms;
+      if (fire) for (const [fn, at] of timers) if (at <= time) fn();
+    },
+    timers,
+  };
+}
+
+test("only progress in the same delivery keeps earlier files usable past five minutes", async () => {
+  const clock = uploadClock();
+  const { add, upload, send, service, sent } = fixture(clock);
+  const delivery = { nonce: randomUUID(), key };
+  const first = await add("first.txt", "YQ==", { delivery });
+  const other = await add("old.txt");
+  const { token } = await upload({ action: "start", previous: first, delivery, name: "second.txt", size: 2 });
+  clock.advance(240_000);
+  await upload({ action: "append", token, offset: 0, content: "Yg==" });
+  clock.advance(240_000);
+  assert.throws(() => service.resolve(id, owner, panel, [other]), /not_permitted/);
+  await upload({ action: "append", token, offset: 1, content: "Yw==" });
+  await upload({ action: "commit", token });
+  assert.throws(() => service.resolve(id, owner, panel, [first]), /not_permitted/);
+  await assert.rejects(send([first, token]), /not_permitted/);
+  assert.equal(sent.length, 0);
+  await send([first, token], delivery);
+  assert.match(sent[0].body.blocks[0].text, /first\.txt.*second\.txt/);
+  assert.equal(clock.timers.size, 0);
+});
+
+test("a second file cannot splice into another panel, operation or upload chain", async () => {
+  const { add, upload, files } = fixture();
+  const delivery = { nonce: randomUUID(), key };
+  const previous = await add("one.txt", "eA==", { delivery });
+  const start = { action: "start", name: "two.txt", size: 1, previous, delivery };
+  await assert.rejects(upload(start, "other"), /not_permitted/);
+  await assert.rejects(upload({ ...start, id: "other_chat" }), /not_permitted/);
+  await assert.rejects(upload({ ...start, delivery: undefined }), /not_permitted/);
+  await assert.rejects(upload({ ...start, delivery: { ...delivery, nonce: randomUUID() } }), /not_permitted/);
+  await assert.rejects(upload({ ...start, delivery: { ...delivery, key: "f".repeat(64) } }), /not_permitted/);
+  const { token } = await upload(start);
+  await assert.rejects(upload(start), /conflict/);
+  assert.equal(files.size, 2);
+  await upload({ action: "abort", token: previous });
+  await assert.rejects(upload({ action: "append", token, offset: 0, content: "QQ==" }), /not_permitted/);
+  assert.deepEqual([...files.values()].map((file) => !!file.aborted), [false, true]);
+});
+
+test("a late reply never refreshes an expired, aborted or reassigned upload", async () => {
+  for (const field of ["expired", "abort", "ownerToken", "sessionId", "generation", "worktreeId"]) {
+    const clock = uploadClock();
+    const { add, upload, settings, files, service } = fixture(clock);
+    const first = await add();
+    const { token } = await upload({ action: "start", name: "two", size: 2, previous: first });
+    settings.beforeAck = async () => {
+      if (field === "expired") clock.advance(300_001, false);
+      else if (field === "abort") await upload({ action: "abort", token });
+      else settings.target = { ...owner, [field]: "other_chat" };
+    };
+    await assert.rejects(upload({ action: "append", token, offset: 0, content: "YQ==" }));
+    assert.throws(() => service.resolve(id, owner, panel, [first]), /not_permitted/);
+    assert.equal([...files.values()][1].aborted, true);
+    assert.equal(clock.timers.size, 0);
+  }
+});
+
+test("new starts do not renew a stalled transfer and real progress has an absolute lifetime", async () => {
+  for (const progressing of [false, true]) {
+    const clock = uploadClock();
+    const { add, upload, service, files } = fixture(clock);
+    const first = await add();
+    clock.advance(240_000);
+    const { token } = await upload({ action: "start", name: "last", size: 20, previous: first });
+    if (progressing) {
+      for (let offset = 0; offset < 11; offset++) {
+        if (offset) clock.advance(240_000);
+        await upload({ action: "append", token, offset, content: "YQ==" });
+      }
+    }
+    assert.equal(service.resolve(id, owner, panel, [first]).length, 1);
+    clock.advance(60_001);
+    assert.throws(() => service.resolve(id, owner, panel, [first]), /not_permitted/);
+    assert.equal([...files.values()][1].aborted, true);
+    assert.equal(clock.timers.size, 0);
+  }
+});
+
+test("a cancelled batch cannot be revived by an in-flight start", async () => {
+  for (const outcome of ["cancel", "target"]) {
+    const clock = uploadClock();
+    const { upload, add, settings, service, files } = fixture(clock);
+    const first = await add();
+    settings.beforeStart = async () => {
+      if (outcome === "cancel") await upload({ action: "abort", token: first });
+      else settings.target = { ...owner, ownerToken: "replacement" };
+    };
+    await assert.rejects(
+      upload({ action: "start", previous: first, name: "two", size: 1 }),
+      /conflict|cancelled/,
+    );
+    assert.throws(() => service.resolve(id, owner, panel, [first]), /not_permitted/);
+    assert.deepEqual([...files.values()].map((f) => !!f.aborted), [false, true]);
+    assert.equal(clock.timers.size, 0);
+  }
+});
+
+test("a stale action key fails before staging and a delivery cannot omit, reverse or substitute a file", async () => {
+  const { add, send, files, sent, upload } = fixture();
+  await assert.rejects(
+    add("x", "YQ==", { delivery: { key: "0".repeat(64), nonce: randomUUID() } }),
+    /conflict/,
+  );
+  assert.equal(files.size, 0);
+  for (const operation of ["omit", "reverse", "substitute"]) {
+    const delivery = { key, nonce: randomUUID() };
+    const a = await add("a", "YQ==", { delivery });
+    const b = await add("b", "Yg==", { delivery, previous: a });
+    const other = await add("independent");
+    const parts = operation === "omit" ? [a] : operation === "reverse" ? [b, a] : [other, b];
+    await assert.rejects(send(parts, delivery), /not_permitted/);
+    await upload({ action: "abort", token: a });
+    await upload({ action: "abort", token: other });
+  }
+  assert.equal(sent.length, 0);
+});
+
+test("a pending start reserves its place until the host replies", async () => {
+  const { upload, files } = fixture();
+  const start = () => upload({ action: "start", name: "x", size: 1 });
+  const outcomes = await Promise.allSettled(Array.from({ length: 257 }, start));
+  const tokens = outcomes.filter((x) => x.status === "fulfilled").map((x) => x.value.token);
+  assert.equal(tokens.length, 256);
+  assert.equal(files.size, 256);
+  assert.deepEqual(outcomes.filter((x) => x.status === "rejected").map((x) => x.reason.code), ["rate_limited"]);
+  for (const token of tokens) await upload({ action: "abort", token });
+  const next = await start();
+  await upload({ action: "abort", token: next.token });
 });

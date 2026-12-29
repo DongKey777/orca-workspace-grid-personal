@@ -1,8 +1,8 @@
 import { element as el } from "./markdown";
 import { button, icon, keepFocus } from "./view";
-import { keys } from "./shortcut-hints";
+import { keys, openShortcuts } from "./shortcut-hints";
 import { readMenuSetting } from "./requests";
-import { gridKeysHeld, type Action } from "./shortcuts";
+import { ariaKeys, gridKeysHeld, matchShortcut, shortcuts, type Action } from "./shortcuts";
 import { connectionDialog } from "./connection";
 import { readSnapshot, snapshot, type Board } from "./sync";
 import { boardTree } from "./board";
@@ -17,10 +17,10 @@ type MenuOptions = {
   writable: boolean;
   recent: boolean;
   quiet: VisibleWorkspaces;
-  /** What the menu does to its own pane. */
-  commands: { action: Action; label: string; enabled: boolean; run: () => void }[];
+  paneCommands: { action: Action; label: string; enabled: boolean; run: () => void }[];
   resize: (count: number) => void;
   fill: () => void;
+  append: () => void;
   reset: () => void;
   apply: (board: Board, index: number) => void;
 };
@@ -109,16 +109,27 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     pop.style.left = x + "px";
     pop.style.top = Math.max(5, Math.min(innerHeight - pop.offsetHeight - 5, top)) + "px";
   }
-  const commands = options.commands.map(({ action, label, enabled, run }) => {
-    const command = button(label, "menu-action");
-    command.replaceChildren(el("span", "", label), keys(action));
-    command.disabled = !enabled;
-    command.onclick = () => {
+  const commands = new Map<Action, HTMLButtonElement>();
+  function command(action: Action, enabled: boolean, run: () => void, label = shortcuts[action].label) {
+    const item = button(label, "menu-action");
+    item.replaceChildren(el("span", "command-label", label), keys(action));
+    if (enabled) item.setAttribute("aria-keyshortcuts", ariaKeys(action));
+    item.disabled = !enabled;
+    item.onclick = () => {
       close();
       run();
     };
-    return command;
-  });
+    commands.set(action, item);
+    return item;
+  }
+  const pane = el("div", "pane-commands");
+  const target = `선택한 ${options.active + 1}번 칸`;
+  pane.setAttribute("role", "group");
+  pane.setAttribute("aria-label", target);
+  pane.append(el("div", "section-title", target));
+  for (const { action, label, enabled, run } of options.paneCommands)
+    pane.append(command(action, enabled, run, label));
+  const allKeys = command("all-shortcuts", true, openShortcuts, "단축키 전체 보기");
   const list = el("div", "layout-list");
   const current = boardTree(options.board);
   for (let n = 1; n <= MAX_PANES; n++) {
@@ -142,21 +153,15 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     close();
     options.fill();
   };
-  const rowLayout = button("한 줄로 펼치기", "menu-action row-layout");
+  const count = options.board.slots.length;
+  const append = command("add-pane", options.writable && count < MAX_PANES, options.append);
+  append.prepend(icon("split"));
+  const rowLayout = command("one-row", options.writable, () => options.resize(count));
+  rowLayout.classList.add("row-layout");
   rowLayout.hidden = flat(current);
-  rowLayout.disabled = !options.writable;
   rowLayout.prepend(glyph(columns(3)));
-  rowLayout.onclick = () => {
-    close();
-    options.resize(options.board.slots.length);
-  };
-  const reset = button("균등하게 나누기", "menu-action");
+  const reset = command("balance", options.writable && count > 1, options.reset);
   reset.prepend(icon("reset"));
-  reset.disabled = !options.writable || options.board.slots.length === 1;
-  reset.onclick = () => {
-    close();
-    options.reset();
-  };
   const text = el("div", "text-settings");
   const value = button(font + "px", "font-reset");
   value.title = "기본 크기 복원";
@@ -319,12 +324,14 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     if(pop.isConnected) place();
   });
   pop.append(
-    ...commands,
-    el("div", "section-title", "분할"),
+    el("div", "section-title", "전체 배치"),
     list,
-    fill,
-    rowLayout,
+    append,
     reset,
+    rowLayout,
+    fill,
+    pane,
+    allKeys,
     connection,
     quiet,
     previewCache,
@@ -382,12 +389,22 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
   );
   pop.onkeydown = (e) => {
     e.stopPropagation();
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
-      close();
+      return close();
     }
-    if (e.target !== input && !gridKeysHeld(e) && /^\d$/.test(e.key))
+    if (e.target === input) return;
+    // Only the commands shown in this menu may run while it has focus.
+    const shortcut = matchShortcut(e);
+    if (shortcut && shortcut.action !== "go-neighbor" && e.isTrusted) {
+      const item = commands.get(shortcut.action);
+      if (!item || item.hidden || item.disabled) return;
+      e.preventDefault();
+      if (!shortcut.repeat) item.click();
+      return;
+    }
+    if (!gridKeysHeld(e) && /^\d$/.test(e.key))
       list.querySelector<HTMLButtonElement>('[data-count="' + e.key + '"]')?.click();
   };
   window.addEventListener("resize", place, { signal });
@@ -397,12 +414,14 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
 export const menuCss = `
 .layout-menu{position:fixed;z-index:80;max-height:calc(100vh - 10px);overflow:auto;overscroll-behavior:contain;width:min(294px,calc(100vw - 10px));border:1px solid var(--line);border-radius:10px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001;font-size:12px;padding:5px;scrollbar-width:thin}
 .layout-menu .section-title{padding:5px 8px;color:var(--muted);font-size:11px;font-weight:550}
+.pane-commands{border-block:1px solid var(--line);padding-block:3px;margin-block:3px}
 .layout-list{display:grid;grid-template-columns:repeat(${MAX_PANES},1fr);gap:3px;margin:0 5px 6px}
 @media(max-width:759px){.layout-list{grid-template-columns:repeat(4,1fr)}}
 .count{flex-direction:column;gap:1px;color:var(--muted);padding:4px 0;font-size:11px}
 .count svg{width:23px;height:23px;stroke-width:1.5}
 .count[aria-pressed=true]{color:var(--fg);background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
 .layout-menu .menu-action,.apply-preset{width:100%;justify-content:flex-start;padding:6px 8px;gap:9px}
+.menu-action .command-label{min-width:0;white-space:normal;word-break:keep-all;overflow-wrap:anywhere;text-align:left}
 .menu-action .keys{margin-left:auto}
 .layout-menu .quiet-switch{white-space:normal;text-align:left}
 .quiet-track{margin-left:auto;display:flex;flex:none;width:26px;height:16px;padding:2px;border-radius:999px;background:var(--muted)}

@@ -267,7 +267,7 @@ export function createQueue(
   let disposed = false;
   const expanded = new Set<string>();
   const sizes = new ResizeObserver((entries) => {
-    const changes: [HTMLButtonElement, boolean][] = [];
+    const changes = new Map<HTMLButtonElement, boolean>();
     let editorResized = false;
     for (const { target } of entries) {
       if (target === editor) {
@@ -276,14 +276,14 @@ export function createQueue(
       }
       const row = target.closest<HTMLElement>(".queue-row");
       if (!row || expanded.has(row.dataset.queuedMessageId!)) continue;
-      const width = target.clientWidth;
-      if (!width) continue;
+      const text = row.querySelector<HTMLElement>(".queue-text");
+      if (!text?.clientWidth) continue;
       const toggle = row.querySelector<HTMLButtonElement>(".queue-expand");
       const hidden =
         !row.querySelector(".reply-chip") &&
-        !target.textContent?.includes("\n") &&
-        target.scrollWidth <= width;
-      if (toggle && toggle.hidden !== hidden) changes.push([toggle, hidden]);
+        !text.textContent?.includes("\n") &&
+        text.scrollWidth <= text.clientWidth;
+      if (toggle && toggle.hidden !== hidden) changes.set(toggle, hidden);
     }
     if (editorResized && edit && !list.hidden) sizeEditor();
     for (const [toggle, hidden] of changes) toggle.hidden = hidden;
@@ -868,9 +868,11 @@ export function createQueue(
         if (e.isTrusted && e.detail < 2) void send("send", card, submit);
       };
       row.append(submit);
+      sizes.observe(submit);
     }
     expand(expanded.has(card.id));
-    sizes.observe(text);
+    // Showing the expand button changes the text width itself.
+    sizes.observe(row);
     return row;
   }
 

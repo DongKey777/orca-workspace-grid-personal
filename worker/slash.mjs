@@ -1,3 +1,4 @@
+import { actionKey, withCurrentTarget } from "./session-scope.mjs";
 import { createHash } from "node:crypto";
 import { fingerprint } from "./queue-model.mjs";
 
@@ -127,7 +128,7 @@ export function createSlash(call, targetFor) {
       !page.epoch ||
       !Number.isSafeInteger(page.fence) ||
       page.fence < 1 ||
-      digest([runtimeId, sessionId, page.epoch, page.fence]) !== input.key ||
+      actionKey(target, page) !== input.key ||
       !Array.isArray(page.actionablePromptIds) ||
       page.actionablePromptIds.length ||
       typeof page.working !== "boolean"
@@ -142,7 +143,9 @@ export function createSlash(call, targetFor) {
       expectedRuntimeFence: page.fence,
       payloadFingerprint: fingerprint(method, sessionId, fields),
     };
-    const result = await call(runtimeId, method, { envelope, ...fields }, signal);
+    const result = await withCurrentTarget(target, signal, () =>
+      call(runtimeId, method, { envelope, ...fields }, signal),
+    );
     if (result?.ok === false) refuse("conflict");
     if (!result?.ok || !receipt(op, result.value)) refuse("action_failed");
     return { accepted: true, queued: !!result.value.queued };

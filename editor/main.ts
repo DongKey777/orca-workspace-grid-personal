@@ -1,15 +1,17 @@
 import { createWorkerDock, workerDockCss, refreshWorkerClocks } from "./worker-dock";
+import { applyShellRun, type ShellRun } from "./shell-run";
 import { createSlash } from "./slash";
 import { createCommandMenu } from "./command-menu";
 import type { CommandTarget, SessionPart, SkillRef } from "./command-data";
 import { createFind, findCss } from "./find";
-import { restoreChat, backUpChat, flushChat } from "./chat-recovery";
-import { visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
+import { restoreChat, backUpChat, flushChat, chatRecovery } from "./chat-recovery";
+import { preventCompositionBreak, visualEdge, recallItems, TEXT_LIMIT } from "./composer-input";
 import { closeQuestions, createQuestions, pendingQuestionSession, questionCss, type QuestionPrompt } from "./questions";
-import { leaves, MAX_PANES, type Axis } from "./tiling";
+import { flat, MAX_PANES } from "./tiling";
 import { layoutGrid, geometry, minimum } from "./layout";
 import { neighbor } from "./geometry";
 import {
+  addColumn,
   balance,
   boardTree,
   closePane,
@@ -55,6 +57,7 @@ import {
 } from "./file-menu";
 import { previewStyles } from "./attachment-preview";
 import { createFilePane, filePaneCss } from "./file-pane";
+import { appendToolOutput } from "./tool-output";
 import { appendTranscript, renderTranscript, refreshElapsed, type Entry } from "./transcript";
 import { recentHistoryStart } from "./responses";
 import { prepareMove } from "./motion";
@@ -71,6 +74,7 @@ import { suggestionField, suggestionCss } from "./suggestion";
 import { registerGridShortcut } from "./grid-shortcut";
 import { onShortcut } from "./shortcut-events";
 import {
+  clearKey,
   holdTip,
   keys,
   openShortcuts,
@@ -78,16 +82,8 @@ import {
   shortcutCss,
   showKey,
 } from "./shortcut-hints";
-import {
-  type Action,
-  ariaKeys,
-  keyText,
-  matchShortcut,
-  type ShortcutMatch,
-  shortcuts,
-  tooltip,
-} from "./shortcuts";
-import { pageHidden, visibleWorkspaces } from "./visible-workspaces";
+import { type Action, keyText, matchShortcut, type ShortcutMatch, shortcuts } from "./shortcuts";
+import { pageHidden, visibleInStage, visibleWorkspaces } from "./visible-workspaces";
 import {
   type Session,
   type WorkspaceInfo,
@@ -111,7 +107,8 @@ import {
   followLayout,
 } from "./sync";
 import { button, icon, keepFocus, sameSessionLabels, style, subtitle, title } from "./view";
-import { picker, pickerCss } from "./picker";
+import { type AddPaneAction, picker, pickerCss, type PickerTarget } from "./picker";
+import { openCreation, creationCss, type CreationIntent } from "./creation";
 import { observeOrder } from "./session-order";
 import { sessionOrderCss } from "./session-order-menu";
 import { reorderCss } from "./session-reorder";
@@ -134,6 +131,7 @@ import {
 setImageLoader(loadChatImage);
 style(
   pickerCss +
+    creationCss +
     sessionOrderCss +
     reorderCss +
     menuCss +
@@ -168,7 +166,24 @@ notice.hidden = true;
 const stage = el("div", "stage");
 const root = el("main", "grid");
 const frame = el("div", "grid-frame");
-const railButton = button("그리드 세션 목록 열기", "icon grid-toggle", "grid");
+const workspace = el("div", "grid-workspace");
+const toolbar = el("div", "grid-toolbar");
+toolbar.setAttribute("role", "group");
+toolbar.setAttribute("aria-label", "그리드 관리");
+toolbar.hidden = true;
+const railButton = button("그리드 세션 목록 열기", "icon grid-toggle", "sidebar");
+const restorePane = button("원래 크기로 복원", "icon restore-pane", "shrink");
+showKey(restorePane, "zoom");
+restorePane.onclick = () => toggleZoom(active);
+const layoutButton = button("분할 및 배치", "icon layout-trigger", "panels");
+layoutButton.append(icon("swap"));
+layoutButton.setAttribute("aria-haspopup", "dialog");
+layoutButton.setAttribute("aria-expanded", "false");
+showKey(layoutButton, "layout-menu");
+layoutButton.onclick = layoutMenu;
+const addPane = button(shortcuts["add-pane"].label, "icon add-column", "split");
+addPane.onclick = () => extendGrid("add-pane");
+toolbar.append(railButton, restorePane, layoutButton, addPane);
 const nativeInputSizing = CSS.supports("field-sizing", "content");
 const compact = matchMedia("(max-width: 759px)");
 const railKey = "grid.rail.open.v1";
@@ -180,37 +195,34 @@ const rail = createRail(
     select(active, s, newTab);
   },
   closeRail,
-  async (id) => {
-    const cell = cells[active];
-    for (const ms of [0, 240, 620, 1000]) {
-      if (ms) await new Promise((r) => setTimeout(r, ms));
-      await poll(true);
-      if (!id || cell !== cells[active] || !writeable()) return;
-      const session = lookup.get(id);
-      if (session) {
-        if (compact.matches) showRail(false);
-        select(active, session);
-        return;
-      }
-    }
-  },
+  (id) => refreshCreated(id, active),
   (id) => lookup.get(id),
   { available: () => removals.available({ board, active }, known), restore: restoreRemoved },
   (next) => preference.change(next),
+  (anchor, intent) => startCreation(active, anchor, intent),
 );
 rail.node.id = "grid-sessions";
 rail.node.hidden = true;
 showKey(railButton, "session-list");
 railButton.setAttribute("aria-controls", rail.node.id);
 railButton.setAttribute("aria-expanded", "false");
-railButton.onpointerdown = (e) => e.stopPropagation();
-railButton.addEventListener("focusin", (e) => e.stopPropagation());
 railButton.onclick = () => showRail(true);
 compact.addEventListener("change", () => {
   if (compact.matches && !rail.node.hidden) showRail(false, false);
 });
 stage.append(root);
-frame.append(rail.node, stage);
+workspace.append(toolbar, stage);
+frame.append(rail.node, workspace);
+let wantFocus: { cell?: Cell; from: Element | "startup" } | undefined =
+  document.activeElement === document.body ? { from: "startup" } : undefined;
+function cancelFocus() {
+  wantFocus = undefined;
+}
+document.addEventListener("pointerdown", cancelFocus, true);
+document.addEventListener("focusin", cancelFocus, true);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Tab") cancelFocus();
+}, true);
 document.body.replaceChildren(notice, frame);
 const filesPane = createFilePane(
   frame,
@@ -245,7 +257,6 @@ let saveNumber = 0;
 let revision = 0;
 let active = 0;
 let zoomed = false;
-let wantFocus: Cell | undefined;
 let menuClose: (() => void) | undefined;
 const focusKey = () => storageKey + ".focus";
 const menuOpen = () =>
@@ -285,7 +296,7 @@ let settings = initialSettings;
 let sidebarView = initialSettings.view;
 const listOrder = observeOrder();
 let lastTreeRead = -Infinity;
-let readingTree = false;
+let treeFlight: Promise<void> | undefined;
 let lookup = new Map<string, Session>();
 let lastList = 0;
 let online = false;
@@ -311,8 +322,14 @@ const quiet = visibleWorkspaces(stage, () => {
     return chat.workspaceId && audible.has(chat.workspaceId) ? [] : [{ id, scope, stream }];
   });
 });
-const draftFor = createDraftStore();
+const cliOwners = new WeakMap<Draft, string>();
 const sending = new Set<string>();
+const pendingDelivery = new WeakMap<Draft, { text: string; nonce: string }>();
+const draftFor = createDraftStore((draft) =>
+  pendingDelivery.has(draft) ||
+  chatRecovery(draft) === "protected" ||
+  everyCell().some((cell) => cell.draft === draft),
+);
 const writeable = () => valid && !doc.readOnly;
 function updateRail() {
   rail.update(sessions, board, active, writeable(), partial, sending, worktrees, settings);
@@ -323,10 +340,12 @@ function refreshLists(order = settings.order) {
   updateRail();
 }
 // The sidebar catalogue can be slow on large hosts. Never hold up chat reads for it.
-async function refreshWorktrees(fresh = false) {
-  if (readingTree || (!fresh && Date.now() - lastTreeRead < 10_000)) return;
-  if (!sessions.some((s) => s.workspaceId)) return;
-  readingTree = true;
+function refreshWorktrees(fresh = false) {
+  if (treeFlight || (!fresh && Date.now() - lastTreeRead < 10_000)) return treeFlight;
+  treeFlight = readWorktrees(fresh);
+  return treeFlight;
+}
+async function readWorktrees(fresh: boolean) {
   try {
     await requestSlot();
     const next = await orca.plugin.request("grid.worktrees", { fresh }, { timeoutMs: 8500 });
@@ -341,7 +360,7 @@ async function refreshWorktrees(fresh = false) {
     // Older hosts still provide selectable chats through agent.list.
   } finally {
     lastTreeRead = Date.now();
-    readingTree = false;
+    treeFlight = undefined;
   }
 }
 function closeRail() {
@@ -398,13 +417,24 @@ function announce() {
   if (sync.hidden !== hideSync) sync.hidden = hideSync;
   if (notice.hidden !== !text) notice.hidden = !text;
 }
+function sameOwner(a: Session, b: Session | undefined) {
+  return (
+    a.id === b?.id &&
+    a.agent === b.agent &&
+    a.workspaceId === b.workspaceId &&
+    a.ownerToken === b.ownerToken
+  );
+}
 function controls(previous?: ReadonlyMap<string, Session>) {
   if (sync.disabled !== !!listFlight) sync.disabled = !!listFlight;
   for (const cell of cells) {
     if (previous && cell.id) {
       const before = previous.get(cell.id);
       const after = lookup.get(cell.id);
-      if (before && after && before.state === after.state && sameSessionLabels(before, after)) {
+      if (
+        before && after && sameOwner(before, after) &&
+        before.state === after.state && sameSessionLabels(before, after)
+      ) {
         if (before.updatedAt !== after.updatedAt) cell.updateIndicator();
         cell.updateTabs();
         continue;
@@ -423,9 +453,7 @@ function focus(index: number) {
     rememberFocus();
     updateRail();
   }
-  const current = cells[index];
-  if (current.following && current.unreadFrom !== undefined && !document.hidden)
-    current.clearUnread();
+  cells[index].readIfFollowing();
 
   cells.forEach((c, i) => c.node.classList.toggle("selected", i === index));
 }
@@ -465,7 +493,7 @@ function giveFocus(index: number) {
   c.node.scrollIntoView({ block: "nearest", inline: "nearest" });
   wantFocus = undefined;
   if (c.vacant()) {
-    (c.change.disabled ? c.layout : c.change).focus({ preventScroll: true });
+    (c.change.disabled ? layoutButton : c.change).focus({ preventScroll: true });
     return;
   }
   if (c.questions.blocking()) {
@@ -477,14 +505,36 @@ function giveFocus(index: number) {
     return;
   }
   if (c.input.disabled) {
-    wantFocus = c;
     // Not a button: what a person types before the chat is there must not press anything.
     c.stream.focus({ preventScroll: true });
+    if (document.activeElement === c.stream) wantFocus = { cell: c, from: c.stream };
     return;
   }
+  focusInput(c);
+}
+function focusInput(c: Cell) {
+  if (document.activeElement === c.input) return;
   c.input.focus({ preventScroll: true });
   const pos = c.draft.position;
   if (pos) c.input.setSelectionRange(...pos);
+}
+function finishFocus() {
+  if (!wantFocus?.cell) return;
+  const { cell: c, from } = wantFocus;
+  if (
+    cells[active] !== c || c.node.hidden || c.vacant() || !writeable() ||
+    c.stale || c.questions.blocking() || c.queue.editing() || keysBlocked()
+  ) return cancelFocus();
+  // Chromium can still report the disabled composer or send button until blur.
+  if (c.input.disabled) return;
+  if (document.activeElement !== document.body && document.activeElement !== from)
+    return cancelFocus();
+  if (!document.hasFocus() || pageHidden()) return;
+  cancelFocus();
+  if (!visibleInStage(c.input, stage.getBoundingClientRect())) return;
+  focusInput(c);
+  if ((from === c.compose || from === c.stream) && c.input.selectionStart !== c.input.selectionEnd)
+    c.input.selectionStart = c.input.selectionEnd;
 }
 function nameOf(id: string) {
   const chat = lookup.get(id);
@@ -523,18 +573,71 @@ function select(index: number, { id }: Session, add = false) {
 function noteTabLimit() {
   showNote(`탭은 ${MAX_TABS}개까지 열 수 있어요.`);
 }
+async function refreshCreated(
+  id: string | undefined,
+  index: number,
+  cell = cells[index],
+  current?: () => boolean,
+) {
+  const generation = revision;
+  const selection = new AbortController();
+  const stop = () => selection.abort();
+  for (const type of ["pointerdown", "keydown", "compositionstart", "input"])
+    document.addEventListener(type, stop, { capture: true, signal: selection.signal });
+  try {
+    for (const ms of [0, 240, 620, 1000]) {
+      if (ms) await new Promise((resolve) => setTimeout(resolve, ms));
+      if (generation !== revision || (current && !current())) return;
+      await poll(true, "inventory");
+      if (generation !== revision || (current && !current()) || !id || muted || !writeable()) return;
+      if (
+        selection.signal.aborted || suspended() || cell !== cells[index] ||
+        active !== index || cell.busy() || filesPaneFocused() || menuOpen()
+      ) break;
+      const session = lookup.get(id);
+      if (!session) continue;
+      if (compact.matches) showRail(false);
+      select(index, session, !cell.vacant());
+      return;
+    }
+  } finally {
+    selection.abort();
+  }
+  showNote("새 채팅을 만들었어요. 세션 목록에서 선택하세요.");
+}
+function startCreation(index: number, anchor: HTMLElement, intent: CreationIntent) {
+  const cell = cells[index];
+  const gen = revision;
+  const canRun = () => !muted && gen === revision && writeable() && !frame.inert && cells[index] === cell;
+  if (!cell || !canRun()) return;
+  if (intent.kind === "chat" && allTabs(board).length >= MAX_TABS) return noteTabLimit();
+  focus(index);
+  openCreation(anchor, intent, {
+    canRun,
+    async refresh() {
+      await treeFlight;
+      if (canRun()) await refreshWorktrees(true);
+    },
+    created: (id) => refreshCreated(id, index, cell, canRun),
+    notify: showNote,
+  });
+}
 /** A vacant pane has no tab to keep, so there this fills the pane. */
 function newTab(index = active) {
   const cell = cells[index];
   if (!cell) return;
   const add = !cell.vacant();
   if ((add || !cell.id) && allTabs(board).length >= MAX_TABS) return noteTabLimit();
-  choose(index, add ? cell.add : cell.change, add);
+  choose(index, add ? cell.add : cell.change, add ? "add" : "fill");
 }
 function changeSession(index = active) {
   if (cells[index]) choose(index, cells[index].change);
 }
-function choose(index: number, anchor: HTMLElement, add = false) {
+function choose(
+  index: number,
+  anchor: HTMLElement,
+  mode: PickerTarget["mode"] = cells[index].vacant() ? "fill" : "change",
+) {
   if (!writeable()) return;
   const toggle = anchor.getAttribute("aria-expanded") === "true";
   sessionPicker?.dismiss();
@@ -545,12 +648,12 @@ function choose(index: number, anchor: HTMLElement, add = false) {
   sessionPicker = picker(
     sessions,
     {
-      mode: add ? "add" : cells[index].vacant() ? "fill" : "change",
+      mode,
       current: board.slots[index],
       places: placeNames(board, index),
     },
     (s) => {
-      if (gen === revision && writeable()) select(index, s, add);
+      if (gen === revision && writeable()) select(index, s, mode === "add");
     },
     anchor,
     partial,
@@ -560,6 +663,7 @@ function choose(index: number, anchor: HTMLElement, add = false) {
     worktrees,
     settings,
     preference.change,
+    (target, intent) => startCreation(index, target, intent),
   );
 }
 function fillRecent() {
@@ -622,8 +726,11 @@ function takeOffTab(id = board.slots[active]) {
   const next = removeTab(board, pane, id, shownBefore(pane, id));
   if (setBoard({ board: next, active: pane })) giveFocus(pane);
 }
+function canRemovePane(index: number) {
+  return writeable() && (cells.length > 1 || !!board.slots[index]);
+}
 function takeOffPane(index: number) {
-  if (cells.length === 1 && !board.slots[0]) return;
+  if (!canRemovePane(index)) return;
   if (setBoard(closePane(board, index, active))) giveFocus(active);
 }
 function restoreRemoved() {
@@ -636,13 +743,18 @@ function restoreRemoved() {
 function canAddPane() {
   return writeable() && board.slots.length < MAX_PANES;
 }
-function splitPane(axis: Axis, index = active) {
+function extendGrid(action: AddPaneAction, index = active) {
   if (!writeable()) return;
   if (!canAddPane()) return showNote(`칸은 ${MAX_PANES}개까지 만들 수 있어요.`);
-  const next = insertPane(board, index, axis, null);
+  const next = action === "add-pane"
+    ? addColumn(board)
+    : insertPane(board, index, action === "split-right" ? "x" : "y", null);
+  openPane(next, action);
+}
+function openPane(next: Placement, action: AddPaneAction) {
   if (!setBoard(next)) return;
   giveFocus(next.active);
-  changeSession(next.active);
+  choose(next.active, cells[next.active].change, action);
 }
 async function changeCount(count: number) {
   const before = board;
@@ -676,29 +788,36 @@ function toggleZoom(index: number) {
   moved?.(cells);
   giveFocus(index);
 }
-function layoutMenu(cell: Cell) {
-  const trigger = cell.layout;
-  const { index, id } = cell;
-  const toggle = trigger.getAttribute("aria-expanded") === "true";
+function balancePanes() {
+  if (!writeable() || board.slots.length < 2) return;
+  zoomed = false;
+  board = balance(board);
+  position();
+  cells[active].node.scrollIntoView({ block: "nearest", inline: "nearest" });
+  persist();
+}
+function layoutMenu() {
+  const { index } = cells[active];
+  const toggle = layoutButton.getAttribute("aria-expanded") === "true";
   sessionPicker?.dismiss();
   menuClose?.();
   if (toggle) return;
-  menuClose = openLayout(trigger, {
+  menuClose = openLayout(layoutButton, {
     board,
     active,
     quiet,
-    commands: [
+    paneCommands: [
       {
         action: "split-right",
         label: "오른쪽으로 나누기",
         enabled: canAddPane(),
-        run: () => splitPane("x", index),
+        run: () => extendGrid("split-right", index),
       },
       {
         action: "split-down",
         label: "아래로 나누기",
         enabled: canAddPane(),
-        run: () => splitPane("y", index),
+        run: () => extendGrid("split-down", index),
       },
       {
         action: "zoom",
@@ -708,29 +827,17 @@ function layoutMenu(cell: Cell) {
       },
       {
         action: "remove-pane",
-        label: "칸 전체 빼기",
-        enabled: writeable() && (cells.length > 1 || !!id),
+        label: shortcuts["remove-pane"].label,
+        enabled: canRemovePane(index),
         run: () => takeOffPane(index),
-      },
-      {
-        action: "all-shortcuts",
-        label: "단축키 전체 보기",
-        enabled: true,
-        run: openShortcuts,
       },
     ],
     writable: writeable(),
     recent: writeable() && online && !!sessions.length && board.slots.includes(null),
     resize: changeCount,
     fill: fillRecent,
-    reset: () => {
-      if (writeable()) {
-        zoomed = false;
-        board = balance(board);
-        position();
-        persist();
-      }
-    },
+    append: () => extendGrid("add-pane"),
+    reset: balancePanes,
     apply: (saved, index) => {
       if (setBoard({ board: saved, active: index }, "bulk")) giveFocus(active);
     },
@@ -738,6 +845,7 @@ function layoutMenu(cell: Cell) {
 }
 /** Keys that change the board do nothing on one that cannot be written. */
 function usable(action: Action) {
+  if (action === "remove-pane" || action === "remove-tab") return canRemovePane(active);
   return writeable() || !shortcuts[action].edits;
 }
 function runShortcut({ action, code }: ShortcutMatch) {
@@ -754,10 +862,15 @@ function runShortcut({ action, code }: ShortcutMatch) {
       return restoreRemoved();
     case "change-session":
       return changeSession();
+    case "add-pane":
     case "split-right":
-      return splitPane("x");
     case "split-down":
-      return splitPane("y");
+      return extendGrid(action);
+    case "balance":
+      return balancePanes();
+    case "one-row":
+      if (!flat(boardTree(board))) return changeCount(board.slots.length);
+      return;
     case "go-pane":
       return giveFocus(Number(code.at(-1)) - 1);
     case "go-neighbor": {
@@ -771,7 +884,7 @@ function runShortcut({ action, code }: ShortcutMatch) {
     case "session-list":
       return toggleRail();
     case "layout-menu":
-      return layoutMenu(cells[active]);
+      return layoutMenu();
     case "all-shortcuts":
       return openShortcuts();
   }
@@ -822,8 +935,8 @@ onShortcut(
 document.addEventListener(
   "pointerdown",
   (e) => {
-    wantFocus = undefined;
-    if (compact.matches && !rail.node.hidden && !rail.node.contains(e.target as Node))
+    if (compact.matches && !rail.node.hidden && !rail.node.contains(e.target as Node) &&
+        !(e.target as Element).closest(".creation-menu, .creation-dialog"))
       showRail(false);
   },
   true,
@@ -843,7 +956,8 @@ document.addEventListener(
     const target = e.target as Element;
     const part = repeatable(target);
     if (e.detail < 2) firstClick = part;
-    else if (target.closest(".pane-head") && (!part || part !== firstClick)) e.stopPropagation();
+    else if (target.closest(".pane-head,.grid-toolbar") && (!part || part !== firstClick))
+      e.stopPropagation();
   },
   true,
 );
@@ -864,6 +978,7 @@ class Cell {
       !id ||
       !scope ||
       !agent ||
+      this.recheck ||
       !online ||
       this.disposed ||
       this.stale ||
@@ -944,9 +1059,7 @@ class Cell {
   private indicator = el("span", "dot");
   strip = createTabStrip(this.change, goToTab, takeOffTab);
   add = button("새 탭으로 세션 추가", "icon new-tab", "plus");
-  split = button("오른쪽으로 나누기", "icon split", "split");
   zoom = button("확대", "icon maximize", "zoom");
-  layout = button("분할 및 배치", "icon layout-trigger", "panels");
   recentButton = button("최근 채팅 열기", "recent");
   cancelDrag: () => void;
   version?: string;
@@ -954,7 +1067,12 @@ class Cell {
   entries: Entry[] = [];
   private historyStart = 0;
   scope?: string;
+  ownerToken?: string;
   older?: string;
+  // Display-only command changes may move the first row of the 100-row
+  // window. Only grid.read may supply a cursor for the new boundary.
+  private shifted = false;
+  private requestEarlier = false;
   private historyKey?: string;
   private olderRequest?: AbortController;
   private historyStatus = el("div", "history-status");
@@ -1205,6 +1323,62 @@ class Cell {
   recalled?: { items: string[]; index: number };
   unreadFrom?: number;
   editing = false;
+  private draftKey?: string;
+  private recheck?: { agent: string; workspaceId?: string; timer?: number };
+
+  inventoryChanged(before?: Session, after?: Session) {
+    if (!before) {
+      if (!after || !this.recheck) return false;
+      if (this.recheck.agent !== after.agent || this.recheck.workspaceId !== after.workspaceId)
+        this.input.blur();
+      return true;
+    }
+    if (sameOwner(before, after) || (!this.loaded && !this.readPending && !this.recheck))
+      return false;
+    this.retireOwner(before, !after && partial);
+    return !!after;
+  }
+  private retireOwner(before: Session, incomplete: boolean) {
+    // Retire the previous grant, including reads and appends already in transit.
+    ++this.queueRevision;
+    ++this.optionRevision;
+    this.settings = undefined;
+    this.optionsRead = 0;
+    this.cancelOlder();
+    this.older = undefined;
+    this.shifted = this.requestEarlier = false;
+    this.expandedHistory = undefined;
+    this.historyKey = undefined;
+    this.live = false;
+    this.ownerToken = undefined;
+    this.version = undefined;
+    this.liveRevision = undefined;
+    this.turnKey = undefined;
+    this.queueView = undefined;
+    this.question = undefined;
+    this.queueOffline = true;
+    this.lastRead = 0;
+
+    const check = (this.recheck ??= { agent: before.agent, workspaceId: before.workspaceId });
+    if (
+      !incomplete || !this.editing || !this.scope || !this.draftKey || !before.agent ||
+      this.draft.scope !== this.scope || this.input !== document.activeElement
+    ) {
+      this.input.blur();
+      return;
+    }
+    // Allow only this local composition. The regular poll may be several seconds away.
+    if (check.timer) return;
+    check.timer = window.setTimeout(() => {
+      if (this.recheck === check && this.editing) this.input.blur();
+    }, 2000);
+    window.setTimeout(() => {
+      if (
+        this.recheck === check && !this.disposed && !this.node.hidden &&
+        this.vacant() && !listFlight && !muted && !suspended()
+      ) void poll(true, this);
+    }, 250);
+  }
   remove = button("칸 빼기", "icon close", "close");
   pick = button("세션 선택", "pick");
   empty = el("div", "empty");
@@ -1217,7 +1391,7 @@ class Cell {
       id: this.id,
       scope: this.scope,
       entries: this.entries,
-      older: !!this.older,
+      older: !!this.older || this.shifted,
       active: active === this.index && !this.node.hidden,
     }),
     () => {
@@ -1229,12 +1403,17 @@ class Cell {
   backupWarning = "";
   backup(owner = this.draft) {
     if (this.restoring || !valid || doc.readOnly) return;
-    backUpChat(owner, (message) => {
-      if (!this.disposed && owner === this.draft && this.backupWarning !== message) {
-        this.backupWarning = message;
-        this.update();
-      }
-    });
+    const pending = pendingDelivery.get(owner);
+    backUpChat(
+      owner,
+      (message) => {
+        if (!this.disposed && owner === this.draft && this.backupWarning !== message) {
+          this.backupWarning = message;
+          this.update();
+        }
+      },
+      pending?.text === owner.text ? pending.nonce : undefined,
+    );
   }
   bottom = button("최신 메시지", "latest", "down");
   foot = el("div", "foot");
@@ -1284,6 +1463,7 @@ class Cell {
   loaded = false;
   following = true;
   private previousTop = 0;
+  private readingPress?: AbortController;
   disposed = false;
   lastLabel = "";
   observer: ResizeObserver;
@@ -1292,27 +1472,30 @@ class Cell {
     readonly id: Slot,
   ) {
     this.moveTo(index);
-    this.node.onpointerdown = () => focus(this.index);
+    this.stream.addEventListener("pointerdown", (event) => {
+      if (event.isPrimary && this.following && this.unreadFrom !== undefined)
+        this.holdDivider(event.pointerId);
+    }, true);
+    this.node.onpointerdown = (event) => {
+      focus(this.index);
+      if (event.button === 0 && event.target === this.input && this.input.disabled && writeable())
+        wantFocus = { cell: this, from: document.body };
+    };
     this.node.addEventListener("focusin", () => focus(this.index));
     this.change.onclick = () => changeSession(this.index);
     this.add.onclick = () => newTab(this.index);
-    this.split.onclick = (e) => splitPane(e.shiftKey ? "y" : "x", this.index);
     this.remove.onclick = () => takeOffPane(this.index);
     this.pick.onclick = () => choose(this.index, this.pick);
     this.pick.prepend(icon("plus"));
     this.pick.append(keys("new-tab"));
     const extras = el("div", "extras");
-    extras.append(this.zoom, this.finder.button, this.split);
-    this.head.append(this.strip.node, this.add, extras, this.layout, this.remove);
+    extras.append(this.zoom, this.finder.button);
+    this.head.append(this.strip.node, this.add, extras, this.remove);
     this.strip.watch();
     showKey(this.pick, "new-tab");
     showKey(this.add, "new-tab");
-    showKey(this.split, "split-right");
-    this.split.title += "\n" + tooltip("⇧클릭하면 아래로 나누기", "split-down");
-    this.split.setAttribute("aria-keyshortcuts", ariaKeys("split-right", "split-down"));
     showKey(this.zoom, "zoom");
-    showKey(this.layout, "layout-menu");
-    showKey(this.remove, "remove-tab");
+    showKey(this.remove, "remove-pane");
     for (const { dataset } of [this.pick, this.change]) dataset.hintAt = "start";
     let beforeDrag = index;
     let restoreFocus = () => {};
@@ -1367,8 +1550,6 @@ class Cell {
       if (e.target === this.head && firstClick === "header") toggleZoom(this.index);
     };
     this.zoom.onclick = () => toggleZoom(this.index);
-    this.layout.onclick = () => layoutMenu(this);
-    this.layout.setAttribute("aria-haspopup", "dialog");
     const inner = el("div", "empty-inner");
     this.recentButton.onclick = fillRecent;
     inner.append(this.pick, this.recentButton, holdTip());
@@ -1417,7 +1598,7 @@ class Cell {
           event.deltaY >= 0 ||
           Math.abs(event.deltaX) > Math.abs(event.deltaY) ||
           this.stream.scrollTop > (this.historyStatus.hidden ? 1 : 600) ||
-          (!this.older && !this.historyStart)
+          (!this.older && !this.shifted && !this.historyStart)
         )
           return;
         for (
@@ -1466,15 +1647,7 @@ class Cell {
       if (!this.historyStatus.hidden && !this.olderRequest && (top > 600 || this.following))
         this.historyStatus.hidden = true;
       this.previousTop = top;
-      if (
-        this.following &&
-        this.unreadFrom !== undefined &&
-        !this.node.hidden &&
-        active === this.index &&
-        !document.hidden
-      ) {
-        this.clearUnread();
-      }
+      this.readIfFollowing();
     };
     this.bottom.hidden = true;
     this.bottom.onclick = () => this.followLatest();
@@ -1510,6 +1683,22 @@ class Cell {
       this.stop,
     );
     compose.append(this.reply.node, this.attachments.node, this.suggestion.node, meta);
+    let marginPress: PointerEvent | undefined;
+    compose.onpointerdown = (event) => {
+      marginPress = event.button === 0 && (event.target === compose || event.target === meta)
+        ? event : undefined;
+    };
+    compose.onclick = (event) => {
+      const down = marginPress;
+      marginPress = undefined;
+      if (
+        !down || event.target !== down.target || !event.isTrusted ||
+        Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) >= 4 ||
+        !document.getSelection()?.isCollapsed
+      ) return;
+      wantFocus = { cell: this, from: compose };
+      finishFocus();
+    };
     this.workspaceButton.append(this.workspaceLabel);
     this.workspaceButton.onclick = (e) => {
       if (!e.isTrusted || e.detail > 1 || this.disposed || !this.id) return;
@@ -1559,6 +1748,8 @@ class Cell {
       if (!this.editing) return;
       this.editing = false;
       syncInput();
+      if ((this.recheck || this.questions.blocking()) && !this.disposed && this.index >= 0)
+        this.update();
       if (this.stale) void this.refresh(true);
     };
     this.input.addEventListener("compositionend", finishComposition);
@@ -1569,7 +1760,17 @@ class Cell {
     };
     this.input.onselect = remember;
     this.input.oninput = syncInput;
+    this.input.addEventListener("beforeinput", (e) => {
+      if (this.recheck && !e.isComposing) e.preventDefault();
+      else preventCompositionBreak(e, this.editing);
+    }, true);
+    const guardTransfer = (e: Event) => {
+      if (this.recheck) e.preventDefault();
+    };
+    this.node.addEventListener("paste", guardTransfer, true);
+    this.node.addEventListener("drop", guardTransfer, true);
     this.input.onkeydown = (e) => {
+      if (this.recheck) return;
       if (this.commands.keydown(e) || this.editing || e.isComposing || e.keyCode === 229) return;
       const steer = (e.metaKey || e.ctrlKey) && e.key === "Enter";
       if (e.isTrusted && !e.altKey && (e.key === "Escape" || steer) && !menuOpen()) {
@@ -1663,6 +1864,7 @@ class Cell {
     this.suggestion.update(allowed ? this.promptSuggestion : undefined);
   }
   private resumeFollowing() {
+    this.requestEarlier = false;
     if (this.expandedHistory || this.olderRequest) this.expandedHistory = "returned";
     this.cancelOlder();
     this.following = true;
@@ -1673,14 +1875,51 @@ class Cell {
     this.end();
   }
   end() {
-    if (this.following && !this.disposed) {
-      this.stream.scrollTop = this.stream.scrollHeight;
+    if (this.following && !this.disposed && !this.readingPress) {
+      const { scrollTop, scrollHeight, clientHeight } = this.stream;
+      if (scrollHeight - clientHeight - scrollTop > 0.5) this.stream.scrollTop = scrollHeight;
       this.previousTop = this.stream.scrollTop;
       if (!this.bottom.hidden) this.bottom.hidden = true;
     }
   }
   private away() {
     return !this.following || document.hidden || this.node.hidden || active !== this.index;
+  }
+  readIfFollowing() {
+    if (!this.readingPress && this.unreadFrom !== undefined && !this.away())
+      this.clearUnread();
+  }
+  // Removing the divider at pointerdown can clamp scrollTop and move a link
+  // out from under the pointer. Let the browser complete or cancel the click.
+  private holdDivider(pointerId: number) {
+    this.readingPress?.abort();
+    const press = new AbortController();
+    this.readingPress = press;
+    const capture = { capture: true, signal: press.signal };
+    const finish = (event: Event) => {
+      if (event instanceof PointerEvent && event.pointerId !== pointerId) return;
+      press.abort();
+      requestAnimationFrame(() => {
+        if (this.readingPress !== press) return;
+        this.readingPress = undefined;
+        this.readIfFollowing();
+        this.end();
+      });
+    };
+    window.addEventListener("pointerup", finish, capture);
+    window.addEventListener("pointercancel", finish, capture);
+    window.addEventListener("dragend", finish, capture);
+    window.addEventListener("blur", finish, { signal: press.signal });
+    // A release outside the webview may not come back to this document.
+    document.addEventListener("visibilitychange", finish, capture);
+    window.addEventListener("pointerdown", finish, capture);
+    window.addEventListener("pointermove", (event) => {
+      if (!event.buttons) finish(event);
+    }, capture);
+  }
+  private cancelReadingPress() {
+    this.readingPress?.abort();
+    this.readingPress = undefined;
   }
   private markUnread(index: number) {
     const first = this.unreadFrom === undefined;
@@ -1691,6 +1930,7 @@ class Cell {
     if (!this.following) this.bottom.hidden = false;
   }
   clearUnread() {
+    this.cancelReadingPress();
     this.unreadFrom = undefined;
     this.updateIndicator();
     this.bottom.classList.remove("has-unread");
@@ -1713,7 +1953,7 @@ class Cell {
       };
   }
   restoreDraft(next: Draft) {
-    this.rememberDraft();
+    if (this.draft !== next) this.rememberDraft();
     if (hasDraft(this.draft) && !hasDraft(next) && !next.note)
       next.note = "대화가 바뀌어 이전 초안을 분리했어요.";
     this.restoring = true;
@@ -1721,6 +1961,12 @@ class Cell {
     this.draft = next;
     this.input.value = next.text;
     if (next.position) this.input.setSelectionRange(...next.position);
+    if (wantFocus?.cell === this) {
+      const selected = this.input.selectionStart !== this.input.selectionEnd;
+      // A shortcut waiting on the transcript will place the caret after the selected text.
+      if (this.loaded || next.note || next.uncertain || (selected && wantFocus.from !== this.stream))
+        cancelFocus();
+    }
     this.commands.reset();
     this.attachments.reset(next.files);
     if (next.reply) this.reply.set(next.reply.author, next.reply.text);
@@ -1734,6 +1980,7 @@ class Cell {
   moveTo(index: number) {
     this.index = index;
     if (index < 0) {
+      this.cancelReadingPress();
       delete this.node.dataset.slot;
       delete this.node.dataset.number;
     } else {
@@ -1766,17 +2013,20 @@ class Cell {
   }
   /** Goes behind another tab with everything in place. It neither reads nor reports until then. */
   rest() {
+    this.requestEarlier = false;
     this.rememberDraft();
     void flushChat(this.draft);
     this.cancelDrag();
     this.cancelOlder();
     this.commands.close();
-    if (wantFocus === this) wantFocus = undefined;
+    if (wantFocus?.cell === this) cancelFocus();
     this.moveTo(-1);
     this.node.hidden = true;
     this.node.classList.remove("selected", "zoomed", "steady");
   }
   dispose() {
+    this.cancelReadingPress();
+    window.clearTimeout(this.recheck?.timer);
     this.rememberDraft();
     this.readPending = undefined;
     void flushChat(this.draft);
@@ -1790,7 +2040,7 @@ class Cell {
     this.queue.dispose();
     this.questions.dispose();
     this.cancelDrag();
-    if (wantFocus === this) wantFocus = undefined;
+    if (wantFocus?.cell === this) cancelFocus();
     this.disposed = true;
     this.observer.disconnect();
     this.strip.dispose();
@@ -1827,7 +2077,7 @@ class Cell {
   }
   update() {
     const id = this.id;
-    const s = id && lookup.get(id);
+    const s = !this.recheck && id && lookup.get(id);
     const info = id ? nameOf(id) : "세션 선택";
     const label =
       info + "\n" + (s ? subtitle(s) + " · 가장자리로 끌어 분할, 가운데에서 위치 교환" : "");
@@ -1870,8 +2120,8 @@ class Cell {
       this.streamButton.setAttribute("aria-label", this.streamButton.title);
     }
     this.workspaceButton.disabled = !this.queueView?.key || !online;
-    this.recentButton.hidden =
-      this.index !== board.slots.indexOf(null) || !online || !sessions.length;
+    const hideRecent = this.index !== board.slots.indexOf(null) || !online || !sessions.length;
+    if (this.recentButton.hidden !== hideRecent) this.recentButton.hidden = hideRecent;
     this.recentButton.disabled = !writeable();
     const mode = working ? "queued" : "send";
     if (this.send.dataset.mode !== mode) {
@@ -1884,18 +2134,28 @@ class Cell {
       this.remove.disabled =
       this.pick.disabled =
         !writeable() || !!(id && sending.has(id));
-    this.empty.hidden = !this.vacant();
-    this.body.hidden = !this.empty.hidden;
-    this.foot.hidden = !s;
+    const vacant = this.vacant();
+    const localOnly = !!this.recheck?.timer && this.editing && writeable() && (partial || !vacant);
+    const empty = vacant || !!this.recheck;
+    if (this.empty.hidden === empty) this.empty.hidden = !empty;
+    if (this.body.hidden !== empty) this.body.hidden = empty;
+    this.foot.classList.toggle("local-preedit", localOnly);
+    const hideFooter = !s && !localOnly;
+    if (this.foot.hidden !== hideFooter) this.foot.hidden = hideFooter;
     const blocked = !s || doc.readOnly || !this.loaded || !!(id && sending.has(id));
     this.questions.update(
       this.question,
       !blocked && online && valid && !this.stale && !!this.scope,
+      !this.editing && document.activeElement === this.input && !this.input.value,
     );
-    this.compose.hidden = this.questions.blocking();
-    this.input.disabled = blocked || this.questions.blocking();
-    if (this.input.disabled || !online || this.stale) this.commands.close();
-    this.reply.setDisabled(this.input.disabled);
+    // A blocking question can appear between two keystrokes of one syllable.
+    const blocking = this.questions.blocking();
+    const finishHere = blocking && this.editing && !blocked;
+    this.compose.hidden = blocking && !finishHere;
+    const disabled = blocked || blocking;
+    this.input.disabled = disabled && !localOnly && !finishHere;
+    if (disabled || !online || this.stale) this.commands.close();
+    this.reply.setDisabled(disabled);
     if (s && this.draft.pick && s.agent !== this.draft.pick.pickedFromAgent) {
       this.draft.pick = undefined;
       this.commands.reset();
@@ -1929,15 +2189,11 @@ class Cell {
       !!this.queueView?.key && online && !!s,
     );
     this.attachments.setDisabled(
-      this.input.disabled || !this.queueView?.key || !!this.stale || !online,
+      disabled || !this.queueView?.key || !!this.stale || !online,
     );
-    this.stop.disabled = this.input.disabled || !online || !!this.stale || this.stopping;
+    this.stop.disabled = disabled || !online || !!this.stale || this.stopping;
     this.updateInput();
-    if (wantFocus === this && !this.input.disabled) {
-      wantFocus = undefined;
-      const waiting = document.activeElement === this.stream;
-      if (this.index === active && !menuOpen() && waiting) giveFocus(this.index);
-    }
+    if (wantFocus?.cell === this) finishFocus();
     this.note.replaceChildren();
     const warning =
       this.stale ||
@@ -1971,6 +2227,8 @@ class Cell {
     const hasContent = !!this.input.value.trim() || this.attachments.items().length > 0;
     this.refreshSuggestion();
     const disabled =
+      !!this.recheck ||
+      this.questions.blocking() ||
       this.input.value.length > TEXT_LIMIT ||
       this.changingOption ||
       this.input.disabled ||
@@ -2060,7 +2318,7 @@ class Cell {
       this.live &&
       !!this.liveRevision &&
       !!this.scope &&
-      (patch.role === "assistant" || patch.role === "reasoning") &&
+      (patch.role === "assistant" || patch.role === "reasoning" || patch.role === "tool-output") &&
       typeof patch.itemId === "string" &&
       !!patch.itemId &&
       typeof patch.text === "string" &&
@@ -2117,21 +2375,29 @@ class Cell {
       return false;
     const index = this.entries.findIndex((entry) => entry.itemId === patch.itemId);
     const item = this.entries[index];
-    if (
-      !item ||
-      item.kind !== "message" ||
-      item.role !== patch.role ||
-      item.shortened ||
-      !item.text ||
-      item.text.length !== patch.offset ||
-      patch.offset + patch.text.length > 100000
-    )
-      return false;
+    if (!item) return false;
+    let next: Entry;
+    if (patch.role === "tool-output") {
+      const tool = appendToolOutput(item, patch);
+      if (!tool || this.entries.some((row, i) => i !== index && row.itemId === patch.itemId))
+        return false;
+      next = tool;
+    } else {
+      if (
+        item.kind !== "message" ||
+        item.role !== patch.role ||
+        item.shortened ||
+        !item.text ||
+        item.text.length !== patch.offset ||
+        patch.offset + patch.text.length > 100000
+      )
+        return false;
+      next = { ...item, text: item.text + patch.text };
+    }
     this.liveRevision = patch.to;
     if (!patch.text) return true;
     // A normal poll still verifies the complete page, even if an event was lost.
     this.version = undefined;
-    const next = { ...item, text: item.text + patch.text };
     this.entries[index] = next;
     const firstUnread = this.unreadFrom === undefined && this.away();
     if (firstUnread) {
@@ -2141,6 +2407,37 @@ class Cell {
     }
     if (!appendTranscript(this.stream, item, next) || firstUnread) this.renderHistory();
     else this.finder.update();
+    return true;
+  }
+  stageRun(run: ShellRun) {
+    if (
+      this.disposed || this.node.hidden || this.body.hidden || !this.loaded || !online ||
+      this.readPending || this.recheck || this.stale || !this.live || this.question ||
+      this.expandedHistory || this.requestEarlier || this.queueView?.cards.length ||
+      this.id !== run.id || !this.id || this.scope !== run.scope ||
+      this.ownerToken !== run.ownerToken || lookup.get(this.id)?.ownerToken !== run.ownerToken ||
+      this.liveRevision !== run.from || this.renderState.activeTurn !== run.activeTurn ||
+      !this.canTrimHistory()
+    )
+      return false;
+    const next = applyShellRun(this.entries, run);
+    if (!next) return false;
+    if (this.away()) {
+      const index = firstNew(this.entries, next, this.unreadFrom);
+      if (index !== undefined) this.markUnread(index);
+      else if (this.unreadFrom !== undefined) this.clearUnread();
+      this.updateIndicator();
+    }
+    if (run.drop) {
+      this.older = undefined;
+      this.shifted = true;
+      this.renderState.truncated = true;
+    }
+    this.historyStart = Math.max(0, this.historyStart - run.drop);
+    this.entries = next;
+    this.liveRevision = run.to;
+    // Do not extend the poll deadline. A lost final update still needs repair.
+    this.version = undefined;
     return true;
   }
   private async refreshOptions(id: string) {
@@ -2175,7 +2472,7 @@ class Cell {
     const id = this.id;
     const s = id && lookup.get(id);
     if (!id || !s || this.disposed || !online || this.node.hidden) return;
-    if (this.loaded) void this.refreshOptions(id);
+    if (this.loaded && !this.recheck) void this.refreshOptions(id);
     if (this.readPending) {
       this.again = this.again || force;
       return;
@@ -2213,7 +2510,14 @@ class Cell {
     const revision = this.queueRevision;
     try {
       const data = await readWithRetry(async () => {
-        const current = () => !this.disposed && !this.node.hidden && lookup.has(id);
+        const current = () =>
+          !this.disposed && !this.node.hidden && lookup.has(id) && revision === this.queueRevision;
+        // Do not spend a slot fetching a snapshot just before the returning
+        // pane renews its stream. A missing host must still allow offline reads.
+        if (this.live && wakingLease) {
+          while (wakingLease && current()) await wakingLease.ready;
+          if (muted || suspended()) throw { code: "cancelled" };
+        }
         await requestSlot(current);
         if (!current()) throw { code: "cancelled" };
         // The queued read already covers all stream notifications seen before dispatch.
@@ -2226,7 +2530,7 @@ class Cell {
             id,
             limit: 100,
             ...(this.version && !trim ? { ifVersion: this.version } : {}),
-            ...(!this.loaded || trim
+            ...(!this.loaded || trim || this.shifted
               ? { retainHistory: false }
               : this.olderRequest || this.expandedHistory
                 ? { retainHistory: true }
@@ -2240,6 +2544,33 @@ class Cell {
         this.again = true;
         return;
       }
+      const checking = this.recheck;
+      if (!data.unchanged && data.ownerToken !== s.ownerToken) {
+        // Another panel can advance the worker's inventory before our next poll.
+        this.retireOwner(s, false);
+        this.stale = describeError({ code: "conflict" });
+        this.lastRead = Date.now();
+        if (!checking && !listFlight) void poll(true, "inventory");
+        return;
+      }
+      if (checking) {
+        if (
+          data.unchanged ||
+          (!data.scope && (this.scope || this.draft.scope)) ||
+          (this.draftKey && !data.draftKey) ||
+          (this.scope && data.scope === this.scope && this.draftKey !== data.draftKey)
+        ) {
+          this.input.blur();
+          throw { code: "unavailable" };
+        }
+        // A new agent may keep the same canonical conversation. Only the same input owner
+        // can keep an active composition after the worker has revalidated this chat.
+        if (
+          data.scope !== this.scope ||
+          checking.agent !== s.agent ||
+          checking.workspaceId !== s.workspaceId
+        ) this.input.blur();
+      }
       this.lastRead = Date.now();
       this.stamp = stamp;
       redraw = !data.unchanged || !!this.stale;
@@ -2249,19 +2580,34 @@ class Cell {
         if (this.version && this.version === data.version) received = data.liveRevision;
         return;
       }
-      if (this.editing && data.scope && this.draft.scope !== data.scope) {
+      const nextDraft = draftFor.prepare(id, data.scope);
+      const first =
+        !this.loaded ||
+        this.draft !== nextDraft ||
+        (!!data.scope && !!data.draftKey && !doc.readOnly && chatRecovery(nextDraft) === "new");
+      if (first && !this.editing && data.scope && data.draftKey && !doc.readOnly) {
+        await restoreChat(nextDraft, JSON.stringify([storageKey, id, data.draftKey]));
+        if (
+          this.disposed || revision !== this.queueRevision || !lookup.has(id) ||
+          draftFor.prepare(id, data.scope) !== nextDraft
+        ) {
+          this.version = undefined;
+          this.again = true;
+          return;
+        }
+      }
+      if (first && this.editing) {
         this.stale = "대화가 바뀌었어요. 입력 조합을 마치면 새 대화를 불러와요.";
         this.version = undefined;
         return;
       }
-      const nextDraft = draftFor(id, data.scope);
-      const first = !this.loaded || this.draft !== nextDraft;
-      if (first && data.scope && data.draftKey && !doc.readOnly) {
-        await restoreChat(nextDraft, JSON.stringify([storageKey, id, data.draftKey]));
-        if (this.disposed || revision !== this.queueRevision || !lookup.has(id)) {
-          this.again = true;
-          return;
+      if (!data.scope && !nextDraft.scope) {
+        const prior = cliOwners.get(nextDraft);
+        if (hasDraft(nextDraft) && (checking || (prior && prior !== data.ownerToken))) {
+          nextDraft.uncertain = true;
+          nextDraft.note = "대화 연결이 바뀌었어요. 이전에 쓴 글과 보낼 대화를 확인하세요. ";
         }
+        if (data.ownerToken) cliOwners.set(nextDraft, data.ownerToken);
       }
       if (this.scope !== data.scope) {
         if (this.loaded) {
@@ -2280,8 +2626,14 @@ class Cell {
       }
       if (first) {
         this.clearUnread();
-        this.restoreDraft(nextDraft);
+        this.restoreDraft(draftFor(id, data.scope));
       }
+      if (checking) {
+        window.clearTimeout(checking.timer);
+        this.recheck = undefined;
+      }
+      this.ownerToken = data.ownerToken;
+      this.draftKey = data.draftKey;
       this.scope = data.scope;
       if (data.scope) void filesPane.resume(id, data.scope);
       if (this.expandedHistory === "returned" && this.canTrimHistory())
@@ -2294,7 +2646,10 @@ class Cell {
           this.cancelOlder();
         } else if (overlap > 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
       }
-      if (!this.expandedHistory && !this.olderRequest) this.older = data.older;
+      if (!this.expandedHistory && !this.olderRequest) {
+        this.older = data.older;
+        this.shifted = false;
+      }
       const scroll = this.following ? 0 : this.stream.scrollTop;
       const edge = this.following ? 0 : this.stream.getBoundingClientRect().top;
       const anchor =
@@ -2325,7 +2680,7 @@ class Cell {
       this.live = !!data.live;
       this.promptSuggestion = data.promptSuggestion;
       // CLI-only history cannot tell us whether the native question has closed.
-      if (data.scope) closeQuestions(id, data.question?.key);
+      if (data.scope) closeQuestions(id, data.question);
       this.question = data.question;
       this.turnKey = data.turnKey;
       this.observation = data.state ? { state: data.state, stamp } : undefined;
@@ -2357,10 +2712,14 @@ class Cell {
           this.unreadFrom === undefined &&
           this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
       }
-      if (first) void this.refreshOptions(id);
+      if (first || checking) void this.refreshOptions(id);
       received = data.liveRevision;
     } catch (e) {
       if (this.disposed) return;
+      if (revision !== this.queueRevision) {
+        this.again = true;
+        return;
+      }
       this.lastRead = Date.now();
       if (errorCode(e) === "cancelled" || (errorCode(e) === "rate_limited" && this.loaded)) return;
       if (errorCode(e) === "conflict" && !this.stale) this.again = true;
@@ -2382,6 +2741,18 @@ class Cell {
           this.update();
           if (!this.stale) announce();
         }
+        if (this.requestEarlier) {
+          const retry = this.shifted && this.again && scope === this.scope && !suspended();
+          if (!retry) {
+            this.requestEarlier = false;
+            if (scope !== this.scope || this.node.hidden || suspended() || muted) {
+              this.finishOlder(false);
+            } else if (this.shifted || this.stale) {
+              this.finishOlder(true);
+            } else if (this.older) void this.fetchOlder();
+            else this.finishOlder(false);
+          }
+        }
         if (this.again) {
           this.again = false;
           if (!document.hidden) void this.refresh(true);
@@ -2389,10 +2760,12 @@ class Cell {
       }
     }
   }
-  renderHistory() {
+  renderHistory(stagedRun = false) {
     const entries = this.historyStart ? this.entries.slice(this.historyStart) : this.entries;
     renderTranscript(this.stream, entries, {
       ...this.renderState,
+      stagedRun,
+      ownerToken: this.ownerToken,
       observer: this.observer,
       context: this.id && this.scope ? { id: this.id, scope: this.scope } : undefined,
       onReply:
@@ -2412,7 +2785,7 @@ class Cell {
               this.input.focus({ preventScroll: true });
             },
       unreadFrom: this.unreadFrom === undefined ? undefined : this.unreadFrom - this.historyStart,
-      older: !!this.older || this.historyStart > 0,
+      older: !!this.older || this.shifted || this.historyStart > 0,
     });
     this.finder.update();
   }
@@ -2427,6 +2800,13 @@ class Cell {
     this.olderRequest?.abort();
     this.olderRequest = undefined;
     this.historyStatus.hidden = true;
+  }
+  private finishOlder(failed: boolean) {
+    if (failed)
+      this.historyStatus.textContent =
+        "이전 대화를 불러오지 못했어요. 위로 스크롤하면 다시 시도합니다.";
+    this.historyStatus.hidden = !failed;
+    if (this.stream.scrollHeight <= this.stream.clientHeight) this.following = true;
   }
 
   private showLoadedHistory() {
@@ -2474,7 +2854,7 @@ class Cell {
     if (
       !id ||
       !scope ||
-      !this.older ||
+      (!this.older && !this.shifted) ||
       this.olderRequest ||
       this.disposed ||
       this.node.hidden ||
@@ -2483,6 +2863,15 @@ class Cell {
       muted
     )
       return;
+    if (this.requestEarlier) return;
+    this.following = false;
+    this.historyStatus.textContent = "이전 대화 불러오는 중…";
+    this.historyStatus.hidden = false;
+    if (this.shifted) {
+      this.requestEarlier = true;
+      if (!this.readPending) void this.refresh(true);
+      return;
+    }
     const controller = new AbortController();
     this.olderRequest = controller;
     const active = () =>
@@ -2493,9 +2882,6 @@ class Cell {
       !muted &&
       this.scope === scope &&
       this.id === id;
-    this.following = false;
-    this.historyStatus.textContent = "이전 대화 불러오는 중…";
-    this.historyStatus.hidden = false;
     let failed = false;
     const seen = new Set<string>();
     try {
@@ -2524,24 +2910,18 @@ class Cell {
           return true;
         });
         this.older = result.older && !seen.has(result.older) ? result.older : undefined;
-        if (rows.length || !this.older) {
+        if (rows.length) {
           this.prependHistory(rows);
           break;
         }
-        this.expandedHistory = "reading";
-        if (this.following) break;
+        if (!this.older || this.following) break;
       }
     } catch {
-      if (active() && this.older && seen.has(this.older)) {
-        failed = true;
-        this.historyStatus.textContent =
-          "이전 대화를 불러오지 못했어요. 위로 스크롤하면 다시 시도합니다.";
-      }
+      failed = active() && !!this.older && seen.has(this.older);
     } finally {
       if (this.olderRequest === controller) {
         this.olderRequest = undefined;
-        this.historyStatus.hidden = !failed;
-        if (this.stream.scrollHeight <= this.stream.clientHeight) this.following = true;
+        this.finishOlder(failed);
       }
     }
   }
@@ -2598,13 +2978,64 @@ class Cell {
       }
     }
   }
+  // A lost receipt must leave a recoverable draft that cannot be resent with Enter.
+  private async protectDelivery<T extends { accepted: boolean; id?: string }>(
+    kind: "command" | "message",
+    nonce: string,
+    current: () => boolean,
+    request: () => Promise<T>,
+  ) {
+    const owner = this.draft;
+    const { text } = owner;
+    if (!current() || pendingDelivery.has(owner)) throw { code: "conflict" };
+    pendingDelivery.set(owner, { text, nonce });
+    let phase: "saving" | "checking" | "sent" | "accepted" = "saving";
+    try {
+      this.backup(owner);
+      await flushChat(owner, true);
+      phase = "checking";
+      if (!current()) throw { code: "conflict" };
+      phase = "sent";
+      const response = await request();
+      if (!response?.accepted || (kind === "message" && response.id !== this.id)) throw Error();
+      phase = "accepted";
+      return response;
+    } catch (error) {
+      if (phase === "saving") {
+        if (!this.disposed && owner === this.draft)
+          showNote(
+            kind === "command"
+              ? "초안을 저장하지 못해 명령을 실행하지 않았어요."
+              : "초안을 저장하지 못해 전송하지 않았어요.",
+          );
+        throw { code: "draft_failed" };
+      }
+      const code = errorCode(error);
+      const refused =
+        ["invalid_params", "not_permitted", "too_large", "stale_skill"].includes(code || "") ||
+        (kind === "command" && code === "conflict");
+      if (phase === "sent" && !refused && owner.text === text) {
+        owner.uncertain = true;
+        owner.note =
+          kind === "command"
+            ? "명령 결과를 확인할 수 없어요. 원본 채팅을 확인한 후 다시 실행하세요. "
+            : "전송 여부가 불확실해요. 기록을 확인한 후 다시 보내세요. ";
+      }
+      throw error;
+    } finally {
+      pendingDelivery.delete(owner);
+      // A changed command has its own backup. An ambiguous outcome keeps the written marker.
+      if ((phase === "checking" || phase === "sent") && !owner.uncertain && owner.text === text)
+        this.backup(owner);
+    }
+  }
   async submit(steer = false, menuSession?: SessionPart) {
     if (this.slash.busy()) return;
     const id = this.id;
     const chat = id && lookup.get(id);
     const owner = this.draft;
     const draft = this.input.value;
-    const files = this.attachments.items();
+    const { files, reply } = owner;
     const key = this.queueView?.key;
     const route = sendRoute(owner, key);
     if (
@@ -2617,11 +3048,15 @@ class Cell {
       sending.has(id) ||
       (!draft.trim() && !files.length) ||
       route === "blocked" ||
+      pendingDelivery.has(owner) ||
       owner.uncertain
     )
       return;
     let message = draft;
-    const sendingAgent = chat.agent;
+    const sendingChat = { ...chat };
+    const sendingAgent = sendingChat.agent;
+    const ownerToken = this.ownerToken;
+    const queueRevision = this.queueRevision;
     const pick = owner.pick;
     const refs = skillRefs(draft, owner.skills);
     if (refs.length > 16) {
@@ -2629,22 +3064,26 @@ class Cell {
       this.update();
       return;
     }
+    const current = () =>
+      !this.disposed &&
+      this.id === id &&
+      owner === this.draft &&
+      owner.text === draft &&
+      owner.pick === pick &&
+      owner.files === files &&
+      owner.reply === reply &&
+      sameOwner(sendingChat, lookup.get(id)) &&
+      ownerToken === sendingChat.ownerToken &&
+      ownerToken === this.ownerToken &&
+      queueRevision === this.queueRevision &&
+      key === this.queueView?.key &&
+      this.input.value === draft &&
+      !this.changingOption &&
+      !this.stale &&
+      online &&
+      writeable();
     if (draft.startsWith("/")) {
-      const canRun = () =>
-        !this.disposed &&
-        this.id === id &&
-        owner === this.draft &&
-        owner.pick === pick &&
-        sendingAgent === lookup.get(id)?.agent &&
-        key === this.queueView?.key &&
-        this.input.value === draft &&
-        !this.changingOption &&
-        !this.stale &&
-        lookup.has(id) &&
-        online &&
-        valid &&
-        !doc.readOnly &&
-        !sending.has(id);
+      const canRun = () => current() && !sending.has(id);
       const command = await this.slash.submit({
         id,
         key,
@@ -2654,17 +3093,27 @@ class Cell {
         catalog: () => (menuSession ? Promise.resolve(menuSession) : this.commands.session()),
         attached: !!(files.length || owner.reply),
         canRun,
+        dispatch: (args) =>
+          this.protectDelivery("command", args.nonce, canRun, () =>
+            orca.plugin.request("grid.slash", args, { timeoutMs: 110000 }),
+          ),
       });
-      if (command?.prompt) message = command.prompt;
-      else if (command) {
-        if (command.accepted && owner === this.draft && this.input.value === draft) {
-          this.input.value = "";
+      if (command?.prompt) {
+        this.backup(owner);
+        message = command.prompt;
+      } else if (command) {
+        const cell = everyCell().find((c) => c.draft === owner);
+        if (command.accepted && owner.text === draft) {
+          owner.text = "";
           owner.skills = undefined;
-          this.commands.reset();
-          this.input.dispatchEvent(new Event("input"));
+          if (cell && cell.input.value === draft) {
+            cell.input.value = "";
+            cell.commands.reset();
+            cell.input.dispatchEvent(new Event("input"));
+          } else this.backup(owner);
         }
-        if (command.note && owner === this.draft) owner.note = command.note;
-        if (!this.disposed) this.update();
+        if (command.note && !owner.uncertain) owner.note = command.note;
+        cell?.update();
         return;
       }
       if (!canRun()) return;
@@ -2681,8 +3130,8 @@ class Cell {
       this.update();
       return;
     }
-    const wasFocused =
-      this.input === document.activeElement || this.send === document.activeElement;
+    const from = document.activeElement;
+    if (from === this.input || from === this.send) wantFocus = { cell: this, from };
     owner.turn = undefined;
     sending.add(id);
     let dispatched = false;
@@ -2690,28 +3139,22 @@ class Cell {
     controls();
     try {
       const nonce = newId();
-      const dispatch = async (parts?: (number | string)[]) => {
-        if (
-          this.disposed ||
-          owner !== this.draft ||
-          !online ||
-          doc.readOnly ||
-          !valid ||
-          !lookup.has(id)
-        )
-          throw Error("session changed");
-        if (owner.pick !== pick || sendingAgent !== lookup.get(id)?.agent)
-          throw Error("agent changed");
-        if (parts) {
-          if (
-            !key ||
-            key !== this.queueView?.key ||
-            !parts.every((p): p is string => typeof p === "string")
-          )
-            throw Error("session changed");
+      const dispatch = (parts?: (number | string)[]) =>
+        this.protectDelivery("message", nonce, current, () => {
+          if (!parts) {
+            if (pick) throw { code: "invalid_params" };
+            dispatched = true;
+            return orca.plugin.request(
+              "grid.send",
+              { id, text, nonce, ...(ownerToken ? { ownerToken } : {}) },
+              { timeoutMs: 32000 },
+            );
+          }
+          if (!key || !parts.every((p): p is string => typeof p === "string"))
+            throw { code: "invalid_params" };
           const pinCurrent =
             this.options.supportsSwitch() ||
-            !!this.queueView.cards.some((card) => card.targetAgent);
+            !!this.queueView?.cards.some((card) => card.targetAgent);
           const selection = deliveredPick(pick, sendingAgent, pinCurrent);
           dispatched = true;
           return orca.plugin.request(
@@ -2728,18 +3171,18 @@ class Cell {
             },
             { timeoutMs: 32000 },
           );
-        }
-        if (pick) throw Error("agent selection requires native delivery");
-        dispatched = true;
-        return orca.plugin.request("grid.send", { id, text, nonce }, { timeoutMs: 32000 });
-      };
+        });
       const response = files.length
-        ? await withUploads(id, files, dispatch, async () => {
-            if (this.disposed || owner !== this.draft || key !== this.queueView?.key || !online)
-              throw Error("session changed");
-          })
+        ? await withUploads(
+            id,
+            files,
+            dispatch,
+            async () => {
+              if (!current()) throw Error("session changed");
+            },
+            key ? { nonce, key } : undefined,
+          )
         : await dispatch(route === "native" ? [] : undefined);
-      if (!response.accepted || response.id !== id) throw Error();
       owner.text = "";
       owner.skills = undefined;
       owner.files = [];
@@ -2747,14 +3190,16 @@ class Cell {
       owner.note = undefined;
       owner.position = undefined;
       this.backup(owner);
-      if (owner !== this.draft || this.disposed) return;
-      this.submittedSuggestion = suggestionAtSend;
-      if (this.promptSuggestion?.id === suggestionAtSend) this.promptSuggestion = undefined;
-      this.reply.clear();
-      this.recalled = undefined;
-      if (files.length) this.attachments.reset([]);
-      if (this.input.value === draft) this.input.value = "";
-      this.commands.reset();
+      // The document may have recreated this chat's Cell while the request was in flight.
+      const cell = everyCell().find((c) => c.draft === owner);
+      if (!cell) return;
+      cell.submittedSuggestion = suggestionAtSend;
+      if (cell.promptSuggestion?.id === suggestionAtSend) cell.promptSuggestion = undefined;
+      cell.reply.clear();
+      cell.recalled = undefined;
+      if (files.length) cell.attachments.reset([]);
+      if (cell.input.value === draft) cell.input.value = "";
+      cell.commands.reset();
       const receipt =
         response.delivery === "admitted_queued"
           ? steer && !pick
@@ -2766,7 +3211,7 @@ class Cell {
         owner.turn = { requestId: response.requestId };
         void followTurn(id, owner);
       }
-      this.followLatest();
+      cell.followLatest();
       setTimeout(() => {
         if (owner.note === receipt) {
           owner.note = undefined;
@@ -2775,38 +3220,22 @@ class Cell {
       }, 3500);
     } catch (e) {
       const code = errorCode(e);
-      if (!dispatched) owner.note = "전송을 준비하지 못했어요. 초안을 유지했어요.";
-      else if (["invalid_params", "not_permitted", "too_large", "stale_skill"].includes(code || ""))
-        owner.note = describeError(e);
-      else {
-        owner.uncertain = true;
-        this.backup(owner);
-        owner.note = "전송 여부가 불확실해요. 기록을 확인한 후 다시 보내세요. ";
-      }
+      if (code === "draft_failed") owner.note = "초안을 저장하지 못해 전송하지 않았어요.";
+      else if (!dispatched) owner.note = "전송을 준비하지 못했어요. 초안을 유지했어요.";
+      else if (!owner.uncertain) owner.note = describeError(e);
       if (this.index < 0) tabMemory.fail(id);
       if (this.node.hidden) showNote(nameOf(id) + " 채팅 · " + owner.note);
     } finally {
       sending.delete(id);
       controls();
-      if (!this.disposed) {
-        this.grow();
-        if (
-          wasFocused &&
-          owner === this.draft &&
-          !this.queue.editing() &&
-          active === this.index &&
-          !menuOpen() &&
-          !rail.node.contains(document.activeElement)
-        )
-          this.input.focus({ preventScroll: true });
-      }
+      if (!this.disposed) this.grow();
       if (dispatched && !this.disposed && owner === this.draft) {
-        const refreshed = this.refresh(true);
-        if (pick) {
-          await refreshed;
+        if (!pick) void this.refresh(true);
+        else {
           if (listFlight) await listFlight;
           if (!this.disposed && online && lookup.get(id)?.agent === sendingAgent)
             void poll(true, this);
+          else void this.refresh(true);
         }
       }
     }
@@ -2861,6 +3290,20 @@ async function followTurn(id: string, draft: Draft) {
 let visibleKey: string | undefined;
 let visibleAt = 0;
 const visibleReport = createLatest();
+let wakingLease: { ready: Promise<void>; release: () => void } | undefined;
+function waitForVisible() {
+  let done!: () => void;
+  const ready = new Promise<void>((resolve) => (done = resolve));
+  function release() {
+    if (wakingLease?.release !== release) return;
+    clearTimeout(timer);
+    wakingLease = undefined;
+    done();
+  }
+  // One reporting interval plus a small margin. Never block on a hung bridge.
+  const timer = setTimeout(release, 1250);
+  wakingLease = { ready, release };
+}
 function reportVisible() {
   const ids =
     muted || suspended() ? [] : cells.flatMap((c) => (c.id && !c.node.hidden ? [c.id] : []));
@@ -2869,45 +3312,79 @@ function reportVisible() {
   const key = JSON.stringify(ids);
   const now = performance.now();
   if (key === visibleKey && now - visibleAt < 10000) return;
+  if (!ids.length) wakingLease?.release();
+  else if (visibleKey === "[]" && cells.some((c) => c.live && !c.node.hidden)) waitForVisible();
+  const wake = wakingLease;
   visibleKey = key;
   visibleAt = now;
   const send = async () => {
     try {
-      await orca.plugin.request("grid.visible", { ids });
+      await orca.plugin.request("grid.visible", { ids, shellRuns: true, verify: true });
     } catch (error) {
       // A refusal is no failure: the newest report goes again by itself.
       if (retryAfter(error) !== undefined) throw error;
-      if (visibleKey === key && visibleAt === now) visibleKey = undefined;
+      if (visibleKey === key && visibleAt === now) {
+        visibleKey = undefined;
+        wake?.release();
+      }
+      return;
     }
+    if (visibleKey === key && visibleAt === now) wake?.release();
   };
   if (ids.length) visibleReport.send(send);
   else visibleReport.now(send);
 }
-orca.plugin.on("grid.changed", ({ ids, appends }) => {
+orca.plugin.on("grid.changed", ({ ids, appends, runs, checks }) => {
   if (muted || suspended() || !Array.isArray(ids)) return;
   const patches = [];
+  const follow: Cell[] = [];
   for (const cell of cells) {
     if (!cell.id || cell.node.hidden || !ids.includes(cell.id)) continue;
-    const patch = appends?.find((item) => item.id === cell.id);
+    const matching = Array.isArray(appends) ? appends.filter((item) => item?.id === cell.id) : [];
+    const commands = Array.isArray(runs) ? runs.filter((item) => item?.id === cell.id) : [];
+    if (!matching.length && !commands.length && Array.isArray(checks)) {
+      const check = checks.find((item) => item?.id === cell.id);
+      if (check?.revision && check.revision === cell.liveRevision && cell.live && !cell.stale) continue;
+    }
+    if (commands.length) {
+      if (commands.length === 1 && !matching.length && cell.stageRun(commands[0])) follow.push(cell);
+      else void cell.refresh(true);
+      continue;
+    }
+    const patch = matching.length === 1 ? matching[0] : undefined;
     if (patch && cell.holdReply(patch)) continue;
     if (patch)
       patches.push({ cell, patch, top: cell.following ? undefined : cell.stream.scrollTop });
     else void cell.refresh(true);
   }
+  // Reading the selection after a transcript write can force layout.
+  // Finish the selection checks for this message before drawing the runs.
+  for (const cell of follow) cell.renderHistory(true);
   const scroll = [];
   for (const { cell, patch, top } of patches) {
     if (!cell.appendReply(patch)) void cell.refresh(true);
-    else if (patch.text) scroll.push({ cell, top });
+    else if (patch.text) {
+      if (top === undefined) follow.push(cell);
+      else scroll.push({ cell, top });
+    }
   }
-  for (const { cell, top } of scroll) {
-    if (top === undefined) cell.end();
-    else cell.stream.scrollTop = top;
-  }
+  for (const { cell, top } of scroll) cell.stream.scrollTop = top;
+  if (follow.length)
+    requestAnimationFrame(() => {
+      for (const cell of follow) if (!cell.node.hidden) cell.end();
+    });
 });
 function followLayoutChange() {
   for (const cell of cells) if (!cell.node.hidden && cell.loaded) cell.end();
 }
 function position() {
+  toolbar.hidden = false;
+  restorePane.hidden = !zoomed;
+  addPane.disabled = !canAddPane();
+  if (addPane.disabled) {
+    clearKey(addPane);
+    addPane.title = writeable() ? `칸은 ${MAX_PANES}개까지 만들 수 있어요.` : "읽기 전용입니다.";
+  } else if (!addPane.dataset.hint) showKey(addPane, "add-pane");
   const woken: Cell[] = [];
   cells.forEach((cell, i) => {
     const hidden = zoomed && i !== active;
@@ -2919,7 +3396,6 @@ function position() {
     cell.node.classList.toggle("zoomed", zoomed && i === active);
     const single = cells.length === 1;
     if (cell.zoom.hidden !== single) cell.zoom.hidden = single;
-    if (cell.split.hidden !== !canAddPane()) cell.split.hidden = !canAddPane();
     const name = zoomed ? "원래 크기로 복원" : "확대";
     if (cell.zoom.getAttribute("aria-label") === name) return;
     cell.zoom.setAttribute("aria-label", name);
@@ -2932,8 +3408,6 @@ function position() {
   for (const cell of woken) void cell.refresh(true);
   if (!shown.length) return disposeLayout();
   const tree = zoomed ? 0 : boardTree(board);
-  const left = shown[leaves(tree)[0]].head;
-  if (railButton.parentElement !== left) left.prepend(railButton);
   const min = minimum(tree);
   root.style.minWidth = min.width + "px";
   root.style.minHeight = min.height + "px";
@@ -2950,6 +3424,15 @@ function position() {
         persist();
       },
       followLayoutChange,
+      {
+        active: () => active,
+        writable: () => writeable() && !zoomed,
+        append: (tree) => {
+          if (!canAddPane() || muted || keysBlocked()) return;
+          const next = addColumn(board);
+          openPane({ ...next, board: saveTree(next.board, tree) }, "add-pane");
+        },
+      },
     );
   }
   for (const cell of shown) {
@@ -3039,17 +3522,30 @@ function canReceiveLayout() {
     !document.hidden &&
     !menuOpen() &&
     !root.matches(".dragging, .resizing") &&
-    !root.querySelector("[data-grid-divider]:active, .pane-head button:active") &&
+    !workspace.querySelector(
+      "[data-grid-divider]:active, .pane-head button:active, .grid-toolbar :active",
+    ) &&
     !everyCell().some((c) => c.editing || c.changingOption)
   );
 }
 
+let launcher: { text: string; readOnly: boolean } | undefined;
 async function load(text: string) {
+  const readOnly = doc.readOnly;
+  if (
+    valid &&
+    launcher?.text === text &&
+    launcher.readOnly === readOnly &&
+    cells.some((cell) => cell.editing)
+  )
+    return;
+  launcher = { text, readOnly };
   const gen = ++revision;
   sharedLayout?.dispose();
   sharedLayout = undefined;
   saving = false;
   zoomed = false;
+  toolbar.hidden = true;
   menuClose?.();
   valid = false;
   sessionPicker?.dismiss();
@@ -3094,6 +3590,11 @@ async function load(text: string) {
   valid = true;
   if (!doc.readOnly) void filesPane.restore(storageKey);
   draw();
+  cells[active].node.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (wantFocus?.from === "startup") {
+    if (gen === 1 && writeable() && cells[active].id) wantFocus.cell = cells[active];
+    else cancelFocus();
+  }
   if (!seed.slots.some(Boolean)) {
     sharedLayout = followLayout(
       orca.storage,
@@ -3131,16 +3632,24 @@ function poll(force = false, target?: Cell | "inventory"): Promise<void> {
       });
       partial = !!data.partial;
       if (online && (!force || target)) previous = lookup;
+      const prior = lookup;
       sessions = data.sessions;
       lookup = new Map(sessions.map((x) => [x.id, x]));
+      for (const c of everyCell()) {
+        if (!c.id || !c.inventoryChanged(prior.get(c.id), lookup.get(c.id))) continue;
+        // A picker refresh normally reads the inventory alone. Rebound panes need a fresh grant.
+        if (target && target !== c) void c.refresh(true);
+      }
       for (const id of hiddenTabs()) {
         const row = lookup.get(id);
         if (row) tabMemory.observe(id, row);
       }
       settings = listOrder(settings.order, sidebarView, sessions, worktrees);
       sessionPicker?.update(sessions, partial, worktrees, settings);
-      if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden)
-        void refreshWorktrees(force && !target);
+      if (force || lastTreeRead === -Infinity || sessionPicker || !rail.node.hidden) {
+        if (!sessions.length || sessions.some((s) => s.workspaceId))
+          void refreshWorktrees(force && !target);
+      }
       online = true;
       lastList = Date.now();
       connectionError = "";
@@ -3157,7 +3666,7 @@ function poll(force = false, target?: Cell | "inventory"): Promise<void> {
       quiet.update();
     }
     if (target === "inventory") return;
-    if (target) void target.refresh();
+    if (target) void target.refresh(true);
     else for (const c of cells) void c.refresh(force);
     void welcome();
   })();
@@ -3176,7 +3685,12 @@ registerHints(
   stage,
   // The file editor keeps some of the keys, so there the hints would promise too much.
   () => !keysBlocked() && !filesPaneFocused(),
-  usable,
+  (action) => {
+    if (action === "add-pane" || action === "split-right") return canAddPane();
+    if (action === "balance" && board.slots.length === 1) return false;
+    if (action === "one-row" && flat(boardTree(board))) return false;
+    return usable(action);
+  },
 );
 doc.onReplace((value) => void load(value));
 function syncVisibility() {
@@ -3258,10 +3772,14 @@ async function flushAll() {
 }
 const draftFlush = orca.on?.("editor.flush", flushAll);
 window.addEventListener("blur", () => void flushAll());
-document.addEventListener("visibilitychange", syncVisibility);
+document.addEventListener("visibilitychange", () => {
+  syncVisibility();
+  if (!pageHidden()) finishFocus();
+});
 window.addEventListener("focus", () => {
   if (parked) syncVisibility();
   else sharedLayout?.refresh();
+  if (wantFocus) requestAnimationFrame(finishFocus);
 });
 window.addEventListener(
   "pagehide",

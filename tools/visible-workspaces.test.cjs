@@ -68,7 +68,7 @@ async function run(){
       page.setDefaultTimeout(4500);
       page.on("pageerror",error=>errors.push(error.message));
       if (clock) await page.clock.install();
-      const first=page.locator('[data-slot="0"]');
+      const layoutButton=page.locator(".grid-toolbar .layout-trigger");
       const toggle=page.getByRole("switch",{name:"보이는 워크트리 알림 끄기",exact:true});
       async function mount(enabled=false,supported=true,stub=()=>{}){
         await page.goto("data:text/html,<!doctype html><html lang=ko><body></body></html>");
@@ -87,11 +87,11 @@ async function run(){
       }
       const sets=()=>page.evaluate(()=>probe.calls.filter(c=>c.action==="set"));
       const statuses=()=>page.evaluate(()=>probe.calls.filter(c=>c.action==="status").length);
-      return {page,first,toggle,mount,shown,sets,statuses};
+      return {page,layoutButton,toggle,mount,shown,sets,statuses};
     }
-    const {page,first,toggle,mount,shown,sets}=await open();
+    const {page,layoutButton,toggle,mount,shown,sets}=await open();
     await mount();
-    await first.locator(".layout-trigger").click();
+    await layoutButton.click();
     assert.equal(await toggle.count(), 1, "Layout menu must offer the worktree switch");
     assert.equal(await toggle.getAttribute("aria-checked"), "false");
     const help=await toggle.evaluate(el=>el.getAttribute("aria-describedby").split(" ").map(id=>document.getElementById(id)?.textContent).join(" "));
@@ -123,7 +123,7 @@ async function run(){
     await mount(true);
     await shown(...slots);
     assert.deepEqual(await sets(), []);
-    await first.locator(".layout-trigger").click();
+    await layoutButton.click();
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     await toggle.click();
     await page.waitForFunction(()=>probe.reports.at(-1)?.chats.length===0);
@@ -212,7 +212,7 @@ async function run(){
     assert.equal(await retry.statuses(),1);
     await retry.page.clock.fastForward(2_100);
     await retry.page.waitForFunction(()=>probe.calls.filter(c=>c.action==="status").length===2);
-    await retry.first.locator(".layout-trigger").click();
+    await retry.layoutButton.click();
     await retry.page.waitForFunction(()=>probe.calls.filter(c=>c.action==="status").length===3);
     assert.equal(await retry.toggle.isVisible(),true,"An unknown preference must keep the switch visible");
     assert.equal(await retry.toggle.getAttribute("aria-checked"),"false");
@@ -221,7 +221,7 @@ async function run(){
     await retry.page.evaluate(()=>{probe.enabled=true;probe.issue=undefined;});
     await retry.page.clock.fastForward(5_100);
     await retry.shown(...slots);
-    await retry.first.locator(".layout-trigger").click();
+    await retry.layoutButton.click();
     await retry.page.waitForFunction(()=>probe.calls.filter(c=>c.action==="status").length===5);
     assert.equal(await retry.toggle.getAttribute("aria-checked"),"true");
     assert.equal(await retry.page.locator("#grid-quiet-warning").isVisible(),false);

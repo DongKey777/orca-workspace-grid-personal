@@ -27,6 +27,14 @@ const accepted = (id) => ({
 });
 const message = () => ({ id: a, text: "--now=1\n$(echo ignored) 오르카", nonce: randomUUID() });
 
+const panel = "grid-test";
+const history = (id) => ({ kind: "chat", orcaSessionId: id, entries: [] });
+
+async function prepared(grid) {
+  const { ownerToken } = await grid.read({ id: a }, undefined, panel);
+  return { ...message(), ownerToken };
+}
+
 test("only addressable chats, newest first, deduplicated and no extra CLI fields", async () => {
   const g = createGrid(list);
   const { sessions } = await g.list({});
@@ -294,15 +302,18 @@ test("coalesces list and same-session reads, retaining chronological entries and
   assert.equal(r.truncated, true);
 });
 test("wrong-session CLI responses never reach the caller", async () => {
-  const g = createGrid((args) =>
-    args[0] === "list"
-      ? list()
-      : args[0] === "read"
-        ? { kind: "chat", orcaSessionId: b, entries: [] }
-        : accepted(b),
-  );
-  await assert.rejects(g.read({ id: a }), { code: "conflict" });
-  await assert.rejects(g.send(message()), { code: "conflict" });
+  let wrong = true;
+  let sends = 0;
+  const g = createGrid(([method]) => {
+    if (method === "list") return list();
+    if (method === "read") return history(wrong ? b : a);
+    sends++;
+    return accepted(b);
+  });
+  await assert.rejects(g.read({ id: a }, undefined, panel), { code: "conflict" });
+  wrong = false;
+  await assert.rejects(g.send(await prepared(g), undefined, panel), { code: "conflict" });
+  assert.equal(sends, 1);
 });
 test("never sends to a terminal, a disappeared session, or a syntactically invalid target", async () => {
   let current = list();
@@ -323,28 +334,32 @@ test("double submit is one send, flag-like text remains one value, nonce cannot 
   const sends = [];
   const g = createGrid((args) => {
     if (args[0] === "list") return list();
+    if (args[0] === "read") return history(a);
     sends.push(args);
     return accepted(a);
   });
-  const x = message();
-  const [r, other] = await Promise.all([g.send(x), g.send({ ...x })]);
+  const x = await prepared(g);
+  const send = (input) => g.send(input, undefined, panel);
+  const [r, other] = await Promise.all([send(x), send({ ...x })]);
   assert.equal(r.accepted, true);
   assert.equal(r.requestId, "request-id");
   assert.deepEqual(r, other);
-  await g.send(x);
-  await assert.rejects(g.send({ ...x, id: b }), { code: "conflict" });
-  await assert.rejects(g.send({ ...x, text: "mutated" }), { code: "conflict" });
+  await send(x);
+  await assert.rejects(g.send(x, undefined, "other"), { code: "conflict" });
+  await assert.rejects(send({ ...x, id: b }), { code: "conflict" });
+  await assert.rejects(send({ ...x, text: "mutated" }), { code: "conflict" });
   assert.deepEqual(sends, [["send", "orca_session_id:" + a, "--text=" + x.text]]);
 });
 test("no implicit retries after a send with uncertain outcome", async () => {
   let calls = 0;
   const g = createGrid((args) => {
     if (args[0] === "list") return list();
+    if (args[0] === "read") return history(a);
     calls++;
     throw failure("timeout");
   });
-  const x = message();
-  for (let i = 0; i < 2; i++) await assert.rejects(g.send(x), { code: "timeout" });
+  const x = await prepared(g);
+  for (let i = 0; i < 2; i++) await assert.rejects(g.send(x, undefined, panel), { code: "timeout" });
   assert.equal(calls, 1);
 });
 test("cancelling while validating does not start a send", async () => {
@@ -473,8 +488,10 @@ test("report a host queue receipt and discard its private routing details", asyn
   const response = accepted(a);
   response.receipt.delivery = "admitted_queued";
   response.receipt.chat = { epoch: "private" };
-  const g = createGrid((args) => (args[0] === "list" ? list() : response));
-  assert.deepEqual(await g.send(message()), {
+  const g = createGrid(([method]) =>
+    method === "list" ? list() : method === "read" ? history(a) : response,
+  );
+  assert.deepEqual(await g.send(await prepared(g), undefined, panel), {
     id: a,
     accepted: true,
     requestId: "request-id",
@@ -487,16 +504,17 @@ test("completion checks accept only a receipt issued here for this exact session
   const grid = createGrid((args) => {
     calls.push(args[0]);
     if (args[0] === "list") return list();
+    if (args[0] === "read") return history(a);
     if (args[0] === "send") return accepted(a);
     return { requestId: "request-id", orcaSessionId: a, status: "done", outcome: "success" };
   });
   const input = { id: a, requestId: "request-id" };
   await assert.rejects(grid.wait(input), { code: "not_permitted" });
-  await grid.send(message());
+  await grid.send(await prepared(grid), undefined, panel);
   await assert.rejects(grid.wait({ ...input, id: b }), { code: "not_permitted" });
   assert.deepEqual(await grid.wait(input), { id: a, done: true, outcome: "success" });
   await assert.rejects(grid.wait(input), { code: "not_permitted" });
-  assert.deepEqual(calls, ["list", "send", "wait"]);
+  assert.deepEqual(calls, ["list", "read", "list", "send", "wait"]);
 });
 
 test("distinguish identical workspace labels across projects without leaking routes; report an incomplete listing", async () => {

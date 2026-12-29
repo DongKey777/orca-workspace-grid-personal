@@ -176,15 +176,46 @@ export async function readSidebarView(signal) {
     workspaceStatuses: ui?.workspaceStatuses,
     folds: ui?.collapsedGroups,
   };
-  if (!deadline.aborted && ["manual", "recent"].includes(view.projectOrderBy)) {
+  if (!deadline.aborted) {
     try {
       const { repos } = await request(target, "repo.list", { deferInlineIcons: true }, deadline);
-      if (Array.isArray(repos)) view.projectIds = repos.map((r) => r?.id);
+      if (Array.isArray(repos)) {
+        view.projectIds = repos.map((r) => r?.id);
+        view.repos = repos;
+      }
     } catch {
       // Older Orca runtimes can still supply worktree order and collapsed branches.
     }
   }
   return view;
+}
+
+export async function creationInventory(limit, signal) {
+  const target = profileConnection();
+  const [ps, { repos }] = await Promise.all([
+    request(target, "worktree.ps", { limit }, signal),
+    request(target, "repo.list", { deferInlineIcons: true }, signal),
+  ]);
+  if (!Array.isArray(ps?.worktrees) || !Array.isArray(repos) || ps.truncated)
+    throw failure("unavailable");
+  return { runtimeId: target.runtimeId, worktrees: ps.worktrees, repos };
+}
+
+const creationMethods = new Map([
+  ["repo.defaultCreateParent", 7000],
+  ["repo.gitAvailable", 7000],
+  ["repo.create", 60000],
+  ["repo.add", 60000],
+  ["repo.checkCloneTarget", 12000],
+  ["repo.clone", 110000],
+  ["worktree.create", 85000],
+  ["folderWorkspace.create", 85000],
+]);
+
+export async function callCreation(runtimeId, method, params, signal) {
+  if (!creationMethods.has(method)) throw failure("not_permitted");
+  if (signal?.aborted) throw failure("cancelled");
+  return request(connection(runtimeId), method, params, signal, creationMethods.get(method));
 }
 
 // The profile's own UI state, whichever runtime currently serves it: the mute map and window focus.

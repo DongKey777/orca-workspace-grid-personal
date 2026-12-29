@@ -1,7 +1,7 @@
 import { assert, test } from "orca/testing";
 import type { PluginRequests } from "orca";
-import { backUpChat, flushChat, restoreChat } from "./chat-recovery";
-import type { Draft } from "./drafts";
+import { backUpChat, chatRecovery, flushChat, restoreChat } from "./chat-recovery";
+import { createDraftStore, sendRoute, type Draft } from "./drafts";
 
 class Paste extends File {
   reads = 0;
@@ -25,13 +25,18 @@ async function withBackup(
       revision: string;
       persistent: boolean;
       content?: string;
+      failRead?: boolean;
     },
   ) => Promise<void>,
 ) {
-  const host = { revision: "initial", persistent: true, content: undefined as string | undefined };
+  const host = { revision: "initial", persistent: true, content: undefined as string | undefined, failRead: false };
   let batch = "";
   const request = async (name: string, input: PluginRequests["grid.backup"]["input"]) => {
     assert.equal(name, "grid.backup");
+    if (input.action === "read" && host.failRead) {
+      host.failRead = false;
+      throw { code: "unavailable" };
+    }
     if (input.action === "read") return { ...host };
     if (input.action === "list") throw Error("unexpected list");
     if (input.revision !== host.revision) throw { code: "conflict" };
@@ -71,6 +76,77 @@ async function restored() {
   await restoreChat(draft, "sample");
   return draft;
 }
+
+test("an empty chat is retained through restore, a pending send and an unconfirmed clear", () =>
+  withBackup(async (_, warnings, host) => {
+    const select = createDraftStore((draft) => chatRecovery(draft) === "protected");
+    const draft = select("chat", "native");
+    let round = 0;
+    function pressure() {
+      for (let i = 0; i < 200; i++) select("tab-" + i, String(round));
+      round++;
+    }
+    assert.equal(chatRecovery(draft), "new");
+    const loading = restoreChat(draft, "sample");
+    pressure();
+    assert.equal(select("chat"), draft);
+    await loading;
+    assert.equal(chatRecovery(draft), "empty");
+    backUpChat(draft, () => {}, "attempt");
+    await flushChat(draft, true);
+    pressure();
+    assert.equal(select("chat"), draft);
+    host.revision = "peer";
+    backUpChat(draft, (msg) => warnings.push(msg));
+    await assert.rejects(flushChat(draft, true), /conflict/);
+    pressure();
+    assert.equal(select("chat"), draft);
+    assert.equal(warnings.length, 1);
+    assert.equal((await restored()).uncertain, true);
+  }));
+
+test("a cleared native chat reopens safely after a temporary CLI response under pressure", () =>
+  withBackup(async (_, _warnings, host) => {
+    const select = createDraftStore((draft) => chatRecovery(draft) === "protected");
+    const original = select("chat", "native");
+    await restoreChat(original, "sample");
+    original.text = "before";
+    backUpChat(original, () => {});
+    await flushChat(original, true);
+    original.text = "";
+    backUpChat(original, () => {});
+    assert.equal(chatRecovery(original), "protected");
+    await flushChat(original, true);
+    assert.equal(chatRecovery(original), "empty");
+    for (let i = 0; i < 200; i++) select("tab-" + i, "fresh");
+    assert(!Array.from(select.all()).includes(original));
+    const fallback = select("chat");
+    assert.equal(chatRecovery(fallback), "new");
+    assert.equal(sendRoute(fallback), "blocked");
+    host.content = btoa('{"text":"saved in another window"}');
+    host.revision = "peer";
+    const native = select.prepare("chat", "native");
+    assert.equal(native, fallback);
+    await restoreChat(native, "sample");
+    assert.equal(select("chat", "native").text, "saved in another window");
+  }));
+
+test("one warning is delivered to the latest edit sharing a delayed autosave", () =>
+  withBackup(async (draft, warnings, host) => {
+    draft.text = "first";
+    backUpChat(draft, () => {});
+    await flushChat(draft, true);
+    host.persistent = false;
+    for (let i = 0; i < 500; i++) {
+      draft.text = "edit-" + i;
+      backUpChat(draft, (msg) => warnings.push(i + " " + msg));
+    }
+    await flushChat(draft, true);
+    assert.equal(host.revision, "initial..");
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /^499 .*현재 실행/);
+    assert.equal((await restored()).text, "edit-499");
+  }));
 
 test("pastes over the combined byte budget never need a file read", () =>
   withBackup(async (draft, warnings) => {
@@ -136,6 +212,13 @@ test("escaped JSON and Unicode count toward the 512 KiB limit including the last
     backUpChat(draft, (m) => warnings.push(m));
     await flushChat(draft);
     assert.equal(atob(host.content!).length, limit);
+    const revision = host.revision;
+    backUpChat(draft, (m) => warnings.push(m), "dispatch-1");
+    await assert.rejects(flushChat(draft, true), /marker_too_large/);
+    assert.match(warnings.at(-1) ?? "", /파일로 첨부/);
+    assert.equal(host.revision, revision);
+    const [saved] = (await restored()).files;
+    assert.equal(saved.kind === "new" && saved.file.size, file.size);
     draft.text += "x";
     backUpChat(draft, (m) => warnings.push(m));
     await flushChat(draft);
@@ -144,6 +227,9 @@ test("escaped JSON and Unicode count toward the 512 KiB limit including the last
     const reopened = await restored();
     assert.equal(reopened.text, draft.text);
     assert.equal(reopened.files.length, 0);
+    backUpChat(draft, (m) => warnings.push(m), "dispatch-2");
+    await flushChat(draft, true);
+    assert.equal((await restored()).uncertain, true);
     draft.text = "입력";
     backUpChat(draft, (m) => warnings.push(m));
     await flushChat(draft);
@@ -183,4 +269,70 @@ test("a clear follows an in-flight paste and an older window cannot overwrite a 
     await flushChat(stale);
     assert.equal(warnings.at(-1), "다른 창에서 초안이 바뀌어 이 창의 내용을 저장하지 못했어요.");
     assert.equal((await restored()).text, "ok");
+  }));
+
+test("a failed restore never lets the next edit or clear replace an unseen draft", () =>
+  withBackup(async (original, warnings, host) => {
+    original.text = "기존 초안";
+    backUpChat(original, () => {});
+    await flushChat(original, true);
+    host.failRead = true;
+    const local = await restored();
+    assert.match(local.note ?? "", /읽지 못/);
+    local.text = "새로운 내용";
+    backUpChat(local, (message) => warnings.push(message));
+    await assert.rejects(flushChat(local, true), /conflict/);
+    assert.equal(local.text, "새로운 내용");
+    assert.match(warnings.at(-1) ?? "", /복사/);
+    local.text = "";
+    backUpChat(local, () => {});
+    await assert.rejects(flushChat(local, true), /conflict/);
+    assert.equal((await restored()).text, "기존 초안");
+  }));
+
+test("a failed restore permits saving once an empty slot is confirmed", () =>
+  withBackup(async (_, warnings, host) => {
+    host.failRead = true;
+    const draft = await restored();
+    assert.match(draft.note ?? "", /읽지 못/);
+    draft.text = "새 초안";
+    backUpChat(draft, (message) => warnings.push(message));
+    await flushChat(draft, true);
+    assert.equal(warnings.at(-1), "");
+    assert.equal((await restored()).text, draft.text);
+  }));
+
+test("malformed backups stay intact and never partially populate the composer", () =>
+  withBackup(async (_, warnings, host) => {
+    for (const raw of ["", "{", '{"text":42}', '{"text":"partial","pasted":[{}]}']) {
+      host.content = btoa(raw);
+      const draft = await restored();
+      assert.equal(draft.text, "");
+      assert.match(draft.note ?? "", /읽지 못/);
+      draft.text = "my edit";
+      backUpChat(draft, (message) => warnings.push(message));
+      await assert.rejects(flushChat(draft, true), /conflict/);
+      assert.equal(atob(host.content!), raw);
+    }
+  }));
+
+test("a send intent is persisted separately from the live composer and protects file-only sends", () =>
+  withBackup(async (draft, _, host) => {
+    draft.files = [{ kind: "new", file: new File(["sample"], "draft.txt") }];
+    backUpChat(draft, () => {}, "attempt-1");
+    await flushChat(draft, true);
+    assert.equal(draft.uncertain, undefined);
+    assert.equal(JSON.parse(atob(host.content!)).pendingSend, "attempt-1");
+    const next = await restored();
+    assert.equal(next.uncertain, true);
+    assert.match(next.note ?? "", /전송 결과/);
+    assert.match(next.note ?? "", /첨부/);
+  }));
+
+test("missing skills cannot mask an uncertain delivery after recovery", () =>
+  withBackup(async (_, _warnings, host) => {
+    host.content = btoa('{"text":"hello","skills":[{}],"uncertain":true}');
+    const draft = await restored();
+    assert.equal(draft.uncertain, true);
+    assert.match(draft.note ?? "", /전송 결과/);
   }));

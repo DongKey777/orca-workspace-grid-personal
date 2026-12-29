@@ -1,4 +1,5 @@
 import { chatScope } from "./native-chat.mjs";
+import { withCurrentTarget } from "./session-scope.mjs";
 import {
   containsPrivateKey,
   privatePaths,
@@ -24,6 +25,7 @@ function check(signal) {
 }
 const unsafe = /[\\\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
+export const maxArtifactBytes = 256 * 1024;
 
 export function parseFileLink(href, home = homedir(), allowParent = false) {
   if (
@@ -159,15 +161,26 @@ function fileError(error) {
   refuse("action_failed", "file_unavailable");
 }
 
+async function checkFileIdentity(path, before) {
+  const changed = () => refuse("conflict");
+  if (
+    (await realpath(path).catch(changed)) !== path ||
+    !sameFile(before, await lstat(path, { bigint: true }).catch(changed))
+  )
+    changed();
+}
+
 async function localFile(root, path) {
   const physical = await realpath(root).catch(fileError);
   const candidate = resolve(root, path);
   const names = [candidate];
+  let before;
   for (;;) {
     const current = names.at(-1);
     if ((!inside(root, current) && !inside(physical, current)) || unsafe.test(current))
       refuse("not_permitted", "file_outside");
-    if (!(await lstat(current).catch(fileError)).isSymbolicLink()) break;
+    before = await lstat(current, { bigint: true }).catch(fileError);
+    if (!before.isSymbolicLink()) break;
     if (names.length > 32) refuse("not_permitted", "file_outside");
     names.push(resolve(dirname(current), await readlink(current).catch(fileError)));
   }
@@ -180,7 +193,10 @@ async function localFile(root, path) {
   const name = relative(physical, file);
   if (name.includes(":")) refuse("invalid_params");
   if (names.at(-1) !== file) names.push(file);
-  return { name, file, names, root: physical, direct: candidate.normalize() === file.normalize() };
+  return {
+    name, file, names, root: physical, before,
+    direct: candidate.normalize() === file.normalize(),
+  };
 }
 
 const execute = promisify(execFile);
@@ -253,7 +269,7 @@ export async function fileSystemAction(
   destination,
   signal,
   launch = launchMacFile,
-  { attachment = false, names = [path], check: verifyGrant, line, column } = {},
+  { attachment = false, names = [path], check: verifyGrant, authorized, line, column } = {},
 ) {
   if (
     typeof path !== "string" ||
@@ -283,6 +299,7 @@ export async function fileSystemAction(
     head,
   });
   const reveal = action !== "open" || names.some((name) => bundle.test(name));
+  if (authorized) await authorized();
   verifyGrant?.();
   if (destination === "info") {
     const html = !reveal && /\.html?$/i.test(path);
@@ -292,8 +309,8 @@ export async function fileSystemAction(
   try {
     const location = !showInFinder && line ? { line, ...(column ? { column } : {}) } : undefined;
     await launch(showInFinder ? ["-R", path] : [path], signal, location, async () => {
-      if ((await realpath(path)) !== path || !sameFile(info, await lstat(path, { bigint: true })))
-        refuse("conflict");
+      if (authorized) await authorized();
+      await checkFileIdentity(path, info);
       check(signal);
       verifyGrant?.();
     });
@@ -346,7 +363,7 @@ async function externalFile(result, selector, worktreeId, artifact) {
     !!(stat.mode & 0o111) ||
     bundle.test(result.file) ||
     !crossWorkspaceEditorTypes.has(extname(result.file).toLowerCase()) ||
-    !!(artifact && (artifact.readOnly || artifact.binary || stat.size > 256 * 1024));
+    !!(artifact && (artifact.readOnly || artifact.binary || stat.size > maxArtifactBytes));
   return { ...result, selector, worktreeId, external: true, readOnlyChange, artifact };
 }
 
@@ -428,6 +445,26 @@ async function citedOwner(path, origin, target, native, cli, signal) {
   return externalFile(file, selectorFor(origin, origin.id), origin.id, approved);
 }
 
+async function checkFileScope(target, scope, native, signal) {
+  const { runtimeId, sessionId } = target;
+  const history = await native(
+    runtimeId,
+    "agentSession.history",
+    { sessionId, direction: "tail", limit: 1 },
+    signal,
+  );
+  check(signal);
+  const page = history?.page;
+  if (
+    !history?.ok ||
+    page?.sessionId !== sessionId ||
+    typeof page.epoch !== "string" ||
+    !page.epoch ||
+    chatScope(target, page.epoch) !== scope
+  )
+    refuse("conflict");
+}
+
 export async function resolveChatFile(
   input,
   signal,
@@ -456,27 +493,11 @@ export async function resolveChatFile(
   const worktreeId = target?.worktreeId;
   if (!native || !cli || typeof worktreeId !== "string" || !worktreeId || unsafe.test(worktreeId))
     refuse("not_permitted");
-  const { runtimeId, sessionId } = target;
-  const history = await native(
-    runtimeId,
-    "agentSession.history",
-    { sessionId, direction: "tail", limit: 1 },
-    signal,
-  );
-  const page = history?.page;
-  if (
-    !history?.ok ||
-    page?.sessionId !== sessionId ||
-    typeof page.epoch !== "string" ||
-    !page.epoch ||
-    chatScope(target, page.epoch) !== scope
-  )
-    refuse("conflict");
-  check(signal);
+  await checkFileScope(target, scope, native, signal);
   const shown = await cli(["worktree", "show", "--worktree", "id:" + worktreeId], signal);
   const selector = selectorFor(shown?.worktree, worktreeId);
   check(signal);
-  let local;
+  let local, verifyLink;
   try {
     local = await localFile(shown.worktree.path, path);
   } catch (error) {
@@ -484,8 +505,11 @@ export async function resolveChatFile(
     if (error.message !== "file_outside" || !caller || inside(shown.worktree.path, candidate))
       throw error;
     const lookup = () => citedOwner(path, shown.worktree, target, native, cli, signal);
+    const confirm = () => cited
+      ? changes?.messages?.verify(caller, input, target, signal)
+      : changes?.verify(caller, input, target, signal);
     let owner;
-    if (imageGrant || (cited && (await changes?.messages?.verify(caller, input, target, signal)))) {
+    if (imageGrant || (cited && (await confirm()))) {
       imageGrant?.();
       check(signal);
       owner = await lookup();
@@ -495,7 +519,7 @@ export async function resolveChatFile(
       isAbsolute(path) &&
       path === href &&
       resolve(path) === path &&
-      (await changes?.verify(caller, input, target, signal))
+      (await confirm())
     ) {
       check(signal);
       try {
@@ -507,14 +531,38 @@ export async function resolveChatFile(
       }
     } else throw error;
     check(signal);
-    return { ...owner, runtimeId, line, column };
+    if (!imageGrant) verifyLink = confirm;
+    local = owner;
   }
-  return { ...local, selector, runtimeId, line, column, worktreeId };
+  // A different workspace may own the file, but the originating chat owns the grant.
+  const { before, ...resolved } = local;
+  async function authorized(dispatch = () => {}) {
+    check(signal);
+    if (verifyLink && !(await verifyLink())) {
+      check(signal);
+      refuse("not_permitted", "file_outside");
+    }
+    await checkFileScope(target, scope, native, signal);
+    await checkFileIdentity(resolved.file, before);
+    check(signal);
+    return withCurrentTarget(target, signal, dispatch);
+  }
+  return withCurrentTarget(target, signal, () => ({
+    selector,
+    worktreeId,
+    ...resolved,
+    runtimeId: target.runtimeId,
+    line,
+    column,
+    chat: target,
+    authorized,
+  }));
 }
 
 export async function readChatSide(input, signal, targetFor, native, cli, caller, changes) {
-  const { file, name, direct, selector, runtimeId, line, column, root, readOnlyChange, artifact } =
-    await resolveChatFile(input, signal, targetFor, native, cli, caller, changes);
+  const resolved = await resolveChatFile(input, signal, targetFor, native, cli, caller, changes);
+  const { file, name, direct, selector, runtimeId, line, column, root, chat, authorized } = resolved;
+  const { readOnlyChange, artifact } = resolved;
   if (unsafe.test(file)) refuse("invalid_params");
   const target = {
     path: file,
@@ -534,6 +582,7 @@ export async function readChatSide(input, signal, targetFor, native, cli, caller
       input.fromChange,
       selector,
       runtimeId,
+      chat.ownerToken,
     ];
   // Absolute artifacts have a separate host grant and no workspace-relative address.
   const readChunk = artifact
@@ -546,7 +595,17 @@ export async function readChatSide(input, signal, targetFor, native, cli, caller
     fileError(error);
   });
   check(signal);
-  return { ...snapshot, selector, runtimeId, root, direct, readOnlyChange, artifact };
+  return withCurrentTarget(chat, signal, () => ({
+    ...snapshot,
+    selector,
+    runtimeId,
+    root,
+    direct,
+    readOnlyChange,
+    artifact,
+    ownerToken: chat.ownerToken,
+    authorized,
+  }));
 }
 
 export async function openFileBrowser(file, source, gridWorkspace, cli, signal) {
@@ -583,7 +642,7 @@ export async function openChatFile(
 ) {
   const { destination = "editor" } = input;
   if (destination === "side" || destination === "head") {
-    const { preview, root, direct, readOnlyChange } = await readChatSide(
+    const { preview, root, direct, readOnlyChange, authorized } = await readChatSide(
       input,
       signal,
       targetFor,
@@ -592,9 +651,10 @@ export async function openChatFile(
       caller,
       changes,
     );
-    if (destination === "side") return preview;
+    if (destination === "side") return authorized(() => preview);
     if (readOnlyChange || !direct || preview.kind !== "text") return { head: "unavailable" };
-    return readGitHead(root, preview.path, signal);
+    const result = await readGitHead(root, preview.path, signal);
+    return authorized(() => result);
   }
   if (!["editor", "system", "finder", "browser", "info"].includes(destination))
     refuse("invalid_params");
@@ -610,9 +670,10 @@ export async function openChatFile(
     external,
     readOnlyChange,
     artifact,
+    authorized,
   } = await resolveChatFile(input, signal, targetFor, native, cli, caller, changes);
   if (destination !== "browser" && destination !== "editor")
-    return fileSystemAction(file, destination, signal, launch, { names, line, column });
+    return fileSystemAction(file, destination, signal, launch, { names, line, column, authorized });
   if ((readOnlyChange || artifact) && !(artifact && destination === "browser"))
     refuse("not_permitted", "file_unsupported");
   if (external && destination === "editor") {
@@ -621,6 +682,7 @@ export async function openChatFile(
     check(signal);
   }
   const { html, reveal } = await fileSystemAction(file, "info", signal, launch, { names });
+  const run = (args) => authorized(() => cli(args, signal));
   if (destination === "browser") {
     let pdf = false;
     if (!html && !reveal && /\.pdf$/i.test(file)) {
@@ -628,13 +690,13 @@ export async function openChatFile(
       pdf = snapshot.preview.pdf === true;
     }
     if (!html && !pdf) refuse("not_permitted", "file_unsupported");
-    return openFileBrowser(file, source, gridWorkspace, cli, signal);
+    return openFileBrowser(file, source, gridWorkspace, run, signal);
   }
   // --path=value keeps even a filename starting with "--" in a single argument.
   const args = ["file", "open", "--worktree", selector, "--path=" + name, "--focus"];
   if (line) args.push("--line", String(line));
   if (column) args.push("--column", String(column));
-  const result = await cli(args, signal);
+  const result = await run(args);
   if (result?.opened !== true || result.worktree !== worktreeId || result.relativePath !== name)
     refuse("action_failed", "file_unavailable");
   return { opened: true };

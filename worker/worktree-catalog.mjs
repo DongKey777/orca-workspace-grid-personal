@@ -35,6 +35,33 @@ export function locationLabel(value) {
 
 const validId = (id) => typeof id === "string" && id.length > 0 && !/[\x00-\x1f\x7f]/.test(id);
 
+export function localProjects(repos = []) {
+  const kinds = new Map();
+  for (const repo of repos) {
+    if (!validId(repo?.id)) continue;
+    const local =
+      !repo.hiddenAt && !repo.hidden && !repo.connectionId && !repo.runtimeOwnerEnvironmentId &&
+      (repo.hostId ?? "local") === "local" && (repo.executionHostId ?? "local") === "local";
+    const kind = local && ["git", "folder"].includes(repo.kind) ? repo.kind : undefined;
+    kinds.set(repo.id, kinds.has(repo.id) ? undefined : kind);
+  }
+  return kinds;
+}
+
+export function creationKind(row, kinds) {
+  if (
+    row?.hostId !== "local" || row.isArchived || row.botHome || row.bot ||
+    row.runtimeOwnerEnvironmentId || !validId(row.repoId) || !validId(row.worktreeId) ||
+    (row.identity?.executionHostId != null && row.identity.executionHostId !== row.hostId) ||
+    (row.identity?.instanceId != null && row.identity.instanceId !== row.worktreeInstanceId)
+  ) return;
+  if (row.workspaceKind === "folder-workspace")
+    return row.repoId.startsWith("folder-workspace:") && row.worktreeId.startsWith("folder:")
+      ? "folder" : undefined;
+  if (!row.worktreeId.startsWith(row.repoId + "::") || !validId(row.worktreeInstanceId)) return;
+  return kinds.get(row.repoId);
+}
+
 function parentOf(row, rows) {
   // worktree.ps projects folder links separately. Reverse child lists and names
   // cannot identify which instance a saved link belongs to.
@@ -291,6 +318,7 @@ function project(data, preferences) {
   const statusFor = workspaceGroups(preferences?.workspaceStatuses);
 
   const worktrees = [];
+  const kinds = localProjects(preferences?.repos);
   const collapsed = new Set(Array.isArray(preferences?.folds) ? preferences.folds : []);
   const projects = new Map();
   for (const id of Array.isArray(preferences?.projectIds) ? preferences.projectIds : []) {
@@ -298,6 +326,7 @@ function project(data, preferences) {
   }
   for (const [workspaceId, row] of rows) {
     if (!row) continue;
+    const creation = creationKind(row, kinds);
     const repo = row.worktreeId.includes("::") ? row.worktreeId.split("::", 1)[0] : row.repoId;
     const projectId = identity(row.hostId, repo ?? row.repo);
     const project = row.repo !== row.repoId && locationLabel(row.repo);
@@ -316,6 +345,7 @@ function project(data, preferences) {
       row.agents?.length === 0;
     worktrees.push({
       workspaceId,
+      ...(creation ? { creation } : {}),
       workspace: locationLabel(row.displayName),
       ...(projectId ? { projectId } : {}),
       ...(project ? { project } : {}),

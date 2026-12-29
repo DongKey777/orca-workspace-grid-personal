@@ -1,4 +1,5 @@
 import { canSteerInput } from "./steer.mjs";
+import { actionKey, withCurrentTarget } from "./session-scope.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, normalize } from "node:path";
 import { fingerprint } from "./queue-model.mjs";
@@ -10,8 +11,11 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_FILE = 50 * 1024 * 1024;
 const MAX_CHUNK = 36 * 1024;
 const IDLE_MS = 5 * 60 * 1000;
+// Eight simultaneous 64 MiB messages need about 33 minutes at 36 KiB per
+// 134 ms budget slot. Even continuous progress must have a finite lifetime.
+const MAX_BATCH_MS = 45 * 60 * 1000;
 const fields = {
-  start: ["name", "size"],
+  start: ["name", "size", "previous", "delivery"],
   append: ["token", "offset", "content"],
   commit: ["token"],
   abort: ["token"],
@@ -39,10 +43,24 @@ function check(signal) {
   if (signal?.aborted) refuse("cancelled");
 }
 
-function sameTarget(a, b) {
-  return (
-    a.runtimeId === b.runtimeId && a.sessionId === b.sessionId && a.worktreeId === b.worktreeId
-  );
+function sameOwner(a, b) {
+  return sameTargetGeneration(a, b) && a.ownerToken === b.ownerToken;
+}
+
+function deliveryOf(value) {
+  if (value === undefined) return;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).some((field) => field !== "key" && field !== "nonce") ||
+    typeof value.nonce !== "string" ||
+    !UUID.test(value.nonce) ||
+    typeof value.key !== "string" ||
+    !/^[a-f0-9]{64}$/.test(value.key)
+  )
+    refuse();
+  return { nonce: value.nonce, key: value.key };
 }
 
 function fileName(name) {
@@ -95,14 +113,20 @@ function sendBody(text, files) {
   return { kind: "message", role: "user", blocks };
 }
 
-export function createUploads(call, targetFor, validateSelection) {
+export function createUploads(
+  call,
+  targetFor,
+  validateSelection,
+  { now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {},
+) {
   const tickets = new Map();
   const pending = new Set();
   const sends = new Map();
+  let starting = 0;
 
-  async function current(id, signal) {
+  async function current(id, signal, fresh = true) {
     check(signal);
-    const target = await targetFor(id, signal);
+    const target = await targetFor(id, signal, fresh);
     check(signal);
     if (
       !call ||
@@ -115,22 +139,137 @@ export function createUploads(call, targetFor, validateSelection) {
     return target;
   }
 
-  function forget(token) {
-    const entry = tickets.get(token);
-    if (!entry) return;
-    clearTimeout(entry.timer);
-    tickets.delete(token);
-    // Only the host may reclaim committed files. A raced commit may already have succeeded.
-    if (!entry.file)
-      return call(entry.target.runtimeId, "agentSessionAttachment.uploadAbort", {
-        uploadId: entry.uploadId,
-      }).catch(() => {});
+  function abort(entry) {
+    return call(entry.target.runtimeId, "agentSessionAttachment.uploadAbort", {
+      uploadId: entry.uploadId,
+    }).catch(() => {});
   }
 
-  function touch(token, entry) {
-    clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => void forget(token), IDLE_MS);
-    entry.timer.unref?.();
+  // A new file may only follow a committed tail, so at most one upload needs aborting.
+  // Only the host may reclaim committed files. A raced commit may already have succeeded.
+  function forget(batch) {
+    clearTimer(batch.timer);
+    let cleanup;
+    for (const token of batch.tokens) {
+      const entry = tickets.get(token);
+      tickets.delete(token);
+      if (entry && !entry.file) cleanup = abort(entry);
+    }
+    batch.tokens.length = 0;
+    return cleanup;
+  }
+
+  function active(batch) {
+    // Timers may be delayed while the host is asleep.
+    if (batch.tokens.length && now() >= batch.deadline) void forget(batch);
+    return batch.tokens.length > 0;
+  }
+
+  function ticket(id, token, caller) {
+    const entry = tickets.get(token);
+    if (!entry || entry.id !== id || caller !== entry.caller || !active(entry.batch))
+      refuse("not_permitted");
+    return entry;
+  }
+
+  function touch(batch) {
+    const time = now();
+    if (!batch.tokens.length || time >= batch.deadline) refuse("cancelled");
+    clearTimer(batch.timer);
+    batch.deadline = Math.min(batch.expires, time + IDLE_MS);
+    batch.timer = setTimer(() => void forget(batch), batch.deadline - time);
+    batch.timer.unref?.();
+  }
+
+  async function verify(entry, signal, fresh = false) {
+    const latest = await current(entry.id, signal, fresh);
+    if (!sameOwner(entry.target, latest) || !active(entry.batch)) refuse("conflict");
+  }
+
+  async function checkedPage(target, key, signal) {
+    const { runtimeId, sessionId } = target;
+    const history = await call(
+      runtimeId,
+      "agentSession.history",
+      { sessionId, direction: "tail", limit: 1 },
+      signal,
+    );
+    const page = history?.page;
+    if (
+      !history?.ok ||
+      page?.sessionId !== sessionId ||
+      !page.epoch ||
+      !Number.isSafeInteger(page.fence) ||
+      page.fence <= 0 ||
+      key !== actionKey(target, page)
+    )
+      refuse("conflict");
+    return page;
+  }
+
+  async function start(input, signal, caller) {
+    const { id, name, size, previous } = input;
+    fileName(name);
+    if (!Number.isSafeInteger(size) || size < 0) refuse();
+    if (size > MAX_FILE) refuse("too_large");
+    const delivery = deliveryOf(input.delivery);
+    if (delivery && sends.has(delivery.nonce.toLowerCase())) refuse("conflict");
+    const prior = previous === undefined ? undefined : ticket(id, previous, caller);
+    if (prior) {
+      const batch = prior.batch;
+      if (batch.delivery?.nonce !== delivery?.nonce || batch.delivery?.key !== delivery?.key)
+        refuse("not_permitted");
+      if (!prior.file || prior.busy || batch.tokens.at(-1) !== previous) refuse("conflict");
+      // Questions may bundle multiple independent answers with per-answer limits.
+      if (delivery && (batch.tokens.length >= 64 || batch.size + size > 64 * 1024 * 1024))
+        refuse("too_large");
+    }
+    if (tickets.size + starting >= 256) refuse("rate_limited");
+    starting++;
+    if (prior) prior.busy = true;
+    try {
+      const target = await current(id, signal);
+      if (prior && (!active(prior.batch) || !sameOwner(prior.target, target))) {
+        await forget(prior.batch);
+        refuse("conflict");
+      }
+      if (delivery && !prior) await checkedPage(target, delivery.key, signal);
+      const { uploadId } = await withCurrentTarget(target, signal, () => {
+        check(signal);
+        if (prior && !active(prior.batch)) refuse("cancelled");
+        return call(
+          target.runtimeId,
+          "agentSessionAttachment.uploadStart",
+          { sessionId: target.sessionId, name, byteLength: size },
+          signal,
+        );
+      });
+      if (typeof uploadId !== "string" || !UUID.test(uploadId)) refuse("conflict");
+      try {
+        if (!sameOwner(target, await current(id, signal, false)) || (prior && !active(prior.batch)))
+          refuse("conflict");
+      } catch (error) {
+        await abort({ target, uploadId });
+        if (prior) await forget(prior.batch);
+        throw error;
+      }
+      const batch = prior?.batch ?? {
+        tokens: [],
+        size: 0,
+        delivery,
+        deadline: Infinity,
+        expires: now() + MAX_BATCH_MS,
+      };
+      const token = randomUUID();
+      tickets.set(token, { id, caller, target, uploadId, size, received: 0, batch });
+      batch.tokens.push(token);
+      batch.size += size;
+      if (!prior) touch(batch);
+      return { token };
+    } finally {
+      starting--;
+      if (prior) prior.busy = false;
+    }
   }
 
   async function upload(input, signal, caller) {
@@ -139,39 +278,15 @@ export function createUploads(call, targetFor, validateSelection) {
     validate(input, caller, ["action", ...fields[action]]);
     const { id, token } = input;
     check(signal);
-    if (action === "start") {
-      const { name, size } = input;
-      fileName(name);
-      if (!Number.isSafeInteger(size) || size < 0) refuse();
-      if (size > MAX_FILE) refuse("too_large");
-      const target = await current(id, signal);
-      if (tickets.size >= 256) refuse("rate_limited");
-      const { uploadId } = await call(
-        target.runtimeId,
-        "agentSessionAttachment.uploadStart",
-        { sessionId: target.sessionId, name, byteLength: size },
-        signal,
-      );
-      if (typeof uploadId !== "string" || !UUID.test(uploadId)) refuse("conflict");
-      const token = randomUUID();
-      const entry = { id, caller, target, uploadId, size, received: 0 };
-      tickets.set(token, entry);
-      touch(token, entry);
-      if (signal?.aborted) {
-        await forget(token);
-        refuse("cancelled");
-      }
-      return { token };
-    }
-    const entry = tickets.get(token);
-    if (!entry || entry.id !== id || caller !== entry.caller) refuse("not_permitted");
+    if (action === "start") return start(input, signal, caller);
+    const entry = ticket(id, token, caller);
     if (action === "abort") {
-      await forget(token);
+      await forget(entry.batch);
       return {};
     }
     if (entry.busy || entry.file) refuse("conflict");
     entry.busy = true;
-    const { uploadId, target } = entry;
+    const { uploadId, target, batch } = entry;
     try {
       if (action === "append") {
         const { offset, content } = input;
@@ -185,54 +300,60 @@ export function createUploads(call, targetFor, validateSelection) {
         const bytes = Buffer.from(content, "base64");
         const next = offset + bytes.length;
         if (bytes.toString("base64") !== content || next > entry.size) refuse();
-        const result = await call(
-          target.runtimeId,
-          "agentSessionAttachment.uploadAppend",
-          { uploadId, offset, contentBase64: content },
-          signal,
-        );
-        if (result?.receivedBytes !== next || !tickets.has(token)) refuse("conflict");
+        if (!target.whenCurrent) await verify(entry, signal);
+        const result = await withCurrentTarget(target, signal, () => {
+          if (!active(batch)) refuse("cancelled");
+          return call(
+            target.runtimeId,
+            "agentSessionAttachment.uploadAppend",
+            { uploadId, offset, contentBase64: content },
+            signal,
+          );
+        });
+        // Recheck ownership after an asynchronous append without forcing a full
+        // agent list on every 36 KiB. The inventory already has a freshness bound.
+        if (result?.receivedBytes !== next) refuse("conflict");
+        await verify(entry, signal);
         entry.received = next;
-        touch(token, entry);
+        if (bytes.length) touch(batch);
         return { received: next };
       }
-      if (
-        entry.received !== entry.size ||
-        !sameTarget(target, await current(id, signal)) ||
-        !tickets.has(token)
-      )
-        refuse("conflict");
-      const result = await call(
-        target.runtimeId,
-        "agentSessionAttachment.uploadCommit",
-        { uploadId },
-        signal,
-      );
-      if (!tickets.has(token)) refuse("cancelled");
+      if (entry.received !== entry.size) refuse("conflict");
+      await verify(entry, signal, true);
+      const result = await withCurrentTarget(target, signal, () => {
+        if (!active(batch)) refuse("cancelled");
+        return call(target.runtimeId, "agentSessionAttachment.uploadCommit", { uploadId }, signal);
+      });
+      if (!active(batch)) refuse("cancelled");
       entry.file = committedFile(result, entry);
-      touch(token, entry);
+      await verify(entry, signal);
       return { token };
     } catch (error) {
-      await forget(token);
+      await forget(batch);
       throw error;
     } finally {
       entry.busy = false;
     }
   }
 
-  function resolve(id, target, caller, tokens) {
+  function resolve(id, target, caller, tokens, delivery) {
     if (!Array.isArray(tokens) || tokens.length > 64 || new Set(tokens).size !== tokens.length)
       refuse();
     let imageCount = 0,
       imageBytes = 0;
-    return tokens.map((token) => {
-      const entry = tickets.get(token);
+    const first = tickets.get(tokens[0])?.batch;
+    return tokens.map((token, index) => {
+      const entry = ticket(id, token, caller);
+      const { batch } = entry;
+      if (!entry.file || entry.busy || !target || !sameOwner(entry.target, target))
+        refuse("not_permitted");
       if (
-        !entry?.file ||
-        entry.id !== id ||
-        entry.caller !== caller ||
-        !target ||
-        !sameTarget(entry.target, target)
+        (batch.delivery || first?.delivery) &&
+        (batch !== first ||
+          batch.delivery.nonce !== delivery?.nonce ||
+          batch.delivery.key !== delivery?.key ||
+          batch.tokens.length !== tokens.length ||
+          batch.tokens[index] !== token)
       )
         refuse("not_permitted");
       if (entry.file.image) {
@@ -255,26 +376,7 @@ export function createUploads(call, targetFor, validateSelection) {
       if (!validateSelection) refuse("not_permitted");
       await validateSelection(target, fromAgent, targetSelection, signal);
     }
-    async function checkedPage() {
-      const history = await call(
-        runtimeId,
-        "agentSession.history",
-        { sessionId, direction: "tail", limit: 1 },
-        signal,
-      );
-      const page = history?.page;
-      if (
-        !history?.ok ||
-        page?.sessionId !== sessionId ||
-        !page.epoch ||
-        !Number.isSafeInteger(page.fence) ||
-        page.fence <= 0 ||
-        key !== hash([runtimeId, sessionId, page.epoch, page.fence])
-      )
-        refuse("conflict");
-      return page;
-    }
-    let page = await checkedPage();
+    let page = await checkedPage(target, key, signal);
     let skills;
     if (skillRefs.length) {
       skills = await resolveSkills(call, target, signal, {
@@ -283,7 +385,7 @@ export function createUploads(call, targetFor, validateSelection) {
         text,
         refs: skillRefs,
       });
-      page = await checkedPage();
+      page = await checkedPage(target, key, signal);
     }
     const switching = targetSelection && targetSelection.agent !== target.agent;
     let immediate = steer === true && !switching && canSteerInput(page);
@@ -296,10 +398,10 @@ export function createUploads(call, targetFor, validateSelection) {
     }
     if (targetSelection || skillRefs.length) {
       const latest = await current(id, signal);
-      if (!sameTargetGeneration(target, latest) || (targetSelection && latest.agent !== fromAgent))
+      if (!sameOwner(target, latest) || (targetSelection && latest.agent !== fromAgent))
         refuse("conflict");
     }
-    const body = sendBody(text, resolve(id, target, caller, attachments));
+    const body = sendBody(text, resolve(id, target, caller, attachments, { nonce, key }));
     if (skills?.length) body.skills = skills;
     const controls = immediate ? { body } : { body, delivery: "queue-if-active" };
     if (targetSelection) controls.targetSelection = targetSelection;
@@ -310,9 +412,17 @@ export function createUploads(call, targetFor, validateSelection) {
       payloadFingerprint: fingerprint("agentSession.send", sessionId, controls),
     };
     check(signal);
-    // Retire the tickets before dispatch. A timeout may mean the host accepted the message.
-    for (const token of attachments) forget(token);
-    const result = await call(runtimeId, "agentSession.send", { envelope, ...controls }, signal);
+    const result = await withCurrentTarget(target, signal, () => {
+      const batches = new Set();
+      for (const token of attachments) {
+        const entry = tickets.get(token);
+        if (!entry || entry.busy || !active(entry.batch)) refuse("conflict");
+        batches.add(entry.batch);
+      }
+      // Retire the tickets before dispatch. A timeout may mean the host accepted the message.
+      for (const batch of batches) forget(batch);
+      return call(runtimeId, "agentSession.send", { envelope, ...controls }, signal);
+    });
     const value = result?.value;
     if (!result?.ok || typeof value?.clientMessageId !== "string" || !value.clientMessageId)
       refuse("action_failed");

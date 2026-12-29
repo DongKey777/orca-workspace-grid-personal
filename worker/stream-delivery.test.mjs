@@ -1,4 +1,5 @@
 import { assert, test } from "orca/testing";
+import { createHash } from "node:crypto";
 import * as transport from "./stream-client.mjs";
 import { createLive } from "./stream.mjs";
 
@@ -115,7 +116,9 @@ async function fixture(t, ids = [left], synchronous = false, appendRules) {
     for (const id of ids) live.confirm(id, panel, frame(id));
   }
   const end = (id) => receivers.get(id)({ type: "end" });
-  return { live, timers, retry, posts, frame, confirmed, append, update, snapshot, ready, end };
+  return {
+    live, timers, retry, posts, receivers, frame, confirmed, append, update, snapshot, ready, end,
+  };
 }
 
 test("command output deltas require both host capabilities", () => {
@@ -353,6 +356,39 @@ for (const [reason, revoke] of [
   });
 }
 
+test("rapid pane replacements drain 1,920 long IDs without exceeding the post limit", async (t) => {
+  const ids = Array.from({ length: 1920 }, (_, i) => String(i).padStart(128, "a"));
+  const f = await fixture(t, ids.slice(0, 8));
+  // Let every chat become dirty before the first delivery timer runs.
+  for (let i = 8; i < ids.length; i += 8) {
+    const view = ids.slice(i, i + 8);
+    f.live.show({ ids: view }, panel);
+    for (const id of view) {
+      f.frame(id);
+      f.snapshot(id);
+    }
+  }
+  const seen = new Set();
+  let previous = -Infinity;
+  while (seen.size < ids.length) {
+    f.timers.advance(seen.size ? 56 : 12);
+    assert.equal(f.posts.length, 1);
+    const { at, data, route } = f.posts.shift();
+    assert.ok(at - previous >= 56);
+    previous = at;
+    assert.equal(route, undefined);
+    assert.equal(data.appends, undefined);
+    assert.ok(Buffer.byteLength(JSON.stringify(data)) < 240 * 1024);
+    assert.ok(data.ids.length > 0);
+    for (const id of data.ids) {
+      assert.ok(!seen.has(id));
+      seen.add(id);
+    }
+  }
+  assert.deepEqual(seen, new Set(ids));
+  assert.deepEqual(f.timers.pending(), []);
+});
+
 test("oversized UTF-8 appends use an ID-only update and never confirm undelivered text", async (t) => {
   const { ready, append, confirmed, timers, posts } = await fixture(t);
   ready();
@@ -381,6 +417,127 @@ test("an oversized reply does not suppress or delay a small neighboring append",
   assert.deepEqual(route, { panel });
   assert.equal(f.confirmed(left), undefined);
   assert.equal(f.confirmed(right), f.frame(right));
+});
+
+test("one displaced suffix can catch up next post without holding a small neighbor", async (t) => {
+  const small = "tiny-chat";
+  const f = await fixture(t, [left, right, small]);
+  f.ready();
+  const from = f.frame(right).liveRevision;
+  const suffix = "나".repeat(14000);
+  f.append(left, "가".repeat(70000));
+  f.append(right, suffix);
+  f.append(small, " 작음");
+  f.timers.advance(12);
+  const first = f.posts.shift();
+  assert.deepEqual(first.data.ids, [left, small]);
+  assert.deepEqual(first.data.appends.map((p) => p.id), [left, small]);
+  assert.ok(Buffer.byteLength(JSON.stringify(first.data)) < 240 * 1024);
+  assert.equal(f.confirmed(right), undefined);
+  f.append(right, " 끝");
+  f.timers.advance(55);
+  assert.deepEqual(f.posts, []);
+  f.timers.advance(1);
+  const last = f.posts.shift();
+  assert.equal(last.at - first.at, 56);
+  assert.deepEqual(last.route, { panel });
+  assert.deepEqual(last.data.ids, [right]);
+  assert.equal(last.data.appends[0].text, suffix + " 끝");
+  assert.equal(last.data.appends[0].from, from);
+  assert.equal(f.confirmed(right), f.frame(right));
+  assert.deepEqual(f.timers.pending(), []);
+});
+
+test("a suffix too large on its own or outside its grant never waits for a retry", async (t) => {
+  const huge = "huge-chat";
+  const f = await fixture(t, [left, right, huge]);
+  f.ready();
+  f.live.beginRead(right, panel);
+  f.append(left, "가".repeat(70000));
+  f.append(right, "나".repeat(14000));
+  f.append(huge, "한".repeat(84000));
+  f.timers.advance(12);
+  const { data } = f.posts.shift();
+  assert.deepEqual(data.ids, [left, right, huge]);
+  assert.deepEqual(data.appends.map((p) => p.id), [left]);
+  assert.deepEqual(f.timers.pending(), []);
+});
+
+for (const [reason, invalidate] of [
+  ["lease expiry", (f) => f.retry.advance(30001)],
+  ["a new read", (f) => f.live.beginRead(right, panel)],
+  ["a hidden pane", (f) => f.live.show({ ids: [left] }, panel)],
+  ["a second panel", (f) => f.live.show({ ids: [right] }, "other")],
+  ["a reset", (f) => f.snapshot(right, "reset", "new turn")],
+  ["a larger merged suffix", (f) => f.append(right, "가".repeat(70000))],
+]) {
+  test("a deferred suffix downgrades to one ID after " + reason, async (t) => {
+    const f = await fixture(t, [left, right]);
+    f.ready();
+    f.append(left, "가".repeat(70000));
+    f.append(right, "나".repeat(14000));
+    f.timers.advance(12);
+    assert.deepEqual(f.posts.shift().data.ids, [left]);
+    invalidate(f);
+    f.timers.advance(200);
+    assert.deepEqual(f.posts, [
+      { at: 268, name: "grid.changed", data: { ids: [right] }, route: undefined },
+    ]);
+    assert.deepEqual(f.timers.pending(), []);
+  });
+}
+
+test("a failed retry cannot revive during the 134ms read cooldown", async (t) => {
+  const f = await fixture(t, [left, right]);
+  f.ready();
+  f.update(right, { fence: 2 });
+  f.timers.advance(12);
+  const notice = f.posts.shift();
+  assert.deepEqual(notice.data, { ids: [right] });
+  let current = true;
+  const ticket = f.live.beginRead(right, panel);
+  const base = f.frame(right);
+  f.append(left, "가".repeat(70000));
+  f.append(right, "나".repeat(14000));
+  f.live.confirm(right, panel, base, ticket, {
+    room: 850000,
+    current: () => current,
+    entries: [{ itemId: "reply", kind: "message", role: "assistant", text: "첫" }],
+  });
+  f.timers.advance(56);
+  assert.deepEqual(f.posts.shift().data.ids, [left]);
+  current = false;
+  f.timers.advance(56);
+  assert.deepEqual(f.posts, []);
+  current = true;
+  f.timers.advance(22);
+  const retry = f.posts.shift();
+  assert.equal(retry.at - notice.at, 134);
+  assert.deepEqual(retry.data, { ids: [right] });
+  assert.deepEqual(f.timers.pending(), []);
+});
+
+test("a second overflow falls back to IDs and rotates first choice on the next burst", async (t) => {
+  const ids = Array.from({ length: 8 }, (_, i) => "burst-pane-" + i);
+  const f = await fixture(t, ids);
+  f.ready();
+  const hits = new Map(ids.map((id) => [id, 0]));
+  for (let wave = 0; wave < 2; wave++) {
+    for (const id of ids) f.append(id, "가".repeat(33000));
+    f.timers.advance(300);
+    assert.equal(f.posts.length, 2);
+    const [first, last] = f.posts.splice(0);
+    assert.equal(last.at - first.at, 56);
+    assert.deepEqual([...first.data.ids, ...last.data.ids].sort(), ids);
+    for (const { data } of [first, last]) {
+      assert.ok(Buffer.byteLength(JSON.stringify(data)) < 240 * 1024);
+      assert.equal(data.appends.length, 2);
+      for (const patch of data.appends) hits.set(patch.id, hits.get(patch.id) + 1);
+    }
+    assert.deepEqual(f.timers.pending(), []);
+    for (const id of ids) f.live.confirm(id, panel, f.frame(id));
+  }
+  assert.deepEqual([...hits.values()], ids.map(() => 1));
 });
 
 test("a throttled session posts its last update even if new batches never pause", async (t) => {
@@ -577,3 +734,132 @@ test("a pending read cannot be rebound to a replacement panel watching the same 
   );
   assert.equal(f.live.confirmedFrame(left, target(left), "other"), undefined);
 });
+
+test("a late row cannot change the next append base, including an equal-revision live edit", async (t) => {
+  const f = await fixture(t, [left], false, { textAppend: 1, toolOutputAppend: 1 });
+  const latest = { ...command("now"), revision: 2 };
+  f.snapshot(left, "snapshot", "", [row("첫"), command("old")]);
+  f.ready();
+  f.update(left, {}, [latest]);
+  f.update(left, { activity: { text: "progress" } }, [command("old")]);
+  assert.equal(f.frame(left).activity.text, "progress");
+  assert.deepEqual(f.frame(left).items, [row("첫"), latest]);
+  f.update(left, {}, [
+    { ...command(""), revision: 3, textAppend: { from: 3, text: "!" } },
+    { ...row("새"), revision: 2 },
+    row("옛"),
+    { ...row(""), revision: 2, textAppend: { from: 1, text: " 글" } },
+  ]);
+  assert.deepEqual(f.frame(left)?.items, [
+    { ...row("새 글"), revision: 2 },
+    { ...command("now!"), revision: 3 },
+  ]);
+  assert.deepEqual(f.retry.pending(), []);
+});
+
+test("a lower-revision delta cannot change the offset for the current row", async (t) => {
+  const f = await fixture(t);
+  f.ready();
+  f.update(left, {}, [{ ...row("current"), revision: 3 }]);
+  f.update(left, {}, [{ ...row(""), textAppend: { from: 7, text: "old" } }]);
+  f.update(left, {}, [{ ...row(""), revision: 3, textAppend: { from: 7, text: "!" } }]);
+  assert.deepEqual(f.frame(left)?.items, [{ ...row("current!"), revision: 3 }]);
+  assert.deepEqual(f.retry.pending(), []);
+});
+
+test("deletion retires the append base and a fresh snapshot can start again", async (t) => {
+  const f = await fixture(t);
+  f.ready();
+  f.receivers.get(left)({
+    type: "batch",
+    sessionId: left,
+    batch: { cursor, items: [], removedItemIds: ["reply"], submissions: [] },
+  });
+  assert.deepEqual(f.frame(left).items, []);
+  f.update(left, {}, [{ ...row(""), textAppend: { from: 1, text: " stale" } }]);
+  assert.equal(f.frame(left), null);
+  f.retry.advance(750);
+  f.snapshot(left, "snapshot", "새");
+  f.append(left, " 글");
+  assert.deepEqual(f.frame(left).items, [row("새 글")]);
+});
+
+test("reusing a deleted id starts a new base, even when both edits are in one batch", async (t) => {
+  const f = await fixture(t);
+  f.ready();
+  f.update(left, {}, [{ ...row("older"), revision: 8 }]);
+  f.receivers.get(left)({
+    type: "batch",
+    sessionId: left,
+    batch: {
+      cursor,
+      removedItemIds: ["reply"],
+      submissions: [],
+      items: [row("fresh"), { ...row(""), textAppend: { from: 5, text: "!" } }],
+    },
+  });
+  assert.deepEqual(f.frame(left).items, [row("fresh!")]);
+  f.append(left, " next");
+  assert.deepEqual(f.frame(left).items, [row("fresh! next")]);
+});
+
+test("an append cannot resurrect a row evicted from the current history window", async (t) => {
+  const f = await fixture(t);
+  f.ready();
+  const finished = Array.from({ length: 225 }, (_, i) => ({
+    ...row("done"),
+    itemId: "finished-" + i,
+    sequence: i + 2,
+    body: { ...row("done").body, completedAt: 100 },
+  }));
+  f.update(left, {}, finished);
+  assert.ok(!f.frame(left).items.some((item) => item.itemId === "reply"));
+  f.update(left, {}, [{ ...row(""), textAppend: { from: 1, text: " stale" } }]);
+  assert.equal(f.frame(left), null);
+});
+
+test("a damaged output append with the right length needs a clean subscription", async (t) => {
+  const f = await fixture(t, [left], false, { textAppend: 1, toolOutputAppend: 1 });
+  f.snapshot(left, "snapshot", "", [command("진행")]);
+  f.ready();
+  const item = command("");
+  item.body.output = {
+    head: "",
+    truncated: false,
+    byteLength: Buffer.byteLength("진행 중"),
+    digest: createHash("sha256").update("진행 중").digest("hex"),
+  };
+  f.update(left, {}, [{ ...item, textAppend: { from: 2, text: " 전" } }]);
+  assert.equal(f.frame(left), null);
+  f.retry.advance(750);
+  f.snapshot(left, "snapshot", "", [command("진행")]);
+  f.update(left, {}, [{ ...item, textAppend: { from: 2, text: " 중" } }]);
+  assert.equal(f.frame(left).items[0].body.output.head, "진행 중");
+});
+
+for (const [field, previous, replacement] of [
+  ["agent", "codex", "claude"],
+  ["generation", 3, 4],
+]) {
+  test("replacement by " + field + " retires the old receiver even with the same chat id", async (t) => {
+    const f = await fixture(t);
+    const before = { ...target(left), [field]: previous };
+    const after = { ...target(left), [field]: replacement };
+    f.live.reconcile("host", new Map([[left, before]]));
+    f.live.watch(left, before, panel);
+    f.snapshot(left, "snapshot", "old");
+    f.live.confirm(left, panel, f.live.watch(left, before, panel));
+    const late = f.receivers.get(left);
+    f.live.reconcile("host", new Map([[left, after]]));
+    assert.equal(f.live.confirmedFrame(left, after, panel), undefined);
+    assert.equal(f.live.watch(left, after, panel), null);
+    f.snapshot(left, "snapshot", "fresh");
+    late({
+      type: "snapshot",
+      sessionId: left,
+      page: { sessionId: left, epoch: "one", items: [row("late")] },
+    });
+    assert.deepEqual(f.live.watch(left, after, panel).items, [row("fresh")]);
+    assert.equal(f.live.watch(left, before, panel), undefined);
+  });
+}

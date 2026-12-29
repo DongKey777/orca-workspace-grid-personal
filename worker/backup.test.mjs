@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import {
   mkdtemp,
   mkdir,
+  open,
   realpath,
   readdir,
   readFile,
@@ -32,6 +33,48 @@ const write = (revision, text, extras = {}) => ({
 });
 const body = (r) =>
   r.content === undefined ? undefined : Buffer.from(r.content, "base64").toString();
+
+async function onSync(t, dir, run, times = 1) {
+  const file = await open(join(dir, "probe"), "wx");
+  const prototype = Object.getPrototypeOf(file);
+  await file.close();
+  const sync = prototype.sync;
+  t.mock.method(
+    prototype,
+    "sync",
+    async function () {
+      await run();
+      return sync.call(this);
+    },
+    { times },
+  );
+}
+
+async function withPausedWrite(t, { dir, send }, test) {
+  const { revision } = await send(read);
+  const start = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const controller = new AbortController();
+  await onSync(t, dir, () => {
+    start.resolve();
+    return resume.promise;
+  });
+  const save = send(write(revision, "first"), { ...context, signal: controller.signal });
+  let timedOut = false;
+  const watchdog = setTimeout(() => {
+    timedOut = true;
+    resume.resolve();
+  }, 2000);
+  try {
+    assert(await Promise.race([start.promise.then(() => true), save.then(() => false)]));
+    await test({ revision, save, controller, resume: resume.resolve });
+  } finally {
+    clearTimeout(watchdog);
+    resume.resolve();
+    await save.catch(() => {});
+  }
+  assert(!timedOut, "a pending sync blocked an unrelated request");
+}
 
 async function fixture(fn, protectedByOS = true) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "grid-recovery-")));
@@ -251,4 +294,182 @@ test("a one-byte edit can cross a Korean code point but cannot corrupt UTF-8 or 
     await send(delta);
     assert.equal(body(await send(read)), "핝글");
     await assert.rejects(send(delta), { code: "conflict" });
+  }));
+
+test("a blocked file sync preserves local order while chat saves and lists continue", (t) =>
+  fixture(async (f) => {
+    const { send } = f;
+    await withPausedWrite(t, f, async ({ revision, save, resume }) => {
+      let sameDone = false;
+      const same = send(read).then((r) => {
+        sameDone = true;
+        return r;
+      });
+      const chat = { ...read, kind: "chat" };
+      const other = await send(chat);
+      const stored = await send(write(other.revision, "second", { kind: "chat" }));
+      assert.deepEqual((await send({ kind: "file", action: "list" })).identities, []);
+      assert.deepEqual((await send({ kind: "chat", action: "list" })).identities, [
+        location.identity,
+      ]);
+      assert.equal(body(await send(chat)), "second");
+      await send({ ...clear(stored.revision), kind: "chat" });
+      assert.equal(body(await send(chat)), undefined);
+      assert.equal(sameDone, false);
+      resume();
+      assert.equal((await same).revision, (await save).revision);
+      await assert.rejects(send(write(revision, "stale")), { code: "conflict" });
+      assert.equal(body(await send(read)), "first");
+    });
+  }));
+
+test("queued cancellation is immediate and cancelled writes do not replace a draft", (t) =>
+  fixture(async (f) => {
+    const { send, folder } = f;
+    await withPausedWrite(t, f, async ({ revision, save, controller, resume }) => {
+      const next = new AbortController();
+      const wait = send(write(revision, "second"), { ...context, signal: next.signal });
+      next.abort();
+      await assert.rejects(wait, { code: "cancelled" });
+      controller.abort();
+      resume();
+      await assert.rejects(save, { code: "cancelled" });
+      assert.deepEqual(await readdir(folder), []);
+      assert.equal((await send(read)).revision, revision);
+    });
+  }));
+
+test("a failed sync retains the previous bytes and releases both the file and catalog", (t) =>
+  fixture(async ({ send, dir, folder }) => {
+    const { revision } = await send(write((await send(read)).revision, "old"));
+    await onSync(t, dir, () => {
+      throw Object.assign(Error("full"), { code: "ENOSPC" });
+    });
+    await assert.rejects(send(write(revision, "not stored")), { code: "unavailable" });
+    assert.equal((await readdir(folder)).length, 1);
+    const restored = await send(read);
+    assert.equal(restored.revision, revision);
+    assert.equal(body(restored), "old");
+    await send(write(revision, "new"));
+    assert.equal(body(await send(read)), "new");
+  }));
+
+test("full chunk staging still accepts a complete write without disturbing any partial save", () =>
+  fixture(async ({ send }) => {
+    const list = [];
+    for (let i = 0; i < 16; i++) {
+      const identity = "scope-" + i;
+      const draft = await send({ ...read, identity });
+      const first = write(draft.revision, "a", { identity, size: 2 });
+      assert.deepEqual(await send(first), { received: 1 });
+      list.push(first);
+    }
+    const { revision } = await send(read);
+    await assert.rejects(send(write(revision, "a", { size: 2 })), { code: "rate_limited" });
+    await assert.rejects(send(write(revision, "a", { nonce: list[0].nonce })), {
+      code: "conflict",
+    });
+    await send(write(revision, "짧은 초안"));
+    assert.equal(body(await send(read)), "짧은 초안");
+    for (const first of list) {
+      const last = { ...first, offset: 1, content: Buffer.from("b").toString("base64") };
+      assert.equal((await send(last)).received, 2);
+      assert.equal(body(await send({ ...read, identity: first.identity })), "ab");
+    }
+  }, false));
+
+for (const persistent of [true, false]) {
+  test(`concurrent file and chat creations share the last slot (persistent=${persistent})`, () =>
+    fixture(async ({ send, folder }) => {
+      const save = async (identity, kind = "file") => {
+        const draft = await send({ ...read, identity, kind });
+        return send(write(draft.revision, "value", { identity, kind }));
+      };
+      await Promise.all(Array.from({ length: 63 }, (_, i) => save("record-" + i)));
+      const both = await Promise.allSettled([save("last"), save("last", "chat")]);
+      assert.equal(both.filter((r) => r.status === "fulfilled").length, 1);
+      assert.equal(both.find((r) => r.status === "rejected").reason.code, "too_large");
+      if (persistent) assert.equal((await readdir(folder)).length, 64);
+      const file = { ...read, identity: "record-0" };
+      const first = await send(file);
+      const updated = await send(write(first.revision, "changed", { identity: file.identity }));
+      await send({ ...clear(updated.revision), identity: file.identity });
+      await save("released", "chat");
+      const lists = await Promise.all(["chat", "file"].map((kind) => send({ kind, action: "list" })));
+      assert.equal(lists.flatMap((list) => list.identities).length, 64);
+    }, persistent));
+}
+
+test("eight blocked saves leave room for reads without reordering a queued save", (t) =>
+  fixture(async ({ dir, send, secure, worker }) => {
+    const writes = t.mock.method(secure, "set");
+    const items = Array.from({ length: 9 }, (_, i) => ({ ...read, identity: "slot-" + i }));
+    const [, ...empty] = await Promise.all([send.imageKey(), ...items.map((item) => send(item))]);
+    assert.equal(writes.mock.callCount(), 1);
+    assert(empty.every((v) => v.persistent));
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    let count = 0;
+    await onSync(t, dir, () => {
+      if (++count === 8) started.resolve();
+      return resume.promise;
+    }, 8);
+    let timedOut = false;
+    const watchdog = setTimeout(() => {
+      timedOut = true;
+      resume.resolve();
+    }, 5000);
+    const save = (i) => send(write(empty[i].revision, String(i), { identity: items[i].identity }));
+    const jobs = Array.from({ length: 8 }, (_, i) => save(i));
+    try {
+      await Promise.race([started.promise, Promise.all(jobs)]);
+      const ninth = save(8);
+      jobs.push(ninth);
+      let observed;
+      const readNinth = send(items[8]).then((v) => (observed = body(v)));
+      jobs.push(readNinth);
+      assert.equal(body(await send({ ...read, kind: "chat" })), undefined);
+      assert.equal(observed, undefined);
+      assert.equal(count, 8);
+      assert(!timedOut, "unrelated read waited for the paused syncs");
+      resume.resolve();
+      await Promise.all(jobs);
+      assert.equal(observed, "8");
+      const reopened = worker();
+      const restored = await Promise.all(items.map((item) => reopened(item)));
+      assert.deepEqual(restored.map(body), items.map((_, i) => String(i)));
+    } finally {
+      clearTimeout(watchdog);
+      resume.resolve();
+      await Promise.allSettled(jobs);
+    }
+  }));
+
+test("cancelled waits return capacity before the blocked writer finishes", (t) =>
+  fixture(async (f) => {
+    const { send } = f;
+    await withPausedWrite(t, f, async ({ resume, save }) => {
+      const cancel = new AbortController();
+      const queued = send(read, { ...context, signal: cancel.signal });
+      const others = Array.from({ length: 126 }, () => send(read));
+      await assert.rejects(send(read), { code: "rate_limited" });
+      cancel.abort();
+      await assert.rejects(queued, { code: "cancelled" });
+      assert.equal(body(await send({ ...read, identity: "available" })), undefined);
+      resume();
+      const { revision } = await save;
+      const replies = await Promise.all(others);
+      assert(replies.every((r) => r.revision === revision));
+    });
+  }));
+
+test("clearing an empty draft invalidates a partially uploaded first write", () =>
+  fixture(async ({ send }) => {
+    const { revision } = await send(read);
+    const first = write(revision, "x", { size: 2 });
+    assert.deepEqual(await send(first), { received: 1 });
+    const cleared = await send(clear(revision));
+    assert.notEqual(cleared.revision, revision);
+    await assert.rejects(send({ ...first, offset: 1 }), { code: "conflict" });
+    assert.deepEqual(await send(read), cleared);
   }));

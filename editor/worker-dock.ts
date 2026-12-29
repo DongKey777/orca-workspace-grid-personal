@@ -257,7 +257,10 @@ export function createWorkerDock(stream: HTMLElement) {
     if (scope !== nextScope || empty) close();
     scope = nextScope;
     workers = [...next].sort(compareWorkers);
-    if (node.hidden !== empty) node.hidden = empty;
+    if (node.hidden !== empty) {
+      node.hidden = empty;
+      node.parentElement?.classList.toggle("with-workers", !empty);
+    }
     if (empty) {
       title.textContent = "";
       pill.removeAttribute("aria-label");
@@ -324,6 +327,6 @@ export const workerDockCss = `
 .worker-dock .worker-state{grid-row:2;grid-column:2/-1}
 .worker-dock .worker-clock{grid-row:1;grid-column:3;font-variant-numeric:tabular-nums}
 .worker-dock .worker-row[data-state=failed] .worker-state,.worker-dock .worker-row[data-state=stopped] .worker-state{color:var(--danger)}
-.body:has(>.worker-dock:not([hidden]))>.latest{bottom:36px}
-.body:has(>.worker-dock:not([hidden]))>.transcript{padding-bottom:calc(var(--step)*8 + 26px)}
+.body.with-workers>.latest{bottom:36px}
+.body.with-workers>.transcript{padding-bottom:calc(var(--step)*8 + 26px)}
 `;

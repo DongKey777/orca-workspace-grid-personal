@@ -1,3 +1,4 @@
+import { withCurrentTarget } from "./session-scope.mjs";
 import { createHash } from "node:crypto";
 import { fingerprint } from "./queue-model.mjs";
 
@@ -237,10 +238,12 @@ function current(target, page, skipped) {
   const stamps = contributions.map(({ item, callId }) => [item.itemId, item.revision, callId]);
   // Fencing invalidates a stale write, but a reconnect cannot authorize a second delivery.
   const occurrence = hash([scope, kind, stamps, rows ?? questions]);
-  const key = hash([occurrence, page.fence]);
+  const key = hash([occurrence, page.fence, target.ownerToken]);
+  // Keep the write key's input private while the same form survives a new fence.
+  const draftKey = hash(["question-draft-v1", occurrence]);
   return {
     occurrence,
-    card: { key, kind, questions, ...(answerPending ? { pending: true } : {}) },
+    card: { key, draftKey, kind, questions, ...(answerPending ? { pending: true } : {}) },
     rows,
     item: contributions.at(-1).item,
   };
@@ -431,10 +434,13 @@ export function createQuestions(call, targetFor, tail, storage, resolveUploads) 
     else grants.delete(owner);
   }
   async function dispatch(input, signal, caller) {
-    const { id, key, action, nonce } = input;
-    const target = await targetFor(id, signal, true);
+    const target = await targetFor(input.id, signal, true);
     if (!target || !call) refuse("not_permitted");
     const page = await tail(call, target, 200, signal);
+    return withCurrentTarget(target, signal, () => submit(input, signal, caller, target, page));
+  }
+  async function submit(input, signal, caller, target, page) {
+    const { id, key, action, nonce } = input;
     const prompt = current(target, page, skipped);
     if (
       !prompt ||

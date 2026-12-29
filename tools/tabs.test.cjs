@@ -313,8 +313,7 @@ async function run() {
     await shows("One Two* Three", "Four*");
     console.log("PASS a tab, its pane and a smaller layout come off the Grid and back");
 
-    await press("Digit1");
-    await pane(0).locator(".split").click();
+    await press("Digit1", "KeyS");
     await pick("Five");
     await typing("Five");
     await press("Shift+KeyS");
@@ -484,7 +483,7 @@ async function run() {
     };
     const zoomed = () => page.locator(".pane.zoomed").count();
     await mount(["One Two* Three Four Five Six", "Seven*", "Eight*", "Nine*"]);
-    assert.equal(await more.textContent(), "+2");
+    assert.equal(await more.textContent(), "+1");
     assert.equal(await doubleClick(tab("Four").locator(".tab-go")), id("Four"));
     await shows("One Two Three Four* Five Six", "Seven*", "Eight*", "Nine*");
     assert.equal(await page.locator(".picker").count(), 0);
@@ -501,7 +500,6 @@ async function run() {
     assert.equal(await zoomed(), 0);
     await doubleClick(pane(3).locator(".close"));
     await shows("One Two* Three", "Seven*");
-    // The menu button of the last pane comes under the pointer.
     await doubleClick(pane(1).locator(".close"));
     await shows("One Two* Three");
     assert.equal(await page.locator(".layout-menu").count(), 0);
@@ -527,7 +525,8 @@ async function run() {
         const [room] = await shownTitle(i);
         assert.ok(room >= before[i], `${room} px for the title of pane ${i} at ${width} px`);
         for (const button of [".new-tab", ".find-trigger"]) assert.ok(await visible(i, button));
-        for (const button of [".split", ".maximize"]) assert.ok(!(await visible(i, button)));
+        assert.equal(await pane(i).locator(".split,.layout-trigger").count(), 0);
+        assert.ok(!(await visible(i, ".maximize")));
       }
     }
     await mount(["One* Two", "Three*"], {}, { One: "API 문서 초안", Two: long });
@@ -535,7 +534,8 @@ async function run() {
     await settles(async () => assert.equal((await pane(1).boundingBox()).width, 300));
     const [room, needed] = await shownTitle(0);
     assert.equal(room, needed, "the shown title is cut before the other one");
-    assert.ok((await visible(1, ".split")) && (await visible(1, ".maximize")));
+    assert.ok(await visible(1, ".maximize"));
+    assert.ok(await page.locator(".grid-toolbar .add-column").isVisible());
     console.log("PASS the shown title gets its room before other titles and buttons");
 
     await mount(["One* Two", "Three* Four"]);
@@ -579,6 +579,9 @@ async function run() {
     await typing("Two");
     await go("Three");
     await page.setViewportSize({ width: 440, height: 700 });
+    await settles(async () => assert.equal(await more.textContent(), "+1"));
+    assert.equal(await sign(), "finished");
+    await page.setViewportSize({ width: 380, height: 700 });
     await settles(async () => assert.equal(await more.textContent(), "+2"));
     assert.equal(await sign(), "finished");
     await page.setViewportSize(wide);

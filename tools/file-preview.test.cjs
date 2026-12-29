@@ -11,6 +11,7 @@ async function run() {
       resolveDir: join(__dirname, "../editor"),
       contents: `
         import {pdfViewer,renderSideFile,sidePreviewCss} from "./side-file";
+        import {createFilePane} from "./file-pane";
         import {markdown} from "./markdown";
         import {imageStrip,setImageLoader} from "./images";
         import {createAttachments,attachmentsCss} from "./attachments";
@@ -19,10 +20,11 @@ async function run() {
         const control=createAttachments(input,compose,()=>{});
         compose.append(control.node,control.button);
         document.querySelector("style").append(attachmentsCss,sidePreviewCss);
-        window.test={pdfViewer,control,renderSideFile,markdown,imageStrip,setImageLoader};
+        window.test={pdfViewer,control,renderSideFile,markdown,imageStrip,setImageLoader,createFilePane};
       `,
     },
     bundle: true,
+    external: ["./monaco-local.mjs"],
     write: false,
     format: "esm",
     platform: "browser",
@@ -216,6 +218,217 @@ async function run() {
       delete window.orca;
     });
     console.log("PASS duplicate inline images share one read per document and keep each label");
+    const reads = await page.evaluate(async () => {
+      const frame = document.createElement("div");
+      document.body.append(frame);
+      const calls = [];
+      const cancelled = [];
+      const file = (name, version = 1) => ({
+        kind: "text", relative: name, path: "/project/" + name,
+        revision: String(version), text: "# " + name + " " + version,
+      });
+      const before = Date.now;
+      let now = before();
+      Date.now = () => now;
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+      let read = async (name) => file(name);
+      let backup = async () => ({ revision: "empty", persistent: true });
+      window.orca = {
+        storage: { get: async () => null },
+        plugin: {
+          request(method, args, options) {
+            if (method === "grid.backup")
+              return args.action === "list" ? { identities: [] } : backup();
+            if (method !== "grid.openFile") throw Error(method);
+            calls.push([args.href, args.scope]);
+            options?.signal?.addEventListener("abort", () => cancelled.push(args.href));
+            return read(args.href, args.scope);
+          },
+        },
+      };
+      const pane = test.createFilePane(frame, () => {}, () => true, () => {});
+      const open = (href, scope = "first") =>
+        pane.open({ id: "session", scope, href }, undefined, { previewMarkdown: true });
+      try {
+        await pane.restore("board");
+        await open("a.md");
+        const old = Promise.withResolvers(), latest = Promise.withResolvers();
+        read = (name) => (name === "a.md" ? old : latest).promise;
+        now += 3000;
+        window.dispatchEvent(new Event("focus"));
+        await tick();
+        const next = open("b.md");
+        old.resolve(file("a.md", 2));
+        await tick();
+        latest.resolve(file("b.md"));
+        await next;
+        const active = frame.querySelector(".file-tab.active").textContent;
+        const pending = Promise.withResolvers();
+        read = () => pending.promise;
+        const clicks = Array.from({ length: 6 }, () => open("same.md"));
+        await tick();
+        pending.resolve(file("same.md"));
+        await Promise.all(clicks);
+        const other = Promise.withResolvers();
+        read = () => other.promise;
+        const first = open("shared.md");
+        await tick();
+        const second = open("shared.md", "second");
+        other.resolve(file("shared.md"));
+        await Promise.all([first, second]);
+        const started = Promise.withResolvers(), gate = Promise.withResolvers();
+        read = async (name) => file(name);
+        backup = () => {
+          started.resolve();
+          return gate.promise;
+        };
+        const opening = open("slow.md");
+        await started.promise;
+        const input = document.querySelector(".compose textarea");
+        input.focus();
+        gate.resolve({ revision: "empty", persistent: true });
+        await opening;
+        return { active, calls, cancelled, focusKept: document.activeElement === input };
+      } finally {
+        Date.now = before;
+        pane.dispose();
+        frame.remove();
+        delete window.orca;
+      }
+    });
+    assert.deepEqual(reads, {
+      active: "b.md",
+      calls: [
+        ["a.md", "first"], ["a.md", "first"], ["b.md", "first"],
+        ["same.md", "first"], ["shared.md", "first"], ["shared.md", "second"],
+        ["slow.md", "first"],
+      ],
+      cancelled: ["a.md", "shared.md"],
+      focusKept: true,
+    });
+    console.log("PASS latest file wins, duplicate reads coalesce within a scope, draft focus survives recovery");
+    // No Monaco module in this fixture. Exercise the plain editor's save and
+    // stale read paths with the same trusted keyboard shortcut as the full UI.
+    await page.evaluate(async () => {
+      const frame = document.createElement("div");
+      document.body.append(frame);
+      const source = { id: "one", scope: "scope", href: "draft.txt" };
+      const disk = {
+        kind: "text", text: "before", revision: "rev1",
+        relative: source.href, path: "/project/draft.txt",
+      };
+      const old = Promise.withResolvers();
+      let hold = false;
+      window.orca = {
+        storage: { get: async () => null },
+        plugin: {
+          request(method, input) {
+            if (method === "grid.openFile") {
+              const captured = { ...disk };
+              return hold ? old.promise.then(() => captured) : Promise.resolve(captured);
+            }
+            if (method !== "grid.saveFile" || input.revision !== "rev1") throw Error(method);
+            disk.text = atob(input.content);
+            disk.revision = "rev2";
+            return Promise.resolve({ received: disk.text.length, revision: disk.revision });
+          },
+        },
+      };
+      const pane = test.createFilePane(frame, () => {}, () => true, () => {});
+      await pane.open(source);
+      hold = true;
+      window.delayedFile = {
+        begin() { this.result = pane.open(source); },
+        finish() { old.resolve(); return this.result; },
+        disk,
+        close() { pane.dispose(); frame.remove(); delete window.orca; },
+      };
+    });
+    const plain = page.locator(".file-pane .file-plain");
+    await plain.fill("saved");
+    await page.evaluate(() => delayedFile.begin());
+    await plain.press("Control+s");
+    await page.waitForFunction(() => delayedFile.disk.text === "saved");
+    await page.evaluate(() => delayedFile.finish());
+    assert.equal(await plain.inputValue(), "saved");
+    await page.evaluate(() => delayedFile.close());
+    console.log("PASS a late open cannot revert a newer completed save");
+    await page.evaluate(async () => {
+      const frame = document.createElement("div");
+      document.body.append(frame);
+      const content = document.createElement("canvas").toDataURL().split(",")[1];
+      const text = ["one", "two", "three", "four"]
+        .map((label) => "![" + label + "](chart.png)")
+        .join("\n\n");
+      const blocked = Promise.withResolvers();
+      const slow = Promise.withResolvers();
+      const stale = Promise.withResolvers();
+      const requests = [];
+      let diskReads = 0;
+      window.orca = {
+        storage: { get: async () => null },
+        plugin: {
+          async request(method, { href, scope }, options) {
+            if (method !== "grid.openFile") throw Error(method);
+            if (href !== "chart.png") {
+              diskReads++;
+              return { kind: "text", path: "/" + href, relative: href, text, revision: "r" };
+            }
+            requests.push({ scope, signal: options?.signal });
+            if (scope === "ready") await slow.promise;
+            if (scope === "stale") await stale.promise;
+            if (scope === "blocked") await blocked.promise;
+            return { kind: "image", mime: "image/png", content };
+          },
+        },
+      };
+      const pane = test.createFilePane(frame, () => {}, () => true, () => {});
+      await pane.open({ id: "one", href: "one.md", scope: "ready" });
+      window.richFile = {
+        requests,
+        async check() {
+          const before = Date.now;
+          try {
+            Date.now = () => before() + 3000;
+            window.dispatchEvent(new Event("focus"));
+            await new Promise((done) => setTimeout(done, 0));
+          } finally {
+            Date.now = before;
+          }
+          slow.resolve();
+          return diskReads;
+        },
+        startOld: () =>
+          pane.open({ id: "old", href: "old.md", scope: "stale", fromMessage: "earlier" }),
+        async replaceGrant() {
+          await pane.open({ id: "old", href: "old.md", scope: "stale", fromMessage: "other" });
+          stale.resolve();
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          return frame.querySelectorAll(".rich-picture").length;
+        },
+        next: () => pane.open({ id: "two", href: "two.md", scope: "blocked" }),
+        stop() {
+          pane.dispose();
+          frame.remove();
+          blocked.reject({ code: "unavailable" });
+          delete window.orca;
+          return { scopes: requests.map((x) => x.scope), aborted: requests.at(-1).signal?.aborted };
+        },
+      };
+    });
+    await page.waitForFunction(() => richFile.requests.length > 0);
+    assert.equal(await page.evaluate(() => richFile.check()), 2);
+    await page.waitForFunction(() => document.querySelectorAll(".rich-picture").length === 4);
+    await page.evaluate(() => richFile.startOld());
+    await page.waitForFunction(() => richFile.requests.at(-1)?.scope === "stale");
+    assert.equal(await page.evaluate(() => richFile.replaceGrant()), 0);
+    await page.evaluate(() => richFile.next());
+    await page.waitForFunction(() => richFile.requests.at(-1)?.scope === "blocked");
+    assert.deepEqual(await page.evaluate(() => richFile.stop()), {
+      scopes: ["ready", "stale", "blocked"],
+      aborted: true,
+    });
+    console.log("PASS rich images survive rechecks but reject replaced grants and stop on disposal");
     await page.evaluate(() => {
       window.reads = [];
       const image = document.createElement("canvas").toDataURL();

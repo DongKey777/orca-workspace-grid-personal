@@ -26,6 +26,7 @@ import { createFileSaves } from "./file-save.mjs";
 import { openChatFile, resolveChatFile } from "./file-open.mjs";
 import { createFileMedia } from "./file-media.mjs";
 import { createVisuals } from "./visuals.mjs";
+import { actionKey, withCurrentTarget } from "./session-scope.mjs";
 import { createHash, randomUUID } from "node:crypto";
 
 const SESSION = /^[A-Za-z0-9_-]{8,128}$/;
@@ -69,21 +70,30 @@ function pool(run) {
       const job = queue.shift();
       active++;
       Promise.resolve()
-        .then(() => {
+        .then(async () => {
           check(job.signal);
-          return run(job.args);
+          const inventory = job.beforeDispatch?.();
+          if (inventory) {
+            // The inventory may itself be queued. Yield this slot and recheck before dispatch.
+            inventory.then(() => {
+              queue.unshift(job);
+              pump();
+            }, job.reject);
+            return;
+          }
+          job.resolve(await run(job.args));
         })
-        .then(job.resolve, job.reject)
+        .catch(job.reject)
         .finally(() => {
           active--;
           pump();
         });
     }
   }
-  return (args, signal) =>
+  return (args, signal, beforeDispatch) =>
     new Promise((resolve, reject) => {
       if (queue.length >= 18) throw failure("rate_limited");
-      const job = { args, signal, resolve, reject };
+      const job = { args, signal, resolve, reject, beforeDispatch };
       if (args[0] === "send") queue.unshift(job);
       else queue.push(job);
       pump();
@@ -104,8 +114,8 @@ function projectLabel(row) {
   return locationLabel(project);
 }
 
-function createSidebarHandoff(storage) {
-  let saved = [];
+function sidebarStorage(storage) {
+  if (!storage) return;
   async function access(request) {
     if (!storage) return;
     let timer;
@@ -121,8 +131,16 @@ function createSidebarHandoff(storage) {
       clearTimeout(timer);
     }
   }
+  return {
+    get: (key) => access(() => storage.get(key)),
+    set: (key, value) => access(() => storage.set(key, value)),
+  };
+}
+
+function createSidebarHandoff(storage) {
+  let saved = [];
   async function read() {
-    const snapshot = await access(() => storage.get(SIDEBAR_KEY));
+    const snapshot = await storage?.get(SIDEBAR_KEY);
     if (!Array.isArray(snapshot) || snapshot.length > MAX_SIDEBAR_IDS) return;
     const positions = new Map();
     for (const key of snapshot) {
@@ -135,7 +153,7 @@ function createSidebarHandoff(storage) {
   async function write(snapshot) {
     if (saved.length === snapshot.length && saved.every((id, i) => snapshot[i] === id)) return;
     saved = snapshot;
-    await access(() => storage.set(SIDEBAR_KEY, snapshot));
+    await storage?.set(SIDEBAR_KEY, snapshot);
   }
   return { read, write };
 }
@@ -168,6 +186,29 @@ function sidebarOrder(allowed, bindings, previous) {
       snapshot.push(...order);
   }
   return { sidebar: positions, snapshot };
+}
+
+function fitInventory(rows) {
+  const bytes = Buffer.byteLength(JSON.stringify(rows));
+  if (bytes <= MAX_RESPONSE) return;
+
+  // All sessions and owner tokens must fit together. Only titles may shrink.
+  const titleBytes = (text) => Buffer.byteLength(JSON.stringify(text)) - 2;
+  const sizes = rows.sessions.map((row) => titleBytes(row.title));
+  const available = MAX_RESPONSE - bytes + sizes.reduce((sum, n) => sum + n, 0);
+  if (available < 0) throw failure("too_large");
+  const limit = Math.floor(available / sizes.length);
+  for (const [i, row] of rows.sessions.entries()) {
+    if (sizes[i] <= limit) continue;
+    const chars = Array.from(row.title);
+    let low = 0, high = chars.length;
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (titleBytes(chars.slice(0, mid).join("") + "…") <= limit) low = mid;
+      else high = mid;
+    }
+    row.title = limit >= 3 ? chars.slice(0, low).join("") + "…" : "";
+  }
 }
 
 function inventory(data, bindings, previous) {
@@ -203,14 +244,14 @@ function inventory(data, bindings, previous) {
     const digest = complete ? identity(data.runtimeId, key) : undefined;
     bindings.delete(id);
     bindings.set(id, {
-      route: [host, a.worktreeId, a.agent],
+      route: [host, a.worktreeId, a.agent, a.paneKey],
       group,
       key: digest ?? key,
       digest,
     });
     allowed.set(id, {
       id,
-      title: label(a.title),
+      title: label(a.title).replace(/[\uD800-\uDBFF]$/, ""),
       agent: label(a.agent, 80),
       workspace,
       ...(project ? { project } : {}),
@@ -233,7 +274,6 @@ function inventory(data, bindings, previous) {
   for (const s of sessions)
     if (groups.get(labelKey(s)).size > 1)
       s.disambiguator = (s.workspaceId || s.projectId || s.id).slice(0, 6);
-  if (Buffer.byteLength(JSON.stringify(sessions)) > MAX_RESPONSE) throw failure("too_large");
   const partial = !!(data.truncated || data.hostScope?.omittedHostIds?.length);
   return { rows: { sessions, ...(partial ? { partial } : {}) }, sidebar, snapshot };
 }
@@ -290,7 +330,7 @@ function project(entry) {
   return body;
 }
 
-function history(id, result, limit) {
+function history(id, result, limit, ownerToken) {
   if (result?.kind !== "chat" || result.orcaSessionId !== id) throw failure("conflict");
   if (!Array.isArray(result.entries)) throw failure("action_failed");
   const entries = [];
@@ -336,6 +376,7 @@ function history(id, result, limit) {
   }
   const page = {
     id,
+    ...(ownerToken ? { ownerToken } : {}),
     ...(result.scope ? { scope: result.scope } : {}),
     ...(result.scope && result.draftKey ? { draftKey: result.draftKey } : {}),
     ...(result.state ? { state: label(result.state, 32) } : {}),
@@ -357,6 +398,8 @@ function history(id, result, limit) {
   const clipped = result.entries.length > entries.length;
   const edge = result.epoch && {
     epoch: result.epoch,
+    fence: result.fence,
+    available,
     sessionId: undefined,
     hasOlder: !!result.limited || clipped,
     items: [{ sequence: clipped ? entries[0]?.sequence : result.firstSequence }],
@@ -373,14 +416,17 @@ export function createGrid(
   storage,
   openWorkspace,
   imageStore,
+  creationTargets,
 ) {
   const call = pool(run);
   const reads = new Map();
   const sends = new Map();
   const pending = new Set();
   const receipts = new Map();
+  const cliGrants = new Map();
   const waiting = new Set();
-  const handoff = createSidebarHandoff(storage);
+  const store = sidebarStorage(storage);
+  const handoff = createSidebarHandoff(store);
   let cached, listing;
   let generation = 0;
   function list(input = {}, signal) {
@@ -404,7 +450,8 @@ export function createGrid(
           // /clear can replace a conversation without replacing its visible tab.
           // Keep a generation only while the same chat stays continuously present.
           const owners = new Map();
-          for (const { id } of rows.sessions) {
+          for (const row of rows.sessions) {
+            const { id } = row;
             const target = targets.get(id);
             const key = JSON.stringify([
               data.runtimeId,
@@ -412,15 +459,35 @@ export function createGrid(
               ...bindings.get(id).route,
             ]);
             const previous = cached?.owners.get(id);
-            owners.set(id, previous?.key === key ? previous : { key, generation: ++generation });
-            if (target) target.generation = owners.get(id).generation;
+            const owner = previous?.key === key
+              ? previous
+              : { key, generation: ++generation, token: randomUUID() };
+            owners.set(id, owner);
+            row.ownerToken = owner.token;
+            if (target) {
+              target.generation = owner.generation;
+              target.ownerToken = owner.token;
+              Object.defineProperty(target, "whenCurrent", {
+                async value(signal, dispatch) {
+                  if (!validInventory()) await list({ fresh: true }, signal);
+                  while (listing) await listing;
+                  check(signal);
+                  checkOwner(id, owner);
+                  if (!validInventory()) throw failure("conflict");
+                  return dispatch();
+                },
+              });
+            }
           }
-          cached = { rows, targets, runtimeId: data.runtimeId, at: Date.now(), owners, sidebar };
-          live?.reconcile(data.runtimeId, cached.targets);
+          fitInventory(rows);
+          const at = Date.now();
+          cached = { rows, targets, runtimeId: data.runtimeId, at, verifiedAt: at, owners, sidebar };
+          live?.reconcile(data.runtimeId, cached.targets, inventoryCurrent);
           await handoff.write(snapshot);
           return rows;
         })
         .catch((error) => {
+          if (cached) cached.at = cached.verifiedAt = -Infinity;
           live?.offline?.();
           throw error;
         })
@@ -431,10 +498,20 @@ export function createGrid(
     return listing;
   }
 
+  function validInventory() {
+    const age = Date.now() - cached.verifiedAt;
+    return age >= 0 && age < READ_CHECK_TTL_MS;
+  }
+
+  function inventoryCurrent() {
+    const age = Date.now() - cached.at;
+    return !listing && age >= 0 && age < READ_CHECK_TTL_MS;
+  }
+
   async function requireChat(id, signal, fresh) {
     check(signal);
     // Repeated reads of a known chat need no full listing between the editor's inventory polls.
-    if (!fresh && !listing && cached?.owners.has(id) && Date.now() - cached.at < READ_CHECK_TTL_MS)
+    if (!fresh && cached?.owners.has(id) && inventoryCurrent())
       return;
     const { sessions } = await list({ fresh }, signal);
     check(signal);
@@ -446,9 +523,27 @@ export function createGrid(
     return cached?.targets.get(id);
   };
   const find = createFind(native, targetFor);
-  const sessionAction = createSessionActions(native, targetFor);
+  const sessionAction = createSessionActions(native, targetFor, store, creationTargets);
   const options = createOptions(native, targetFor);
-  const { picker, validateSelection } = createPicker(native, targetFor);
+  const { picker, validateSelection, creationAgents } = createPicker(native, targetFor);
+  async function createChat(target, agent, signal, beforeCreate) {
+    if (!agent || !(await creationAgents(target, signal, agent)).length)
+      throw failure("not_permitted");
+    check(signal);
+    if (beforeCreate) {
+      try {
+        await beforeCreate();
+      } catch {
+        throw failure("conflict");
+      }
+      check(signal);
+    }
+    try {
+      return await sessionAction.createChat(target, agent, signal);
+    } finally {
+      if (cached) cached.at = -Infinity;
+    }
+  }
   const catalog = createCatalog(native, targetFor, validateSelection);
   const details = createHistoryDetails(native, targetFor);
   const visuals = createVisuals(native, targetFor);
@@ -518,9 +613,7 @@ export function createGrid(
     if (
       !history?.ok ||
       page?.sessionId !== t.sessionId ||
-      createHash("sha256")
-        .update(JSON.stringify([t.runtimeId, t.sessionId, page.epoch, page.fence]))
-        .digest("hex") !== input.key
+      actionKey(t, page) !== input.key
     )
       throw failure("conflict");
     if (gridWorkspace && openWorkspace && cli) {
@@ -536,7 +629,7 @@ export function createGrid(
       const active = await gridWorkspace();
       check(signal);
       if (active !== target && active !== wid) {
-        await openWorkspace(target);
+        await withCurrentTarget(t, signal, () => openWorkspace(target));
         let matched = false;
         for (const ms of [0, 75, 160, 300, 500]) {
           if (ms) await waitForHost(ms);
@@ -551,11 +644,13 @@ export function createGrid(
         if (!matched) throw failure("conflict");
       }
     }
-    const r = await native(
-      t.runtimeId,
-      "session.tabs.activate",
-      { worktree: "id:" + t.worktreeId, tabId: "agent-session:" + t.sessionId },
-      signal,
+    const r = await withCurrentTarget(t, signal, () =>
+      native(
+        t.runtimeId,
+        "session.tabs.activate",
+        { worktree: "id:" + t.worktreeId, tabId: "agent-session:" + t.sessionId },
+        signal,
+      ),
     );
     if (
       !r?.tabs?.some(
@@ -623,7 +718,8 @@ export function createGrid(
       !target ||
       target.runtimeId !== shown.runtimeId ||
       target.sessionId !== shown.sessionId ||
-      target.worktreeId !== shown.worktreeId
+      target.worktreeId !== shown.worktreeId ||
+      target.ownerToken !== shown.ownerToken
     )
       return;
     return target.worktreeId;
@@ -649,6 +745,14 @@ export function createGrid(
     if (earlier)
       return { id: data.id, entries: data.entries, scope: data.scope, ...(older ? { older } : {}) };
     questions.grant(caller, data);
+    if (caller) {
+      const slot = JSON.stringify([caller, data.id]);
+      cliGrants.delete(slot);
+      if (!data.scope && !data.queue) {
+        cliGrants.set(slot, data.ownerToken);
+        if (cliGrants.size > 512) cliGrants.delete(cliGrants.keys().next().value);
+      }
+    }
     if (older) {
       const owner = cached.owners.get(data.id);
       data.historyKey = owner.historyKey ??= randomUUID();
@@ -665,11 +769,15 @@ export function createGrid(
   }
   // Wait for an inventory refresh already in flight before granting access to
   // history, attachments or prompts. Never deliver a result from a retired tab.
-  async function deliverCurrent(owner, signal, data, ...args) {
+  async function deliverCurrent(owner, signal, data, target, caller, request) {
     while (listing) await listing;
     check(signal);
     checkOwner(data.id, owner);
-    return deliver(data, ...args);
+    if (
+      request.ticket &&
+      (!request.ticket.current(request.frame, data.edge, data.live) || request.superseded?.())
+    ) throw failure("conflict");
+    return deliver(data, target, caller, request);
   }
   async function older(input, signal, caller) {
     const { page, target, window } = await pages.read(input, signal, caller);
@@ -699,6 +807,8 @@ export function createGrid(
       throw failure("invalid_params");
     }
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw failure("invalid_params");
+    check(signal);
+    const ticket = live?.beginRead?.(id, caller);
     await requireChat(id, signal, false);
     const owner = cached?.owners.get(id);
     if (!owner) throw failure("not_permitted");
@@ -711,13 +821,30 @@ export function createGrid(
         id,
         await nativeHistory(native, target, id, limit, images, livePage, previews, questions),
         limit,
+        owner.token,
       );
       const response = await deliverCurrent(owner, signal, data, target, caller, {
         ifVersion,
         retainHistory,
+        ticket,
+        frame,
+        superseded: livePage.superseded,
       });
       if (frame.liveRevision) {
-        live.confirm?.(id, caller, frame);
+        live.confirm?.(id, caller, frame, ticket, frame.fence === livePage.fence
+          ? {
+              entries: data.entries, room: data.edge?.available,
+              current: livePage.fenceCurrent, renew: livePage.renewFence,
+              // Structural deltas never extend a browsing window or issue a
+              // new access token. A normal read still owns those operations.
+              view:
+                limit === 100 && !retainHistory && data.state === "working" &&
+                data.activeTurn && !data.workers && !data.question &&
+                !data.promptSuggestion && data.queue?.cards.length === 0 && !data.queue.pause
+                  ? { ownerToken: owner.token, scope: data.scope, activeTurn: data.activeTurn }
+                  : undefined,
+            }
+          : undefined);
         response.liveRevision = frame.liveRevision;
       }
       return response;
@@ -735,18 +862,19 @@ export function createGrid(
             )
           : fallback()
       )
-        .then((data) => history(id, data, limit))
+        .then((data) => history(id, data, limit, owner.token))
         .finally(() => reads.delete(key));
       reads.set(key, result);
     }
     const data = await reads.get(key);
-    return deliverCurrent(owner, signal, data, target, caller, { ifVersion, retainHistory });
+    return deliverCurrent(owner, signal, data, target, caller, { ifVersion, retainHistory, ticket, frame });
   }
 
-  async function send(input, signal) {
-    validate(input, ["id", "text", "nonce"]);
-    const { id, text, nonce } = input;
+  async function send(input, signal, caller) {
+    validate(input, ["id", "text", "nonce", "ownerToken"]);
+    const { id, text, nonce, ownerToken } = input;
     if (
+      (ownerToken !== undefined && (typeof ownerToken !== "string" || !NONCE.test(ownerToken))) ||
       typeof nonce !== "string" ||
       !NONCE.test(nonce) ||
       typeof text !== "string" ||
@@ -757,7 +885,7 @@ export function createGrid(
     if (text.length > 16000) throw failure("too_large");
     check(signal);
     const digest = createHash("sha256")
-      .update(JSON.stringify([id, text]))
+      .update(JSON.stringify([caller, id, text, ownerToken]))
       .digest("hex");
     const old = sends.get(nonce);
     if (old) {
@@ -775,7 +903,20 @@ export function createGrid(
     // Remember uncertain results as well: after a timeout the host may have accepted it.
     sent.promise = requireChat(id, signal, true)
       .then(async () => {
-        const result = await call(["send", "orca_session_id:" + id, "--text=" + text], signal);
+        let refreshed = false;
+        const result = await call(["send", "orca_session_id:" + id, "--text=" + text], signal, () => {
+          if (listing) return listing;
+          if (!validInventory() && !refreshed) {
+            refreshed = true;
+            return list({ fresh: true }, signal);
+          }
+          if (
+            !ownerToken ||
+            !validInventory() ||
+            cached.owners.get(id)?.token !== ownerToken ||
+            cliGrants.get(JSON.stringify([caller, id])) !== ownerToken
+          ) throw failure("conflict");
+        });
         if (
           result?.status !== "accepted" ||
           result.receipt?.kind !== "chat" ||
@@ -852,6 +993,8 @@ export function createGrid(
     visual,
     find,
     sessionAction,
+    creationAgents,
+    createChat,
     stream,
     options,
     picker,

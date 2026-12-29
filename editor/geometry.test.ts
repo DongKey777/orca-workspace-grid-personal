@@ -1,6 +1,6 @@
 import { assert, test } from "orca/testing";
-import { geometry, minimum, neighbor } from "./geometry";
-import { columns, type Tile } from "./tiling";
+import { geometry, minimum, neighbor, pullColumn } from "./geometry";
+import { columns, readTile, type Tile } from "./tiling";
 
 const split: Tile = {
   axis: "x",
@@ -59,6 +59,67 @@ test("narrow viewports fit recursive minima without overwriting saved proportion
     { x: 380, y: 0, width: 190, height: 185 },
     { x: 190, y: 185, width: 380, height: 185 },
   ]);
+});
+
+test("pulling the outer edge takes the requested width from the right first", () => {
+  const row = columns(3, [300, 400, 500]);
+  for (const [distance, expected] of [
+    [60, [300, 400, 310, 190]],
+    [240, [300, 400, 260, 240]],
+    [370, [300, 340, 190, 370]],
+    [900, [190, 190, 190, 630]],
+  ] as const) {
+    const pulled = pullColumn(row, 1200, distance)!;
+    const { boxes } = geometry(pulled.tree, 1200, 700);
+    assert.deepEqual(
+      boxes.map((box) => Math.round(box.width)),
+      expected,
+    );
+    assert.equal(pulled.width, expected[3]);
+    assert.deepEqual(readTile(pulled.tree, 4), pulled.tree);
+  }
+  assert.deepEqual(row, columns(3, [300, 400, 500]));
+});
+
+test("an outer column spans all rows and respects the widest row in a stack", () => {
+  const pulled = pullColumn(split, 1200, 400)!;
+  assert.deepEqual(geometry(pulled.tree, 1200, 900).boxes, [
+    { x: 0, y: 0, width: 420, height: 900 },
+    { x: 420, y: 0, width: 190, height: 300 },
+    { x: 610, y: 0, width: 190, height: 300 },
+    { x: 420, y: 300, width: 380, height: 600 },
+    { x: 800, y: 0, width: pulled.width, height: 900 },
+  ]);
+  const stack: Tile = {
+    axis: "y",
+    parts: [
+      [1, 0],
+      [2, 1],
+    ],
+  };
+  for (const source of [0, stack]) {
+    const next = pullColumn(source, 800, 250)!;
+    assert.deepEqual(geometry(next.tree, 800, 900).boxes.at(-1), {
+      x: 550,
+      y: 0,
+      width: 250,
+      height: 900,
+    });
+  }
+});
+
+test("overflow preserves previous proportions and the eighth column is the last", () => {
+  const row = columns(3, [1, 2, 3]);
+  for (const width of [320, 650, 760]) {
+    const next = pullColumn(row, width, 300)!;
+    assert.equal(next.width, 190);
+    const widths = (w: number) => geometry(next.tree, w, 600).boxes.map((box) => box.width);
+    assert.deepEqual(widths(width), [190, 190, 190, 190]);
+    assert.deepEqual(widths(1600), [200, 400, 600, 400]);
+  }
+  const eight = pullColumn(columns(7), 1200, 280)!;
+  assert.deepEqual(readTile(eight.tree, 8), eight.tree);
+  assert.equal(pullColumn(eight.tree, 2400, 270), undefined);
 });
 
 test("a divider shrinks each neighbor to its minimum before moving on", () => {

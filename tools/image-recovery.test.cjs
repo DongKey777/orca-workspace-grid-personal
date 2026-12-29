@@ -143,10 +143,11 @@ async function run() {
         store,
       );
       const panel = { id: "grid", surface: "editor", contributionId: "workspace-grid" };
-      worker = (method, args) =>
-        method === "grid.imageCache"
-          ? retention.request(args, { panel })
-          : grid[method === "grid.read" ? "read" : "image"](args, undefined, panel.id);
+      worker = (method, args) => {
+        if (method === "grid.imageCache") return retention.request(args, { panel });
+        if (method === "grid.list") return grid.list(args);
+        return grid[method === "grid.read" ? "read" : "image"](args, undefined, panel.id);
+      };
     }
     await page.exposeFunction("previewService", async (method, args) => {
       try {
@@ -167,7 +168,7 @@ async function run() {
       await page.evaluate(() => {
         const original = orca.plugin.request;
         orca.plugin.request = async (m, args, options) => {
-          if (!["grid.read", "grid.image", "grid.imageCache"].includes(m))
+          if (!["grid.list", "grid.read", "grid.image", "grid.imageCache"].includes(m))
             return original(m, args, options);
           const response = await window.previewService(m, args);
           if (response.error) throw response.error;

@@ -260,7 +260,6 @@ export const tabStripCss = `
 .session-menu .tab-state{margin-left:auto;padding-left:12px;font-size:12px;color:var(--muted)}
 .extras{display:flex;justify-content:flex-end;gap:${GAP}px;flex:1;min-width:24px;container:extras/inline-size;pointer-events:none}
 .extras>*{pointer-events:auto}
-@container extras (max-width:75px){.split{display:none}}
 @container extras (max-width:49px){.maximize{display:none}}
 .many .extras{flex:none;min-width:0;container:none}
 @container pane (max-width:470px){.many .find-trigger{display:none}}
@@ -269,8 +268,6 @@ export const tabStripCss = `
 @container pane (max-width:310px){.extras{min-width:19px}.pane-head .find-trigger{width:19px}}
 @container pane (max-width:239px){
  .pane-head:not(.many) .choose{padding-inline:3px;gap:2px}
- .pane-head:not(.many):has(.grid-toggle:not([hidden])){gap:1px}
- .pane-head:not(.many):has(.grid-toggle:not([hidden])) .icon{width:19px}
  .many .choose{padding-inline:6px}
  .on>.tab-close{position:absolute;right:0;margin:0 4px;background:var(--tab);box-shadow:-4px 0 3px var(--tab)}
  .on:not(:hover)>.tab-close:not(:focus-visible){opacity:0;pointer-events:none}

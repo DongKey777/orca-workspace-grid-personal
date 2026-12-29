@@ -6,11 +6,80 @@ const { join } = require("node:path");
 const { build } = require("esbuild");
 const { chromium } = require("playwright");
 
+async function liveTitles(page) {
+  const updated = await page.evaluate(() => {
+    const { sessions, rail, render } = testRail;
+    const spaces = Array.from({ length: 24 }, (_, i) => ({
+      workspace: "Space " + i,
+      workspaceId: "space-" + i,
+      project: "App " + (i % 8),
+      projectId: "repo-" + (i % 8),
+      sidebarRank: i,
+    }));
+    testRail.worktrees = spaces;
+    sessions.splice(0, sessions.length);
+    for (let i = 0; i < 192; i++)
+      sessions.push({
+        ...spaces[Math.floor(i / 8)],
+        agent: "codex",
+        title: "Draft " + i,
+        id: "session-bulk-" + i,
+        state: "idle",
+        sidebarOrder: i % 8,
+        updatedAt: 4,
+      });
+    render();
+    const anchor = document.createElement("button");
+    document.body.append(anchor);
+    const target = { mode: "change", current: sessions[0].id, places: new Map() };
+    const picker = openPicker(
+      sessions.slice(), target, () => {}, anchor, false, () => {}, spaces, initialSettings, () => {},
+    );
+    const list = document.querySelector(".picker-list");
+    const input = document.querySelector(".picker-search input");
+    const selected = () => document.getElementById(input.getAttribute("aria-activedescendant"));
+    const first = selected();
+    const headings = [...document.querySelectorAll(".lineage-title")];
+    const railRow = document.querySelector(".rail-session");
+    const rename = (title, state) => {
+      sessions[0] = { ...sessions[0], title, state };
+      render();
+      picker.update(sessions.slice(), false, spaces, initialSettings);
+    };
+    list.scrollTop = 200;
+    const top = list.scrollTop;
+    for (let i = 0; i < 8; i++) rename("Renamed " + i, i % 2 ? "working" : "idle");
+    const result = {
+      headings: headings.filter((n) => n.isConnected).length,
+      focused: document.activeElement === input && selected() === first,
+      scrolled: top > 0 && list.scrollTop === top,
+      current: selected().querySelector(".picker-name").textContent,
+      updated: railRow.title.includes("Renamed 7") && railRow.title.endsWith("작업 중"),
+    };
+    for (const field of [rail.search, input]) {
+      field.value = "Renamed";
+      field.dispatchEvent(new Event("input"));
+    }
+    const counts = () => document.querySelectorAll(".rail-session,.picker .result").length;
+    result.inFilter = counts();
+    rename("Other", "done");
+    result.outOfFilter = counts();
+    picker.dismiss();
+    return result;
+  });
+  assert.deepEqual(updated, {
+    headings: 48, focused: true, scrolled: true, current: "Renamed 7", updated: true,
+    inFilter: 2, outOfFilter: 0,
+  });
+}
+
 async function run() {
   const bundle = await build({
     stdin: {
       contents:
-        'import {createRail, railCss} from "./rail"; import {style} from "./view"; window.createRail = createRail; style(railCss);',
+        'import {createRail, railCss} from "./rail"; import {style} from "./view";' +
+        'import {picker, pickerCss} from "./picker"; import {initialSettings} from "./session-preference";' +
+        'Object.assign(window, {createRail, openPicker: picker, initialSettings}); style(railCss + pickerCss);',
       resolveDir: join(__dirname, "../editor"),
     },
     bundle: true,
@@ -312,8 +381,60 @@ async function run() {
       "old dialog accepted a stale action",
     );
     assert.equal(await changed.count(), 0);
-    await page.getByRole("button", { name: "Revised 세션 메뉴" }).click();
+    // The host can reuse the same visible id, workspace and title for another chat.
+    await page.evaluate(() => {
+      const { sessions, update } = testRail;
+      sessions[3] = { ...sessions[3], ownerToken: "former" };
+      update();
+    });
+    const menuButton = page.getByRole("button", { name: "Revised 세션 메뉴" });
+    await menuButton.click();
+    await page.evaluate(() => {
+      const { sessions, update } = testRail;
+      sessions[3] = { ...sessions[3], ownerToken: "replacement" };
+      update();
+    });
+    await dialog.getByText("새 채팅 · claude").click();
+    assert.deepEqual(await page.evaluate(() => testRail.actions), [], "stale owner");
+    await menuButton.click();
+    await dialog.getByText("원본 채팅 열기").click();
+    assert.deepEqual(
+      await page.evaluate(() => testRail.actions.splice(0)),
+      [{ action: "info", id: "session-3", ownerToken: "replacement" }],
+    );
+    await menuButton.click();
+    await page.evaluate(() => {
+      const store = orca.storage;
+      const get = store.get;
+      store.get = (key) => new Promise((resolve) => {
+        testRail.releasePins = () => {
+          store.get = get;
+          resolve(get(key));
+        };
+      });
+    });
     await dialog.getByText("Grid에 고정").click();
+    await page.waitForFunction(() => !!testRail.releasePins);
+    await page.evaluate(() => {
+      const { sessions, update, releasePins } = testRail;
+      sessions[3] = { ...sessions[3], ownerToken: "later" };
+      update();
+      releasePins();
+    });
+    assert.equal(
+      await page.evaluate(() => orca.storage.get("grid.sessions.pinned.v1")),
+      "",
+      "a pin outlived its owner",
+    );
+    await menuButton.click();
+    const external = JSON.stringify(["session-3", "elsewhere"]);
+    await page.evaluate((value) => orca.storage.set("grid.sessions.pinned.v1", value), external);
+    await dialog.getByText("Grid에 고정").click();
+    assert.equal(
+      await page.evaluate(() => orca.storage.get("grid.sessions.pinned.v1")),
+      external,
+      "a concurrent pin reversed the requested action",
+    );
     await page.locator(".rail-pin").waitFor();
     assert.ok(
       await page.evaluate(
@@ -506,6 +627,7 @@ async function run() {
     assert.equal(await page.getByRole("button", { name: /^하위 워크스페이스/ }).count(), 0);
     assert.equal(await railRows.count(), 2);
     assert.equal(await nested.getAttribute("aria-current"), "true");
+    await liveTitles(page);
     assert.deepEqual(errors, []);
     console.log(
       "PASS rail updates, row reuse, navigation, pinning, menus, cross-project search, deep lineage and fallback",

@@ -2,6 +2,7 @@ import { imageReference, diagram, formula } from "./md-media";
 export { setMarkdownContext, markdownCss } from "./md-media";
 import { copyText } from "./clipboard";
 import { highlight } from "./syntax";
+import { appendPlainText } from "./streaming-text";
 import { detectedFiles, fileHref } from "./file-links";
 
 export function webLink(raw: string) {
@@ -175,10 +176,30 @@ function canExtendParagraph(previous: string, line: string) {
 }
 
 export function appendMarkdown(body: HTMLElement, before: string, after: string) {
+  const tail = body.lastElementChild;
+  // An append cannot make an oversized chat fit the Markdown limits again.
+  if (
+    tail instanceof HTMLParagraphElement &&
+    body.childNodes.length === 1 &&
+    !embedded.has(body)
+  ) {
+    // Keep a selection in a literal paragraph as it crosses the line limit.
+    if (
+      !tail.className &&
+      after.length > maxLineLength &&
+      !/[\r\n]/.test(after) &&
+      tail.childNodes.length === 1 &&
+      tail.firstChild instanceof Text &&
+      tail.firstChild.data === before
+    ) {
+      resumeAt.delete(body);
+      tail.className = "plain-block";
+    }
+    if (tail.className === "plain-block" && appendPlainText(tail, before, after)) return;
+  }
   const start = before.lastIndexOf("\n") + 1;
   const previous = before.slice(start);
   const line = after.slice(start);
-  const tail = body.lastElementChild;
   if (
     after.length <= maxMarkdownLength &&
     canExtendParagraph(previous, line) &&
