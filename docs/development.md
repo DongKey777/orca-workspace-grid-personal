@@ -111,6 +111,17 @@ GRID_RESULTS=test-results/resize GRID_COUNTS=3,8 GRID_SAMPLES=9 GRID_INTERACTION
 
 Personal은 [GitHub 직접 설치](guide.md#github에서-설치하기)로 배포합니다. Orca는 Git 트리에서 플러그인을 읽습니다. `.gitattributes`는 소스 압축본에서 설치에 필요한 `orca-plugin.json`을 제외합니다. 릴리스에 별도 설치 파일을 첨부하지 않습니다.
 
-새 버전을 배포할 때 `orca-plugin.json`의 버전을 먼저 올리고, 예정한 태그로 `python3 -B tools/release.py --check --tag vX.Y.Z`를 실행하세요. `vX.Y.Z`는 실제 태그로 바꾸세요. 이 명령은 태그를 만들지 않습니다. 버전과 기본 배치, 실행 파일, 라이선스 고지를 확인한 뒤 배포할 변경이 모두 들어간 커밋에 태그를 붙이세요. Grid는 공개된 정식 태그를 보고 업데이트를 알리므로 릴리스 설명을 게시하기 전에도 알림이 뜰 수 있습니다.
+새 버전을 배포할 때 `orca-plugin.json`의 버전을 먼저 올리고, 예정한 태그로 `python3 -B tools/release.py --check --tag vX.Y.Z`를 실행하세요. `vX.Y.Z`는 실제 태그로 바꾸세요. 이 명령은 태그를 만들지 않습니다. 버전과 기본 배치, 실행 파일, 라이선스 고지를 확인한 뒤 검증을 마친 커밋에 태그를 붙이세요. Orca CLI와 Grid 0.18.36 이하는 태그가 공개된 시점부터 새 버전을 찾을 수 있습니다.
 
 도구가 Git 인덱스와 작업 파일에서 개인 경로, 인증 정보로 보이는 문자열, 심볼릭 링크를 검사합니다. 검사만으로 모든 민감한 정보를 찾을 수는 없습니다. 공개 전에 실제 변경 사항과 이미지도 직접 검토하세요.
+
+## 정식 릴리스 알림 보내기
+
+실시간 알림을 켠 GitHub 설치본에만 쓰는 절차입니다. 평소에는 사용자별 서버나 발송 프로세스를 운영할 필요가 없습니다. 알림을 보내지 않아도 Grid는 GitHub에서 새 릴리스를 확인합니다.
+
+1. `worker/release-config.mjs`에는 Pusher Channels의 공개 앱 키와 클러스터만 둡니다. 공개 채널은 누구나 구독할 수 있습니다. 발송용 `PUSHER_APP_ID`와 `PUSHER_APP_SECRET`은 배포 환경에서만 제공하세요. 비밀 키를 코드, 인자, 로그, Git 저장소에 넣지 마세요.
+2. `node tools/announce-release.mjs --tag vX.Y.Z`로 태그와 보낼 메시지 형식을 미리 확인하세요. 이 명령은 오프라인으로 동작합니다.
+3. 검증이 끝난 버전을 GitHub의 최신 정식 릴리스로 공개한 뒤, 알림을 보내려면 `node tools/announce-release.mjs --tag vX.Y.Z --send`를 한 번 실행하세요. 명령은 매니페스트, 최신 공개 릴리스, 가장 높은 정식 태그를 대조합니다. 버전이 다르거나 모호하면 발송하지 않습니다.
+4. Pusher 응답을 확인할 수 없다면 다시 실행하기 전에 대시보드의 **Debug Console**에서 해당 이벤트를 확인하세요. 알림 실패 때문에 릴리스를 다시 만들 필요는 없습니다.
+
+채널 `personal-grid-releases`의 `release.changed` 이벤트에는 `refresh-` 뒤에 공개 릴리스 ID를 붙인 값만 담습니다. 워커는 GitHub에 직접 확인한 버전만 표시합니다. 실제 발송 없이 발송 도구를 검사하려면 `node --test tools/announce-release.test.mjs`를 실행하세요.

@@ -37,6 +37,7 @@ SECRET = re.compile(
     rb"""|(?:\bsk-|\bgh[pousr]_|\bgithub_pat_|\bxox[baprs]-)[A-Za-z0-9_-]{20,}"""
     rb"""|\bAKIA[A-Z0-9]{16}\b|https?://(?!a:b@example\.org\b)[^/\s:@]+:[^/\s@]+@"""
     rb"""|\bBearer\s+[A-Za-z0-9_.+/=-]{16,}"""
+    rb"""|\bPUSHER(?:[_-]APP)?[_-]SECRET["']?\s*[:=]\s*["']?[\w./+=-]{16,}"""
     rb"""|(?:api[-_]?key|auth[-_]?token|device[-_]?token|password|client[-_]?secret)["']?\s*[:=]\s*["'][\w./+=-]{16,}"""
 )
 

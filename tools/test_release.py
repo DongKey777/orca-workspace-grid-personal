@@ -119,6 +119,9 @@ class ReleaseTests(unittest.TestCase):
 
     def test_leaks_fail_without_printing_the_value(self):
         for content in [
+            "PUSHER_APP_SECRET=" + "x" * 20,
+            "PUSHER_APP_SECRET: '" + "q" * 28 + "'",
+            'pusher_secret = "' + "s" * 20 + '"',
             "/Users" + "/sampleperson/Desktop",
             "C:" + "\\Users\\sampleperson\\notes",
             "sk-" + "q" * 44,

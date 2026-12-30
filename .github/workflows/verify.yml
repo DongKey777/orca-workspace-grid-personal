@@ -35,7 +35,7 @@ jobs:
       - name: Run editor and worker tests
         run: >-
           node --experimental-transform-types --import ./tools/node-testing.mjs
-          --test editor/*.test.ts worker/*.test.mjs
+          --test editor/*.test.ts worker/*.test.mjs tools/announce-release.test.mjs
       - name: Verify streaming sources and runtime
         run: node tools/vendor/verify.mjs
       - name: Verify bundled editors and notices
