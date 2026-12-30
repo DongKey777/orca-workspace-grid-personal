@@ -40,7 +40,7 @@ Orca selects the latest stable tag. Check that the repository is `DongKey777/orc
 
 ### Update
 
-Grid checks for a new stable tag once a day while visible. Save your files and finish pending messages, answers, and attachments in every tab. Click **최신 정식 버전으로 업데이트** in the notice, or run the following command to update immediately. Updating in place keeps your layout and saved settings. Uninstalling Grid removes its data.
+Grid checks for a new stable tag every five minutes while visible. Save your files and finish pending messages, answers, and attachments in every tab. Click **최신 정식 버전으로 업데이트** in the notice, or run the following command to update immediately. Updating in place keeps your layout and saved settings. Uninstalling Grid removes its data.
 
 ```sh
 orca plugin update dongkey777.workspace-grid

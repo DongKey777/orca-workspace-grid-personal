@@ -5,7 +5,7 @@ import { ownKey } from "./navigation.mjs";
 import { runLocalOrca } from "./cli.mjs";
 import { isSameGitRepository, compareAppVersions, isPrereleaseAppVersion, isValidAppVersion } from "./native-version.mjs";
 
-const day = 86_400_000;
+const checkIntervalMs = 5 * 60_000; // 5분
 const cacheKey = "grid.update.tags.v1";
 const attemptKey = "grid.update.attempt.v1";
 const installWindow = 11 * 60_000;
@@ -86,7 +86,7 @@ export function createUpdates(
     return { pendingUntil: installing.until, latest: installing.version };
   }
 
-  const fresh = (cache) => cache?.until > now() && cache.until <= now() + day;
+  const fresh = (cache) => cache?.until > now() && cache.until <= now() + checkIntervalMs;
 
   async function check() {
     const attempt = await status();
@@ -95,11 +95,11 @@ export function createUpdates(
     if (!current) return {};
     let cache = await storage.get(cacheKey);
     if (!fresh(cache)) {
-      cache = { until: now() + day, current, build };
+      cache = { until: now() + checkIntervalMs, current, build };
       try {
         cache.version = newestTag(await tags());
       } catch {
-        // Keep the daily limit even offline or when GitHub rate-limits the request.
+        // Keep the same check interval even offline or when GitHub rate-limits the request.
       }
       await storage.set(cacheKey, cache);
     }

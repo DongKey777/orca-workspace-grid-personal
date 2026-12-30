@@ -6,7 +6,7 @@ import { createUpdates } from "./update.mjs";
 
 const key = "dongkey777.workspace-grid";
 const repo = "https://github.com/DongKey777/orca-workspace-grid-personal";
-const day = 86_400_000;
+const checkIntervalMs = 300_000;
 const panel = { surface: "editor", contributionId: "workspace-grid" };
 const check = { action: "check" };
 const apply = { action: "install", version: "0.18.10" };
@@ -30,7 +30,7 @@ function fixture(t) {
   const state = {
     plugin,
     storage,
-    time: day,
+    time: checkIntervalMs,
     requests: 0,
     installs: [],
     refs: ["v0.18.9", "v0.18.10", "v1.0.0-beta.1", "v1.0.0;exit"],
@@ -64,13 +64,13 @@ function fixture(t) {
   return state;
 }
 
-test("one GitHub check per day across panes and restarts, only newer stable versions", async (t) => {
+test("one GitHub check per five minutes across panes and restarts, only newer stable versions", async (t) => {
   const f = fixture(t),
     run = f.start();
   const [a, b] = await Promise.all([run(check), run(check)]);
   assert.deepEqual(a, b);
   assert.equal(a.latest, "0.18.10");
-  f.time += day - 1;
+  f.time += checkIntervalMs - 1;
   assert.deepEqual(await f.start()(check), a);
   assert.equal(f.requests, 1);
   f.time++;
@@ -85,18 +85,22 @@ test("Grid tags use Orca version ordering and ignore build metadata for an equal
   const run = f.start();
   f.refs = ["v0.18.9+build.99", "v0.18.10-rc.1", "not-a-version"];
   assert.equal((await run(check)).latest, undefined);
-  f.time += day;
+  f.time += checkIntervalMs;
   f.refs.push("v0.18.10+build.1");
   assert.equal((await run(check)).latest, "0.18.10+build.1");
   assert.deepEqual(f.installs, []);
 });
 
-test("offline checks wait until the next day", async (t) => {
+test("offline checks wait five minutes before retrying", async (t) => {
   const f = fixture(t);
   f.refs = null;
   assert.equal((await f.start()(check)).latest, undefined);
+  f.time += checkIntervalMs - 1;
   await f.start()(check);
   assert.equal(f.requests, 1);
+  f.time++;
+  await f.start()(check);
+  assert.equal(f.requests, 2);
 });
 
 test("local, fork, branch and commit installs never contact GitHub", async (t) => {
@@ -269,7 +273,7 @@ test("a replacement worker can resume a displayed offer only for the same instal
 
 test("a raw tag cache is not an offer and an expired offer cannot silently install", async (t) => {
   const f = fixture(t), run = f.start();
-  await f.storage.set("grid.update.tags.v1", { version: apply.version, until: f.time + day });
+  await f.storage.set("grid.update.tags.v1", { version: apply.version, until: f.time + checkIntervalMs });
   await assert.rejects(run(apply));
   const offer = await run(check);
   f.time = offer.until;
@@ -334,7 +338,7 @@ test("an expired offer can report an offline refresh without a second GitHub req
   assert.deepEqual(await run(apply), { failed: true, refresh: true });
   const offline = await run(check);
   assert.equal(offline.failed, true);
-  assert.equal(offline.until, f.time + day);
+  assert.equal(offline.until, f.time + checkIntervalMs);
   assert.deepEqual(await f.start()(check), offline);
   assert.equal(f.requests, 2);
   assert.deepEqual(f.installs, []);
