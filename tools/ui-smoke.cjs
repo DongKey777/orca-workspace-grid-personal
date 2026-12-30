@@ -51,6 +51,7 @@ function mockOrca({ saved, remembered, backups }) {
     plugin: {
       on(event, handler) {
         if (event === "grid.changed") test.changed = handler;
+        if (event === "grid.updateChanged") test.updateChanged = handler;
         return disposable();
       },
       async request(method, a) {
@@ -96,15 +97,23 @@ function mockOrca({ saved, remembered, backups }) {
             return { stopped: true };
           case "grid.visible":
             return {};
-          case "grid.update":
+          case "grid.update": {
             if (a.action === "status") return { updated: !storage.release };
-            if (a.action === "check")
-              return storage.release
+            if (a.action === "realtime") {
+              test.actions.push(a);
+              storage.realtime = a.enabled ? "connecting" : "off";
+            }
+            if (a.action === "check" || a.action === "realtime") {
+              const offer = storage.release
                 ? { current: "0.18.29", latest: storage.release, until: Date.now() + 86400000 }
                 : {};
+              if (storage.realtime) offer.realtime = storage.realtime;
+              return offer;
+            }
             test.actions.push(a);
             delete storage.release;
             throw Error("worker replaced");
+          }
           case "grid.list":
             return { sessions };
           case "grid.welcome":
@@ -1981,25 +1990,71 @@ async function run() {
     const actions = () => page.evaluate(() => testGrid.actions);
 
     const update = at(".grid-update");
+    const trigger = at(".grid-toolbar .release-trigger");
+    const layout = at(".grid-toolbar .layout-trigger");
+    const apply = update.getByRole("button", { name: "업데이트", exact: true });
+    const dismiss = update.getByRole("button", { name: "이 버전 알림 닫기" });
+    const announce = (version) => page.evaluate((version) => {
+      testGrid.storage.release = version;
+      testGrid.updateChanged({});
+    }, version);
+    const tryUpdate = async () => {
+      await trigger.click();
+      await apply.click();
+    };
     await mount({ seen: true, release: "0.18.30" });
-    await update.waitFor();
-    await update.locator(".icon").click();
-    await mount(await page.evaluate(() => testGrid.storage));
+    await trigger.waitFor();
     assert.equal(await update.isVisible(), false);
-    await mount({ ...await page.evaluate(() => testGrid.storage), release: "0.18.31" });
-    await update.waitFor();
+    await trigger.click();
+    await update.getByText(/0\.18\.30/).waitFor();
+    await page.keyboard.press("Escape");
+    await update.waitFor({ state: "hidden" });
+    assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+    await trigger.click();
+    await dismiss.click();
+    await trigger.waitFor({ state: "hidden" });
+    await mount(await page.evaluate(() => testGrid.storage));
+    assert.equal(await trigger.isVisible(), false);
+    assert.equal(await update.isVisible(), false);
     await at('[data-slot="0"] .pick').click();
     await at(".picker .result").filter({ hasText: "Second" }).click();
-    await input.fill("작성 중");
-    const bar = await update.boundingBox();
+    await input.focus();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "작", selectionStart: 1, selectionEnd: 1 });
+    assert.equal(await input.inputValue(), "작");
     const composer = await input.boundingBox();
-    assert.ok(bar.y >= composer.y + composer.height);
-    assert.equal(bar.x + bar.width, page.viewportSize().width - 10);
-    await update.locator(".apply").click();
+    const anchor = await layout.boundingBox();
+    await announce("0.18.31");
+    await trigger.waitFor();
+    assert.equal(await update.isVisible(), false);
+    assert.deepEqual(await input.boundingBox(), composer);
+    assert.deepEqual(await layout.boundingBox(), anchor);
+    const icon = await trigger.boundingBox();
+    const gap = anchor.x - icon.x - icon.width;
+    assert.ok(icon.y === anchor.y && gap >= 0 && gap <= 10);
+    assert.ok(await input.evaluate((n) => document.activeElement === n && n.selectionStart === 1));
+    await cdp.send("Input.insertText", { text: "작성 중" });
+    await cdp.detach();
+    assert.equal(await input.inputValue(), "작성 중");
+    assert.deepEqual(await page.evaluate(() => [testGrid.sends, testGrid.stops]), [[], []]);
+    await trigger.click();
+    await update.waitFor();
+    assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+    assert.match(await update.textContent(), /0\.18\.29.*0\.18\.31/);
+    assert.equal(await apply.innerText(), "업데이트");
+    assert.equal(await apply.getAttribute("title"), "설치할 때 최신 정식 버전을 다시 확인합니다.");
+    assert.equal(await apply.getAttribute("aria-describedby"), "grid-update-details");
+    assert.match(await at("#grid-update-details").textContent(), /0\.18\.31/);
+    const bar = await update.boundingBox();
+    assert.ok(bar.y >= icon.y + icon.height && bar.y + bar.height <= composer.y);
+    assert.equal(bar.x + bar.width, icon.x + icon.width);
+    assert.deepEqual(await input.boundingBox(), composer);
+    await apply.click();
     assert.deepEqual(await actions(), []);
     assert.equal(await input.inputValue(), "작성 중");
     assert.match(await update.textContent(), /Second/);
     await input.fill("");
+    await update.waitFor({ state: "hidden" });
     const updatePane = at('[data-slot="0"]');
     const switchTo = async (name) => {
       await updatePane.locator(".choose").click();
@@ -2011,7 +2066,7 @@ async function run() {
     await (await chooser).setFiles({ name: "보낼 파일.txt", mimeType: "text/plain", buffer: Buffer.from("첨부") });
     await updatePane.locator(".attachment-remove").waitFor();
     await switchTo("First");
-    await update.locator(".apply").click();
+    await tryUpdate();
     assert.match(await update.textContent(), /Second 채팅에 보내지 않은 내용/);
     assert.deepEqual(await actions(), []);
     await switchTo("Second");
@@ -2032,7 +2087,7 @@ async function run() {
     const answer = updatePane.locator("[data-native-chat-answer-field]");
     await answer.fill("작성 중인 답변");
     await switchTo("First");
-    await update.locator(".apply").click();
+    await tryUpdate();
     assert.match(await update.textContent(), /Second 채팅에 보내지 않은 내용/);
     assert.deepEqual(await actions(), []);
     await switchTo("Second");
@@ -2061,20 +2116,79 @@ async function run() {
         return original(method, args);
       };
     });
-    await update.locator(".apply").click();
+    await tryUpdate();
     await page.waitForFunction(() => !!testGrid.finishInstall);
     assert.ok(await input.evaluate(n => !!n.closest("[inert]")));
+    await page.evaluate(() => testGrid.updateChanged({}));
+    assert.ok(await apply.isDisabled());
     await page.evaluate(() => testGrid.finishInstall());
     await update.getByText("설치 상태 확인 중…").waitFor();
     assert.ok(await input.evaluate(n => !!n.closest("[inert]")));
     await update.waitFor({ state: "hidden" });
+    assert.equal(await trigger.isVisible(), false);
     assert.deepEqual(await actions(), [{ action: "install", version: "0.18.31" }]);
-    console.log("PASS update notice, hidden attachment and answer, input lock and lost worker reply");
+    console.log("PASS release alert preserves Korean input, hidden attachment and answer, lock and lost worker reply");
+
+    const tabs = ["example-chat-0", "example-chat-1"];
+    await mount({
+      seen: true,
+      "grid.layout.v2.default": JSON.stringify({ version: 2, slots: [tabs[0]], splits: {} }),
+      "grid.layout.v2.default.tabs": JSON.stringify({ version: 1, groups: [tabs] }),
+    }, false, {}, () => {
+      const request = orca.plugin.request;
+      orca.plugin.request = async (method, args) => {
+        if (method === "grid.queue") return { leaseMs: 120000 };
+        const result = await request(method, args);
+        if (method === "grid.read" && args.id === "example-chat-0")
+          result.queue.cards = [{ id: "q1", fingerprint: "fp1", text: "예약", editable: true }];
+        if (method === "grid.openFile" && args.destination === "side") result.revision = "a";
+        return result;
+      };
+    });
+    const tab = (name) => updatePane.locator(".tab").filter({ hasText: name }).locator(".tab-go");
+    await input.fill("이전 탭의 초안");
+    await tab("Second").click();
+    await announce("0.18.31");
+    await tryUpdate();
+    await update.getByText(/First 채팅에 보내지 않은 내용/).waitFor();
+    await tab("First").click();
+    assert.equal(await input.inputValue(), "이전 탭의 초안");
+    await input.fill("");
+    await updatePane.locator(".queue-row").hover();
+    await updatePane.locator(".queue-edit").click();
+    const queued = updatePane.locator(".queue-editor textarea:not([readonly])");
+    await queued.fill("수정 중");
+    await tryUpdate();
+    await update.getByText(/편집 중인 대기 메시지/).waitFor();
+    assert.equal(await queued.inputValue(), "수정 중");
+    await updatePane.locator(".queue-cancel").click();
+    await announce(null);
+    await trigger.waitFor({ state: "hidden" });
+    await updatePane.locator('[data-file-href="file:///project/README.md"]').click({ modifiers: ["Meta"] });
+    const rich = at(".file-pane .ProseMirror[contenteditable=true]");
+    await rich.waitFor();
+    await page.keyboard.insertText("검토 ");
+    await at(".file-tab.active.dirty").waitFor();
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: viewport.height });
+    await page.waitForFunction(() => document.querySelector(".grid-workspace").clientWidth <= 172);
+    const narrow = await layout.boundingBox();
+    await announce("0.18.32");
+    await trigger.waitFor();
+    assert.deepEqual(await layout.boundingBox(), narrow);
+    await tryUpdate();
+    await update.getByText(/편집 중인 파일/).waitFor();
+    const popover = await update.boundingBox();
+    assert.ok(popover.x >= 0 && popover.x + popover.width <= page.viewportSize().width);
+    assert.match(await rich.textContent(), /검토/);
+    assert.deepEqual(await actions(), []);
+    await page.setViewportSize(viewport);
+    console.log("PASS update protects other tabs, queued edits and unsaved files in a narrow split");
 
     // A paired server keeps Orca's list partial for good, so a partial list must not hold the update either.
     for (const left of ["draft", "work"]) {
       await mount({ seen: true, release: "0.18.31" });
-      await update.waitFor();
+      await trigger.waitFor();
       await page.evaluate((working) => {
         testGrid.working = working;
         const original = orca.plugin.request;
@@ -2093,12 +2207,13 @@ async function run() {
       const blocked = left === "draft" ? /Second 채팅에 보내지 않은 내용/ : /진행 중인 작업/;
       await page.evaluate(() => { testGrid.offline = true; });
       await at(".status .icon").waitFor({ timeout: 10000 });
-      await update.locator(".apply").click();
+      await tryUpdate();
       assert.match(await update.textContent(), blocked);
+      assert.deepEqual(await actions(), []);
       await page.evaluate(() => { testGrid.offline = false; testGrid.closed = true; });
       await at(".status .icon").click();
       await input.waitFor({ state: "hidden" });
-      await update.locator(".apply").click();
+      await tryUpdate();
       await update.waitFor({ state: "hidden" });
       assert.deepEqual(await actions(), [{ action: "install", version: "0.18.31" }]);
       if (left === "draft")
@@ -2108,7 +2223,7 @@ async function run() {
     console.log("PASS a closed chat's draft or unfinished turn does not hold the update");
 
     await mount({ seen: true, release: "0.18.31" });
-    await update.waitFor();
+    await trigger.waitFor();
     await at('[data-slot="0"] .pick').click();
     await at(".picker .result").filter({ hasText: "Second" }).click();
     await input.fill("저장 확인");
@@ -2126,18 +2241,18 @@ async function run() {
       };
     });
     await input.fill("");
-    await update.locator(".apply").click();
+    await tryUpdate();
     await update.getByText(/저장하지 못해/).waitFor();
     assert.deepEqual(await actions(), []);
     assert.equal(await input.evaluate(n => !!n.closest("[inert]")), false);
     await page.evaluate(() => { testGrid.retrySave = true; });
     await input.fill("다시 저장");
     await input.fill("");
-    await update.locator(".apply").click();
+    await tryUpdate();
     await update.getByText(/업데이트하지 못했어요/).waitFor();
     assert.equal(await input.evaluate(n => !!n.closest("[inert]")), false);
     assert.ok(await update.getByText("명령 복사").isVisible());
-    await update.locator(".apply").click();
+    await apply.click();
     await update.getByText(/추가 권한이 필요해요/).waitFor();
     assert.equal(await update.locator(".apply").isVisible(), false);
     await page.evaluate(() => {
@@ -2165,12 +2280,56 @@ async function run() {
         return request(method, args);
       };
     });
-    await update.locator(".apply").click();
+    await tryUpdate();
     await update.getByText(/0\.18\.35/).waitFor();
     assert.deepEqual(await actions(), [{ action: "install", version: "0.18.34" }]);
     assert.equal(await update.locator(".apply").isEnabled(), true);
     assert.equal(await at(".grid-frame[inert]").count(), 0);
     console.log("PASS an expired offer refreshes without installing a different version");
+
+    await mount({ seen: true, release: "0.18.34" }, false, {}, () => {
+      const request = orca.plugin.request;
+      orca.plugin.request = async (method, args) => {
+        if (method !== "grid.update") return request(method, args);
+        if (args.action === "install") {
+          testGrid.actions.push(args);
+          return { refresh: true, waiting: true };
+        }
+        const result = await request(method, args);
+        if (testGrid.holdCheck) {
+          testGrid.holdCheck = false;
+          await new Promise((resolve) => { testGrid.finishCheck = resolve; });
+        }
+        return testGrid.lookupFailed ? { ...result, failed: true } : result;
+      };
+    });
+    await trigger.click();
+    await update.getByText(/0\.18\.34/).waitFor();
+    await page.evaluate(() => { testGrid.holdCheck = true; });
+    await announce("0.18.35");
+    await page.waitForFunction(() => !!testGrid.finishCheck);
+    await apply.click();
+    await announce("0.18.36");
+    await page.evaluate(() => testGrid.finishCheck());
+    await update.getByText(/0\.18\.36/).waitFor();
+    await page.evaluate(() => {
+      testGrid.lookupFailed = true;
+      testGrid.updateChanged({});
+    });
+    await update.getByText(/최신 버전을 확인하지 못했어요/).waitFor();
+    assert.match(await update.textContent(), /0\.18\.36/);
+    assert.equal(await update.locator(".copy-command").isVisible(), false);
+    assert.deepEqual(await actions(), []);
+    await page.evaluate(() => { testGrid.lookupFailed = false; });
+    await apply.click();
+    await update.getByText(/태그/).waitFor();
+    assert.equal(await update.locator(".copy-command").isVisible(), false);
+    assert.equal(await at(".grid-frame[inert]").count(), 0);
+    await announce(null);
+    await trigger.waitFor({ state: "hidden" });
+    assert.equal(await update.isVisible(), false);
+    assert.deepEqual(await actions(), [{ action: "install", version: "0.18.36" }]);
+    console.log("PASS a delayed check cannot redirect an install, and a withdrawn release disappears");
 
     await mount({ seen: true }, false, {}, () => {
       const request = orca.plugin.request;
@@ -2182,12 +2341,65 @@ async function run() {
       };
     });
     await update.getByText(/추가 권한이 필요해요/).waitFor();
-    await update.locator(".icon").click();
+    await dismiss.click();
     const dismissed = await page.evaluate(() => testGrid.storage);
     assert.equal(dismissed["grid.update.dismissed.v1"], "0.18.34");
     await mount({ ...dismissed, release: "0.18.34" });
+    assert.equal(await trigger.isVisible(), false);
     assert.equal(await update.isVisible(), false);
     console.log("PASS approval discovered while reopening can be dismissed for that version");
+
+    const toggle = page.getByRole("switch", { name: "실시간 업데이트 알림" });
+    const connection = at(".layout-menu .release-status");
+    await layout.click();
+    assert.equal(await toggle.isVisible(), false);
+    await mount({ seen: true, realtime: "off" });
+    await layout.click();
+    await connection.filter({ hasText: "정기 확인" }).waitFor();
+    assert.equal(await toggle.isChecked(), false);
+    const disclosure = await at(".layout-menu .release-disclosure").innerText();
+    for (const text of ["Pusher", "IP", "채팅", "Grid를 닫아도"]) assert.ok(disclosure.includes(text));
+    assert.deepEqual(await actions(), []);
+    await toggle.click();
+    await connection.filter({ hasText: "연결 중" }).waitFor();
+    assert.equal(await toggle.isChecked(), true);
+    for (const [state, label] of [["connected", "연결됨"], ["fallback", "정기 확인"]]) {
+      await page.evaluate((state) => {
+        testGrid.storage.realtime = state;
+        testGrid.updateChanged({});
+      }, state);
+      await connection.filter({ hasText: label }).waitFor();
+      assert.equal(await toggle.isChecked(), true);
+    }
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await announce("0.18.37");
+    assert.equal(await trigger.isVisible(), false);
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await trigger.waitFor();
+    assert.equal(await update.isVisible(), false);
+    await trigger.click();
+    await update.getByText(/0\.18\.37/).waitFor();
+    await layout.click();
+    await update.waitFor({ state: "hidden" });
+    await toggle.click();
+    assert.equal(await toggle.isChecked(), false);
+    assert.deepEqual(await actions(), [
+      { action: "realtime", enabled: true },
+      { action: "realtime", enabled: false },
+    ]);
+    await mount(await page.evaluate(() => testGrid.storage));
+    await trigger.click();
+    await update.getByText(/0\.18\.37/).waitFor();
+    await layout.click();
+    assert.equal(await toggle.isChecked(), false);
+    console.log("PASS opt-in, connection loss, hidden editor refresh and opt-out across reopen");
 
     await mount();
     await start.waitFor();

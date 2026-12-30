@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 2febe1b704bf7f8b761b91d96bf70f35fbc9afd5ef50a1eada124b80a066d329
-// Payload SHA-256 1a6f6459e6154356b392b1fbc4615cdb66821d22712ad69ed1c08a0c747afec9
+// Sources SHA-256 2827db07f62fd8cfe31bca90d589f4672ec36a8b33b5b042e91ddf291516cbe5
+// Payload SHA-256 47ad17cc3085f27e28efc86839f76f22fa137647b0a4825109468ad74ebaeeba
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -7486,6 +7486,7 @@ var paths = {
   swap: "m6 9 6 6 6-6",
   close: "M6 6l12 12 M18 6 6 18",
   send: "M12 19V5 M5 12l7-7 7 7",
+  release: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 17V7 M8 11l4-4 4 4",
   stop: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
   down: "M12 5v14 M5 12l7 7 7-7",
   plus: "M12 5v14M5 12h14",
@@ -7560,26 +7561,34 @@ function style(extras) {
   .icon{padding:4px;color:var(--muted);flex-shrink:0}
  .recent{color:var(--muted);font-size:12px;white-space:nowrap}
  .status{font-size:12px;color:var(--danger);padding:5px 10px;border-bottom:1px solid var(--line)}
- .grid-update{flex:none;align-self:flex-end;display:flex;align-items:center;gap:8px;margin:0 10px 8px;padding:4px 6px 4px 10px;max-width:calc(100% - 20px);font-size:12px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
- .grid-update>svg{color:var(--muted)}
- .grid-update span{min-width:0;overflow-wrap:anywhere}
+ .grid-update{--width:min(278px,100vw - 12px);position:fixed;position-anchor:--release;inset:auto;top:36px;right:6px;top:min(calc(anchor(bottom,30px) + 6px),100vh - 54px);right:clamp(6px,anchor(right,6px),100vw - var(--width) - 6px);margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 6px 6px 10px;width:var(--width);max-height:calc(100vh - 42px);overflow:auto;overscroll-behavior:contain;font-size:12px;border:1px solid var(--line);border-radius:9px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001}
+ .grid-update span{flex:1 0 auto;max-width:100%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+ .release-message{flex-basis:100%;padding:0 4px 3px 0;word-break:keep-all;overflow-wrap:anywhere;color:var(--muted)}
+ .release-message:empty{display:none}
+ .grid-update .icon{margin-left:auto}
  .grid-update .apply{background:var(--accent);color:var(--orca-primary-foreground,var(--bg));font-weight:500;padding:4px 10px}
  .grid-update .apply:enabled:hover{background:color-mix(in srgb,var(--accent) 88%,var(--bg));color:var(--orca-primary-foreground,var(--bg))}
+ .grid-update .apply:focus-visible{outline-offset:2px}
  .grid-frame{display:flex;position:relative;flex:1;min-height:0}
  .grid-workspace{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;container:workspace/inline-size}
  .grid-toolbar{height:32px;flex:none;display:flex;align-items:center;gap:4px;padding:0 7px;border-bottom:1px solid var(--line);background:var(--bg);color:var(--muted);user-select:none}
  .grid-toolbar .icon{height:26px;min-width:26px;gap:1px}
  .grid-toolbar svg{width:17px;height:17px}
- .grid-toolbar .layout-trigger{margin-left:auto}
+ .grid-toolbar .release-trigger,.release-trigger[hidden]+.layout-trigger{margin-left:auto}
+ .grid-toolbar .release-trigger{anchor-name:--release;color:var(--success);background:color-mix(in srgb,var(--success) 11%,var(--bg))}
+ .grid-toolbar .release-trigger:enabled:hover,.grid-toolbar .release-trigger[aria-expanded=true]{color:var(--success);background:color-mix(in srgb,var(--success) 20%,var(--bg))}
+ .release-trigger svg{stroke-width:2}
  .layout-trigger svg+svg{width:12px}
  .grid-toolbar .add-column{margin-left:5px;color:var(--fg);position:relative}
  .add-column::after{content:"";position:absolute;left:-5px;height:15px;border-left:1px solid var(--line)}
- @container workspace (max-width:150px){
+ @container workspace (max-width:177px){
   .grid-toolbar{gap:0;padding-inline:2px}
   .grid-toolbar .add-column{margin-left:0}
   .add-column::after,.layout-trigger svg+svg{display:none}
  }
  @container workspace (max-width:111px){.restore-pane{display:none}}
+ @container workspace (max-width:133px){.grid-toolbar .icon{min-width:0;padding-inline:0;width:calc((100cqw - 4px)/5)}}
+ @container workspace (max-width:111px){.grid-toolbar .icon{width:calc((100cqw - 4px)/4)}}
  .stage{min-height:0;min-width:0;flex:1;overflow:auto;overscroll-behavior-x:contain}
  .stage::-webkit-scrollbar{height:14px;width:12px}
  .stage::-webkit-scrollbar-track{background:color-mix(in srgb,var(--fg) 4%,var(--bg))}
@@ -13218,49 +13227,116 @@ var connectionCss = `
 // editor/update.ts
 var dismissedVersion = "grid.update.dismissed.v1";
 var command = "orca plugin update dongkey777.workspace-grid";
-function updateNotice(frame2, blocked, flush) {
+var installWindow = 11 * 6e4;
+var descriptions = {
+  ready: "",
+  stale: "최신 버전을 확인하지 못했어요. 잠시 후 다시 확인할게요.",
+  waiting: "정식 버전과 설치 태그가 달라 업데이트를 멈췄어요. 잠시 후 다시 시도해 주세요.",
+  pending: "설치 상태 확인 중…",
+  approval: "추가 권한이 필요해요. 명령을 복사해 터미널에서 확인해 주세요.",
+  failed: "업데이트하지 못했어요. 명령을 복사해 터미널에서 원인을 확인해 주세요.",
+  unknown: "업데이트 상태를 확인하지 못했어요. 설치된 버전을 확인한 뒤 터미널에서 다시 시도하세요."
+};
+function updateNotice({ frame: frame2, available, blocked, flush }) {
+  const trigger = button("Grid 업데이트", "icon release-trigger", "release");
+  trigger.hidden = true;
+  trigger.setAttribute("aria-haspopup", "dialog");
+  trigger.setAttribute("aria-expanded", "false");
   const bar = element("aside", "grid-update");
-  const message = element("span");
+  bar.popover = "manual";
+  bar.id = "grid-update";
+  bar.setAttribute("role", "dialog");
+  bar.setAttribute("aria-label", "Grid 업데이트");
+  trigger.setAttribute("aria-controls", bar.id);
+  const details = element("span");
+  details.id = "grid-update-details";
+  const message = element("div", "release-message");
   message.setAttribute("role", "status");
-  const install = button("최신 정식 버전으로 업데이트", "apply");
+  const install = button("업데이트", "apply");
+  install.title = "설치할 때 최신 정식 버전을 다시 확인합니다.";
+  install.setAttribute("aria-describedby", details.id);
   const copy2 = button("명령 복사", "copy-command");
   const close = button("이 버전 알림 닫기", "icon", "close");
-  copy2.hidden = true;
-  bar.append(icon("sync"), message, install, copy2, close);
+  bar.append(details, install, copy2, close, message);
   bar.hidden = true;
   document.body.append(bar);
-  let next = 0, version = "", current = "", busy = false;
+  let version = "", current = "";
+  let mode = "ready";
+  let next = 0, checking = false, queued = false;
+  let requestedVersion;
+  let dismissing = false;
+  let connection;
+  let setting;
+  let settingFailed = false;
+  let listener;
+  function open() {
+    if (!bar.hidden) return;
+    bar.hidden = false;
+    bar.showPopover({ source: trigger });
+    trigger.setAttribute("aria-expanded", "true");
+  }
+  function fold2() {
+    requestedVersion = void 0;
+    if (bar.hidden) return;
+    bar.hidePopover();
+    bar.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  }
+  function clear() {
+    fold2();
+    trigger.hidden = true;
+    version = current = "";
+  }
+  trigger.onclick = () => {
+    if (!bar.hidden) return fold2();
+    open();
+    (install.hidden ? copy2 : install).focus({ preventScroll: true });
+  };
+  trigger.onkeydown = bar.onkeydown = (event) => {
+    if (bar.hidden) return;
+    event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape" && !frame2.inert) {
+      event.preventDefault();
+      fold2();
+      trigger.focus({ preventScroll: true });
+    } else if (event.key === "Enter" && event.repeat) event.preventDefault();
+  };
+  function outside(event) {
+    const target = event.target;
+    if (!bar.hidden && !frame2.inert && target instanceof Node && !bar.contains(target) && !trigger.contains(target))
+      fold2();
+  }
+  document.addEventListener("pointerdown", outside, true);
+  document.addEventListener("focusin", outside, true);
   function lock(value) {
     frame2.inert = install.disabled = copy2.disabled = close.disabled = value;
   }
-  function showApproval() {
-    install.hidden = true;
-    copy2.hidden = false;
-    message.textContent = "추가 권한이 필요해요. 명령을 복사해 터미널에서 확인해 주세요.";
-  }
-  function manualCheck() {
-    bar.hidden = false;
-    message.textContent = "업데이트 상태를 확인하지 못했어요. 설치된 버전을 확인한 뒤 터미널에서 다시 시도하세요.";
-    install.hidden = true;
-    copy2.hidden = false;
-    next = Date.now() + 6e4;
+  function present(state) {
+    mode = state;
+    trigger.hidden = false;
+    trigger.title = version ? "Grid " + version + " 업데이트 안내" : "Grid 업데이트";
+    trigger.setAttribute("aria-label", trigger.title);
+    details.textContent = current && version ? "Grid " + current + " → " + version : "Grid " + version;
+    install.hidden = state === "approval" || state === "unknown" || state === "pending";
+    copy2.hidden = state !== "approval" && state !== "unknown" && state !== "failed";
+    message.textContent = descriptions[state];
   }
   const readOffer = () => orca.plugin.request("grid.update", { action: "check" }, { timeoutMs: 2e4 });
   async function confirmInstall(deadline, from) {
-    bar.hidden = false;
-    copy2.hidden = true;
-    message.textContent = "설치 상태 확인 중…";
+    present("pending");
+    open();
     do {
       const status2 = await orca.plugin.request("grid.update", { action: "status", current: from }, { timeoutMs: 5e3 }).catch(() => void 0);
       if (status2?.approval) {
         version = status2.latest || version;
         if (!version) version = (await readOffer().catch(() => void 0))?.latest ?? "";
-        bar.hidden = !!version && await orca.storage.get(dismissedVersion) === version;
-        showApproval();
+        if (version && await orca.storage.get(dismissedVersion).catch(() => null) === version) clear();
+        else present("approval");
         return;
       }
       if (status2?.updated) {
-        bar.hidden = true;
+        clear();
         next = 0;
         return;
       }
@@ -13268,94 +13344,149 @@ function updateNotice(frame2, blocked, flush) {
       if (status2 && !status2.pendingUntil) break;
       await new Promise((resolve) => setTimeout(resolve, 3e3));
     } while (Date.now() < deadline);
-    manualCheck();
-  }
-  async function check4() {
+    present("unknown");
     next = Date.now() + 6e4;
-    const result = await readOffer();
-    if (result.failed && !bar.hidden && version) {
-      manualCheck();
-      next = result.until ?? next;
-      return;
-    }
-    version = result.latest ?? "";
-    current = result.current ?? "";
-    if (result.pendingUntil) {
-      lock(true);
-      try {
-        await confirmInstall(result.pendingUntil);
-      } finally {
-        lock(false);
+  }
+  function failedCheck() {
+    if (version && !install.hidden && mode !== "waiting") present("stale");
+  }
+  async function read2() {
+    const enabled = setting;
+    try {
+      const result = enabled === void 0 ? await readOffer() : await orca.plugin.request("grid.update", { action: "realtime", enabled }, { timeoutMs: 2e4 });
+      if (enabled !== void 0) {
+        connection = result.realtime;
+        settingFailed = false;
       }
-      return;
+      if (queued || !available()) return;
+      connection = result.realtime;
+      next = result.until ?? (result.failed ? Date.now() + 6e4 : Infinity);
+      if (result.pendingUntil) {
+        requestedVersion = void 0;
+        current = result.current ?? current;
+        version = result.latest ?? version;
+        lock(true);
+        try {
+          await confirmInstall(Math.min(result.pendingUntil, Date.now() + installWindow));
+        } finally {
+          lock(false);
+        }
+        return;
+      }
+      if (!result.latest) return result.failed ? failedCheck() : clear();
+      const dismissed = await orca.storage.get(dismissedVersion);
+      if (queued || !available()) return;
+      if (dismissed === result.latest) return clear();
+      const changed = version !== result.latest;
+      version = result.latest;
+      current = result.current ?? current;
+      if (result.approval) return present("approval");
+      if (!changed && (mode === "unknown" || mode === "approval")) return;
+      if (result.waiting) return present("waiting");
+      if (result.failed) return present("stale");
+      if (changed || mode !== "waiting") present("ready");
+    } catch {
+      next = Date.now() + 6e4;
+      if (enabled !== void 0) settingFailed = true;
+      else if (!queued) failedCheck();
+    } finally {
+      if (enabled !== void 0) setting = void 0;
+      listener?.(connection, setting !== void 0, settingFailed);
     }
-    next = result.until ?? Infinity;
-    install.hidden = false;
-    copy2.hidden = true;
-    bar.hidden = !version || await orca.storage.get(dismissedVersion) === version;
-    message.textContent = "Grid " + current + " → " + version;
-    if (result.approval) showApproval();
+  }
+  function check4() {
+    if (checking || dismissing || frame2.inert || !available() || !queued && Date.now() < next) return;
+    checking = true;
+    queued = false;
+    void read2().finally(() => {
+      checking = false;
+      if (queued) return check4();
+      const target = requestedVersion;
+      requestedVersion = void 0;
+      if (target === version && !bar.hidden && !install.hidden && available()) void apply();
+    });
+  }
+  function refresh() {
+    queued = true;
+    check4();
   }
   close.onclick = (e) => {
-    if (!e.isTrusted || busy) return;
-    bar.hidden = true;
-    if (version) void orca.storage.set(dismissedVersion, version).catch(() => {
+    if (!e.isTrusted || frame2.inert) return;
+    const target = version;
+    clear();
+    if (!target) return;
+    dismissing = true;
+    if (checking) queued = true;
+    void orca.storage.set(dismissedVersion, target).catch(refresh).finally(() => {
+      dismissing = false;
+      if (queued) check4();
     });
   };
   copy2.onclick = (e) => {
     if (!e.isTrusted) return;
-    message.textContent = copyText(command) ? "터미널에 붙여 넣어 실행해 주세요." : "터미널에서 실행해 주세요: " + command;
+    message.textContent = copyText(command) ? "터미널에 붙여 넣어 실행해 주세요." : "터미널에서 실행해 주세요. " + command;
   };
-  install.onclick = async (e) => {
-    if (!e.isTrusted || busy || !version || bar.hidden) return;
+  install.onclick = (e) => {
+    if (!e.isTrusted || frame2.inert || !version || install.hidden || bar.hidden || !available()) return;
+    if (checking) {
+      requestedVersion = version;
+      message.textContent = "최신 버전 확인 중…";
+    } else void apply();
+  };
+  async function apply() {
     const reason = blocked();
     if (reason) {
       message.textContent = reason;
       return;
     }
-    busy = true;
+    const focused = bar.contains(document.activeElement);
     lock(true);
     try {
       message.textContent = "작성 중인 내용 확인 중…";
-      await flush();
+      try {
+        await flush();
+      } catch {
+        message.textContent = "저장하지 못해 업데이트를 멈췄어요. 작성 중인 내용을 확인해 주세요.";
+        return;
+      }
       const afterSave = blocked();
       if (afterSave) {
         message.textContent = afterSave;
         return;
       }
       message.textContent = "Grid 업데이트 중…";
-      const deadline = Date.now() + 11 * 6e4;
+      const deadline = Date.now() + installWindow;
       const result = await orca.plugin.request("grid.update", { action: "install", version }, { timeoutMs: 11e4 }).catch(() => void 0);
       if (result?.refresh) {
-        await check4().catch(manualCheck);
+        present(result.waiting ? "waiting" : "stale");
+        queued = true;
         return;
       }
-      if (result?.approval) {
-        showApproval();
-        return;
-      }
-      if (result?.failed) {
-        copy2.hidden = false;
-        message.textContent = "업데이트하지 못했어요. 명령을 복사해 터미널에서 원인을 확인해 주세요.";
-        return;
-      }
+      if (result?.approval) return present("approval");
+      if (result?.failed) return present("failed");
       await confirmInstall(deadline, current);
-    } catch {
-      message.textContent = "저장하지 못해 업데이트를 멈췄어요. 작성 중인 내용을 확인해 주세요.";
     } finally {
       lock(false);
-      busy = false;
+      if (focused && !bar.hidden && document.activeElement === document.body && available())
+        (install.hidden ? copy2 : install).focus({ preventScroll: true });
+      if (queued) check4();
     }
-  };
-  return () => {
-    if (busy || Date.now() < next) return;
-    busy = true;
-    void check4().catch(() => {
-      bar.hidden = true;
-    }).finally(() => {
-      busy = false;
-    });
-  };
+  }
+  function listen(signal, draw2) {
+    listener = draw2;
+    signal.addEventListener("abort", () => {
+      if (listener === draw2) listener = void 0;
+    }, { once: true });
+    draw2(connection, setting !== void 0, settingFailed);
+  }
+  function toggle(event) {
+    if (!event.isTrusted || !available() || !connection || setting !== void 0 || frame2.inert) return;
+    setting = connection === "off";
+    settingFailed = false;
+    listener?.(connection, true, false);
+    refresh();
+  }
+  return { trigger, check: check4, refresh, fold: fold2, listen, toggle };
 }
 
 // editor/welcome.ts
@@ -17351,6 +17482,40 @@ function openLayout(anchor, options) {
     close();
     connectionDialog();
   };
+  const releases = element("div", "quiet-settings");
+  const realtime = button("실시간 업데이트 알림", "menu-action quiet-switch release-realtime");
+  const disclosure = element(
+    "div",
+    "quiet-help release-disclosure",
+    "켜면 Grid를 닫아도 Orca가 실행 중인 동안 Pusher에 연결해요. Pusher는 IP 주소를 볼 수 있어요. 채팅 내용은 보내지 않아요."
+  );
+  disclosure.id = "grid-release-help";
+  const releaseStatus = element("div", "quiet-help release-status");
+  releaseStatus.id = "grid-release-status";
+  releaseStatus.setAttribute("role", "status");
+  realtime.setAttribute("role", "switch");
+  realtime.setAttribute("aria-describedby", disclosure.id + " " + releaseStatus.id);
+  realtime.append(element("span", "quiet-track"));
+  realtime.onclick = options.updates.toggle;
+  const labels2 = {
+    off: "Grid를 열어 둔 동안 정기 확인",
+    connecting: "Pusher 연결 중…",
+    connected: "Pusher 연결됨",
+    fallback: "연결이 끊겨 정기 확인 중이에요."
+  };
+  options.updates.listen(signal, (mode, saving3, failed) => {
+    if (!mode) {
+      releases.replaceChildren();
+    } else {
+      if (!releases.hasChildNodes()) releases.append(realtime, disclosure, releaseStatus);
+      realtime.setAttribute("aria-checked", String(mode !== "off"));
+      realtime.setAttribute("aria-disabled", String(saving3));
+      releaseStatus.classList.toggle("error", failed);
+      const text3 = failed ? "업데이트 알림 설정을 변경하지 못했어요." : labels2[mode];
+      if (releaseStatus.textContent !== text3) releaseStatus.textContent = text3;
+    }
+    if (pop.isConnected) place();
+  });
   const previewCache = element("div", "quiet-settings");
   const remember = button("이전 이미지 미리보기 보관", "menu-action quiet-switch preview-switch");
   const explanation = element(
@@ -17417,6 +17582,7 @@ function openLayout(anchor, options) {
     connection,
     quiet2,
     previewCache,
+    releases,
     text2,
     element("div", "section-title", "저장한 배치"),
     presets,
@@ -18495,6 +18661,7 @@ function layoutMenu() {
     board,
     active: active2,
     quiet,
+    updates,
     paneCommands: [
       {
         action: "split-right",
@@ -20936,8 +21103,10 @@ function syncVisibility() {
   parked = hidden;
   reportVisible();
   if (parked) {
+    if (!frame.inert) updates.fold();
     void flushAll();
   } else if (valid3) {
+    updates.refresh();
     sharedLayout?.refresh();
     void poll(true);
   }
@@ -20953,14 +21122,21 @@ function updateBlockReason() {
   if (!canReceiveLayout() || sending.size || everyCell().some((c) => c.delivering()) || cells2.some((c) => listed(c.id) && (c.observedState ?? lookup.get(c.id ?? "")?.state) === "working"))
     return "진행 중인 작업을 먼저 마쳐 주세요.";
 }
-var checkUpdate = updateNotice(frame, updateBlockReason, async () => {
-  await Promise.all([filesPane.flush(true), ...Array.from(draftFor.all(), (d) => flushChat(d, true))]);
+var updates = updateNotice({
+  frame,
+  available: () => !muted && valid3 && !doc.readOnly && !suspended(),
+  blocked: updateBlockReason,
+  flush: async () => {
+    await Promise.all([filesPane.flush(true), ...Array.from(draftFor.all(), (d) => flushChat(d, true))]);
+  }
 });
+layoutButton.before(updates.trigger);
+var releaseChanges = orca.plugin.on("grid.updateChanged", updates.refresh);
 function tick() {
   if (muted) return;
   syncVisibility();
   if (!parked && valid3) {
-    if (!doc.readOnly) checkUpdate();
+    if (!doc.readOnly) updates.check();
     sharedLayout?.resume();
     for (const c of cells2) {
       if (c.node.hidden) continue;
@@ -21007,6 +21183,7 @@ window.addEventListener(
   () => {
     void flushAll();
     draftFlush?.dispose();
+    releaseChanges.dispose();
     preference.dispose();
     rail.dispose();
     muted = true;

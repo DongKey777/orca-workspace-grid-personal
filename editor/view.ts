@@ -18,6 +18,7 @@ const paths = {
   swap: "m6 9 6 6 6-6",
   close: "M6 6l12 12 M18 6 6 18",
   send: "M12 19V5 M5 12l7-7 7 7",
+  release: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 17V7 M8 11l4-4 4 4",
   stop: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
   down: "M12 5v14 M5 12l7 7 7-7",
   plus: "M12 5v14M5 12h14",
@@ -112,26 +113,34 @@ export function style(extras: string) {
   .icon{padding:4px;color:var(--muted);flex-shrink:0}
  .recent{color:var(--muted);font-size:12px;white-space:nowrap}
  .status{font-size:12px;color:var(--danger);padding:5px 10px;border-bottom:1px solid var(--line)}
- .grid-update{flex:none;align-self:flex-end;display:flex;align-items:center;gap:8px;margin:0 10px 8px;padding:4px 6px 4px 10px;max-width:calc(100% - 20px);font-size:12px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
- .grid-update>svg{color:var(--muted)}
- .grid-update span{min-width:0;overflow-wrap:anywhere}
+ .grid-update{--width:min(278px,100vw - 12px);position:fixed;position-anchor:--release;inset:auto;top:36px;right:6px;top:min(calc(anchor(bottom,30px) + 6px),100vh - 54px);right:clamp(6px,anchor(right,6px),100vw - var(--width) - 6px);margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 6px 6px 10px;width:var(--width);max-height:calc(100vh - 42px);overflow:auto;overscroll-behavior:contain;font-size:12px;border:1px solid var(--line);border-radius:9px;background:var(--orca-popover,var(--bg));color:var(--orca-popover-foreground,var(--fg));box-shadow:0 6px 24px #0002,0 1px 3px #0001}
+ .grid-update span{flex:1 0 auto;max-width:100%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+ .release-message{flex-basis:100%;padding:0 4px 3px 0;word-break:keep-all;overflow-wrap:anywhere;color:var(--muted)}
+ .release-message:empty{display:none}
+ .grid-update .icon{margin-left:auto}
  .grid-update .apply{background:var(--accent);color:var(--orca-primary-foreground,var(--bg));font-weight:500;padding:4px 10px}
  .grid-update .apply:enabled:hover{background:color-mix(in srgb,var(--accent) 88%,var(--bg));color:var(--orca-primary-foreground,var(--bg))}
+ .grid-update .apply:focus-visible{outline-offset:2px}
  .grid-frame{display:flex;position:relative;flex:1;min-height:0}
  .grid-workspace{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;container:workspace/inline-size}
  .grid-toolbar{height:32px;flex:none;display:flex;align-items:center;gap:4px;padding:0 7px;border-bottom:1px solid var(--line);background:var(--bg);color:var(--muted);user-select:none}
  .grid-toolbar .icon{height:26px;min-width:26px;gap:1px}
  .grid-toolbar svg{width:17px;height:17px}
- .grid-toolbar .layout-trigger{margin-left:auto}
+ .grid-toolbar .release-trigger,.release-trigger[hidden]+.layout-trigger{margin-left:auto}
+ .grid-toolbar .release-trigger{anchor-name:--release;color:var(--success);background:color-mix(in srgb,var(--success) 11%,var(--bg))}
+ .grid-toolbar .release-trigger:enabled:hover,.grid-toolbar .release-trigger[aria-expanded=true]{color:var(--success);background:color-mix(in srgb,var(--success) 20%,var(--bg))}
+ .release-trigger svg{stroke-width:2}
  .layout-trigger svg+svg{width:12px}
  .grid-toolbar .add-column{margin-left:5px;color:var(--fg);position:relative}
  .add-column::after{content:"";position:absolute;left:-5px;height:15px;border-left:1px solid var(--line)}
- @container workspace (max-width:150px){
+ @container workspace (max-width:177px){
   .grid-toolbar{gap:0;padding-inline:2px}
   .grid-toolbar .add-column{margin-left:0}
   .add-column::after,.layout-trigger svg+svg{display:none}
  }
  @container workspace (max-width:111px){.restore-pane{display:none}}
+ @container workspace (max-width:133px){.grid-toolbar .icon{min-width:0;padding-inline:0;width:calc((100cqw - 4px)/5)}}
+ @container workspace (max-width:111px){.grid-toolbar .icon{width:calc((100cqw - 4px)/4)}}
  .stage{min-height:0;min-width:0;flex:1;overflow:auto;overscroll-behavior-x:contain}
  .stage::-webkit-scrollbar{height:14px;width:12px}
  .stage::-webkit-scrollbar-track{background:color-mix(in srgb,var(--fg) 4%,var(--bg))}

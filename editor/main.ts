@@ -811,6 +811,7 @@ function layoutMenu() {
     board,
     active,
     quiet,
+    updates,
     paneCommands: [
       {
         action: "split-right",
@@ -3774,8 +3775,10 @@ function syncVisibility() {
   parked = hidden;
   reportVisible();
   if (parked) {
+    if (!frame.inert) updates.fold();
     void flushAll();
   } else if (valid) {
+    updates.refresh();
     sharedLayout?.refresh();
     void poll(true);
   }
@@ -3798,14 +3801,21 @@ function updateBlockReason() {
   )
     return "진행 중인 작업을 먼저 마쳐 주세요.";
 }
-const checkUpdate = updateNotice(frame, updateBlockReason, async () => {
-  await Promise.all([filesPane.flush(true), ...Array.from(draftFor.all(), (d) => flushChat(d, true))]);
+const updates = updateNotice({
+  frame,
+  available: () => !muted && valid && !doc.readOnly && !suspended(),
+  blocked: updateBlockReason,
+  flush: async () => {
+    await Promise.all([filesPane.flush(true), ...Array.from(draftFor.all(), (d) => flushChat(d, true))]);
+  },
 });
+layoutButton.before(updates.trigger);
+const releaseChanges = orca.plugin.on("grid.updateChanged", updates.refresh);
 function tick() {
   if (muted) return;
   syncVisibility();
   if (!parked && valid) {
-    if (!doc.readOnly) checkUpdate();
+    if (!doc.readOnly) updates.check();
     sharedLayout?.resume();
     for (const c of cells) {
       if (c.node.hidden) continue;
@@ -3861,6 +3871,7 @@ window.addEventListener(
   () => {
     void flushAll();
     draftFlush?.dispose();
+    releaseChanges.dispose();
     preference.dispose();
     rail.dispose();
     muted = true;

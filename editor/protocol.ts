@@ -14,6 +14,7 @@ export type QueueView = { key: string; cards: QueueCard[]; pause?: string };
 export type PromptSuggestion = { id: string; text: string };
 export type QuietChat = { id: string; scope: string };
 export type QuietStatus = { enabled: boolean; issue?: "unavailable" | "restore" };
+export type ReleaseConnection = "off" | "connecting" | "connected" | "fallback";
 export type StreamWelcome = { show: true; auto: boolean; canSave: boolean };
 export type SortBy = "name" | "smart" | "recent" | "repo" | "manual";
 export type GroupBy = "none" | "workspace-status" | "pr-status" | "repo";
@@ -124,6 +125,7 @@ export type History =
   | { id: string; version: string; unchanged: true };
 declare module "orca" {
   interface PluginPanelEvents {
+    "grid.updateChanged": Record<string, never>;
     "grid.changed": {
       ids: string[];
       appends?: (ReplyAppend | ActivityUpdate)[];
@@ -230,7 +232,11 @@ declare module "orca" {
         | { cancelled: true };
     };
     "grid.update": {
-      input: { action: "check" } | { action: "status"; current?: string } | { action: "install"; version: string };
+      input:
+        | { action: "check" }
+        | { action: "status"; current?: string }
+        | { action: "install"; version: string }
+        | { action: "realtime"; enabled: boolean };
       output: {
         current?: string;
         latest?: string;
@@ -238,8 +244,10 @@ declare module "orca" {
         approval?: boolean;
         failed?: boolean;
         refresh?: boolean;
+        waiting?: boolean;
         updated?: boolean;
         pendingUntil?: number;
+        realtime?: ReleaseConnection;
       };
     };
     "grid.visible": {

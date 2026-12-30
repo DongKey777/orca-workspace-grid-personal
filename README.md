@@ -40,7 +40,11 @@ Orca selects the latest stable tag. Check that the repository is `DongKey777/orc
 
 ### Update
 
-Grid checks for a new stable tag once a day while visible. Save your files and finish pending messages, answers, and attachments in every tab. Click **최신 정식 버전으로 업데이트** in the notice, or run the following command to update immediately. Updating in place keeps your layout and saved settings. Uninstalling Grid removes its data.
+For installs from this repository's version tags, Grid normally checks GitHub for a published stable release every five minutes while visible. When an update is available, look for the up arrow in the Grid toolbar or **⊞ Grid ↑** in Orca's status bar. Open the arrow to compare versions. Closing the notice with **×** dismisses that version.
+
+If your build offers **분할 및 배치 → 실시간 업데이트 알림**, you can turn on faster notices. This is off by default. It connects to Pusher while Orca is running, even with the Grid tab closed. Grid checks each release with GitHub before showing it. See [what these connections share](SECURITY.md#새-버전-확인).
+
+Finish active work and save pending messages, answers, attachments, and files in every tab. Click **업데이트** to update. If GitHub's release and the latest stable tag disagree, wait for the release to finish. You can also use the Orca CLI directly, which follows the latest stable tag.
 
 ```sh
 orca plugin update dongkey777.workspace-grid
@@ -48,7 +52,9 @@ orca plugin update dongkey777.workspace-grid
 
 If Orca requests more access, use **명령 복사** and run the copied command in a terminal. Review the new access before you run the approval command Orca prints. Creating worktrees requires the [`workspace:create` permission](SECURITY.md).
 
-If the update loses its connection to Orca, Grid checks the installed version before allowing another attempt. Run `orca plugin list` to check the version before retrying.
+If the update loses its connection to Orca, Grid checks the installed version before allowing another attempt. Run `orca plugin list` to check the version before retrying. Updating in place keeps your layout and saved settings. Uninstalling Grid removes its data.
+
+Orca manages updates for marketplace installs. Grid only offers its own update controls for eligible GitHub installs.
 
 ## Open Grid
 

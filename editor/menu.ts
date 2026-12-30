@@ -8,6 +8,7 @@ import { readSnapshot, snapshot, type Board } from "./sync";
 import { boardTree } from "./board";
 import { columns, flat, MAX_PANES, type Tile } from "./tiling";
 import { updateTypography } from "./file-editor";
+import type { updateNotice } from "./update";
 import type { VisibleWorkspaces } from "./visible-workspaces";
 
 type Preset = { name: string; layout: string; active: number };
@@ -17,6 +18,7 @@ type MenuOptions = {
   writable: boolean;
   recent: boolean;
   quiet: VisibleWorkspaces;
+  updates: ReturnType<typeof updateNotice>;
   paneCommands: { action: Action; label: string; enabled: boolean; run: () => void }[];
   resize: (count: number) => void;
   fill: () => void;
@@ -264,6 +266,40 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     close();
     connectionDialog();
   };
+  const releases = el("div", "quiet-settings");
+  const realtime = button("실시간 업데이트 알림", "menu-action quiet-switch release-realtime");
+  const disclosure = el(
+    "div",
+    "quiet-help release-disclosure",
+    "켜면 Grid를 닫아도 Orca가 실행 중인 동안 Pusher에 연결해요. Pusher는 IP 주소를 볼 수 있어요. 채팅 내용은 보내지 않아요.",
+  );
+  disclosure.id = "grid-release-help";
+  const releaseStatus = el("div", "quiet-help release-status");
+  releaseStatus.id = "grid-release-status";
+  releaseStatus.setAttribute("role", "status");
+  realtime.setAttribute("role", "switch");
+  realtime.setAttribute("aria-describedby", disclosure.id + " " + releaseStatus.id);
+  realtime.append(el("span", "quiet-track"));
+  realtime.onclick = options.updates.toggle;
+  const labels = {
+    off: "Grid를 열어 둔 동안 정기 확인",
+    connecting: "Pusher 연결 중…",
+    connected: "Pusher 연결됨",
+    fallback: "연결이 끊겨 정기 확인 중이에요.",
+  };
+  options.updates.listen(signal, (mode, saving, failed) => {
+    if (!mode) {
+      releases.replaceChildren();
+    } else {
+      if (!releases.hasChildNodes()) releases.append(realtime, disclosure, releaseStatus);
+      realtime.setAttribute("aria-checked", String(mode !== "off"));
+      realtime.setAttribute("aria-disabled", String(saving));
+      releaseStatus.classList.toggle("error", failed);
+      const text = failed ? "업데이트 알림 설정을 변경하지 못했어요." : labels[mode];
+      if (releaseStatus.textContent !== text) releaseStatus.textContent = text;
+    }
+    if (pop.isConnected) place();
+  });
   const previewCache = el("div", "quiet-settings");
   const remember = button("이전 이미지 미리보기 보관", "menu-action quiet-switch preview-switch");
   const explanation = el(
@@ -335,6 +371,7 @@ export function openLayout(anchor: HTMLButtonElement, options: MenuOptions) {
     connection,
     quiet,
     previewCache,
+    releases,
     text,
     el("div", "section-title", "저장한 배치"),
     presets,
