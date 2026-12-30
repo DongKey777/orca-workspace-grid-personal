@@ -137,14 +137,10 @@ async function verify(f) {
   const read = reader();
   const old = await read(before);
   const current = await read(after);
-  const raw = await nativeHistory(
-    assert.fail,
-    target,
-    sessionId,
-    100,
-    { bind: () => assert.fail },
-    after,
-  );
+  const raw = await nativeHistory(target, sessionId, after, {
+    images: { bind: () => assert.fail },
+    live: true,
+  });
   assert.equal(raw.activeTurn, current.activeTurn);
   assert.equal(current.activeTurn, old.activeTurn);
   assert.equal(current.turnKey, old.turnKey);

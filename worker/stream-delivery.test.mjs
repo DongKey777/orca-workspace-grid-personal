@@ -888,6 +888,18 @@ for (const [reason, invalidate] of [
   });
 }
 
+test("a pending read can follow appends but not a replacement in the same epoch", async (t) => {
+  const f = await fixture(t);
+  const ticket = f.live.beginRead(left, panel);
+  const before = f.frame(left);
+  f.append(left, " next");
+  assert.ok(ticket.current(before, before, true));
+  assert.ok(ticket.current(before, before, false));
+  f.snapshot(left, "snapshot", "replacement");
+  assert.equal(ticket.current(before, before, true), false);
+  assert.equal(ticket.current(before, before, false), false);
+});
+
 test("reset replaces a sorted journal and the next edit normalizes the replacement", async (t) => {
   const f = await fixture(t);
   f.ready();

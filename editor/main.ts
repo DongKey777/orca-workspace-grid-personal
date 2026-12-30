@@ -61,6 +61,7 @@ import { appendToolOutput } from "./tool-output";
 import {
   appendTranscript, renderTranscript, refreshElapsed, updateActivity, type Entry,
 } from "./transcript";
+import { clearAgentLoads, resumeAgentLoads } from "./transcript-details";
 import { recentHistoryStart } from "./responses";
 import { prepareMove } from "./motion";
 import { imagesCss, preview, setImageLoader } from "./images";
@@ -1082,7 +1083,10 @@ class Cell {
   private historyKey?: string;
   private olderRequest?: AbortController;
   private historyStatus = el("div", "history-status");
-  private expandedHistory?: "reading" | "returned";
+  private historyPaused = false;
+  private historyFrame = 0;
+  private triedFill = false;
+  private expandedHistory?: "reading" | "returned" | { firstMessage?: string };
   renderState: Parameters<typeof renderTranscript>[2] = { state: "", truncated: false };
   settings?: SessionOptions;
   optionsRead = 0;
@@ -1352,9 +1356,10 @@ class Cell {
     ++this.optionRevision;
     this.settings = undefined;
     this.optionsRead = 0;
-    this.cancelOlder();
+    this.pauseHistory();
+    this.triedFill = false;
     this.older = undefined;
-    this.shifted = this.requestEarlier = false;
+    this.shifted = false;
     this.expandedHistory = undefined;
     this.historyKey = undefined;
     this.live = false;
@@ -1589,6 +1594,14 @@ class Cell {
       this.node.addEventListener(type, (event) => this.openFile(event));
     }
     this.stream.addEventListener("grid-image-size", () => this.end());
+    this.stream.addEventListener("grid-agent-layout", (event) => {
+      if (
+        this.following || this.historyPaused || this.node.hidden || !(event.target instanceof HTMLElement) ||
+        event.target.getBoundingClientRect().bottom > this.stream.getBoundingClientRect().top
+      ) return;
+      const detail = (event as CustomEvent<{ restore?: () => void }>).detail;
+      detail.restore = this.keepPosition("refresh");
+    });
     this.node.addEventListener("grid-image-expired", () => {
       // A replaced worker must issue new image grants from this chat's history.
       this.version = undefined;
@@ -1648,28 +1661,20 @@ class Cell {
       const gap = this.stream.scrollHeight - this.stream.clientHeight - top;
       if (gap <= 4) {
         if (top > this.previousTop) this.resumeFollowing();
-        else this.following = !this.olderRequest;
+        else if (!this.olderRequest) this.following = true;
       } else if (top < this.previousTop) this.following = false;
       const atBottom = gap < 48 && (this.following || this.unreadFrom === undefined);
       if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
       if (this.historyStatus.hidden && !this.following && top < this.previousTop && top < 600)
         void this.fetchOlder();
-      if (!this.historyStatus.hidden && !this.olderRequest && (top > 600 || this.following))
+      if (!this.historyStatus.hidden && !this.olderRequest && (top > 600 || (top > 0 && this.following)))
         this.historyStatus.hidden = true;
       this.previousTop = top;
       this.readIfFollowing();
     };
     this.bottom.hidden = true;
     this.bottom.onclick = () => this.followLatest();
-    this.observer = new ResizeObserver(() => {
-      if (
-        this.historyStart &&
-        this.stream.clientHeight &&
-        this.stream.scrollHeight < this.stream.clientHeight + 600
-      )
-        this.showLoadedHistory();
-      else this.end();
-    });
+    this.observer = new ResizeObserver(() => this.layoutHistory());
     this.observer.observe(this.stream);
     this.node.addEventListener("keydown", this.questions.keydown);
     const compose = this.compose;
@@ -1875,7 +1880,11 @@ class Cell {
   }
   private resumeFollowing() {
     this.requestEarlier = false;
-    if (this.expandedHistory || this.olderRequest) this.expandedHistory = "returned";
+    // A short pane still needs its automatic prefix even after a trip to the bottom.
+    if (this.expandedHistory === "reading" || (!this.expandedHistory && this.olderRequest)) {
+      this.expandedHistory = "returned";
+      this.triedFill = false;
+    }
     this.cancelOlder();
     this.following = true;
   }
@@ -2021,13 +2030,28 @@ class Cell {
       !!this.node.querySelector("[data-opening-file]")
     );
   }
+  pauseHistory() {
+    this.historyPaused = true;
+    this.finder.rest();
+    clearAgentLoads(this.stream);
+    this.requestEarlier = false;
+    if (this.olderRequest && this.following) this.triedFill = false;
+    this.cancelOlder();
+  }
+  // Resume only after the worker has revalidated the displayed conversation.
+  private resumeHistory() {
+    if (!this.historyPaused) return;
+    this.historyPaused = false;
+    resumeAgentLoads(this.stream);
+    this.finder.wake();
+    if (this.following) this.scheduleHistoryLayout();
+  }
   /** Goes behind another tab with everything in place. It neither reads nor reports until then. */
   rest() {
-    this.requestEarlier = false;
+    this.pauseHistory();
     this.rememberDraft();
     void flushChat(this.draft);
     this.cancelDrag();
-    this.cancelOlder();
     this.commands.close();
     if (wantFocus?.cell === this) cancelFocus();
     this.moveTo(-1);
@@ -2044,6 +2068,7 @@ class Cell {
     this.commands.dispose();
     this.finder.dispose();
     this.workerDock.dispose();
+    clearAgentLoads(this.stream);
     this.cancelOlder();
     this.options.dispose();
     this.attachments.dispose();
@@ -2052,6 +2077,7 @@ class Cell {
     this.cancelDrag();
     if (wantFocus?.cell === this) cancelFocus();
     this.disposed = true;
+    cancelAnimationFrame(this.historyFrame);
     this.observer.disconnect();
     this.strip.dispose();
     this.node.remove();
@@ -2572,7 +2598,7 @@ class Cell {
         // The queued read already covers all stream notifications seen before dispatch.
         this.again = false;
         this.readPending = [];
-        const trim = this.expandedHistory === "returned" && this.canTrimHistory();
+        const trim = this.trimOnRead();
         return orca.plugin.request(
           "grid.read",
           {
@@ -2588,7 +2614,7 @@ class Cell {
           { timeoutMs: 30000 },
         );
       });
-      if (this.disposed || data.id !== this.id || !lookup.has(id) || muted || suspended()) return;
+      if (this.disposed || this.node.hidden || data.id !== this.id || !lookup.has(id) || muted || suspended()) return;
       if (revision !== this.queueRevision) {
         this.again = true;
         return;
@@ -2628,6 +2654,7 @@ class Cell {
       if (data.unchanged) {
         this.liveRevision = data.liveRevision;
         if (this.version && this.version === data.version) received = data.liveRevision;
+        this.resumeHistory();
         return;
       }
       const nextDraft = draftFor.prepare(id, data.scope);
@@ -2638,7 +2665,8 @@ class Cell {
       if (first && !this.editing && data.scope && data.draftKey && !doc.readOnly) {
         await restoreChat(nextDraft, JSON.stringify([storageKey, id, data.draftKey]));
         if (
-          this.disposed || revision !== this.queueRevision || !lookup.has(id) ||
+          this.disposed || this.node.hidden || muted || suspended() ||
+          revision !== this.queueRevision || !lookup.has(id) ||
           draftFor.prepare(id, data.scope) !== nextDraft
         ) {
           this.version = undefined;
@@ -2671,6 +2699,7 @@ class Cell {
       }
       if (this.scope !== data.scope || this.historyKey !== data.historyKey) {
         this.expandedHistory = undefined;
+        this.triedFill = false;
         this.cancelOlder();
         this.historyKey = data.historyKey;
       }
@@ -2694,21 +2723,21 @@ class Cell {
         if (overlap < 0) {
           this.expandedHistory = undefined;
           this.cancelOlder();
-        } else if (overlap > 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
+        } else if (overlap > 0) {
+          if (typeof this.expandedHistory === "object")
+            this.expandedHistory.firstMessage = data.entries.find((e) => e.kind === "message")?.itemId;
+          // A child step can return after its parent was kept across a trim.
+          // Its latest marker owns the feed token, just as in the worker.
+          const current = new Set(data.entries.map((row) => row.itemId));
+          const prefix = this.entries.slice(0, overlap).filter((row) => !current.has(row.itemId));
+          data.entries = prefix.concat(data.entries);
+        }
       }
       if (!this.expandedHistory && !this.olderRequest) {
         this.older = data.older;
         this.shifted = false;
       }
-      const scroll = this.following ? 0 : this.stream.scrollTop;
-      const edge = this.following ? 0 : this.stream.getBoundingClientRect().top;
-      const anchor =
-        !this.following && !first
-          ? Array.from(this.stream.children).find(
-              (n) => n.getBoundingClientRect().bottom > edge + 1,
-            )
-          : undefined;
-      const offset = anchor?.getBoundingClientRect().top;
+      const restore = this.keepPosition(first ? "draft" : "refresh");
 
       if (!first && this.away()) {
         const index = firstNew(this.entries, data.entries, this.unreadFrom);
@@ -2753,15 +2782,10 @@ class Cell {
         activity: data.activity,
       };
       this.renderHistory();
+      this.resumeHistory();
       this.workerDock.update(data.workers ?? [], data.scope);
-      if (!this.following) {
-        if (anchor?.isConnected && offset !== undefined) {
-          this.stream.scrollTop += anchor.getBoundingClientRect().top - offset;
-        } else this.stream.scrollTop = first ? (this.draft.scroll?.top ?? 0) : scroll;
-        this.bottom.hidden =
-          this.unreadFrom === undefined &&
-          this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
-      }
+      if (restore) restore();
+      else this.scheduleHistoryLayout();
       if (first || checking) {
         void this.refreshOptions(id, first && !checking);
         if (cells.every((c) => !c.id || c.node.hidden || c.loaded))
@@ -2843,8 +2867,59 @@ class Cell {
     });
     this.finder.update();
   }
+  // Reordering reused nodes can change margins without resizing any observed box.
+  private scheduleHistoryLayout() {
+    if (this.historyFrame) return;
+    this.historyFrame = requestAnimationFrame(() => {
+      this.historyFrame = 0;
+      this.layoutHistory();
+    });
+  }
+  private layoutHistory() {
+    if (this.disposed || this.node.hidden || this.historyPaused || !this.loaded) return;
+    const stream = this.stream;
+    if (this.historyStart && stream.clientHeight && stream.scrollHeight < stream.clientHeight + 600)
+      this.showLoadedHistory();
+    else this.end();
+    if (!this.following || this.olderRequest || this.historyStart || this.expandedHistory || !this.older)
+      return;
+    if (stream.scrollHeight > stream.clientHeight) this.triedFill = false;
+    else if (!this.triedFill && this.canFillHistory()) void this.fetchOlder(true);
+  }
+  private canFillHistory() {
+    const stream = this.stream;
+    if (
+      this.stale || this.body.hidden || !stream.clientHeight ||
+      stream.scrollHeight > stream.clientHeight ||
+      !this.entries.some((entry) => entry.agentKey || entry.roster?.length) ||
+      !this.canChangeHistory() || !visibleInStage(stream, stage.getBoundingClientRect())
+    ) return false;
+    // scrollHeight equals clientHeight both on a perfect fit and with unused space.
+    let last = stream.lastElementChild;
+    while (last?.hasAttribute("hidden")) last = last.previousElementSibling;
+    return !!last && stream.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom >
+      parseFloat(getComputedStyle(stream).paddingBottom) + 1;
+  }
+  private trimOnRead() {
+    const retained = this.expandedHistory;
+    if (!retained || retained === "reading" || !this.canTrimHistory()) return false;
+    if (retained === "returned") return true;
+    // Release an automatic prefix when the latest window alone covers the viewport.
+    const id = retained.firstMessage;
+    const row = id && this.stream.querySelector(`:scope > [data-item-id="${CSS.escape(id)}"]`);
+    if (
+      !row || row.hasAttribute("hidden") ||
+      row.getBoundingClientRect().top > this.stream.getBoundingClientRect().top
+    ) return false;
+    this.expandedHistory = "returned";
+    this.triedFill = false;
+    return true;
+  }
   private canTrimHistory() {
-    if (!this.following || this.olderRequest || !this.finder.bar.hidden) return false;
+    return !this.olderRequest && this.canChangeHistory();
+  }
+  private canChangeHistory() {
+    if (!this.following || this.readingPress || !this.finder.bar.hidden) return false;
     const focus = document.activeElement;
     if (focus !== this.stream && this.stream.contains(focus)) return false;
     const selection = document.getSelection();
@@ -2855,12 +2930,12 @@ class Cell {
     this.olderRequest = undefined;
     this.historyStatus.hidden = true;
   }
-  private finishOlder(failed: boolean) {
+  private finishOlder(failed: boolean, fill = false) {
     if (failed)
       this.historyStatus.textContent =
         "이전 대화를 불러오지 못했어요. 위로 스크롤하면 다시 시도합니다.";
     this.historyStatus.hidden = !failed;
-    if (this.stream.scrollHeight <= this.stream.clientHeight) this.following = true;
+    if (!fill && this.stream.scrollHeight <= this.stream.clientHeight) this.following = true;
   }
 
   private showLoadedHistory() {
@@ -2869,35 +2944,73 @@ class Cell {
     this.prependHistory();
   }
 
-  private prependHistory(entries?: Entry[]) {
+  private keepPosition(mode: "draft" | "refresh" | "prepend") {
+    if (this.following) return;
     const stream = this.stream;
-    const edge = stream.getBoundingClientRect().top;
-    const anchor = Array.from(stream.children).find(
-      (node) => !node.hasAttribute("hidden") && node.getBoundingClientRect().bottom > edge,
-    );
-    const offset = anchor?.getBoundingClientRect().top;
-    const height = stream.scrollHeight,
-      top = stream.scrollTop;
-    if (entries) {
-      this.entries = [...entries, ...this.entries];
-      this.expandedHistory = "reading";
-      this.renderState.truncated = false;
-      if (this.unreadFrom !== undefined) this.unreadFrom += entries.length;
+    const top = mode === "draft" ? this.draft.scroll?.top ?? 0 : stream.scrollTop;
+    const height = mode === "prepend" ? stream.scrollHeight : 0;
+    // An updated message can get a new node. A merged group can disappear altogether.
+    // Prefer the first row still in view, including a replacement with the same identity.
+    const anchors: { node: Element; offset: number }[] = [];
+    if (mode !== "draft") {
+      const viewport = stream.getBoundingClientRect();
+      const capture = (parent: Element) => {
+        for (const node of parent.children) {
+          const box = node.getBoundingClientRect();
+          if (box.top >= viewport.bottom) break;
+          if (box.bottom <= viewport.top + 1) continue;
+          // Once the group heading scrolls away, keep the visible worker in place.
+          if (box.top < viewport.top && node.matches(".agent-cluster[open]")) {
+            const members = node.querySelector(".agent-members");
+            if (members && members.getBoundingClientRect().top <= viewport.top + 1) {
+              capture(members);
+              continue;
+            }
+          }
+          anchors.push({ node, offset: box.top - viewport.top });
+        }
+      };
+      capture(stream);
     }
-    this.renderHistory();
-    if (this.following) this.end();
-    else {
-      if (anchor?.isConnected && offset !== undefined)
-        stream.scrollTop += anchor.getBoundingClientRect().top - offset;
-      else stream.scrollTop = top + stream.scrollHeight - height;
+    return () => {
+      const edge = stream.getBoundingClientRect().top;
+      let target = height ? top + stream.scrollHeight - height : top;
+      for (const { node, offset } of anchors) {
+        let row: Element | null = node;
+        if (!stream.contains(node)) {
+          const id = node.getAttribute("data-item-id");
+          const agent = node.getAttribute("data-agent");
+          if (id) row = stream.querySelector(`:scope > [data-item-id="${CSS.escape(id)}"]`);
+          else if (agent) row = stream.querySelector(`[data-agent="${CSS.escape(agent)}"]`);
+          else continue;
+        }
+        const box = row?.getBoundingClientRect();
+        if (!box?.height) continue;
+        target = stream.scrollTop + box.top - edge - offset;
+        break;
+      }
+      stream.scrollTop = target;
       this.previousTop = stream.scrollTop;
       this.bottom.hidden =
         this.unreadFrom === undefined &&
         stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
-    }
+    };
   }
 
-  async fetchOlder() {
+  private prependHistory(entries?: Entry[]) {
+    const restore = this.keepPosition("prepend");
+    if (entries) {
+      if (!this.following) this.expandedHistory = "reading";
+      this.entries = [...entries, ...this.entries];
+      this.renderState.truncated = false;
+      if (this.unreadFrom !== undefined) this.unreadFrom += entries.length;
+    }
+    this.renderHistory();
+    if (restore) restore();
+    else this.end();
+  }
+
+  async fetchOlder(fill = false) {
     if (this.historyStart) {
       this.following = false;
       this.showLoadedHistory();
@@ -2913,14 +3026,16 @@ class Cell {
       this.disposed ||
       this.node.hidden ||
       !online ||
-      document.hidden ||
+      suspended() ||
       muted
     )
       return;
     if (this.requestEarlier) return;
-    this.following = false;
-    this.historyStatus.textContent = "이전 대화 불러오는 중…";
-    this.historyStatus.hidden = false;
+    if (!fill) {
+      this.following = false;
+      this.historyStatus.textContent = "이전 대화 불러오는 중…";
+      this.historyStatus.hidden = false;
+    }
     if (this.shifted) {
       this.requestEarlier = true;
       if (!this.readPending) void this.refresh(true);
@@ -2932,31 +3047,32 @@ class Cell {
       !controller.signal.aborted &&
       !this.disposed &&
       !this.node.hidden &&
-      !document.hidden &&
+      !suspended() &&
       !muted &&
       this.scope === scope &&
-      this.id === id;
+      this.id === id &&
+      (!fill || (online && this.following && !this.stale && !this.body.hidden));
     let failed = false;
     const seen = new Set<string>();
     try {
       // Some pages consist entirely of bookkeeping or records already displayed.
-      // Skip them, but bound the work done for a single gesture.
-      while (active() && this.older && seen.size < 8) {
+      // Limit background work to two pages per short viewport. A gesture can continue.
+      while (active() && this.older && seen.size < (fill ? 2 : 8)) {
         const token: string = this.older;
         if (seen.has(token)) {
           this.older = undefined;
           break;
         }
         seen.add(token);
-        const result: OlderPage | undefined = await readWithRetry(
-          async (): Promise<OlderPage | undefined> => {
-            await requestSlot();
-            if (!active()) return;
-            return orca.plugin.request("grid.older", { id, token }, { signal: controller.signal });
-          },
-        );
-        if (!active()) return;
-        if (!result || result.id !== id || result.scope !== scope) return;
+        const read = async (): Promise<OlderPage | undefined> => {
+          await requestSlot(active);
+          if (!active() || (fill && !this.canFillHistory())) return;
+          if (fill) this.triedFill = true;
+          return orca.plugin.request("grid.older", { id, token }, { signal: controller.signal });
+        };
+        const result = fill ? await read() : await readWithRetry(read);
+        if (!result || result.id !== id || result.scope !== scope || !active()) return;
+        if (fill && !this.canFillHistory()) return;
         const ids = new Set(this.entries.map((entry) => entry.itemId));
         const rows = result.entries.filter(({ itemId }) => {
           if (!itemId || ids.has(itemId)) return false;
@@ -2964,18 +3080,21 @@ class Cell {
           return true;
         });
         this.older = result.older && !seen.has(result.older) ? result.older : undefined;
+        // Keep the advanced cursor across refreshes even if both pages were duplicates.
+        if (fill && !this.expandedHistory)
+          this.expandedHistory = { firstMessage: this.entries.find((e) => e.kind === "message")?.itemId };
         if (rows.length) {
           this.prependHistory(rows);
-          break;
+          if (!fill || this.stream.scrollHeight > this.stream.clientHeight) break;
         }
-        if (!this.older || this.following) break;
+        if (!this.older || (!fill && this.following)) break;
       }
     } catch {
       failed = active() && !!this.older && seen.has(this.older);
     } finally {
       if (this.olderRequest === controller) {
         this.olderRequest = undefined;
-        this.finishOlder(failed);
+        this.finishOlder(failed, fill);
       }
     }
   }
@@ -3466,8 +3585,10 @@ function position() {
     const hidden = zoomed && i !== active;
     if (cell.node.hidden !== hidden) {
       cell.node.hidden = hidden;
-      if (hidden) cell.node.classList.remove("steady");
-      else woken.push(cell);
+      if (hidden) {
+        cell.pauseHistory();
+        cell.node.classList.remove("steady");
+      } else woken.push(cell);
     }
     cell.node.classList.toggle("zoomed", zoomed && i === active);
     const single = cells.length === 1;
@@ -3775,6 +3896,7 @@ function syncVisibility() {
   parked = hidden;
   reportVisible();
   if (parked) {
+    for (const cell of cells) cell.pauseHistory();
     if (!frame.inert) updates.fold();
     void flushAll();
   } else if (valid) {

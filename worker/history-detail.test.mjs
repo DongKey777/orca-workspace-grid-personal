@@ -276,3 +276,43 @@ test("child rows without roster or tool status survive the Orca JSON boundary", 
     assert.deepEqual(visible, JSON.parse(JSON.stringify(visible)));
   }
 });
+
+test("the compact status survives an announcement with only the original group identity", () => {
+  const id = "child";
+  const source = { itemId: "source", sequence: 2, revision: 3 };
+  const announced = {
+    ...source,
+    body: {
+      kind: "message", role: "system",
+      blocks: [{ type: "subagent", id, label: "Design", groupId: "group", parentId: "parent" }],
+    },
+  };
+  const compact = { ...source, entry: { id, label: "Design", state: "working" } };
+  const combined = rosterFor({ items: [announced], subagentRoster: [compact] }).get(id);
+  assert.equal(combined.state, "working");
+  const explicit = rosterFor({ items: [announced] }).get(id);
+  assert.equal(combined.groupKey, explicit.groupKey);
+});
+
+test("equal revisions prefer current compact state over backfill and current items over both", () => {
+  const source = { itemId: "row", sequence: 1, revision: 2 };
+  const entry = { id: "member", label: "review" };
+  const notice = (state) => ({
+    ...source,
+    body: {
+      kind: "message", role: "system",
+      blocks: [{ type: "subagent", ...entry, groupId: "group", state }],
+    },
+  });
+  const currentTail = {
+    items: [],
+    subagentRoster: [{ ...source, entry: { ...entry, state: "completed" } }],
+  };
+  const history = { ...currentTail, currentTail, items: [notice("working")] };
+  const agent = rosterFor(history).get(entry.id);
+  assert.ok(agent.groupKey);
+  assert.equal(agent.state, "completed");
+  const latest = notice("failed");
+  const amended = { ...history, items: [latest], currentTail: { ...currentTail, items: [latest] } };
+  assert.equal(rosterFor(amended).get(entry.id).state, "failed");
+});

@@ -71,6 +71,9 @@ jobs:
           node tools/file-preview.test.cjs
           node tools/composer-input.test.cjs
           node tools/transcript.test.cjs
+          node tools/agent-feed.test.cjs
+          node tools/agent-history.test.cjs
+          node tools/find-agents.test.cjs
           node tools/tool-reuse.test.cjs
           node tools/shell-window.test.cjs
           node tools/visual.test.cjs

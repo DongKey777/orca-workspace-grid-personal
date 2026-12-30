@@ -113,3 +113,31 @@ test("an empty advancing page may continue, a stuck cursor stops, and a reset ne
   await assert.rejects(older.read({ id, token }, undefined, panel), { code: "conflict" });
   await assert.rejects(older.read({ id, token }, undefined, panel), { code: "conflict" });
 });
+
+test("a same-epoch replacement retires browsing history, old handles and pending pages", async () => {
+  const wait = Promise.withResolvers();
+  const older = createOlder(async () => {
+    await wait.promise;
+    return { ok: true, page: page([4]) };
+  }, async () => target);
+  const latest = { id, scope: "scope", entries: [{ itemId: "row-8" }] };
+  older.publish(panel, target, latest, { historyGeneration: "1" });
+  const token = older.register(id, target, page([8]), panel, "1");
+  const pending = older.read({ id, token }, undefined, panel);
+  await Promise.resolve();
+  const retained = older.publish(panel, target, latest, {
+    historyGeneration: "2", retainHistory: true,
+  });
+  assert.equal(retained.size, 0);
+  const current = older.register(id, target, page([8]), panel, "2");
+  assert.notEqual(current, token);
+  wait.resolve();
+  await assert.rejects(pending, { code: "conflict" });
+  await assert.rejects(older.read({ id, token }, undefined, panel), { code: "not_permitted" });
+  const before = await older.read({ id, token: current }, undefined, panel);
+  older.publish(panel, target, { ...latest, entries: [{ itemId: "row-4" }] }, { earlier: before.window });
+  assert.deepEqual(older.publish(panel, target, latest, { historyGeneration: "2" }), new Set(["row-4"]));
+  assert.deepEqual(older.publish(panel, target, latest, {
+    historyGeneration: "3", retainHistory: true,
+  }), new Set());
+});

@@ -102,6 +102,7 @@ export default function activate(orca) {
     "answer",
     "slash",
     "historyDetail",
+    "agentRows",
     "visual",
     "find",
     "sessionAction",

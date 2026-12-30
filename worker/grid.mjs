@@ -5,6 +5,8 @@ import { createFind } from "./find.mjs";
 import { createSessionActions } from "./session-actions.mjs";
 import { setTimeout as waitForHost } from "node:timers/promises";
 import { createHistoryDetails } from "./history-detail.mjs";
+import { createAgentFeeds, trimAgentFeeds } from "./agent-feed.mjs";
+import { createParentWindow, historyGeneration } from "./parent-window.mjs";
 import { createSlash } from "./slash.mjs";
 import { createCatalog } from "./catalog.mjs";
 import { createQuestions } from "./questions.mjs";
@@ -334,21 +336,38 @@ function project(entry) {
 function history(id, result, limit, ownerToken) {
   if (result?.kind !== "chat" || result.orcaSessionId !== id) throw failure("conflict");
   if (!Array.isArray(result.entries)) throw failure("action_failed");
+  const header = {
+    id,
+    ...(ownerToken ? { ownerToken } : {}),
+    ...(result.scope ? { scope: result.scope } : {}),
+    ...(result.scope && result.draftKey ? { draftKey: result.draftKey } : {}),
+    ...(result.state ? { state: label(result.state, 32) } : {}),
+    ...(result.workers?.length ? { workers: result.workers } : {}),
+    ...(result.queue ? { queue: result.queue } : {}),
+    ...(result.scope && result.question ? { question: result.question } : {}),
+    ...(result.startedAt ? { startedAt: result.startedAt } : {}),
+    ...(result.activity ? { activity: result.activity } : {}),
+    ...(result.turnKey ? { turnKey: result.turnKey } : {}),
+    ...(result.activeTurn ? { activeTurn: result.activeTurn } : {}),
+    ...(result.live ? { live: true } : {}),
+    ...(result.live && result.promptSuggestion
+      ? { promptSuggestion: result.promptSuggestion }
+      : {}),
+  };
+  const metadata = JSON.stringify(header);
+  // Allow for the array, version, paging cursor and live delivery IDs.
+  let available = MAX_RESPONSE - Buffer.byteLength(metadata) - 512;
   const entries = [];
-  let available =
-    MAX_RESPONSE -
-    (result.workers ? Buffer.byteLength(JSON.stringify(result.workers)) : 0) -
-    (result.queue ? Buffer.byteLength(JSON.stringify(result.queue)) : 0) -
-    (result.question ? Buffer.byteLength(JSON.stringify(result.question)) : 0);
-  // A child feed belongs to a single disclosure. Its steps should not push
-  // parent commands out of the summary. The byte cap still applies to both.
+  const encoded = [];
+  // Announcements and feed markers share a disclosure. Neither counts as a
+  // parent message. Both still count against the transport byte budget.
   let truncated = Boolean(result.limited);
   let foreground = 0;
   let cut;
   for (let index = result.entries.length - 1; index >= 0; index--) {
     const raw = result.entries[index];
     if (
-      !(raw?.kind === "subagent" && raw.agentKey) &&
+      raw?.kind !== "subagent" &&
       ++foreground > limit &&
       !(Number.isSafeInteger(raw?.sequence) && entries[0]?.sequence === raw.sequence)
     ) {
@@ -361,7 +380,8 @@ function history(id, result, limit, ownerToken) {
       truncated = true;
       continue;
     }
-    available -= Buffer.byteLength(JSON.stringify(entry)) + 1;
+    const line = JSON.stringify(entry);
+    available -= Buffer.byteLength(line) + 1;
     if (available < 0) {
       cut = entry.sequence;
       truncated = true;
@@ -369,43 +389,36 @@ function history(id, result, limit, ownerToken) {
     }
     if (entry.shortened) truncated = true;
     entries.push(entry);
+    encoded.push(line);
   }
   // Orca's before cursor excludes all siblings at the requested sequence.
   if (Number.isSafeInteger(cut) && entries.at(-1)?.sequence === cut) {
     const lastWhole = entries.findLastIndex((entry) => entry.sequence !== cut);
     if (lastWhole >= 0) entries.length = lastWhole + 1;
   }
-  const page = {
-    id,
-    ...(ownerToken ? { ownerToken } : {}),
-    ...(result.scope ? { scope: result.scope } : {}),
-    ...(result.scope && result.draftKey ? { draftKey: result.draftKey } : {}),
-    ...(result.state ? { state: label(result.state, 32) } : {}),
-    entries: entries.reverse(),
-    ...(result.workers?.length ? { workers: result.workers } : {}),
-    ...(result.queue ? { queue: result.queue } : {}),
-    ...(result.scope && result.question ? { question: result.question } : {}),
-    ...(result.startedAt ? { startedAt: result.startedAt } : {}),
-    ...(result.activity ? { activity: result.activity } : {}),
-    ...(result.turnKey ? { turnKey: result.turnKey } : {}),
-    ...(result.activeTurn ? { activeTurn: result.activeTurn } : {}),
-    ...(result.live ? { live: true } : {}),
-    ...(result.live && result.promptSuggestion
-      ? { promptSuggestion: result.promptSuggestion }
-      : {}),
-    truncated,
-  };
-  const version = createHash("sha256").update(JSON.stringify(page)).digest("hex");
   const clipped = result.entries.length > entries.length;
+  entries.reverse();
+  // Older announcements may outlive the child details around them. Page back
+  // from the first complete sequence so those details remain reachable.
+  const boundary = clipped && Number.isSafeInteger(entries[0]?.sequence)
+    ? Math.max(entries[0].sequence, result.firstSequence ?? 0)
+    : result.firstSequence;
+  const agentFeeds = result.agentFeeds && trimAgentFeeds(result.agentFeeds, entries, clipped, boundary);
+  // Reuse the encodings we measured. Trimming a feed can replace its token.
+  const rows = clipped || agentFeeds !== result.agentFeeds
+    ? JSON.stringify(entries)
+    : "[" + encoded.reverse().join(",") + "]";
+  const version = createHash("sha256").update(metadata).update(truncated ? "1" : "0").update(rows).digest("hex");
   const edge = result.epoch && {
     epoch: result.epoch,
     fence: result.fence,
+    agentFeeds,
     available,
     sessionId: undefined,
     hasOlder: !!result.limited || clipped,
-    items: [{ sequence: clipped ? entries[0]?.sequence : result.firstSequence }],
+    items: [{ sequence: boundary }],
   };
-  return { ...page, version, edge };
+  return { ...header, entries, truncated, version, edge };
 }
 
 export function createGrid(
@@ -573,6 +586,8 @@ export function createGrid(
   }
   const catalog = createCatalog(native, targetFor, validateSelection);
   const details = createHistoryDetails(native, targetFor);
+  const agentFeeds = createAgentFeeds(native, targetFor, details);
+  const parentWindow = createParentWindow(native);
   const visuals = createVisuals(native, targetFor);
   async function visual(input, signal, caller) {
     validate(input, ["id", "scope", "itemId", "file", "offset", "revision"]);
@@ -755,14 +770,18 @@ export function createGrid(
     const { edge, ...data } = result;
     const { ifVersion } = request;
     const earlier = !!request.earlier;
-    const retained = pages.publish(caller, target, data, request);
+    // Even a reset within the same native epoch can replace an older page.
+    // The cursor, retained grants and editor must agree on the same snapshot.
+    const generation = request.earlier?.historyGeneration ?? historyGeneration(request.frame);
+    const retained = pages.publish(caller, target, data, { ...request, historyGeneration: generation });
     remember(data, target);
     const older =
       edge && target
-        ? pages.register(data.id, target, { ...edge, sessionId: target.sessionId }, caller)
+        ? pages.register(data.id, target, { ...edge, sessionId: target.sessionId }, caller, generation)
         : undefined;
     images.grant(caller, data, earlier, retained);
     details.grant(caller, data, earlier, retained);
+    agentFeeds.grant(caller, data, target, earlier, retained, edge?.agentFeeds);
     visuals.grant(caller, data, target, earlier, retained);
     if (target) {
       changes.grant(caller, data);
@@ -782,7 +801,11 @@ export function createGrid(
     }
     if (older) {
       const owner = cached.owners.get(data.id);
-      data.historyKey = owner.historyKey ??= randomUUID();
+      if (!owner.historyKey || owner.historyGeneration !== generation) {
+        owner.historyGeneration = generation;
+        owner.historyKey = randomUUID();
+      }
+      data.historyKey = owner.historyKey;
       data.version = createHash("sha256").update(data.version).update(older).digest("hex");
     }
     return data.version === ifVersion
@@ -810,15 +833,9 @@ export function createGrid(
     const { page, target, window } = await pages.read(input, signal, caller);
     if (!window) throw failure("conflict");
     const owner = cached?.owners.get(input.id);
-    const raw = await nativeHistory(
-      native,
-      target,
-      input.id,
-      200,
-      images,
-      { ...page, hasNewer: true },
-      previews,
-    );
+    const raw = await nativeHistory(target, input.id, { ...page, hasNewer: true }, {
+      images, previews, feeds: agentFeeds,
+    });
     delete raw.queue;
     const data = history(input.id, raw, 200);
     const response = await deliverCurrent(owner, signal, data, target, caller, { earlier: window });
@@ -877,7 +894,10 @@ export function createGrid(
             return call(["read", "orca_session_id:" + id, "--limit", String(limit)]);
           };
           source.data ??= (page
-            ? nativeHistory(native, target, id, limit, images, undefined, previews, questions, page)
+            ? parentWindow(target, page, limit)
+                .then((window) => nativeHistory(target, id, window, {
+                  images, previews, questions, feeds: agentFeeds,
+                }))
                 .catch(fallback)
             : fallback()
           ).then((raw) => history(id, raw, limit, owner.token));
@@ -889,9 +909,12 @@ export function createGrid(
         if (--source.readers === 0) reads.delete(key);
       }
     }
+    const window = await parentWindow(target, livePage, limit, signal);
     const data = history(
       id,
-      await nativeHistory(native, target, id, limit, images, livePage, previews, questions),
+      await nativeHistory(target, id, window, {
+        images, previews, questions, feeds: agentFeeds, live: true,
+      }),
       limit,
       owner.token,
     );
@@ -900,7 +923,7 @@ export function createGrid(
       retainHistory,
       ticket,
       frame,
-      superseded: livePage.superseded,
+      superseded: window.superseded,
     });
     if (frame.liveRevision) {
       live.confirm?.(id, caller, frame, ticket, frame.fence === livePage.fence
@@ -1043,6 +1066,7 @@ export function createGrid(
     answer,
     slash,
     historyDetail: details.read,
+    agentRows: agentFeeds.read,
     visual,
     find,
     sessionAction,

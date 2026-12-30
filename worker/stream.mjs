@@ -1,4 +1,7 @@
 import { retainedRoster } from "./history-detail.mjs";
+import {
+  historyGeneration, trackParentHistory, retainParentRows, retireParentHistory,
+} from "./parent-window.mjs";
 import { randomUUID } from "node:crypto";
 import {
   replyAppend, joinAppend, sameCursorBatch, activityAppend, matchesOutput, retainLiveItems,
@@ -131,13 +134,15 @@ function updateJournal(page, batch, normalized) {
   rows ??= orderedRows(page, batch);
   const items = retainLiveItems(rows);
   const evicted = rows.length - items.length;
+  const dropped = evicted ? rows.slice(0, evicted) : [];
+  if (evicted) retainParentRows(page, dropped, items[0]);
   const subs = new Map((page.submissions ?? []).map((s) => [s.clientMessageId, s]));
   for (const s of batch.submissions) subs.set(s.clientMessageId, s);
   return {
     ...page,
     items,
     ...(evicted || batch.removedItemIds.length
-      ? { subagentRoster: retainedRoster(page, rows.slice(0, evicted), batch.removedItemIds) }
+      ? { subagentRoster: retainedRoster(page, dropped, batch.removedItemIds) }
       : {}),
     hasOlder: page.hasOlder || evicted > 0,
     submissions: [...subs.values()].slice(-200),
@@ -164,6 +169,7 @@ export function mergeEvent(page, event, normalized = false) {
       return null;
     page = updateJournal(page, batch, normalized);
   } else return null;
+  trackParentHistory(prior, page, event.type === "batch" ? event.batch : undefined);
   for (const key of [
     "activity",
     "backgroundTasks",
@@ -340,6 +346,7 @@ export function createLive(
         if (shown && (!now?.ids.has(id) || now.until <= clock())) return false;
         if (shown ? now.confirmed.get(id) !== ticket : now?.confirmed.has(id)) return false;
         const page = subscriptions.get(id)?.page;
+        if (frame && page && historyGeneration(frame) !== historyGeneration(page)) return false;
         if (!live) {
           // Native history can be newer than a stalled stream, but a snapshot
           // received while history was in flight may already replace its owner.
@@ -763,6 +770,7 @@ export function createLive(
     const sub = subscriptions.get(id);
     if (!sub) return;
     subscriptions.delete(id);
+    retireParentHistory(sub.page);
     sub.retry.pause();
     sub.dispose?.();
     wake(id);
@@ -1007,6 +1015,7 @@ export function createLive(
         sub.stream++;
         sub.dispose?.();
         sub.dispose = undefined;
+        retireParentHistory(sub.page);
         sub.page = null;
         sub.opening = undefined;
         sub.retry.fail(reason, !offline && isShown(id));

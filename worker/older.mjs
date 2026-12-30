@@ -9,7 +9,18 @@ function refuse(code) {
   throw Object.assign(new Error(code), { code });
 }
 
-function owner(target) {
+// Estimate retained history without making a second copy of large outputs.
+export function retainedBytes(value, depth = 0) {
+  if (typeof value === "string") return 2 * value.length;
+  if (!value || typeof value !== "object") return 8;
+  if (depth > 64) return Infinity;
+  let bytes = 32;
+  for (const key of Object.keys(value))
+    bytes += 16 + key.length * 2 + retainedBytes(value[key], depth + 1);
+  return bytes;
+}
+
+export function historyOwner(target) {
   if (!target?.runtimeId || !target.sessionId) return null;
   return JSON.stringify([
     target.runtimeId,
@@ -18,6 +29,35 @@ function owner(target) {
     target.agent,
     target.generation,
   ]);
+}
+
+export async function readBefore(call, target, cursor, limit, signal) {
+  if (signal?.aborted) refuse("cancelled");
+  const result = await call(
+    target.runtimeId,
+    "agentSession.history",
+    { sessionId: target.sessionId, direction: "before", cursor, limit },
+    signal,
+  );
+  if (signal?.aborted) refuse("cancelled");
+  const page = result?.page;
+  if (
+    !result?.ok ||
+    result.reset ||
+    page?.sessionId !== target.sessionId ||
+    page.epoch !== cursor.epoch ||
+    page.direction !== "before" ||
+    !Array.isArray(page.items) ||
+    page.items.some(
+      (item, i) =>
+        !Number.isSafeInteger(item?.sequence) ||
+        item.sequence < 0 ||
+        item.sequence >= cursor.sequence ||
+        (i > 0 && item.sequence < page.items[i - 1].sequence),
+    )
+  )
+    refuse("conflict");
+  return page;
 }
 
 export function historyBoundary(page) {
@@ -33,12 +73,14 @@ export function createOlder(call, targetFor) {
   const tokens = new Map();
   const windows = new Map();
 
-  function publish(caller, target, page, { earlier, retainHistory }) {
+  function publish(caller, target, page, { earlier, retainHistory, historyGeneration }) {
     if (!caller) return;
     const key = JSON.stringify([caller, page.id]);
     let current = windows.get(key);
-    if (!page.scope || current?.scope !== page.scope || current.generation !== target?.generation)
-      current = undefined;
+    if (
+      !page.scope || current?.scope !== page.scope || current.generation !== target?.generation ||
+      (!earlier && current.historyGeneration !== historyGeneration)
+    ) current = undefined;
     const ids = page.entries.map((row) => row.itemId);
     let retained;
     if (earlier) {
@@ -53,7 +95,7 @@ export function createOlder(call, targetFor) {
       if (retained.size) for (const id of ids) retained.delete(id);
       windows.delete(key);
       if (!page.scope || !target) return retained;
-      if (overlap < 0) current = { scope: page.scope, generation: target.generation };
+      if (overlap < 0) current = { scope: page.scope, generation: target.generation, historyGeneration };
       current.ids = retained.size ? [...retained, ...ids] : ids;
       current.browsing = overlap >= 0;
       windows.set(key, current);
@@ -64,22 +106,26 @@ export function createOlder(call, targetFor) {
     return retained;
   }
 
-  function register(id, target, page, caller) {
-    const scope = owner(target);
+  function register(id, target, page, caller, historyGeneration) {
+    const scope = historyOwner(target);
     if (!caller || !scope || !page?.epoch || page.sessionId !== target.sessionId) return;
+    historyGeneration ??= windows.get(JSON.stringify([caller, id]))?.historyGeneration;
     for (const [key, prior] of tokens) {
-      if (prior.id === id && (prior.scope !== scope || prior.cursor.epoch !== page.epoch))
-        tokens.delete(key);
+      if (prior.id !== id) continue;
+      if (
+        prior.scope !== scope || prior.cursor.epoch !== page.epoch ||
+        (prior.caller === caller && prior.historyGeneration !== historyGeneration)
+      ) tokens.delete(key);
     }
     if (page.hasOlder !== true) return;
     const sequence = historyBoundary(page);
     if (!Number.isSafeInteger(sequence) || sequence < 1) return;
     const cursor = { epoch: page.epoch, sequence };
     const token = createHmac("sha256", secret)
-      .update(JSON.stringify([caller, id, scope, cursor]))
+      .update(JSON.stringify([caller, id, scope, cursor, historyGeneration]))
       .digest("hex");
     tokens.delete(token);
-    tokens.set(token, { caller, id, scope, cursor });
+    tokens.set(token, { caller, id, scope, cursor, historyGeneration });
     if (tokens.size > MAX_TOKENS) tokens.delete(tokens.keys().next().value);
     return token;
   }
@@ -100,36 +146,15 @@ export function createOlder(call, targetFor) {
     if (signal?.aborted) refuse("cancelled");
     const target = await targetFor(id, signal, false);
     if (signal?.aborted) refuse("cancelled");
-    if (owner(target) !== entry.scope || !tokens.has(token)) refuse("conflict");
+    if (historyOwner(target) !== entry.scope || !tokens.has(token)) refuse("conflict");
     const window = windows.get(JSON.stringify([caller, id]));
     if (window && window.generation === target.generation) window.browsing = true;
-    const result = await call(
-      target.runtimeId,
-      "agentSession.history",
-      { sessionId: target.sessionId, direction: "before", cursor: entry.cursor, limit: PAGE_LIMIT },
-      signal,
-    );
-    if (signal?.aborted) refuse("cancelled");
-    const page = result?.page;
-    if (
-      !result?.ok ||
-      page?.sessionId !== target.sessionId ||
-      page.epoch !== entry.cursor.epoch ||
-      page.direction !== "before" ||
-      !Array.isArray(page.items) ||
-      page.items.some(
-        (item) =>
-          !Number.isSafeInteger(item?.sequence) ||
-          item.sequence < 0 ||
-          item.sequence >= entry.cursor.sequence,
-      )
-    )
-      refuse("conflict");
+    const page = await readBefore(call, target, entry.cursor, PAGE_LIMIT, signal);
     const current = await targetFor(id, signal, false);
     if (signal?.aborted) refuse("cancelled");
-    if (owner(current) !== entry.scope || !tokens.has(token)) refuse("conflict");
+    if (historyOwner(current) !== entry.scope || !tokens.has(token)) refuse("conflict");
     const next = historyBoundary(page);
-    const more = next < entry.cursor.sequence && register(id, target, page, caller);
+    const more = next < entry.cursor.sequence && register(id, target, page, caller, entry.historyGeneration);
     return { page, target, window, ...(more ? { token: more } : {}) };
   }
 

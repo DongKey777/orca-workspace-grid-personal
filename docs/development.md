@@ -43,6 +43,9 @@ node tools/image-recovery.test.cjs
 node tools/file-preview.test.cjs
 node tools/composer-input.test.cjs
 node tools/transcript.test.cjs
+node tools/agent-feed.test.cjs
+node tools/agent-history.test.cjs
+node tools/find-agents.test.cjs
 node tools/tool-reuse.test.cjs
 node tools/shell-window.test.cjs
 node tools/visual.test.cjs
@@ -60,6 +63,8 @@ node tools/session-order.test.cjs
 node tools/session-indicator.test.cjs
 node tools/ui-smoke.cjs
 ```
+
+`tools/agent-history.test.cjs`는 하위 에이전트가 한 줄로 합쳐질 때 읽던 위치와 최신 답변이 유지되는지 확인합니다. `tools/agent-feed.test.cjs`와 `tools/find-agents.test.cjs`는 작업을 펼치거나 검색할 때의 기록 조회, 취소와 재시도를 검사합니다.
 
 `tools/tabs.test.cjs`는 초안과 전송 상태, 탭 이동과 복원, 창 사이의 동기화를 확인합니다. 탭을 키보드로 전환한 뒤에는 캐시에서 빠진 채팅의 입력창이 메모리에서 해제되는지도 검사합니다. `tools/shortcuts.test.cjs`는 한글 조합을 모사해 마지막 글자가 원래 채팅에 남는지 확인합니다.
 

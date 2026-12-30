@@ -417,21 +417,14 @@ export function readSuggestion(page) {
   }
   return { id: hash([page.sessionId, page.epoch, value.id]), text };
 }
-export async function nativeHistory(
-  call,
-  target,
-  id,
-  limit,
-  images,
-  livePage,
-  previews,
-  questions,
-  storedPage,
-) {
-  const page = livePage ?? storedPage ?? (await tail(call, target, questions ? 200 : limit));
+// The transcript can include a restored prefix. Only the latest host page
+// authorizes questions, queued messages, suggestions and turn actions.
+export async function nativeHistory(target, id, page, { images, previews, questions, feeds, live = false }) {
+  const current = page.currentTail ?? page;
+  const scope = chatScope(target, current.epoch);
   const imageRef = images.bind(target, id, page.epoch);
   const attachments = previews?.bind(target, id, page.epoch);
-  const prompts = new Set(page.actionablePromptIds);
+  const prompts = new Set(current.actionablePromptIds);
   const turns = new Map();
   const settled = new Map();
   function owner(itemId) {
@@ -463,17 +456,26 @@ export async function nativeHistory(
     });
   }
   const roster = rosterFor(page);
-  const entries = transcriptItems(page)
+  const turnFor = (item) =>
+    item.turnScope && (item.turnScope.kind === "turn" ? owner(item.turnScope.turnItemId) : null);
+  const items = transcriptItems(current === page ? page : { ...current, items: page.items });
+  const agentFeeds = feeds?.project(items, roster, scope, target, turnFor);
+  const entries = items
     .map((item) => {
-      const entry = projectItem(
+      const deferred = feeds && item.agentId != null;
+      const feed = deferred && agentFeeds?.get(item.itemId);
+      if (deferred && !feed) return;
+      const entry = feed ? {
+        ...feed.header, agentFeed: feed.token, revision: item.revision,
+      } : projectItem(
         item,
         prompts,
         (block) => imageRef(block, item),
         attachments,
         roster,
-        page.working && item.itemId === page.items.at(-1)?.itemId,
+        current.working && item.itemId === current.items.at(-1)?.itemId,
       );
-      if (entry) {
+      if (entry && !feed) {
         historyItem(entry, item, roster);
         if (item.steering) {
           entry.steering = true;
@@ -482,8 +484,7 @@ export async function nativeHistory(
         if (item.body.from || item.body.asker || item.body.automationRun) entry.recallable = false;
       }
       if (entry && item.itemId) entry.itemId = item.itemId;
-      if (entry && item.turnScope)
-        entry.turn = item.turnScope.kind === "turn" ? owner(item.turnScope.turnItemId) : null;
+      if (entry && item.turnScope) entry.turn = turnFor(item);
       if (entry?.turn && settled.has(entry.turn)) {
         entry.settled = settled.get(entry.turn);
         settled.delete(entry.turn);
@@ -491,24 +492,23 @@ export async function nativeHistory(
       if (entry && entry.kind === "message" && Number.isFinite(item.observedAt))
         entry.timestamp = item.observedAt;
       if (entry && Number.isSafeInteger(item.sequence)) entry.sequence = item.sequence;
-      if (entry && item.shortened) entry.shortened = true;
       return entry;
     })
     .filter(Boolean);
-  const turn = page.latestTurn?.turn;
-  const working = page.working === true;
-  const activity = page.activity;
+  const turn = current.latestTurn?.turn;
+  const working = current.working === true;
+  const activity = current.activity;
   const currentActivity = activity?.text &&
     (!activity.turnId || !turn?.turnId || activity.turnId === turn.turnId);
   const failed = turn?.outcome === "failure" && turn.state !== "running";
-  const question = await questions?.view(target, page);
-  const promptSuggestion = !question && readSuggestion(livePage);
-  const activeTurn = turn?.state === "running" ? owner(page.latestTurn.itemId) : undefined;
+  const question = await questions?.view(target, current);
+  const promptSuggestion = !question && live && readSuggestion(current);
+  const activeTurn = turn?.state === "running" ? owner(current.latestTurn.itemId) : undefined;
   const last = entries.at(-1);
   const command = last?.kind === "tool" && last.state === "running" && last.name === "shell";
   let queue;
   try {
-    queue = queueView(target, page, images.bind(target, id, page.epoch, true), attachments);
+    queue = queueView(target, current, images.bind(target, id, current.epoch, true), attachments);
     if (Buffer.byteLength(JSON.stringify(queue)) > 420000) queue = undefined;
   } catch {
     /* Partial history can still show the conversation. */
@@ -516,20 +516,21 @@ export async function nativeHistory(
   return {
     kind: "chat",
     orcaSessionId: id,
-    scope: chatScope(target, page.epoch),
+    scope,
     ...(page.epoch
       ? { draftKey: hash(["draft-v1", target.sessionId, target.worktreeId, page.epoch]) }
       : {}),
     epoch: page.epoch,
-    fence: page.fence,
-    firstSequence: historyBoundary(page),
-    live: !!livePage,
+    fence: current.fence,
+    firstSequence: page.contiguousStart ?? historyBoundary(page),
+    live,
     ...(promptSuggestion ? { promptSuggestion } : {}),
     ...(question ? { question } : {}),
     ...(activeTurn ? { activeTurn } : {}),
-    turnKey: currentTurnKey(target, page),
+    turnKey: currentTurnKey(target, current),
     entries,
-    workers: workerList(page, roster),
+    ...(agentFeeds ? { agentFeeds } : {}),
+    workers: workerList(current, current === page ? roster : rosterFor(current)),
     limited: page.hasOlder,
     state: prompts.size ? "waiting" : working ? "working" : failed ? "failed" : "done",
     ...(working && turn?.state === "running" && Number.isFinite(turn.startedAt)

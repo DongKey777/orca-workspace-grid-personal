@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 2827db07f62fd8cfe31bca90d589f4672ec36a8b33b5b042e91ddf291516cbe5
-// Payload SHA-256 47ad17cc3085f27e28efc86839f76f22fa137647b0a4825109468ad74ebaeeba
+// Sources SHA-256 2fa015e20a39354fd5cee1eef1051e70b2e895b33c58e4347bffcd86678eca23
+// Payload SHA-256 57be597af189919b68d6309132ed6de48ff33bfefaca9de231c1bd2020a74c57
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -3143,10 +3143,10 @@ function pullColumn(root2, width, distance) {
   const parts = typeof root2 !== "number" && root2.axis === "x" ? root2.parts.slice() : [[1, root2]];
   const minima = parts.map(([, child]) => minimum(child).width);
   const min = minimum(id).width;
-  const available = width - minima.reduce((sum, value) => sum + value, 0);
-  if (available <= min) return { tree: appendTile(root2, id), width: min };
+  const available2 = width - minima.reduce((sum, value) => sum + value, 0);
+  if (available2 <= min) return { tree: appendTile(root2, id), width: min };
   const scale = pixelsPerWeight(parts, minima, width);
-  const size = Math.max(min, Math.min(distance, available));
+  const size = Math.max(min, Math.min(distance, available2));
   let remaining = size;
   for (let i = parts.length - 1; i >= 0 && remaining > epsilon; i--) {
     const [weight, child] = parts[i];
@@ -3200,9 +3200,9 @@ function geometry(root2, width, height) {
               const [other, sibling] = parts[i + 1];
               if (weight === other) return root2;
               const largerMin = Math.max(minima[i], minima[i + 1]);
-              const available = Math.min(pairSpan / 2, pairSpan - largerMin) / scale;
+              const available2 = Math.min(pairSpan / 2, pairSpan - largerMin) / scale;
               const fixed = pairSpan - minima[i] - minima[i + 1] < epsilon;
-              const equal = fixed ? Math.min((weight + other) / 2, available) : available;
+              const equal = fixed ? Math.min((weight + other) / 2, available2) : available2;
               next[i] = [equal, child];
               next[i + 1] = [equal, sibling];
             } else {
@@ -3883,15 +3883,15 @@ function previousGrid(count, cuts, preset) {
   });
   return { axis: "y", parts };
 }
-function parseLayout(text2, version, preset = false) {
+function parseLayout(text2, version2, preset = false) {
   if (text2.length > 8192) return null;
   try {
     const record = JSON.parse(text2);
-    if (record.version !== version || Object.keys(record).some((k) => !["version", "slots", "splits", "tree"].includes(k)))
+    if (record.version !== version2 || Object.keys(record).some((k) => !["version", "slots", "splits", "tree"].includes(k)))
       return null;
     const slots = record.slots;
     if (!Array.isArray(slots) || slots.length < 1 || slots.length > MAX_PANES || slots.some(
-      (s) => s !== null && (typeof s !== "string" || (version === 1 ? !uuid.test(s) : !isChatId(s)))
+      (s) => s !== null && (typeof s !== "string" || (version2 === 1 ? !uuid.test(s) : !isChatId(s)))
     ))
       return null;
     const active3 = slots.filter(Boolean);
@@ -3900,7 +3900,7 @@ function parseLayout(text2, version, preset = false) {
     for (const [key2, value] of Object.entries(record.splits ?? {})) {
       if (!/^[2-6]$/.test(key2)) return null;
       const count = Number(key2);
-      const savedColumnWidths = version === 2 && count <= 3;
+      const savedColumnWidths = version2 === 2 && count <= 3;
       splits[key2] = validSplits(count, value, savedColumnWidths ? 0 : void 0);
     }
     const tree = record.tree === void 0 ? previousGrid(slots.length, splits[slots.length], preset) : readTile(record.tree, slots.length);
@@ -3936,9 +3936,9 @@ var noTabs = tabsValue(void 0);
 function readTabs(raw) {
   if (typeof raw !== "string" || raw.length > 16384) return;
   try {
-    const { version, groups } = JSON.parse(raw);
+    const { version: version2, groups } = JSON.parse(raw);
     const valid4 = (group2) => Array.isArray(group2) && group2.every(isChatId);
-    if (version === 1 && Array.isArray(groups) && groups.every(valid4)) return groups;
+    if (version2 === 1 && Array.isArray(groups) && groups.every(valid4)) return groups;
   } catch {
   }
 }
@@ -4154,12 +4154,12 @@ function createWriter(store2, budget = frameBudget) {
     const merged = peerChange && list.some(([name2]) => name2 === tabs) ? mergePanes(key2, save) : void 0;
     const writes = list.map(async ([name2, value]) => {
       const other = name2 === key2 ? tabs : key2;
-      const version = unseen.get(name2);
+      const version2 = unseen.get(name2);
       const paired = unseen.get(other);
-      const current = () => newest.get(key2) === save && unseen.get(name2) === version && (list.length > 1 || unseen.get(other) === paired);
+      const current = () => newest.get(key2) === save && unseen.get(name2) === version2 && (list.length > 1 || unseen.get(other) === paired);
       let outgoing = value;
       if (merged) outgoing = (await merged)[name2 === key2 ? "layout" : "tabs"];
-      else if (list.length === 1 && name2 === key2 && (version || paired))
+      else if (list.length === 1 && name2 === key2 && (version2 || paired))
         outgoing = await switchOnLatest(key2, save);
       if (outgoing === void 0 || !current()) return;
       const previous = known2.get(name2);
@@ -5863,6 +5863,463 @@ var visualCss = `
 .prose workspace-grid-visual button:hover{color:var(--fg)}
 `;
 
+// editor/visible-workspaces.ts
+var RETRY_MS = [2e3, 5e3, 15e3, 3e4];
+function pageHidden() {
+  return document.hidden || document.webkitVisibilityState === "hidden";
+}
+function visibleInStage(element2, stage3) {
+  if (!element2.isConnected || !element2.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+  const box = element2.getBoundingClientRect();
+  const left = Math.max(0, stage3.left, box.left), right = Math.min(innerWidth, stage3.right, box.right);
+  const top = Math.max(0, stage3.top, box.top), bottom = Math.min(innerHeight, stage3.bottom, box.bottom);
+  if (right - left < 1 || bottom - top < 1) return false;
+  const exposed = (x, y) => element2.contains(document.elementFromPoint(x, y));
+  return exposed((left + right) / 2, (top + bottom) / 2) || exposed(left + 1, top + 1) || exposed(right - 1, top + 1) || exposed(left + 1, bottom - 1) || exposed(right - 1, bottom - 1);
+}
+function visibleWorkspaces(stage3, panes) {
+  const frame2 = newId();
+  const life = new AbortController();
+  const { signal } = life;
+  let status2;
+  let listener;
+  let saving2 = false;
+  let resync = false;
+  let revision2 = 0;
+  let seq = 0;
+  let last = "";
+  let scheduled = 0;
+  let renewing = false;
+  let heartbeat;
+  let retry;
+  let attempt = 0;
+  const latest = createLatest();
+  const observed = /* @__PURE__ */ new Map();
+  const intersections = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const stream = entry.target;
+      if (observed.has(stream)) observed.set(stream, entry.isIntersecting);
+    }
+    update();
+  });
+  const sizes = new ResizeObserver(update);
+  const overlays = new MutationObserver(update);
+  function active3() {
+    return !signal.aborted && !!status2?.enabled && !pageHidden();
+  }
+  function update() {
+    if (active3() && !scheduled) scheduled = requestAnimationFrame(() => {
+      scheduled = 0;
+      const renew = renewing;
+      renewing = false;
+      sample(renew);
+    });
+  }
+  function sample(renew = false) {
+    if (!active3()) return;
+    const current = panes();
+    for (const stream of observed.keys()) {
+      if (current.some((pane) => pane.stream === stream)) continue;
+      observed.delete(stream);
+      intersections.unobserve(stream);
+      sizes.unobserve(stream);
+    }
+    const bounds = stage3.getBoundingClientRect();
+    const chats = [];
+    for (const { id, scope, stream } of current) {
+      if (!observed.has(stream)) {
+        observed.set(stream, false);
+        intersections.observe(stream);
+        sizes.observe(stream);
+      }
+      if (observed.get(stream) && visibleInStage(stream, bounds)) chats.push({ id, scope });
+    }
+    report(chats, renew);
+  }
+  function report(chats, renew = false) {
+    const focused = document.hasFocus();
+    const key2 = chats.length ? JSON.stringify({ focused, chats }) : "";
+    if (key2 === last && (!renew || !key2)) return;
+    last = key2;
+    const turn = ++seq, generation = revision2;
+    const current = () => !signal.aborted && turn === seq && generation === revision2 && !saving2 && status2?.enabled;
+    const send = async () => {
+      try {
+        const value = await orca.plugin.request("grid.quiet", { action: "report", frame: frame2, seq: turn, focused, chats });
+        if (current()) accept(value);
+      } catch (error) {
+        if (retryAfter(error) !== void 0) throw error;
+        if (current()) accept({ enabled: true, issue: key2 ? "unavailable" : "restore" });
+      }
+    };
+    if (active3()) latest.send(send);
+    else latest.now(send);
+  }
+  function reconcile3() {
+    if (active3()) {
+      if (heartbeat === void 0) {
+        sizes.observe(stage3);
+        overlays.observe(document.body, { childList: true });
+        heartbeat = window.setInterval(() => {
+          if (pageHidden()) return reconcile3();
+          renewing = true;
+          update();
+        }, 3e3);
+      }
+      update();
+      return;
+    }
+    cancelAnimationFrame(scheduled);
+    scheduled = 0;
+    renewing = false;
+    clearInterval(heartbeat);
+    heartbeat = void 0;
+    intersections.disconnect();
+    sizes.disconnect();
+    overlays.disconnect();
+    observed.clear();
+    report([]);
+  }
+  function accept(next) {
+    if (typeof next?.enabled !== "boolean") return;
+    const changed = status2?.enabled !== next.enabled;
+    if (!changed && status2?.issue === next.issue) return;
+    status2 = next;
+    listener?.(status2, saving2);
+    if (changed) reconcile3();
+    plan();
+  }
+  function plan() {
+    clearTimeout(retry);
+    retry = void 0;
+    if (signal.aborted || saving2) return;
+    if (status2 && (!status2.issue || active3() && last)) {
+      attempt = 0;
+      return;
+    }
+    retry = window.setTimeout(() => {
+      attempt++;
+      void refresh();
+    }, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
+  }
+  async function refresh(menu) {
+    if (saving2) {
+      resync = true;
+      return;
+    }
+    const generation = ++revision2;
+    try {
+      const read2 = () => orca.plugin.request("grid.quiet", { action: "status" });
+      const next = menu ? await readMenuSetting(menu, read2) : await read2();
+      if (!signal.aborted && generation === revision2) accept(next);
+    } catch {
+      if (!signal.aborted && !menu?.aborted && generation === revision2 && status2)
+        accept({ ...status2, issue: "unavailable" });
+    }
+    if (generation === revision2) plan();
+  }
+  async function toggle(event) {
+    if (!event.isTrusted || signal.aborted || !status2 || saving2) return;
+    saving2 = true;
+    revision2++;
+    listener?.(status2, true);
+    try {
+      const next = await orca.plugin.request("grid.quiet", { action: "set", enabled: !status2.enabled });
+      if (!signal.aborted) accept(next);
+    } catch {
+      if (!signal.aborted) accept({ ...status2, issue: status2.enabled ? "restore" : "unavailable" });
+    } finally {
+      saving2 = false;
+      if (!signal.aborted) {
+        listener?.(status2, false);
+        if (resync) {
+          resync = false;
+          void refresh();
+        } else plan();
+      }
+    }
+  }
+  function listen(menu, draw2) {
+    listener = draw2;
+    menu.addEventListener("abort", () => {
+      if (listener === draw2) listener = void 0;
+    }, { once: true });
+    draw2(status2, saving2);
+    if (!saving2) void refresh(menu);
+  }
+  function input() {
+    if (heartbeat === void 0 && active3()) reconcile3();
+  }
+  const subscription = orca.storage.onDidChange(({ key: key2 }) => {
+    if (key2 === "grid.quiet.enabled.v1") void refresh();
+  });
+  for (const type of ["pointerdown", "keydown"])
+    window.addEventListener(type, input, { signal, capture: true, passive: true });
+  window.addEventListener("focus", reconcile3, { signal });
+  window.addEventListener("blur", () => setTimeout(update), { signal });
+  document.addEventListener("visibilitychange", reconcile3, { signal });
+  stage3.addEventListener("scroll", update, { signal, passive: true });
+  window.addEventListener("resize", update, { signal });
+  window.addEventListener("pagehide", () => {
+    life.abort();
+    clearTimeout(retry);
+    listener = void 0;
+    subscription.dispose();
+    reconcile3();
+  }, { once: true });
+  void refresh();
+  return { update, listen, toggle };
+}
+
+// editor/agent-feed.ts
+function available(box) {
+  return box.isConnected && !box.closest(".pane[hidden]") && !document.hidden && (!pageHidden() || document.hasFocus());
+}
+function reconcile2(parent2, nodes) {
+  const keep = new Set(nodes);
+  for (const child of Array.from(parent2.children))
+    if (!keep.has(child)) child.remove();
+  nodes.forEach((node, i) => {
+    if (node !== parent2.children[i]) parent2.insertBefore(node, parent2.children[i] ?? null);
+  });
+}
+var version = 0;
+var feeds = /* @__PURE__ */ new WeakMap();
+var AgentFeed = class {
+  constructor(box, group2, context, draw2) {
+    this.box = box;
+    this.group = group2;
+    this.context = context;
+    this.draw = draw2;
+    box.ontoggle = () => this.toggle();
+  }
+  box;
+  group;
+  context;
+  draw;
+  signature;
+  steps = /* @__PURE__ */ new Map();
+  pages = /* @__PURE__ */ new Map();
+  reading;
+  search;
+  label = "";
+  body;
+  notice;
+  update(group2, label2) {
+    if (this.label !== label2) {
+      this.label = label2;
+      const status2 = this.body?.querySelector(".agent-status");
+      if (status2) status2.textContent = label2;
+    }
+    const signature = JSON.stringify([group2.rows.map((row) => row.agentFeed ?? row), group2.info?.result]);
+    if (signature === this.signature) return;
+    this.signature = signature;
+    this.group = group2;
+    this.cancel();
+    this.box.dataset.agentPending = String(++version);
+    if (!this.open()) {
+      this.clearBody();
+    } else {
+      if (this.body?.firstChild) this.box.dataset.agentStale = "";
+      const tokens3 = new Set(group2.rows.map((row) => row.agentFeed));
+      for (const token of this.pages.keys()) if (!tokens3.has(token)) this.pages.delete(token);
+      void this.load().catch(() => {
+      });
+    }
+  }
+  open() {
+    return this.box.open && !this.box.parentElement?.closest(".agent-cluster:not([open])");
+  }
+  cancel() {
+    this.reading?.controller.abort();
+    this.reading = void 0;
+    this.body?.removeAttribute("aria-busy");
+    this.notice?.remove();
+  }
+  toggle() {
+    if (this.open()) {
+      delete this.box.dataset.agentSearch;
+      void this.load().catch(() => {
+      });
+    } else if (!this.search || this.search.aborted) this.cancel();
+  }
+  async find(signal) {
+    signal.throwIfAborted();
+    if (!this.body && !this.box.open) this.box.dataset.agentSearch = "";
+    this.search = signal;
+    const stop = () => {
+      if (this.search === signal && !this.open()) this.cancel();
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      await this.load();
+      signal.throwIfAborted();
+    } finally {
+      signal.removeEventListener("abort", stop);
+      if (this.search === signal) this.search = void 0;
+    }
+  }
+  clearBody() {
+    this.body?.remove();
+    this.body = this.notice = void 0;
+    this.steps.clear();
+    this.pages.clear();
+    delete this.box.dataset.agentSearch;
+    delete this.box.dataset.agentStale;
+  }
+  releaseSearch() {
+    this.cancel();
+    this.clearBody();
+    this.box.dataset.agentPending = String(++version);
+  }
+  async page(token, offset, signal) {
+    if (!this.context?.id || !this.context.scope) throw Error("conflict");
+    const current = () => !signal.aborted && available(this.box);
+    await requestSlot(current);
+    if (!current()) throw Error("cancelled");
+    const page = await orca.plugin.request(
+      "grid.agentRows",
+      { ...this.context, token, offset },
+      { signal }
+    );
+    if (!current()) throw Error("cancelled");
+    if (!page.entries.length || page.entries.some(
+      (row) => row.kind !== "subagent" || row.agentKey !== this.group.key || !row.itemId || row.agentFeed
+    ) || page.next !== void 0 && (!Number.isSafeInteger(page.next) || page.next <= offset)) throw Error("conflict");
+    return page;
+  }
+  async rows(signal, body, notice2) {
+    const byId = /* @__PURE__ */ new Map();
+    let failed = false;
+    function merge2(entry) {
+      const id = entry.itemId ?? byId.size;
+      const prior = byId.get(id);
+      if (!prior || (entry.revision ?? 0) >= (prior.revision ?? 0)) byId.set(id, entry);
+    }
+    for (const row of this.group.rows) {
+      const token = row.agentFeed;
+      if (!token) {
+        merge2(row);
+        continue;
+      }
+      let page = this.pages.get(token);
+      if (!page) {
+        page = { entries: [], next: 0 };
+        this.pages.set(token, page);
+      }
+      page.entries.forEach(merge2);
+      while (page.next !== void 0) {
+        let part;
+        try {
+          part = await this.page(token, page.next, signal);
+        } catch (error) {
+          if (signal.aborted || !available(this.box)) throw error;
+          failed = true;
+          break;
+        }
+        signal.throwIfAborted();
+        page.entries.push(...part.entries);
+        page.next = part.next;
+        part.entries.forEach(merge2);
+        if (page.next !== void 0 && this.open() && byId.size >= this.steps.size)
+          this.show(body, byId, notice2);
+      }
+    }
+    return { rows: byId, failed };
+  }
+  show(body, rows, notice2) {
+    const steps = /* @__PURE__ */ new Map();
+    const nodes = [];
+    const ordered = [...rows];
+    if (this.pages.size > 1) ordered.sort(([, a], [, b]) => (a.sequence ?? 0) - (b.sequence ?? 0));
+    for (const [id, row] of ordered) {
+      const old = this.steps.get(id);
+      const node = old && (old.row === row || JSON.stringify(old.row) === JSON.stringify(row)) ? old.node : this.draw(row, this.context);
+      const step = { row, node };
+      steps.set(id, step);
+      nodes.push(step.node);
+    }
+    this.steps = steps;
+    const result = this.group.info?.result;
+    if (!notice2 && result && ![...rows.values()].some((row) => row.text === result)) {
+      const summary2 = element("div", "agent-step prose");
+      markdown(summary2, result);
+      nodes.push(summary2);
+    }
+    nodes.push(notice2 ?? element("span", "agent-status agent-verb", this.label));
+    const detail = {};
+    if (this.open())
+      this.box.dispatchEvent(new CustomEvent("grid-agent-layout", { bubbles: true, detail }));
+    reconcile2(body, nodes);
+    delete this.box.dataset.agentStale;
+    detail.restore?.();
+  }
+  async load() {
+    if (!this.box.hasAttribute("data-agent-pending")) return;
+    if (this.reading) return this.reading.done;
+    if (!available(this.box)) throw Error("cancelled");
+    const controller = new AbortController();
+    const { signal } = controller;
+    const body = this.body ??= element("div", "agent-feed");
+    const notice2 = this.notice ??= element("div", "agent-verb");
+    const retry = !!notice2.querySelector("button");
+    if (!body.parentElement) this.box.append(body);
+    body.setAttribute("aria-busy", "true");
+    notice2.setAttribute("role", "status");
+    notice2.textContent = "활동을 불러오는 중…";
+    body.append(notice2);
+    const done = this.rows(signal, body, notice2).then(({ rows, failed }) => {
+      signal.throwIfAborted();
+      if (!available(this.box)) throw Error("cancelled");
+      if (failed) {
+        const button2 = element("button", "read-entire", "다시 불러오기");
+        button2.type = "button";
+        button2.onclick = () => {
+          this.box.querySelector("summary")?.focus({ preventScroll: true });
+          this.toggle();
+        };
+        notice2.replaceChildren("활동을 불러오지 못했어요. ", button2);
+        this.show(body, rows, notice2);
+        throw Error("unavailable");
+      }
+      this.show(body, rows);
+      delete this.box.dataset.agentPending;
+      if (retry) this.box.dispatchEvent(new Event("agentloaded", { bubbles: true }));
+    }).finally(() => {
+      if (signal.aborted) return;
+      this.reading = void 0;
+      body.removeAttribute("aria-busy");
+    });
+    this.reading = { controller, done };
+    return done;
+  }
+};
+function bindAgentFeed(panel, group2, context, label2, draw2) {
+  const feed = feeds.get(panel) ?? new AgentFeed(panel, group2, context, draw2);
+  feeds.set(panel, feed);
+  feed.update(group2, label2);
+}
+function toggleAgentMembers(cluster) {
+  for (const panel of cluster.querySelectorAll(".agent-log[open]"))
+    feeds.get(panel)?.toggle();
+}
+function clearAgentLoads(stream) {
+  feeds.get(stream)?.cancel();
+  for (const panel of stream.querySelectorAll("[data-agent-pending]"))
+    feeds.get(panel)?.cancel();
+}
+function resumeAgentLoads(stream) {
+  for (const panel of stream.querySelectorAll(".agent-log[open][data-agent-pending]"))
+    feeds.get(panel)?.toggle();
+}
+async function loadAgentSearch(panel, signal) {
+  await feeds.get(panel)?.find(signal);
+}
+function releaseAgentSearch(stream) {
+  for (const panel of stream.querySelectorAll("[data-agent-search]:not([open])"))
+    feeds.get(panel)?.releaseSearch();
+}
+
 // editor/transcript-patch.ts
 var maxChars = 96e3;
 var maxLines = 2e3;
@@ -6035,23 +6492,25 @@ function collectAgents(entries) {
   function get(key2, i, label2) {
     let group2 = groups.get(key2);
     if (!group2) {
-      group2 = { key: key2, label: label2 || "하위 에이전트 " + key2.slice(0, 5), rows: [], end: i };
+      group2 = { key: key2, label: label2 || "하위 에이전트 " + key2.slice(0, 5), rows: [], first: i };
       groups.set(key2, group2);
     }
-    group2.end = i;
     return group2;
   }
   entries.forEach((entry, i) => {
     for (const info of entry.roster ?? []) {
       const group2 = get(info.key, i, info.label);
+      group2.announced ??= i;
       group2.info = { ...group2.info, ...info };
       if (info.label) group2.label = info.label;
     }
     if (entry.agentKey) {
       const group2 = get(entry.agentKey, i, entry.agentLabel);
       group2.rows.push(entry);
-      if (!group2.info && entry.agentGroupKey)
-        group2.info = { key: group2.key, label: group2.label, groupKey: entry.agentGroupKey };
+      if (entry.agentGroupKey && !group2.info?.groupKey) {
+        group2.info ??= { key: group2.key, label: group2.label };
+        group2.info.groupKey = entry.agentGroupKey;
+      }
       if (entry.agentLabel && !group2.info?.label) group2.label = entry.agentLabel;
       if (entry.agentState && group2.info) group2.info.state = entry.agentState;
     }
@@ -6059,27 +6518,27 @@ function collectAgents(entries) {
   return groups;
 }
 function agentClusters(entries) {
-  const groups = collectAgents(entries);
-  const anchors = /* @__PURE__ */ new Map();
-  entries.forEach((entry, index) => {
-    for (const agent of entry.roster ?? [])
-      if (!anchors.has(agent.key)) anchors.set(agent.key, index);
-  });
   const clusters = /* @__PURE__ */ new Map();
-  for (const group2 of groups.values()) {
-    const key2 = group2.info?.groupKey ?? group2.key;
-    const at = anchors.get(group2.key) ?? group2.end;
-    const cluster = clusters.get(key2) ?? { at, members: [] };
-    cluster.at = Math.min(cluster.at, at);
-    cluster.members.push(group2);
-    clusters.set(key2, cluster);
+  for (const group2 of collectAgents(entries).values()) {
+    const key2 = group2.info?.groupKey ? "group:" + group2.info.groupKey : group2.key;
+    const members = clusters.get(key2) ?? [];
+    members.push(group2);
+    clusters.set(key2, members);
   }
   const byIndex = /* @__PURE__ */ new Map();
-  for (const { at, members } of clusters.values()) {
+  for (const members of clusters.values()) {
+    members.sort(
+      (a, b) => (a.announced ?? Infinity) - (b.announced ?? Infinity) || (a.announced === void 0 ? a.key.localeCompare(b.key) : 0)
+    );
+    const at = members[0].announced ?? Math.min(...members.map(
+      (group2) => group2.rows.some((row) => row.agentFeed) ? -1 : group2.first
+    ));
     const list = byIndex.get(at) ?? [];
     list.push(members);
     byIndex.set(at, list);
   }
+  const identity = ([first]) => first.info?.groupKey ?? first.key;
+  byIndex.get(-1)?.sort((a, b) => identity(a).localeCompare(identity(b)));
   return byIndex;
 }
 function agentState({ info, rows }) {
@@ -6103,11 +6562,16 @@ function agentIcon(state) {
 function tokens2(count) {
   return count.toLocaleString("ko-KR") + " 토큰";
 }
-function agentPanel(group2, open, context) {
-  const { key: key2, label: label2, rows, info } = group2;
-  const box = element("details", "agent-log");
-  box.dataset.agent = key2;
-  const header2 = element("summary");
+var headers = /* @__PURE__ */ new WeakMap();
+function sameHeader(box, fields2) {
+  const signature = JSON.stringify(fields2);
+  if (headers.get(box) === signature) return true;
+  headers.set(box, signature);
+  return false;
+}
+function agentPanel(group2, previous, context) {
+  const { key: key2, label: label2, info } = group2;
+  const box = previous.get(key2) ?? element("details", "agent-log");
   const state = agentState(group2);
   const facts = [
     info?.type,
@@ -6115,7 +6579,12 @@ function agentPanel(group2, open, context) {
     info?.effort,
     info?.tokens !== void 0 ? tokens2(info.tokens) : ""
   ].filter(Boolean).join(" · ");
-  header2.append(agentIcon(state), element("span", "agent-name clip", label2));
+  const description = [agentStates[state], facts].filter(Boolean).join(" · ");
+  bindAgentFeed(box, group2, context, description, agentStep);
+  if (sameHeader(box, [label2, state, info?.startedAt])) return box;
+  box.dataset.agent = key2;
+  const header2 = box.querySelector("summary") ?? element("summary");
+  header2.replaceChildren(agentIcon(state), element("span", "agent-name clip", label2));
   const actions2 = element("span", "agent-actions");
   actions2.append(glyph("m9 6 6 6-6 6", "agent-chevron"));
   if (info?.startedAt) {
@@ -6126,45 +6595,34 @@ function agentPanel(group2, open, context) {
     }
   }
   header2.append(actions2);
-  box.append(header2);
+  if (!header2.parentElement) box.append(header2);
   header2.title = label2;
   header2.setAttribute(
     "aria-label",
     [label2, agentStates[state], actions2.querySelector("time")?.textContent].filter(Boolean).join(", ")
   );
-  const feed = element("div", "agent-feed");
-  for (const row of rows) {
-    const section = element("div", "agent-step");
-    if (row.itemId) section.dataset.itemId = section.dataset.messageId = row.itemId;
-    if (row.name) {
-      const title2 = element("span", "agent-verb", row.name);
-      section.append(title2, ...toolDetail(row, context));
-    } else {
-      const role = row.role === "user" ? "요청" : row.role === "reasoning" ? "추론" : row.role === "assistant" ? "응답" : "상태";
-      const text2 = element("div", "prose");
-      markdown(text2, row.text ?? "");
-      section.append(element("span", "agent-verb", role), text2);
-      if (row.shortened)
-        section.append(
-          revealDetail(context, row, "전체 메시지 표시", (full2) => {
-            text2.replaceChildren();
-            markdown(text2, full2.text ?? "");
-          })
-        );
-    }
-    feed.append(section);
-  }
-  if (info?.result && !rows.some((row) => row.text === info.result)) {
-    const result = element("div", "agent-step prose");
-    markdown(result, info.result);
-    feed.append(result);
-  }
-  feed.append(
-    element("span", "agent-verb", [agentStates[state], facts].filter(Boolean).join(" · "))
-  );
-  box.append(feed);
-  box.open = open;
   return box;
+}
+function agentStep(row, context) {
+  const section = element("div", "agent-step");
+  if (row.itemId) section.dataset.itemId = section.dataset.messageId = row.itemId;
+  if (row.name) {
+    const title2 = element("span", "agent-verb", row.name);
+    section.append(title2, ...toolDetail(row, context));
+  } else {
+    const role = row.role === "user" ? "요청" : row.role === "reasoning" ? "추론" : row.role === "assistant" ? "응답" : "상태";
+    const text2 = element("div", "prose");
+    markdown(text2, row.text ?? "");
+    section.append(element("span", "agent-verb", role), text2);
+    if (row.shortened)
+      section.append(
+        revealDetail(context, row, "전체 메시지 표시", (full2) => {
+          text2.replaceChildren();
+          markdown(text2, full2.text ?? "");
+        })
+      );
+  }
+  return section;
 }
 function agentClock(groups) {
   const intervals = [];
@@ -6196,14 +6654,30 @@ function refreshAgentClocks(container) {
     if (time2.textContent !== value) time2.textContent = value;
   }
 }
-function agentCluster(groups, opened, context) {
+function agentCluster(groups, previous, context) {
   const first = groups[0];
-  if (groups.length === 1) return agentPanel(first, opened.has(first.key), context);
+  if (groups.length === 1) return agentPanel(first, previous, context);
   const key2 = "group:" + (first.info?.groupKey ?? first.key);
-  const box = element("details", "agent-log agent-cluster");
+  const box = previous.get(key2) ?? element("details", "agent-log agent-cluster");
+  const panels = [];
+  const labels2 = /* @__PURE__ */ new Set();
+  for (const group2 of groups) {
+    let label2 = group2.label;
+    for (let i = 2; labels2.has(label2); i++) label2 = group2.label + " " + i;
+    labels2.add(label2);
+    panels.push(agentPanel({ ...group2, label: label2 }, previous, context));
+  }
+  if (sameHeader(box, groups.map((group2) => [
+    group2.key,
+    agentState(group2),
+    group2.info?.tokens,
+    group2.info?.startedAt,
+    group2.info?.settledAt,
+    group2.info?.earlierRunsMs
+  ]))) return box;
   box.dataset.agent = key2;
   const { headline, status: status2, verdict, breakdown, parts } = agentSummary(groups.map(agentState));
-  const header2 = element("summary");
+  const header2 = box.querySelector("summary") ?? element("summary");
   const title2 = element("span", "agent-cluster-title");
   title2.append(
     element("span", "agent-name", headline),
@@ -6215,27 +6689,24 @@ function agentCluster(groups, opened, context) {
   const used = groups.flatMap(({ info }) => info?.tokens !== void 0 ? [info.tokens] : []);
   const tokenCount = used.length ? tokens2(used.reduce((a, b) => a + b)) : "";
   if (tokenCount) title2.append(element("span", "agent-tokens", " · " + tokenCount));
-  header2.append(agentIcon(verdict), title2, glyph("m9 6 6 6-6 6", "agent-chevron"));
+  header2.replaceChildren(agentIcon(verdict), title2, glyph("m9 6 6 6-6 6", "agent-chevron"));
   header2.title = [headline, status2, tokenCount].filter(Boolean).join(", ");
   header2.setAttribute(
     "aria-label",
     [headline, breakdown, verdict === "working" && "실행 중"].filter(Boolean).join(", ")
   );
-  const members = element("div", "agent-members");
-  const labels2 = /* @__PURE__ */ new Set();
-  for (const group2 of groups) {
-    let label2 = group2.label;
-    for (let i = 2; labels2.has(label2); i++) label2 = group2.label + " " + i;
-    labels2.add(label2);
-    members.append(agentPanel({ ...group2, label: label2 }, opened.has(group2.key), context));
-  }
+  const members = box.querySelector(".agent-members") ?? element("div", "agent-members");
   if (parts.length > 1 || verdict === "completed") {
     const totals = element("div", "agent-totals", breakdown);
     totals.setAttribute("role", "status");
-    members.append(totals);
+    panels.push(totals);
   }
-  box.append(header2, members);
-  box.open = opened.has(key2);
+  reconcile2(members, panels);
+  if (!box.firstChild) {
+    box.append(header2, members);
+    box.ontoggle = () => toggleAgentMembers(box);
+    if (panels.some((panel) => panel.matches("[open]"))) box.open = true;
+  }
   return box;
 }
 function changeSignature(files) {
@@ -7019,9 +7490,12 @@ function renderTranscript(container, entries, options) {
     }
   }
   let liveRun;
-  const openedAgents = new Set(
-    same ? [...container.querySelectorAll(".agent-log[open]")].map((x) => x.dataset.agent) : []
-  );
+  if (!same && prior) clearAgentLoads(container);
+  const agentPanels = /* @__PURE__ */ new Map();
+  if (same) {
+    for (const panel of container.querySelectorAll(".agent-log[data-agent]"))
+      agentPanels.set(panel.dataset.agent, panel);
+  }
   const openedPatches = new Set(
     same ? [
       ...container.querySelectorAll(
@@ -7073,6 +7547,13 @@ function renderTranscript(container, entries, options) {
   const working = options.state === "working";
   const { turns, controls: controls3, folds } = responseLayout(entries, options.state, options.activeTurn);
   const agents = agentClusters(entries);
+  function addAgents(index) {
+    for (const members of agents.get(index) ?? []) {
+      add("agent:" + JSON.stringify(members), () => agentCluster(members, agentPanels, context));
+      for (const member of members) agentPanels.delete(member.key);
+    }
+  }
+  addAgents(-1);
   const changes2 = /* @__PURE__ */ new Map();
   let unreadFrom = options.unreadFrom;
   if (unreadFrom !== void 0) {
@@ -7256,15 +7737,7 @@ function renderTranscript(container, entries, options) {
       if (node.hidden !== hidden) node.hidden = hidden;
       details?.children.push(node);
     }
-    for (let n = index; n < i; n++) {
-      for (const members of agents.get(n) ?? []) {
-        add(
-          "agent:" + JSON.stringify(members),
-          () => agentCluster(members, openedAgents, context),
-          members.flatMap((group2) => group2.rows)
-        );
-      }
-    }
+    for (let n = index; n < i; n++) addAgents(n);
     const updated = changes2.get(turns[i - 1] ?? "item-" + (i - 1));
     if (updated && updated.end === i - 1)
       add(
@@ -7272,6 +7745,8 @@ function renderTranscript(container, entries, options) {
         () => changedRows(updated.files, context, openedPatches)
       );
   }
+  for (const panel of agentPanels.values())
+    if (panel.hasAttribute("data-agent-pending")) clearAgentLoads(panel);
   if (afterPrompt === entries.length) addElapsed();
   if (working && !entries.some((entry) => entry.pending)) {
     const label2 = options.activity?.trim() || "작업 중…";
@@ -7713,7 +8188,12 @@ function style(extras) {
 
 // editor/find.ts
 var perHighlight = 400;
+var searchDelay = 220;
 var segments = ".prose, .request-body, .system-error, .tool-entry, .tool-log > div.tool-line, .agent-step .tool-detail, .agent-step .agent-verb";
+function afterDelay(signal, run) {
+  const timer = setTimeout(run, searchDelay);
+  signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+}
 function fold(s) {
   return s.replace(/[‘’‚‛′‵‹›＇]/g, "'").replace(/[“”„‟″‶«»＂]/g, '"');
 }
@@ -7736,6 +8216,7 @@ function scan(container, entries, query) {
   }
   for (const root2 of container.querySelectorAll(segments)) {
     if (found.length === 2e4) break;
+    if (root2.closest("[data-agent-stale]")) continue;
     const key2 = root2.closest("[data-item-id],[data-message-id]")?.dataset;
     const id = key2?.itemId ?? key2?.messageId ?? "";
     const row = rows.get(id);
@@ -7852,10 +8333,15 @@ function createFind(stream, read2, leaveBottom, showLoadedHistory) {
   const highlights = /* @__PURE__ */ new Map();
   let hits = [], local = -1, before = 0, old = -1, scope;
   let request2;
-  let timer;
-  let seq = 0, paint = 0, pending = false, partial2 = false;
+  let pending;
+  let agents;
+  const failedAgents = /* @__PURE__ */ new Map();
+  let cancelPaint;
+  let resting2 = false, partial2 = false;
   let prior;
   function clear() {
+    cancelPaint?.();
+    cancelPaint = void 0;
     for (const [layer, ranges] of highlights) for (const range of ranges) layer.delete(range);
     highlights.clear();
     stream.querySelector(".find-focus")?.classList.remove("find-focus");
@@ -7874,18 +8360,20 @@ function createFind(stream, read2, leaveBottom, showLoadedHistory) {
     const total2 = before + hits.length;
     const pos = old >= 0 ? old : local >= 0 ? before + local : -1;
     const amount = total2.toLocaleString() + (hits.length === 2e4 ? "+" : "");
-    count.textContent = !input.value.trim() ? "" : pending ? "검색 중…" : (pos + 1).toLocaleString() + " / " + amount + (partial2 ? "*" : "");
-    count.title = partial2 ? "불러온 대화만 검색했어요." : "";
-    prev.disabled = next.disabled = total2 === 0 || pending;
+    const waiting4 = !!pending || !!agents && old < 0 && !hits.length;
+    const incomplete = partial2 || !!agents || failedAgents.size > 0;
+    count.textContent = !input.value.trim() ? "" : waiting4 ? "검색 중…" : (pos + 1).toLocaleString() + " / " + amount + (incomplete ? "*" : "");
+    count.title = incomplete ? "불러온 대화만 검색했어요." : "";
+    prev.disabled = next.disabled = total2 === 0 || waiting4;
   }
   function draw2(items, i, viewport, scroll) {
     clear();
-    const token = ++paint;
     const hit = items[i];
     if (!hit) return;
     if (scroll) unfold(hit.root);
     const position2 = () => {
-      if (paint !== token || bar.hidden || !hit.root.isConnected) return;
+      cancelPaint = void 0;
+      if (bar.hidden || !hit.root.isConnected) return;
       const current = asRange(hit);
       const start2 = Math.max(0, i - Math.floor(perHighlight / 2));
       const ranges = items.slice(start2, start2 + perHighlight).filter((x) => x !== hit).map(asRange).filter((r) => !!r);
@@ -7894,8 +8382,13 @@ function createFind(stream, read2, leaveBottom, showLoadedHistory) {
       else hit.root.classList.add("find-focus");
       if (scroll) center(current, hit.root, viewport);
     };
-    if (scroll && hit.selector?.startsWith("pre")) setTimeout(position2, 24);
-    else requestAnimationFrame(position2);
+    if (scroll && hit.selector?.startsWith("pre")) {
+      const timer = setTimeout(position2, 24);
+      cancelPaint = () => clearTimeout(timer);
+    } else {
+      const frame2 = requestAnimationFrame(position2);
+      cancelPaint = () => cancelAnimationFrame(frame2);
+    }
   }
   function hideArchive() {
     old = -1;
@@ -7905,8 +8398,7 @@ function createFind(stream, read2, leaveBottom, showLoadedHistory) {
     stream.removeAttribute("inert");
   }
   function select2(i) {
-    ++seq;
-    pending = false;
+    cancelArchive();
     hideArchive();
     local = i;
     label2();
@@ -7939,46 +8431,90 @@ function createFind(stream, read2, leaveBottom, showLoadedHistory) {
       draw2(matches, matches.indexOf(targets[page.occurrence] ?? targets[0]), history, true);
     else count.title = "본문 일부가 생략되어 이 메시지에서 강조할 수 없어요.";
   }
-  async function search(index) {
-    if (!request2) return;
-    const token = ++seq;
-    pending = true;
+  function cancelArchive() {
+    pending?.controller.abort();
+    pending = void 0;
+  }
+  function search(index) {
+    if (!request2 || resting2) return;
+    cancelArchive();
+    const controller2 = new AbortController();
+    const input2 = index === void 0 ? request2 : { ...request2, index };
+    pending = { controller: controller2, index };
     label2();
+    if (index === void 0)
+      afterDelay(controller2.signal, () => readArchive(input2, controller2.signal));
+    else void readArchive(input2, controller2.signal);
+  }
+  async function readArchive(input2, signal2) {
+    const { index } = input2;
     try {
-      const answer = await orca.plugin.request("grid.find", {
-        ...request2,
-        ...index === void 0 ? {} : { index }
-      });
-      if (token !== seq || read2().scope !== scope || bar.hidden) return;
+      const answer = await orca.plugin.request("grid.find", input2, { signal: signal2 });
+      if (signal2.aborted || read2().scope !== scope || bar.hidden) return;
       before = answer.count;
       partial2 = false;
-      pending = false;
+      pending = void 0;
       if (answer.window && index !== void 0) {
         old = index;
         showPage(answer.window);
-      } else if (!hits.length && before && index === void 0) return void search(before - 1);
+      } else if (!hits.length && !agents && before && index === void 0)
+        return search(before - 1);
       else if (index !== void 0) select2(hits.length ? 0 : -1);
       label2();
     } catch {
-      if (token !== seq || bar.hidden) return;
+      if (signal2.aborted || bar.hidden) return;
       partial2 = true;
-      pending = false;
+      pending = void 0;
       before = 0;
       select2(local);
-      if (!hits.length) count.textContent = "검색 실패";
+      if (!hits.length && !agents) count.textContent = "검색 실패";
     }
   }
   function move(delta) {
-    if (pending) return;
+    if (next.disabled) return;
     const n = before + hits.length;
     if (!n) return;
     const at = old >= 0 ? old : before + local;
     const i = (at + n + delta) % n;
-    if (i < before) void search(i);
+    if (i < before) search(i);
     else select2(i - before);
   }
-  function update(reset = false) {
-    if (bar.hidden) return;
+  function stopAgents() {
+    agents?.abort();
+    agents = void 0;
+    releaseAgentSearch(stream);
+  }
+  function searchAgents() {
+    if (agents) return;
+    for (const [panel, version2] of failedAgents)
+      if (!stream.contains(panel) || panel.dataset.agentPending !== version2)
+        failedAgents.delete(panel);
+    const panels = [];
+    for (const panel of stream.querySelectorAll(".agent-log[data-agent-pending]"))
+      if (!failedAgents.has(panel)) panels.push([panel, panel.dataset.agentPending]);
+    if (!panels.length) return;
+    agents = new AbortController();
+    const { signal: signal2 } = agents;
+    async function loadNext() {
+      while (!signal2.aborted && panels.length && read2().scope === scope) {
+        const [panel, version2] = panels.pop();
+        if (!stream.contains(panel) || panel.dataset.agentPending !== version2) continue;
+        try {
+          await loadAgentSearch(panel, signal2);
+        } catch {
+          if (!signal2.aborted) failedAgents.set(panel, version2);
+        }
+      }
+    }
+    afterDelay(signal2, async () => {
+      await Promise.all([loadNext(), loadNext()]);
+      if (signal2.aborted) return;
+      agents = void 0;
+      update("agents");
+    });
+  }
+  function update(change = "stream") {
+    if (bar.hidden || resting2) return;
     const state = read2();
     if (!state.id || scope !== state.scope) {
       input.value = "";
@@ -7986,36 +8522,44 @@ function createFind(stream, read2, leaveBottom, showLoadedHistory) {
       return;
     }
     const query = input.value;
+    const active3 = !!query.trim();
+    const reset = change === "query";
+    if (reset) failedAgents.clear();
+    if (active3) searchAgents();
+    else if (reset || agents) stopAgents();
     const prior2 = hits[local];
-    hits = query.trim() ? scan(stream, state.entries, query) : [];
-    const first = state.entries.find((row) => row.sequence !== void 0)?.sequence;
-    const canSearch = !!(query.trim() && state.older && first && state.scope);
-    if (reset || old < 0 && (canSearch !== !!request2 || request2 && first !== request2.before)) {
-      ++seq;
-      ++paint;
-      clearTimeout(timer);
-      hideArchive();
-      before = 0;
-      pending = false;
-      request2 = query.trim() && state.older && first && state.scope ? { id: state.id, query, scope: state.scope, before: first } : void 0;
-      partial2 = !!query.trim() && state.older && !request2;
-      if (request2) {
-        pending = true;
-        timer = setTimeout(() => void search(), 220);
+    hits = active3 ? scan(stream, state.entries, query) : [];
+    let first;
+    if (active3 && state.older && state.scope) {
+      for (const { sequence } of state.entries) {
+        if (sequence === void 0 || !Number.isFinite(sequence)) continue;
+        if (first === void 0 || sequence < first) first = sequence;
       }
     }
+    if (reset || old < 0 && first !== request2?.before) {
+      cancelArchive();
+      hideArchive();
+      before = 0;
+      request2 = first !== void 0 && state.scope ? { id: state.id, query, scope: state.scope, before: first } : void 0;
+      partial2 = active3 && state.older && !request2;
+      if (request2?.before) search();
+    }
+    const mounted2 = prior2 && (prior2.text ?? prior2.root).isConnected;
     const found = prior2 && !reset ? hits.findIndex(
-      (hit) => hit.key === prior2.key && hit.offset === prior2.offset && hit.selector === prior2.selector
+      (hit) => (mounted2 ? hit.root === prior2.root && hit.text === prior2.text : hit.key === prior2.key) && hit.offset === prior2.offset && hit.selector === prior2.selector
     ) : -1;
     local = found >= 0 ? found : hits.length - 1;
     if (old < 0) {
-      if (reset && hits.length) leaveBottom();
-      draw2(hits, local, stream, reset);
+      const reveal = reset || !prior2 && (change !== "stream" || !!agents);
+      if (reveal && hits.length) leaveBottom();
+      draw2(hits, local, stream, reveal);
+      const ready = change === "agents" || change === "wake" && !agents;
+      if (ready && !pending && !hits.length && before) search(before - 1);
     }
     label2();
   }
   function open() {
-    if (!read2().id) return;
+    if (resting2 || !read2().id) return;
     if (bar.hidden) {
       showLoadedHistory();
       if (scope !== read2().scope) input.value = "";
@@ -8027,15 +8571,15 @@ function createFind(stream, read2, leaveBottom, showLoadedHistory) {
       const selected = document.getSelection();
       if (selected?.anchorNode && stream.contains(selected.anchorNode) && selected.toString().trim())
         input.value = selected.toString().slice(0, 512);
-      update(true);
+      update("query");
     }
     input.focus({ preventScroll: true });
     input.select();
   }
   function dismiss(restore3 = true) {
-    ++seq;
-    ++paint;
-    clearTimeout(timer);
+    cancelArchive();
+    stopAgents();
+    failedAgents.clear();
     clear();
     hideArchive();
     bar.hidden = true;
@@ -8053,9 +8597,12 @@ function createFind(stream, read2, leaveBottom, showLoadedHistory) {
   prev.onclick = () => move(-1);
   next.onclick = () => move(1);
   input.oninput = (e) => {
-    if (!e.isComposing) update(true);
+    if (!e.isComposing) update("query");
   };
-  input.addEventListener("compositionend", () => update(true));
+  input.addEventListener("compositionend", () => update("query"));
+  stream.addEventListener("agentloaded", () => {
+    if (!agents && input.value.trim()) update("agents");
+  }, { signal });
   bar.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
@@ -8085,6 +8632,23 @@ function createFind(stream, read2, leaveBottom, showLoadedHistory) {
     bar,
     open,
     update: () => update(),
+    rest() {
+      if (resting2) return;
+      resting2 = true;
+      if (bar.hidden) return;
+      stopAgents();
+      pending?.controller.abort();
+      const selected = old < 0 ? hits[local] : void 0;
+      if (old < 0) clear();
+      hits = selected && (selected.text ?? selected.root).isConnected ? [selected] : [];
+      local = hits.length - 1;
+    },
+    wake() {
+      if (!resting2) return;
+      resting2 = false;
+      update("wake");
+      if (pending?.controller.signal.aborted) search(pending.index);
+    },
     dispose() {
       controller.abort();
       dismiss(false);
@@ -13131,8 +13695,8 @@ function connectionDialog(welcome2) {
       extra.hidden = !state.configured;
       choice.hidden = state.connected || !state.canSave;
       if (input.action === "disconnect" || !state.canSave) remember.checked = false;
-      const available = !!state.auto && !state.connected && !state.configured;
-      manual.hidden = !available || !!(first && available);
+      const available2 = !!state.auto && !state.connected && !state.configured;
+      manual.hidden = !available2 || !!(first && available2);
       feedback.textContent = state.connected || !issue ? "" : issues.get(issue) ?? "자동 연결을 확인하지 못했어요.";
       restoring = state.issue === "reconnecting";
       if (restoring) subscription ??= orca.plugin.on?.("grid.changed", onChange);
@@ -13153,7 +13717,7 @@ function connectionDialog(welcome2) {
           done.focus();
         }
       } else {
-        show(available && !issue && input.action !== "connect" ? "auto" : "manual");
+        show(available2 && !issue && input.action !== "connect" ? "auto" : "manual");
       }
     } catch (error) {
       if (!dialog.open) return;
@@ -13237,7 +13801,7 @@ var descriptions = {
   failed: "업데이트하지 못했어요. 명령을 복사해 터미널에서 원인을 확인해 주세요.",
   unknown: "업데이트 상태를 확인하지 못했어요. 설치된 버전을 확인한 뒤 터미널에서 다시 시도하세요."
 };
-function updateNotice({ frame: frame2, available, blocked, flush }) {
+function updateNotice({ frame: frame2, available: available2, blocked, flush }) {
   const trigger = button("Grid 업데이트", "icon release-trigger", "release");
   trigger.hidden = true;
   trigger.setAttribute("aria-haspopup", "dialog");
@@ -13260,7 +13824,7 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
   bar.append(details, install, copy2, close, message);
   bar.hidden = true;
   document.body.append(bar);
-  let version = "", current = "";
+  let version2 = "", current = "";
   let mode = "ready";
   let next = 0, checking = false, queued = false;
   let requestedVersion;
@@ -13285,7 +13849,7 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
   function clear() {
     fold2();
     trigger.hidden = true;
-    version = current = "";
+    version2 = current = "";
   }
   trigger.onclick = () => {
     if (!bar.hidden) return fold2();
@@ -13315,9 +13879,9 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
   function present(state) {
     mode = state;
     trigger.hidden = false;
-    trigger.title = version ? "Grid " + version + " 업데이트 안내" : "Grid 업데이트";
+    trigger.title = version2 ? "Grid " + version2 + " 업데이트 안내" : "Grid 업데이트";
     trigger.setAttribute("aria-label", trigger.title);
-    details.textContent = current && version ? "Grid " + current + " → " + version : "Grid " + version;
+    details.textContent = current && version2 ? "Grid " + current + " → " + version2 : "Grid " + version2;
     install.hidden = state === "approval" || state === "unknown" || state === "pending";
     copy2.hidden = state !== "approval" && state !== "unknown" && state !== "failed";
     message.textContent = descriptions[state];
@@ -13329,9 +13893,9 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
     do {
       const status2 = await orca.plugin.request("grid.update", { action: "status", current: from }, { timeoutMs: 5e3 }).catch(() => void 0);
       if (status2?.approval) {
-        version = status2.latest || version;
-        if (!version) version = (await readOffer().catch(() => void 0))?.latest ?? "";
-        if (version && await orca.storage.get(dismissedVersion).catch(() => null) === version) clear();
+        version2 = status2.latest || version2;
+        if (!version2) version2 = (await readOffer().catch(() => void 0))?.latest ?? "";
+        if (version2 && await orca.storage.get(dismissedVersion).catch(() => null) === version2) clear();
         else present("approval");
         return;
       }
@@ -13348,7 +13912,7 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
     next = Date.now() + 6e4;
   }
   function failedCheck() {
-    if (version && !install.hidden && mode !== "waiting") present("stale");
+    if (version2 && !install.hidden && mode !== "waiting") present("stale");
   }
   async function read2() {
     const enabled = setting;
@@ -13358,13 +13922,13 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
         connection = result.realtime;
         settingFailed = false;
       }
-      if (queued || !available()) return;
+      if (queued || !available2()) return;
       connection = result.realtime;
       next = result.until ?? (result.failed ? Date.now() + 6e4 : Infinity);
       if (result.pendingUntil) {
         requestedVersion = void 0;
         current = result.current ?? current;
-        version = result.latest ?? version;
+        version2 = result.latest ?? version2;
         lock(true);
         try {
           await confirmInstall(Math.min(result.pendingUntil, Date.now() + installWindow));
@@ -13375,10 +13939,10 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
       }
       if (!result.latest) return result.failed ? failedCheck() : clear();
       const dismissed = await orca.storage.get(dismissedVersion);
-      if (queued || !available()) return;
+      if (queued || !available2()) return;
       if (dismissed === result.latest) return clear();
-      const changed = version !== result.latest;
-      version = result.latest;
+      const changed = version2 !== result.latest;
+      version2 = result.latest;
       current = result.current ?? current;
       if (result.approval) return present("approval");
       if (!changed && (mode === "unknown" || mode === "approval")) return;
@@ -13395,7 +13959,7 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
     }
   }
   function check4() {
-    if (checking || dismissing || frame2.inert || !available() || !queued && Date.now() < next) return;
+    if (checking || dismissing || frame2.inert || !available2() || !queued && Date.now() < next) return;
     checking = true;
     queued = false;
     void read2().finally(() => {
@@ -13403,7 +13967,7 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
       if (queued) return check4();
       const target = requestedVersion;
       requestedVersion = void 0;
-      if (target === version && !bar.hidden && !install.hidden && available()) void apply();
+      if (target === version2 && !bar.hidden && !install.hidden && available2()) void apply();
     });
   }
   function refresh() {
@@ -13412,7 +13976,7 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
   }
   close.onclick = (e) => {
     if (!e.isTrusted || frame2.inert) return;
-    const target = version;
+    const target = version2;
     clear();
     if (!target) return;
     dismissing = true;
@@ -13427,9 +13991,9 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
     message.textContent = copyText(command) ? "터미널에 붙여 넣어 실행해 주세요." : "터미널에서 실행해 주세요. " + command;
   };
   install.onclick = (e) => {
-    if (!e.isTrusted || frame2.inert || !version || install.hidden || bar.hidden || !available()) return;
+    if (!e.isTrusted || frame2.inert || !version2 || install.hidden || bar.hidden || !available2()) return;
     if (checking) {
-      requestedVersion = version;
+      requestedVersion = version2;
       message.textContent = "최신 버전 확인 중…";
     } else void apply();
   };
@@ -13456,7 +14020,7 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
       }
       message.textContent = "Grid 업데이트 중…";
       const deadline = Date.now() + installWindow;
-      const result = await orca.plugin.request("grid.update", { action: "install", version }, { timeoutMs: 11e4 }).catch(() => void 0);
+      const result = await orca.plugin.request("grid.update", { action: "install", version: version2 }, { timeoutMs: 11e4 }).catch(() => void 0);
       if (result?.refresh) {
         present(result.waiting ? "waiting" : "stale");
         queued = true;
@@ -13467,7 +14031,7 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
       await confirmInstall(deadline, current);
     } finally {
       lock(false);
-      if (focused && !bar.hidden && document.activeElement === document.body && available())
+      if (focused && !bar.hidden && document.activeElement === document.body && available2())
         (install.hidden ? copy2 : install).focus({ preventScroll: true });
       if (queued) check4();
     }
@@ -13480,7 +14044,7 @@ function updateNotice({ frame: frame2, available, blocked, flush }) {
     draw2(connection, setting !== void 0, settingFailed);
   }
   function toggle(event) {
-    if (!event.isTrusted || !available() || !connection || setting !== void 0 || frame2.inert) return;
+    if (!event.isTrusted || !available2() || !connection || setting !== void 0 || frame2.inert) return;
     setting = connection === "off";
     settingFailed = false;
     listener?.(connection, true, false);
@@ -13732,9 +14296,9 @@ function createModelPicker(actions2) {
       render();
     }
   }
-  async function apply(choice, version) {
+  async function apply(choice, version2) {
     const ctx = current;
-    if (!ctx?.writable || applying || ctx.settings.version !== version) return false;
+    if (!ctx?.writable || applying || ctx.settings.version !== version2) return false;
     const { agent, options, modelLabel } = choice;
     const active3 = ctx.settings.agent;
     if (choice.kind === "switch") {
@@ -13763,9 +14327,9 @@ function createModelPicker(actions2) {
           const fresh = await actions2.load(open.signal);
           if (fresh.agent !== active3 || fresh.model !== ctx.settings.model || !fresh.models.length)
             return false;
-          version = fresh.version;
+          version2 = fresh.version;
         }
-        await actions2.change(options, version);
+        await actions2.change(options, version2);
       }
       if (current?.scope !== ctx.scope || current?.id !== ctx.id || current?.settings.agent !== active3)
         return false;
@@ -14177,214 +14741,6 @@ function registerGridShortcut(onError) {
   );
 }
 
-// editor/visible-workspaces.ts
-var RETRY_MS = [2e3, 5e3, 15e3, 3e4];
-function pageHidden() {
-  return document.hidden || document.webkitVisibilityState === "hidden";
-}
-function visibleInStage(element2, stage3) {
-  if (!element2.isConnected || !element2.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-  const box = element2.getBoundingClientRect();
-  const left = Math.max(0, stage3.left, box.left), right = Math.min(innerWidth, stage3.right, box.right);
-  const top = Math.max(0, stage3.top, box.top), bottom = Math.min(innerHeight, stage3.bottom, box.bottom);
-  if (right - left < 1 || bottom - top < 1) return false;
-  const exposed = (x, y) => element2.contains(document.elementFromPoint(x, y));
-  return exposed((left + right) / 2, (top + bottom) / 2) || exposed(left + 1, top + 1) || exposed(right - 1, top + 1) || exposed(left + 1, bottom - 1) || exposed(right - 1, bottom - 1);
-}
-function visibleWorkspaces(stage3, panes) {
-  const frame2 = newId();
-  const life = new AbortController();
-  const { signal } = life;
-  let status2;
-  let listener;
-  let saving2 = false;
-  let resync = false;
-  let revision2 = 0;
-  let seq = 0;
-  let last = "";
-  let scheduled = 0;
-  let renewing = false;
-  let heartbeat;
-  let retry;
-  let attempt = 0;
-  const latest = createLatest();
-  const observed = /* @__PURE__ */ new Map();
-  const intersections = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      const stream = entry.target;
-      if (observed.has(stream)) observed.set(stream, entry.isIntersecting);
-    }
-    update();
-  });
-  const sizes = new ResizeObserver(update);
-  const overlays = new MutationObserver(update);
-  function active3() {
-    return !signal.aborted && !!status2?.enabled && !pageHidden();
-  }
-  function update() {
-    if (active3() && !scheduled) scheduled = requestAnimationFrame(() => {
-      scheduled = 0;
-      const renew = renewing;
-      renewing = false;
-      sample(renew);
-    });
-  }
-  function sample(renew = false) {
-    if (!active3()) return;
-    const current = panes();
-    for (const stream of observed.keys()) {
-      if (current.some((pane) => pane.stream === stream)) continue;
-      observed.delete(stream);
-      intersections.unobserve(stream);
-      sizes.unobserve(stream);
-    }
-    const bounds = stage3.getBoundingClientRect();
-    const chats = [];
-    for (const { id, scope, stream } of current) {
-      if (!observed.has(stream)) {
-        observed.set(stream, false);
-        intersections.observe(stream);
-        sizes.observe(stream);
-      }
-      if (observed.get(stream) && visibleInStage(stream, bounds)) chats.push({ id, scope });
-    }
-    report(chats, renew);
-  }
-  function report(chats, renew = false) {
-    const focused = document.hasFocus();
-    const key2 = chats.length ? JSON.stringify({ focused, chats }) : "";
-    if (key2 === last && (!renew || !key2)) return;
-    last = key2;
-    const turn = ++seq, generation = revision2;
-    const current = () => !signal.aborted && turn === seq && generation === revision2 && !saving2 && status2?.enabled;
-    const send = async () => {
-      try {
-        const value = await orca.plugin.request("grid.quiet", { action: "report", frame: frame2, seq: turn, focused, chats });
-        if (current()) accept(value);
-      } catch (error) {
-        if (retryAfter(error) !== void 0) throw error;
-        if (current()) accept({ enabled: true, issue: key2 ? "unavailable" : "restore" });
-      }
-    };
-    if (active3()) latest.send(send);
-    else latest.now(send);
-  }
-  function reconcile2() {
-    if (active3()) {
-      if (heartbeat === void 0) {
-        sizes.observe(stage3);
-        overlays.observe(document.body, { childList: true });
-        heartbeat = window.setInterval(() => {
-          if (pageHidden()) return reconcile2();
-          renewing = true;
-          update();
-        }, 3e3);
-      }
-      update();
-      return;
-    }
-    cancelAnimationFrame(scheduled);
-    scheduled = 0;
-    renewing = false;
-    clearInterval(heartbeat);
-    heartbeat = void 0;
-    intersections.disconnect();
-    sizes.disconnect();
-    overlays.disconnect();
-    observed.clear();
-    report([]);
-  }
-  function accept(next) {
-    if (typeof next?.enabled !== "boolean") return;
-    const changed = status2?.enabled !== next.enabled;
-    if (!changed && status2?.issue === next.issue) return;
-    status2 = next;
-    listener?.(status2, saving2);
-    if (changed) reconcile2();
-    plan();
-  }
-  function plan() {
-    clearTimeout(retry);
-    retry = void 0;
-    if (signal.aborted || saving2) return;
-    if (status2 && (!status2.issue || active3() && last)) {
-      attempt = 0;
-      return;
-    }
-    retry = window.setTimeout(() => {
-      attempt++;
-      void refresh();
-    }, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]);
-  }
-  async function refresh(menu) {
-    if (saving2) {
-      resync = true;
-      return;
-    }
-    const generation = ++revision2;
-    try {
-      const read2 = () => orca.plugin.request("grid.quiet", { action: "status" });
-      const next = menu ? await readMenuSetting(menu, read2) : await read2();
-      if (!signal.aborted && generation === revision2) accept(next);
-    } catch {
-      if (!signal.aborted && !menu?.aborted && generation === revision2 && status2)
-        accept({ ...status2, issue: "unavailable" });
-    }
-    if (generation === revision2) plan();
-  }
-  async function toggle(event) {
-    if (!event.isTrusted || signal.aborted || !status2 || saving2) return;
-    saving2 = true;
-    revision2++;
-    listener?.(status2, true);
-    try {
-      const next = await orca.plugin.request("grid.quiet", { action: "set", enabled: !status2.enabled });
-      if (!signal.aborted) accept(next);
-    } catch {
-      if (!signal.aborted) accept({ ...status2, issue: status2.enabled ? "restore" : "unavailable" });
-    } finally {
-      saving2 = false;
-      if (!signal.aborted) {
-        listener?.(status2, false);
-        if (resync) {
-          resync = false;
-          void refresh();
-        } else plan();
-      }
-    }
-  }
-  function listen(menu, draw2) {
-    listener = draw2;
-    menu.addEventListener("abort", () => {
-      if (listener === draw2) listener = void 0;
-    }, { once: true });
-    draw2(status2, saving2);
-    if (!saving2) void refresh(menu);
-  }
-  function input() {
-    if (heartbeat === void 0 && active3()) reconcile2();
-  }
-  const subscription = orca.storage.onDidChange(({ key: key2 }) => {
-    if (key2 === "grid.quiet.enabled.v1") void refresh();
-  });
-  for (const type of ["pointerdown", "keydown"])
-    window.addEventListener(type, input, { signal, capture: true, passive: true });
-  window.addEventListener("focus", reconcile2, { signal });
-  window.addEventListener("blur", () => setTimeout(update), { signal });
-  document.addEventListener("visibilitychange", reconcile2, { signal });
-  stage3.addEventListener("scroll", update, { signal, passive: true });
-  window.addEventListener("resize", update, { signal });
-  window.addEventListener("pagehide", () => {
-    life.abort();
-    clearTimeout(retry);
-    listener = void 0;
-    subscription.dispose();
-    reconcile2();
-  }, { once: true });
-  void refresh();
-  return { update, listen, toggle };
-}
-
 // editor/lineage.ts
 import { suggestRepoMonogram } from "./native-picker.mjs";
 
@@ -14528,7 +14884,7 @@ function sessionPreference(store2, render, failed, budget = frameBudget) {
   let order = followOrca;
   let saved;
   const edits = /* @__PURE__ */ new Map();
-  let version = 0;
+  let version2 = 0;
   let pendingRead = 0;
   let busy = false;
   let disposed = false;
@@ -14576,7 +14932,7 @@ function sessionPreference(store2, render, failed, budget = frameBudget) {
         }
         if (!edits.size) return;
         const current = order;
-        const at = version;
+        const at = version2;
         try {
           budget.spend();
           await store2.set(orderKey, JSON.stringify(current));
@@ -14603,7 +14959,7 @@ function sessionPreference(store2, render, failed, budget = frameBudget) {
   }
   const watcher = store2.onDidChange(({ key: key2 }) => {
     if (key2 !== orderKey) return;
-    pendingRead = ++version;
+    pendingRead = ++version2;
     void sync2();
   });
   void sync2();
@@ -14613,7 +14969,7 @@ function sessionPreference(store2, render, failed, budget = frameBudget) {
       const fields2 = changes(order, next);
       if (!fields2.length && pendingRead === void 0 && !edits.size) return;
       const touched = next === followOrca ? [...settings2, ...categories] : fields2;
-      const at = ++version;
+      const at = ++version2;
       for (const key2 of touched) edits.set(key2, at);
       if (fields2.length) display(next);
       if (edits.size) void sync2();
@@ -18905,6 +19261,11 @@ var Cell = class {
       this.node.addEventListener(type, (event) => this.openFile(event));
     }
     this.stream.addEventListener("grid-image-size", () => this.end());
+    this.stream.addEventListener("grid-agent-layout", (event) => {
+      if (this.following || this.historyPaused || this.node.hidden || !(event.target instanceof HTMLElement) || event.target.getBoundingClientRect().bottom > this.stream.getBoundingClientRect().top) return;
+      const detail = event.detail;
+      detail.restore = this.keepPosition("refresh");
+    });
     this.node.addEventListener("grid-image-expired", () => {
       this.version = void 0;
       void this.refresh(true);
@@ -18937,24 +19298,20 @@ var Cell = class {
       const gap = this.stream.scrollHeight - this.stream.clientHeight - top;
       if (gap <= 4) {
         if (top > this.previousTop) this.resumeFollowing();
-        else this.following = !this.olderRequest;
+        else if (!this.olderRequest) this.following = true;
       } else if (top < this.previousTop) this.following = false;
       const atBottom = gap < 48 && (this.following || this.unreadFrom === void 0);
       if (this.bottom.hidden !== atBottom) this.bottom.hidden = atBottom;
       if (this.historyStatus.hidden && !this.following && top < this.previousTop && top < 600)
         void this.fetchOlder();
-      if (!this.historyStatus.hidden && !this.olderRequest && (top > 600 || this.following))
+      if (!this.historyStatus.hidden && !this.olderRequest && (top > 600 || top > 0 && this.following))
         this.historyStatus.hidden = true;
       this.previousTop = top;
       this.readIfFollowing();
     };
     this.bottom.hidden = true;
     this.bottom.onclick = () => this.followLatest();
-    this.observer = new ResizeObserver(() => {
-      if (this.historyStart && this.stream.clientHeight && this.stream.scrollHeight < this.stream.clientHeight + 600)
-        this.showLoadedHistory();
-      else this.end();
-    });
+    this.observer = new ResizeObserver(() => this.layoutHistory());
     this.observer.observe(this.stream);
     this.node.addEventListener("keydown", this.questions.keydown);
     const compose = this.compose;
@@ -19176,8 +19533,8 @@ var Cell = class {
       void this.refresh(true);
     },
     async (signal, requireChoices) => !this.settings || requireChoices && !this.settings.models.length ? this.loadModels(signal) : this.settings,
-    async (key2, value, version) => {
-      await this.changeOptions({ [key2]: value }, version);
+    async (key2, value, version2) => {
+      await this.changeOptions({ [key2]: value }, version2);
       if (this.draft.pick) this.selectAgent(void 0);
     }
   );
@@ -19204,6 +19561,9 @@ var Cell = class {
   historyKey;
   olderRequest;
   historyStatus = element("div", "history-status");
+  historyPaused = false;
+  historyFrame = 0;
+  triedFill = false;
   expandedHistory;
   renderState = { state: "", truncated: false };
   settings;
@@ -19215,7 +19575,7 @@ var Cell = class {
   optionRevision = 0;
   changingOption = false;
   options = createOptions({
-    change: (values, version) => this.changeOptions(values, version),
+    change: (values, version2) => this.changeOptions(values, version2),
     select: (pick) => this.selectAgent(pick),
     reveal: () => this.openOriginal(),
     load: (signal) => this.loadModels(signal),
@@ -19268,9 +19628,9 @@ var Cell = class {
     }
     throw { code: "unavailable" };
   }
-  async changeOptions(values, version) {
+  async changeOptions(values, version2) {
     const { id, ownerToken, scope } = this;
-    if (!id || this.disposed || doc.readOnly || !online || !valid3 || this.stale || !lookup.has(id) || this.changingOption || this.settings?.version !== version || sending.has(id))
+    if (!id || this.disposed || doc.readOnly || !online || !valid3 || this.stale || !lookup.has(id) || this.changingOption || this.settings?.version !== version2 || sending.has(id))
       throw { code: "conflict" };
     this.changingOption = true;
     const revision2 = ++this.optionRevision;
@@ -19417,9 +19777,10 @@ var Cell = class {
     ++this.optionRevision;
     this.settings = void 0;
     this.optionsRead = 0;
-    this.cancelOlder();
+    this.pauseHistory();
+    this.triedFill = false;
     this.older = void 0;
-    this.shifted = this.requestEarlier = false;
+    this.shifted = false;
     this.expandedHistory = void 0;
     this.historyKey = void 0;
     this.live = false;
@@ -19544,7 +19905,10 @@ var Cell = class {
   }
   resumeFollowing() {
     this.requestEarlier = false;
-    if (this.expandedHistory || this.olderRequest) this.expandedHistory = "returned";
+    if (this.expandedHistory === "reading" || !this.expandedHistory && this.olderRequest) {
+      this.expandedHistory = "returned";
+      this.triedFill = false;
+    }
     this.cancelOlder();
     this.following = true;
   }
@@ -19678,13 +20042,28 @@ var Cell = class {
   busy() {
     return this.delivering() || this.editing || this.changingOption || this.steering || this.stopping || this.slash.busy() || this.queue.editing() || !!this.node.querySelector("[data-opening-file]");
   }
+  pauseHistory() {
+    this.historyPaused = true;
+    this.finder.rest();
+    clearAgentLoads(this.stream);
+    this.requestEarlier = false;
+    if (this.olderRequest && this.following) this.triedFill = false;
+    this.cancelOlder();
+  }
+  // Resume only after the worker has revalidated the displayed conversation.
+  resumeHistory() {
+    if (!this.historyPaused) return;
+    this.historyPaused = false;
+    resumeAgentLoads(this.stream);
+    this.finder.wake();
+    if (this.following) this.scheduleHistoryLayout();
+  }
   /** Goes behind another tab with everything in place. It neither reads nor reports until then. */
   rest() {
-    this.requestEarlier = false;
+    this.pauseHistory();
     this.rememberDraft();
     void flushChat(this.draft);
     this.cancelDrag();
-    this.cancelOlder();
     this.commands.close();
     if (wantFocus?.cell === this) cancelFocus();
     this.moveTo(-1);
@@ -19701,6 +20080,7 @@ var Cell = class {
     this.commands.dispose();
     this.finder.dispose();
     this.workerDock.dispose();
+    clearAgentLoads(this.stream);
     this.cancelOlder();
     this.options.dispose();
     this.attachments.dispose();
@@ -19709,6 +20089,7 @@ var Cell = class {
     this.cancelDrag();
     if (wantFocus?.cell === this) cancelFocus();
     this.disposed = true;
+    cancelAnimationFrame(this.historyFrame);
     this.observer.disconnect();
     this.strip.dispose();
     this.node.remove();
@@ -20092,7 +20473,7 @@ var Cell = class {
         if (!current()) throw { code: "cancelled" };
         this.again = false;
         this.readPending = [];
-        const trim = this.expandedHistory === "returned" && this.canTrimHistory();
+        const trim = this.trimOnRead();
         return orca.plugin.request(
           "grid.read",
           {
@@ -20104,7 +20485,7 @@ var Cell = class {
           { timeoutMs: 3e4 }
         );
       });
-      if (this.disposed || data.id !== this.id || !lookup.has(id) || muted || suspended()) return;
+      if (this.disposed || this.node.hidden || data.id !== this.id || !lookup.has(id) || muted || suspended()) return;
       if (revision2 !== this.queueRevision) {
         this.again = true;
         return;
@@ -20132,13 +20513,14 @@ var Cell = class {
       if (data.unchanged) {
         this.liveRevision = data.liveRevision;
         if (this.version && this.version === data.version) received2 = data.liveRevision;
+        this.resumeHistory();
         return;
       }
       const nextDraft = draftFor.prepare(id, data.scope);
       const first = !this.loaded || this.draft !== nextDraft || !!data.scope && !!data.draftKey && !doc.readOnly && chatRecovery(nextDraft) === "new";
       if (first && !this.editing && data.scope && data.draftKey && !doc.readOnly) {
         await restoreChat(nextDraft, JSON.stringify([storageKey, id, data.draftKey]));
-        if (this.disposed || revision2 !== this.queueRevision || !lookup.has(id) || draftFor.prepare(id, data.scope) !== nextDraft) {
+        if (this.disposed || this.node.hidden || muted || suspended() || revision2 !== this.queueRevision || !lookup.has(id) || draftFor.prepare(id, data.scope) !== nextDraft) {
           this.version = void 0;
           this.again = true;
           return;
@@ -20169,6 +20551,7 @@ var Cell = class {
       }
       if (this.scope !== data.scope || this.historyKey !== data.historyKey) {
         this.expandedHistory = void 0;
+        this.triedFill = false;
         this.cancelOlder();
         this.historyKey = data.historyKey;
       }
@@ -20192,18 +20575,19 @@ var Cell = class {
         if (overlap < 0) {
           this.expandedHistory = void 0;
           this.cancelOlder();
-        } else if (overlap > 0) data.entries = [...this.entries.slice(0, overlap), ...data.entries];
+        } else if (overlap > 0) {
+          if (typeof this.expandedHistory === "object")
+            this.expandedHistory.firstMessage = data.entries.find((e) => e.kind === "message")?.itemId;
+          const current = new Set(data.entries.map((row) => row.itemId));
+          const prefix2 = this.entries.slice(0, overlap).filter((row) => !current.has(row.itemId));
+          data.entries = prefix2.concat(data.entries);
+        }
       }
       if (!this.expandedHistory && !this.olderRequest) {
         this.older = data.older;
         this.shifted = false;
       }
-      const scroll = this.following ? 0 : this.stream.scrollTop;
-      const edge = this.following ? 0 : this.stream.getBoundingClientRect().top;
-      const anchor = !this.following && !first ? Array.from(this.stream.children).find(
-        (n) => n.getBoundingClientRect().bottom > edge + 1
-      ) : void 0;
-      const offset = anchor?.getBoundingClientRect().top;
+      const restore3 = this.keepPosition(first ? "draft" : "refresh");
       if (!first && this.away()) {
         const index = firstNew(this.entries, data.entries, this.unreadFrom);
         if (index !== void 0) this.markUnread(index);
@@ -20242,13 +20626,10 @@ var Cell = class {
         activity: data.activity
       };
       this.renderHistory();
+      this.resumeHistory();
       this.workerDock.update(data.workers ?? [], data.scope);
-      if (!this.following) {
-        if (anchor?.isConnected && offset !== void 0) {
-          this.stream.scrollTop += anchor.getBoundingClientRect().top - offset;
-        } else this.stream.scrollTop = first ? this.draft.scroll?.top ?? 0 : scroll;
-        this.bottom.hidden = this.unreadFrom === void 0 && this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
-      }
+      if (restore3) restore3();
+      else this.scheduleHistoryLayout();
       if (first || checking) {
         void this.refreshOptions(id, first && !checking);
         if (cells2.every((c) => !c.id || c.node.hidden || c.loaded))
@@ -20320,8 +20701,48 @@ var Cell = class {
     });
     this.finder.update();
   }
+  // Reordering reused nodes can change margins without resizing any observed box.
+  scheduleHistoryLayout() {
+    if (this.historyFrame) return;
+    this.historyFrame = requestAnimationFrame(() => {
+      this.historyFrame = 0;
+      this.layoutHistory();
+    });
+  }
+  layoutHistory() {
+    if (this.disposed || this.node.hidden || this.historyPaused || !this.loaded) return;
+    const stream = this.stream;
+    if (this.historyStart && stream.clientHeight && stream.scrollHeight < stream.clientHeight + 600)
+      this.showLoadedHistory();
+    else this.end();
+    if (!this.following || this.olderRequest || this.historyStart || this.expandedHistory || !this.older)
+      return;
+    if (stream.scrollHeight > stream.clientHeight) this.triedFill = false;
+    else if (!this.triedFill && this.canFillHistory()) void this.fetchOlder(true);
+  }
+  canFillHistory() {
+    const stream = this.stream;
+    if (this.stale || this.body.hidden || !stream.clientHeight || stream.scrollHeight > stream.clientHeight || !this.entries.some((entry) => entry.agentKey || entry.roster?.length) || !this.canChangeHistory() || !visibleInStage(stream, stage2.getBoundingClientRect())) return false;
+    let last = stream.lastElementChild;
+    while (last?.hasAttribute("hidden")) last = last.previousElementSibling;
+    return !!last && stream.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom > parseFloat(getComputedStyle(stream).paddingBottom) + 1;
+  }
+  trimOnRead() {
+    const retained = this.expandedHistory;
+    if (!retained || retained === "reading" || !this.canTrimHistory()) return false;
+    if (retained === "returned") return true;
+    const id = retained.firstMessage;
+    const row = id && this.stream.querySelector(`:scope > [data-item-id="${CSS.escape(id)}"]`);
+    if (!row || row.hasAttribute("hidden") || row.getBoundingClientRect().top > this.stream.getBoundingClientRect().top) return false;
+    this.expandedHistory = "returned";
+    this.triedFill = false;
+    return true;
+  }
   canTrimHistory() {
-    if (!this.following || this.olderRequest || !this.finder.bar.hidden) return false;
+    return !this.olderRequest && this.canChangeHistory();
+  }
+  canChangeHistory() {
+    if (!this.following || this.readingPress || !this.finder.bar.hidden) return false;
     const focus2 = document.activeElement;
     if (focus2 !== this.stream && this.stream.contains(focus2)) return false;
     const selection = document.getSelection();
@@ -20332,54 +20753,91 @@ var Cell = class {
     this.olderRequest = void 0;
     this.historyStatus.hidden = true;
   }
-  finishOlder(failed) {
+  finishOlder(failed, fill = false) {
     if (failed)
       this.historyStatus.textContent = "이전 대화를 불러오지 못했어요. 위로 스크롤하면 다시 시도합니다.";
     this.historyStatus.hidden = !failed;
-    if (this.stream.scrollHeight <= this.stream.clientHeight) this.following = true;
+    if (!fill && this.stream.scrollHeight <= this.stream.clientHeight) this.following = true;
   }
   showLoadedHistory() {
     if (!this.historyStart) return;
     this.historyStart = 0;
     this.prependHistory();
   }
-  prependHistory(entries) {
+  keepPosition(mode) {
+    if (this.following) return;
     const stream = this.stream;
-    const edge = stream.getBoundingClientRect().top;
-    const anchor = Array.from(stream.children).find(
-      (node) => !node.hasAttribute("hidden") && node.getBoundingClientRect().bottom > edge
-    );
-    const offset = anchor?.getBoundingClientRect().top;
-    const height = stream.scrollHeight, top = stream.scrollTop;
+    const top = mode === "draft" ? this.draft.scroll?.top ?? 0 : stream.scrollTop;
+    const height = mode === "prepend" ? stream.scrollHeight : 0;
+    const anchors = [];
+    if (mode !== "draft") {
+      const viewport = stream.getBoundingClientRect();
+      const capture = (parent2) => {
+        for (const node of parent2.children) {
+          const box = node.getBoundingClientRect();
+          if (box.top >= viewport.bottom) break;
+          if (box.bottom <= viewport.top + 1) continue;
+          if (box.top < viewport.top && node.matches(".agent-cluster[open]")) {
+            const members = node.querySelector(".agent-members");
+            if (members && members.getBoundingClientRect().top <= viewport.top + 1) {
+              capture(members);
+              continue;
+            }
+          }
+          anchors.push({ node, offset: box.top - viewport.top });
+        }
+      };
+      capture(stream);
+    }
+    return () => {
+      const edge = stream.getBoundingClientRect().top;
+      let target = height ? top + stream.scrollHeight - height : top;
+      for (const { node, offset } of anchors) {
+        let row = node;
+        if (!stream.contains(node)) {
+          const id = node.getAttribute("data-item-id");
+          const agent = node.getAttribute("data-agent");
+          if (id) row = stream.querySelector(`:scope > [data-item-id="${CSS.escape(id)}"]`);
+          else if (agent) row = stream.querySelector(`[data-agent="${CSS.escape(agent)}"]`);
+          else continue;
+        }
+        const box = row?.getBoundingClientRect();
+        if (!box?.height) continue;
+        target = stream.scrollTop + box.top - edge - offset;
+        break;
+      }
+      stream.scrollTop = target;
+      this.previousTop = stream.scrollTop;
+      this.bottom.hidden = this.unreadFrom === void 0 && stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
+    };
+  }
+  prependHistory(entries) {
+    const restore3 = this.keepPosition("prepend");
     if (entries) {
+      if (!this.following) this.expandedHistory = "reading";
       this.entries = [...entries, ...this.entries];
-      this.expandedHistory = "reading";
       this.renderState.truncated = false;
       if (this.unreadFrom !== void 0) this.unreadFrom += entries.length;
     }
     this.renderHistory();
-    if (this.following) this.end();
-    else {
-      if (anchor?.isConnected && offset !== void 0)
-        stream.scrollTop += anchor.getBoundingClientRect().top - offset;
-      else stream.scrollTop = top + stream.scrollHeight - height;
-      this.previousTop = stream.scrollTop;
-      this.bottom.hidden = this.unreadFrom === void 0 && stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
-    }
+    if (restore3) restore3();
+    else this.end();
   }
-  async fetchOlder() {
+  async fetchOlder(fill = false) {
     if (this.historyStart) {
       this.following = false;
       this.showLoadedHistory();
       return;
     }
     const id = this.id, scope = this.scope;
-    if (!id || !scope || !this.older && !this.shifted || this.olderRequest || this.disposed || this.node.hidden || !online || document.hidden || muted)
+    if (!id || !scope || !this.older && !this.shifted || this.olderRequest || this.disposed || this.node.hidden || !online || suspended() || muted)
       return;
     if (this.requestEarlier) return;
-    this.following = false;
-    this.historyStatus.textContent = "이전 대화 불러오는 중…";
-    this.historyStatus.hidden = false;
+    if (!fill) {
+      this.following = false;
+      this.historyStatus.textContent = "이전 대화 불러오는 중…";
+      this.historyStatus.hidden = false;
+    }
     if (this.shifted) {
       this.requestEarlier = true;
       if (!this.readPending) void this.refresh(true);
@@ -20387,26 +20845,26 @@ var Cell = class {
     }
     const controller = new AbortController();
     this.olderRequest = controller;
-    const active3 = () => !controller.signal.aborted && !this.disposed && !this.node.hidden && !document.hidden && !muted && this.scope === scope && this.id === id;
+    const active3 = () => !controller.signal.aborted && !this.disposed && !this.node.hidden && !suspended() && !muted && this.scope === scope && this.id === id && (!fill || online && this.following && !this.stale && !this.body.hidden);
     let failed = false;
     const seen = /* @__PURE__ */ new Set();
     try {
-      while (active3() && this.older && seen.size < 8) {
+      while (active3() && this.older && seen.size < (fill ? 2 : 8)) {
         const token = this.older;
         if (seen.has(token)) {
           this.older = void 0;
           break;
         }
         seen.add(token);
-        const result = await readWithRetry(
-          async () => {
-            await requestSlot();
-            if (!active3()) return;
-            return orca.plugin.request("grid.older", { id, token }, { signal: controller.signal });
-          }
-        );
-        if (!active3()) return;
-        if (!result || result.id !== id || result.scope !== scope) return;
+        const read2 = async () => {
+          await requestSlot(active3);
+          if (!active3() || fill && !this.canFillHistory()) return;
+          if (fill) this.triedFill = true;
+          return orca.plugin.request("grid.older", { id, token }, { signal: controller.signal });
+        };
+        const result = fill ? await read2() : await readWithRetry(read2);
+        if (!result || result.id !== id || result.scope !== scope || !active3()) return;
+        if (fill && !this.canFillHistory()) return;
         const ids = new Set(this.entries.map((entry) => entry.itemId));
         const rows = result.entries.filter(({ itemId }) => {
           if (!itemId || ids.has(itemId)) return false;
@@ -20414,18 +20872,20 @@ var Cell = class {
           return true;
         });
         this.older = result.older && !seen.has(result.older) ? result.older : void 0;
+        if (fill && !this.expandedHistory)
+          this.expandedHistory = { firstMessage: this.entries.find((e) => e.kind === "message")?.itemId };
         if (rows.length) {
           this.prependHistory(rows);
-          break;
+          if (!fill || this.stream.scrollHeight > this.stream.clientHeight) break;
         }
-        if (!this.older || this.following) break;
+        if (!this.older || !fill && this.following) break;
       }
     } catch {
       failed = active3() && !!this.older && seen.has(this.older);
     } finally {
       if (this.olderRequest === controller) {
         this.olderRequest = void 0;
-        this.finishOlder(failed);
+        this.finishOlder(failed, fill);
       }
     }
   }
@@ -20827,8 +21287,10 @@ function position() {
     const hidden = zoomed && i !== active2;
     if (cell.node.hidden !== hidden) {
       cell.node.hidden = hidden;
-      if (hidden) cell.node.classList.remove("steady");
-      else woken.push(cell);
+      if (hidden) {
+        cell.pauseHistory();
+        cell.node.classList.remove("steady");
+      } else woken.push(cell);
     }
     cell.node.classList.toggle("zoomed", zoomed && i === active2);
     const single = cells2.length === 1;
@@ -21103,6 +21565,7 @@ function syncVisibility() {
   parked = hidden;
   reportVisible();
   if (parked) {
+    for (const cell of cells2) cell.pauseHistory();
     if (!frame.inert) updates.fold();
     void flushAll();
   } else if (valid3) {

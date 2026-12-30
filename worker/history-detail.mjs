@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { chatScope } from "./native-chat.mjs";
+import { chatScope } from "./session-scope.mjs";
+import { sameTargetGeneration } from "./skill-refs.mjs";
 import { splitFiles } from "./file-refs.mjs";
 import { stripSentImagePromptMarkers } from "./image-markers.mjs";
 
@@ -56,41 +57,50 @@ export function isAgentNotice(body) {
   return blocks.length === 1 && announced(body).some((agent) => validId(agent?.id));
 }
 
+// Compact roster updates can omit the explicit group and parent on the announcement.
+// Those two IDs belong together, independently of the newest status.
+function rosterSources(page, items, removed) {
+  const rows = new Map();
+  const forget = new Set(removed);
+  function add(entry, { itemId, sequence, revision }) {
+    if (!validId(entry?.id) || forget.has(itemId)) return;
+    let prior = rows.get(entry.id);
+    let current = { itemId, sequence, revision, entry };
+    if (prior && prior.itemId === itemId && prior.revision > revision)
+      [current, prior] = [prior, current];
+    if (!validId(current.entry.groupId) && validId(prior?.entry.groupId)) {
+      const { groupId, parentId } = prior.entry;
+      current = { ...current, entry: { ...current.entry, groupId, parentId } };
+    }
+    if (prior && current.itemId === prior.itemId && !state(current.entry.state) && state(prior.entry.state))
+      current = { ...current, entry: { ...current.entry, state: prior.entry.state } };
+    rows.delete(entry.id);
+    rows.set(entry.id, current);
+  }
+  function notice(item) {
+    if (item.agentId == null)
+      for (const entry of announced(item.body)) add(entry, item);
+  }
+  // Equal journal revisions may still carry newer live state.
+  const tail = page.currentTail;
+  if (tail) {
+    const current = new Set(tail.items.map((item) => item.itemId));
+    for (const item of items) if (!current.has(item.itemId)) notice(item);
+  }
+  for (const row of (tail ?? page).subagentRoster ?? []) if (row) add(row.entry, row);
+  for (const item of tail?.items ?? items) notice(item);
+  return rows;
+}
+
 // Keep names for children whose announcement has just left the live window.
 // A reset replaces the whole page, so these entries never cross conversations.
 export function retainedRoster(page, evicted, removed) {
-  const rows = new Map();
-  const forget = new Set(removed);
-  for (const row of page.subagentRoster ?? [])
-    if (validId(row.entry?.id) && !forget.has(row.itemId)) rows.set(row.entry.id, row);
-  for (const item of evicted) {
-    if (item.agentId != null) continue;
-    for (const entry of announced(item.body)) {
-      if (!validId(entry?.id)) continue;
-      rows.delete(entry.id);
-      const { itemId, sequence, revision } = item;
-      rows.set(entry.id, { itemId, sequence, revision, entry });
-    }
-  }
-  return [...rows.values()].slice(-200);
+  return [...rosterSources(page, evicted, removed).values()].slice(-200);
 }
 
 export function rosterFor(page) {
   const map = new Map();
-  const sources = new Map();
-  function add(entry, item) {
-    const child = childInfo(entry);
-    if (!child) return;
-    const prior = sources.get(entry.id);
-    if (prior && prior.itemId === item.itemId && prior.revision > item.revision) return;
-    sources.set(entry.id, item);
-    map.set(entry.id, child);
-  }
-  for (const row of page.subagentRoster ?? []) add(row?.entry, row);
-  for (const item of page.items) {
-    if (item.agentId != null) continue;
-    for (const named of announced(item.body)) add(named, item);
-  }
+  for (const [id, { entry }] of rosterSources(page, page.items)) map.set(id, childInfo(entry));
   return map;
 }
 
@@ -130,6 +140,12 @@ function complete(body) {
   return {};
 }
 
+function historyTool(block) {
+  return block.type === "tool-call" &&
+    block.name !== "request_user_input_async" &&
+    block.name !== "send_message_to_user_async";
+}
+
 function embeddedTools(body) {
   if (body.kind !== "message" || body.role !== "assistant") return [];
   const results = new Map(
@@ -138,12 +154,7 @@ function embeddedTools(body) {
       .map((block) => [block.callId, block]),
   );
   return body.blocks
-    .filter(
-      (block) =>
-        block.type === "tool-call" &&
-        block.name !== "request_user_input_async" &&
-        block.name !== "send_message_to_user_async",
-    )
+    .filter(historyTool)
     .map((block) => {
       const result = block.callId && results.get(block.callId);
       return {
@@ -178,33 +189,58 @@ export function embeddedRows(item) {
   };
 }
 
-// Child rows stay read-only. Never inherit their blocking prompts, controls or hidden attachments.
-export function agentRow(item, roster) {
+export function isAgentItem(item) {
+  const body = item.body;
   if (
     !validId(item.agentId) ||
     !validId(item.itemId) ||
     !Number.isSafeInteger(item.sequence) ||
-    !(item.revision > 0)
-  )
-    return;
-  const body = item.body;
-  if (
-    !["message", "tool-call", "status", "diff"].includes(body.kind) ||
-    body.turnLifecycle ||
+    !Number.isSafeInteger(item.revision) || item.revision <= 0 ||
+    !body || body.turnLifecycle ||
     ["history-catch-up", "poisoned-session"].includes(body.presentation)
-  )
-    return;
-  const { text, detail, output } = complete(body);
-  if (!text && !detail && !output && !body.name) return;
+  ) return false;
+  if (body.kind === "status") return !!body.text;
+  if (body.kind === "tool-call") return !!(body.name || body.input || body.output?.head);
+  if (body.kind === "diff") return !!(body.path || body.patch?.head);
+  if (body.kind !== "message" || !Array.isArray(body.blocks)) return false;
+  let call;
+  for (const block of body.blocks) {
+    if (block.type === "text" && typeof block.text === "string" && /\S/.test(block.text)) {
+      // A user message can consist entirely of hidden attachment markers.
+      if (body.role === "user" && /^\s*(?:\[Image #\d+\]|@)/.test(block.text))
+        return !!complete(body).text;
+      return true;
+    }
+    if (body.role !== "assistant" || !historyTool(block)) continue;
+    if (block.input || call) return true;
+    call = block;
+  }
+  return !!call?.callId && body.blocks.some(
+    (block) => block.type === "tool-result" && block.callId === call.callId && block.output,
+  );
+}
+
+export function agentHeader(item, roster) {
   const child = roster?.get(item.agentId);
   const key = child?.key ?? hash(item.agentId);
-  const entry = {
+  return {
     kind: "subagent",
     recallable: false,
     agentKey: key,
     agentLabel: child?.label || "하위 에이전트 " + key.slice(0, 5),
     ...(child?.state ? { agentState: child.state } : {}),
     ...(child?.groupKey ? { agentGroupKey: child.groupKey } : {}),
+  };
+}
+
+// Child rows stay read-only. Never inherit their blocking prompts, controls or hidden attachments.
+export function agentRow(item, roster, header) {
+  if (!isAgentItem(item)) return;
+  const body = item.body;
+  const { text, detail, output } = complete(body);
+  if (!text && !detail && !output && !body.name) return;
+  const entry = {
+    ...(header ?? agentHeader(item, roster)),
     role: string(body.role, 24) || "system",
     state: string(body.state, 32),
     name: string(body.name, 200) || (body.kind === "diff" ? "Diff" : ""),
@@ -281,6 +317,10 @@ export function createHistoryDetails(call, targetFor) {
     grants.set(key, { scope: page.scope, items, older });
     if (grants.size > 64) grants.delete(grants.keys().next().value);
   }
+  function grantAgents(caller, id, scope, items) {
+    const grant = grants.get(slot(caller, id));
+    if (grant && grant.scope === scope) grant.agents = items;
+  }
   async function read(input, signal, caller) {
     if (
       !caller ||
@@ -308,26 +348,29 @@ export function createHistoryDetails(call, targetFor) {
     const valid = () => {
       if (signal?.aborted) fail("cancelled");
       const grant = grants.get(key),
-        meta = grant?.items.get(itemId);
+        meta = grant?.items.get(itemId) ?? grant?.agents?.get(itemId);
       if (grant?.scope !== scope || meta?.revision !== revision) fail();
       return meta;
     };
     const meta = valid();
-    const name = JSON.stringify([key, scope, itemId, revision]);
+    const name = JSON.stringify([key, scope, itemId, revision, meta.stamp]);
     let chunk = transfers.get(name);
-    if (!offset) {
+    let item;
+    if (!offset || meta.target) {
       const target = await targetFor(id, signal, true);
-      if (!target) fail();
+      if (!target || (meta.target && !sameTargetGeneration(meta.target, target))) fail();
       const { sessionId, runtimeId } = target;
-      valid();
-      const result = await call(runtimeId, "agentSession.item", { sessionId, itemId }, signal);
-      const item = result?.item;
-      if (
-        item?.itemId !== itemId ||
-        item.revision !== revision ||
-        (item.agentId == null ? undefined : hash(item.agentId)) !== meta.agentKey
-      )
-        fail("conflict");
+      if (valid().stamp !== meta.stamp) fail();
+      if (!offset) {
+        const result = await call(runtimeId, "agentSession.item", { sessionId, itemId }, signal);
+        item = result?.item;
+        if (
+          item?.itemId !== itemId ||
+          item.revision !== revision ||
+          (item.agentId == null ? undefined : hash(item.agentId)) !== meta.agentKey
+        )
+          fail("conflict");
+      }
       const tail = await call(
         runtimeId,
         "agentSession.history",
@@ -340,7 +383,10 @@ export function createHistoryDetails(call, targetFor) {
         chatScope(target, tail.page.epoch) !== scope
       )
         fail("conflict");
-      valid();
+      if (meta.target && !sameTargetGeneration(target, await targetFor(id, signal, false))) fail();
+      if (valid().stamp !== meta.stamp) fail();
+    }
+    if (!offset) {
       const data = JSON.stringify({
         ...complete(item.body),
         partial: !!(item.shortened || item.body.patch?.truncated || item.body.output?.truncated),
@@ -367,5 +413,5 @@ export function createHistoryDetails(call, targetFor) {
     if (offset + content.length === chunk.data.length) transfers.delete(name);
     return { offset, content, digest: chunk.digest, total: chunk.data.length };
   }
-  return { grant, read };
+  return { grant, grantAgents, read };
 }

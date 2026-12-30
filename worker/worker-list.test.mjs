@@ -83,7 +83,8 @@ function setup(live) {
 }
 test("system announcements map child activity to one named agent without splitting parent history", async () => {
   for (const live of [false, true]) {
-    const view = await setup(live).read({ id, limit: 100 }, undefined, "panel");
+    const grid = setup(live);
+    const view = await grid.read({ id, limit: 100 }, undefined, "panel");
     assert.deepEqual(view, JSON.parse(JSON.stringify(view)));
     assert.equal(view.entries.filter((e) => e.kind === "tool").length, 2);
     const notices = view.entries.filter((e) => e.roster);
@@ -94,15 +95,42 @@ test("system announcements map child activity to one named agent without splitti
     assert.ok(info.groupKey);
     assert.equal(view.workers.length, 1);
     assert.equal(view.workers[0].key, info.key);
-    assert.equal(
-      view.entries.filter((e) => e.agentKey === info.key && e.agentLabel === "review").length,
-      110,
+    const markers = view.entries.filter((e) => e.agentKey === info.key && e.agentLabel === "review");
+    assert.equal(markers.length, 1);
+    const token = markers[0].agentFeed;
+    assert.match(token, /^[a-f0-9]{64}$/);
+    const rows = [];
+    let offset = 0;
+    do {
+      const part = await grid.agentRows({ id, scope: view.scope, token, offset }, undefined, "panel");
+      rows.push(...part.entries);
+      offset = part.next;
+    } while (offset !== undefined);
+    assert.deepEqual(
+      rows.map(({ detail }) => detail),
+      Array.from({ length: 110 }, (_, index) => "echo " + (index + 3)),
     );
+    assert.ok(rows.every((row) => row.agentKey === info.key && row.agentLabel === "review"));
+    assert.doesNotMatch(JSON.stringify(rows), /private-agent-id|private-task-id|private-group/);
     assert.doesNotMatch(
       JSON.stringify(view),
-      /Ran subagent|private-agent-id|private-task-id|private-group/,
+      /Ran subagent|private-agent-id|private-task-id|private-group|echo 25"/,
     );
   }
+});
+test("a newer compact roster updates status without erasing the announced group", () => {
+  const compact = {
+    itemId: notice.itemId,
+    sequence: notice.sequence,
+    revision: notice.revision + 1,
+    entry: { id: member.id, label: "done", state: "completed" },
+  };
+  const roster = rosterFor({ items: [notice], subagentRoster: [compact] });
+  const agent = roster.get(member.id);
+  assert.equal(agent.state, "completed");
+  assert.equal(agent.label, "done");
+  assert.equal(agent.groupKey, rosterFor(page).get(member.id).groupKey);
+  assert.ok(agent.groupKey);
 });
 test("a plain message that looks like a fallback is preserved", async () => {
   const grid = setup(false);

@@ -105,6 +105,10 @@ Grid fits the panes to the window until they reach their minimum width. If the r
 
 Grid remembers the column widths for each pane count. If you switch from five panes to six and back in **분할 및 배치**, you get your five original widths back. Use **균등하게 나누기** to make the panes equal.
 
+### Follow a chat
+
+When Orca starts a group of subagents, Grid keeps the group at its first announcement. Expand the group and select a name to load that agent’s steps. **⌘F** also searches steps in collapsed groups for the loaded part of the chat. Scroll up for earlier messages.
+
 Type `/` in a chat to see its commands and skills. In Codex, `$` lists just the skills. Press Tab to complete a name. Pressing Enter on a command can run it immediately. Grid asks before opening the original chat for commands that need Orca's own controls.
 
 To switch models, click the model name next to the send button. Search for a model and press Enter to select it. The change applies to the next message in that chat. Your draft stays in the composer.

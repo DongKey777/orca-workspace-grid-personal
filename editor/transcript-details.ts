@@ -1,8 +1,10 @@
 import { agentSummary, agentStates, agentDuration, knownState } from "./agent-counts";
+import { bindAgentFeed, reconcile, toggleAgentMembers } from "./agent-feed";
 import type { Entry } from "./transcript";
 import { element, markdown } from "./markdown";
 import { glyph } from "./glyph";
 import { patchFor, type FilePatch } from "./transcript-patch";
+export { clearAgentLoads, loadAgentSearch, releaseAgentSearch, resumeAgentLoads } from "./agent-feed";
 
 export type HistoryContext = { id: string; scope: string };
 export type AgentInfo = {
@@ -116,30 +118,33 @@ export type AgentGroup = {
   label: string;
   info?: AgentInfo;
   rows: Entry[];
-  end: number;
+  first: number;
+  announced?: number;
 };
 export function collectAgents(entries: Entry[]) {
   const groups = new Map<string, AgentGroup>();
   function get(key: string, i: number, label?: string) {
     let group = groups.get(key);
     if (!group) {
-      group = { key, label: label || "하위 에이전트 " + key.slice(0, 5), rows: [], end: i };
+      group = { key, label: label || "하위 에이전트 " + key.slice(0, 5), rows: [], first: i };
       groups.set(key, group);
     }
-    group.end = i;
     return group;
   }
   entries.forEach((entry, i) => {
     for (const info of entry.roster ?? []) {
       const group = get(info.key, i, info.label);
+      group.announced ??= i;
       group.info = { ...group.info, ...info };
       if (info.label) group.label = info.label;
     }
     if (entry.agentKey) {
       const group = get(entry.agentKey, i, entry.agentLabel);
       group.rows.push(entry);
-      if (!group.info && entry.agentGroupKey)
-        group.info = { key: group.key, label: group.label, groupKey: entry.agentGroupKey };
+      if (entry.agentGroupKey && !group.info?.groupKey) {
+        group.info ??= { key: group.key, label: group.label };
+        group.info.groupKey = entry.agentGroupKey;
+      }
       if (entry.agentLabel && !group.info?.label) group.label = entry.agentLabel;
       if (entry.agentState && group.info) group.info.state = entry.agentState;
     }
@@ -147,29 +152,31 @@ export function collectAgents(entries: Entry[]) {
   return groups;
 }
 
-// Keep each group at its announcement. Child messages can arrive long after it.
+// A deferred marker can follow the latest child. Without a notice the launch
+// predates the visible range, so keep it at the older edge in stable key order.
 export function agentClusters(entries: Entry[]) {
-  const groups = collectAgents(entries);
-  const anchors = new Map<string, number>();
-  entries.forEach((entry, index) => {
-    for (const agent of entry.roster ?? [])
-      if (!anchors.has(agent.key)) anchors.set(agent.key, index);
-  });
-  const clusters = new Map<string, { at: number; members: AgentGroup[] }>();
-  for (const group of groups.values()) {
-    const key = group.info?.groupKey ?? group.key;
-    const at = anchors.get(group.key) ?? group.end;
-    const cluster = clusters.get(key) ?? { at, members: [] as AgentGroup[] };
-    cluster.at = Math.min(cluster.at, at);
-    cluster.members.push(group);
-    clusters.set(key, cluster);
+  const clusters = new Map<string, AgentGroup[]>();
+  for (const group of collectAgents(entries).values()) {
+    const key = group.info?.groupKey ? "group:" + group.info.groupKey : group.key;
+    const members = clusters.get(key) ?? [];
+    members.push(group);
+    clusters.set(key, members);
   }
   const byIndex = new Map<number, AgentGroup[][]>();
-  for (const { at, members } of clusters.values()) {
+  for (const members of clusters.values()) {
+    members.sort((a, b) =>
+      (a.announced ?? Infinity) - (b.announced ?? Infinity) ||
+      (a.announced === undefined ? a.key.localeCompare(b.key) : 0)
+    );
+    const at = members[0].announced ?? Math.min(...members.map((group) =>
+      group.rows.some((row) => row.agentFeed) ? -1 : group.first
+    ));
     const list = byIndex.get(at) ?? [];
     list.push(members);
     byIndex.set(at, list);
   }
+  const identity = ([first]: AgentGroup[]) => first.info?.groupKey ?? first.key;
+  byIndex.get(-1)?.sort((a, b) => identity(a).localeCompare(identity(b)));
   return byIndex;
 }
 
@@ -197,11 +204,19 @@ function tokens(count: number) {
   return count.toLocaleString("ko-KR") + " 토큰";
 }
 
-export function agentPanel(group: AgentGroup, open: boolean, context?: HistoryContext) {
-  const { key, label, rows, info } = group;
-  const box = element("details", "agent-log");
-  box.dataset.agent = key;
-  const header = element("summary");
+type AgentPanels = Map<string, HTMLDetailsElement>;
+const headers = new WeakMap<HTMLDetailsElement, string>();
+
+function sameHeader(box: HTMLDetailsElement, fields: unknown[]) {
+  const signature = JSON.stringify(fields);
+  if (headers.get(box) === signature) return true;
+  headers.set(box, signature);
+  return false;
+}
+
+function agentPanel(group: AgentGroup, previous: AgentPanels, context?: HistoryContext) {
+  const { key, label, info } = group;
+  const box = previous.get(key) ?? element("details", "agent-log");
   const state = agentState(group);
   const facts = [
     info?.type,
@@ -211,7 +226,12 @@ export function agentPanel(group: AgentGroup, open: boolean, context?: HistoryCo
   ]
     .filter(Boolean)
     .join(" · ");
-  header.append(agentIcon(state), element("span", "agent-name clip", label));
+  const description = [agentStates[state], facts].filter(Boolean).join(" · ");
+  bindAgentFeed(box, group, context, description, agentStep);
+  if (sameHeader(box, [label, state, info?.startedAt])) return box;
+  box.dataset.agent = key;
+  const header = box.querySelector("summary") ?? element("summary");
+  header.replaceChildren(agentIcon(state), element("span", "agent-name clip", label));
   const actions = element("span", "agent-actions");
   actions.append(glyph("m9 6 6 6-6 6", "agent-chevron"));
   if (info?.startedAt) {
@@ -222,7 +242,7 @@ export function agentPanel(group: AgentGroup, open: boolean, context?: HistoryCo
     }
   }
   header.append(actions);
-  box.append(header);
+  if (!header.parentElement) box.append(header);
   header.title = label;
   header.setAttribute(
     "aria-label",
@@ -230,46 +250,36 @@ export function agentPanel(group: AgentGroup, open: boolean, context?: HistoryCo
       .filter(Boolean)
       .join(", "),
   );
-  const feed = element("div", "agent-feed");
-  for (const row of rows) {
-    const section = element("div", "agent-step");
-    if (row.itemId) section.dataset.itemId = section.dataset.messageId = row.itemId;
-    if (row.name) {
-      const title = element("span", "agent-verb", row.name);
-      section.append(title, ...toolDetail(row, context));
-    } else {
-      const role =
-        row.role === "user"
-          ? "요청"
-          : row.role === "reasoning"
-            ? "추론"
-            : row.role === "assistant"
-              ? "응답"
-              : "상태";
-      const text = element("div", "prose");
-      markdown(text, row.text ?? "");
-      section.append(element("span", "agent-verb", role), text);
-      if (row.shortened)
-        section.append(
-          revealDetail(context, row, "전체 메시지 표시", (full) => {
-            text.replaceChildren();
-            markdown(text, full.text ?? "");
-          }),
-        );
-    }
-    feed.append(section);
-  }
-  if (info?.result && !rows.some((row) => row.text === info.result)) {
-    const result = element("div", "agent-step prose");
-    markdown(result, info.result);
-    feed.append(result);
-  }
-  feed.append(
-    element("span", "agent-verb", [agentStates[state], facts].filter(Boolean).join(" · ")),
-  );
-  box.append(feed);
-  box.open = open;
   return box;
+}
+
+function agentStep(row: Entry, context?: HistoryContext) {
+  const section = element("div", "agent-step");
+  if (row.itemId) section.dataset.itemId = section.dataset.messageId = row.itemId;
+  if (row.name) {
+    const title = element("span", "agent-verb", row.name);
+    section.append(title, ...toolDetail(row, context));
+  } else {
+    const role =
+      row.role === "user"
+        ? "요청"
+        : row.role === "reasoning"
+          ? "추론"
+          : row.role === "assistant"
+            ? "응답"
+            : "상태";
+    const text = element("div", "prose");
+    markdown(text, row.text ?? "");
+    section.append(element("span", "agent-verb", role), text);
+    if (row.shortened)
+      section.append(
+        revealDetail(context, row, "전체 메시지 표시", (full) => {
+          text.replaceChildren();
+          markdown(text, full.text ?? "");
+        }),
+      );
+  }
+  return section;
 }
 
 // Count simultaneous runs once and exclude gaps when no member was working.
@@ -307,16 +317,28 @@ export function refreshAgentClocks(container: HTMLElement) {
 
 export function agentCluster(
   groups: AgentGroup[],
-  opened: Set<string | undefined>,
+  previous: AgentPanels,
   context?: HistoryContext,
 ): HTMLElement {
   const first = groups[0];
-  if (groups.length === 1) return agentPanel(first, opened.has(first.key), context);
+  if (groups.length === 1) return agentPanel(first, previous, context);
   const key = "group:" + (first.info?.groupKey ?? first.key);
-  const box = element("details", "agent-log agent-cluster");
+  const box = previous.get(key) ?? element("details", "agent-log agent-cluster");
+  const panels: HTMLElement[] = [];
+  const labels = new Set<string>();
+  for (const group of groups) {
+    let label = group.label;
+    for (let i = 2; labels.has(label); i++) label = group.label + " " + i;
+    labels.add(label);
+    panels.push(agentPanel({ ...group, label }, previous, context));
+  }
+  if (sameHeader(box, groups.map((group) => [
+    group.key, agentState(group), group.info?.tokens, group.info?.startedAt,
+    group.info?.settledAt, group.info?.earlierRunsMs,
+  ]))) return box;
   box.dataset.agent = key;
   const { headline, status, verdict, breakdown, parts } = agentSummary(groups.map(agentState));
-  const header = element("summary");
+  const header = box.querySelector("summary") ?? element("summary");
   const title = element("span", "agent-cluster-title");
   title.append(
     element("span", "agent-name", headline),
@@ -328,27 +350,24 @@ export function agentCluster(
   const used = groups.flatMap(({ info }) => (info?.tokens !== undefined ? [info.tokens] : []));
   const tokenCount = used.length ? tokens(used.reduce((a, b) => a + b)) : "";
   if (tokenCount) title.append(element("span", "agent-tokens", " · " + tokenCount));
-  header.append(agentIcon(verdict), title, glyph("m9 6 6 6-6 6", "agent-chevron"));
+  header.replaceChildren(agentIcon(verdict), title, glyph("m9 6 6 6-6 6", "agent-chevron"));
   header.title = [headline, status, tokenCount].filter(Boolean).join(", ");
   header.setAttribute(
     "aria-label",
     [headline, breakdown, verdict === "working" && "실행 중"].filter(Boolean).join(", "),
   );
-  const members = element("div", "agent-members");
-  const labels = new Set<string>();
-  for (const group of groups) {
-    let label = group.label;
-    for (let i = 2; labels.has(label); i++) label = group.label + " " + i;
-    labels.add(label);
-    members.append(agentPanel({ ...group, label }, opened.has(group.key), context));
-  }
+  const members = box.querySelector<HTMLElement>(".agent-members") ?? element("div", "agent-members");
   if (parts.length > 1 || verdict === "completed") {
     const totals = element("div", "agent-totals", breakdown);
     totals.setAttribute("role", "status");
-    members.append(totals);
+    panels.push(totals);
   }
-  box.append(header, members);
-  box.open = opened.has(key);
+  reconcile(members, panels);
+  if (!box.firstChild) {
+    box.append(header, members);
+    box.ontoggle = () => toggleAgentMembers(box);
+    if (panels.some((panel) => panel.matches("[open]"))) box.open = true;
+  }
   return box;
 }
 

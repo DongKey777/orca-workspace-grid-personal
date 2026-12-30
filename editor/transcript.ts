@@ -20,6 +20,7 @@ import { visualBlocks, visualCss, type Visual } from "./visual";
 import {
   agentClusters,
   agentCluster,
+  clearAgentLoads,
   refreshAgentClocks,
   changedFile,
   changeSignature,
@@ -36,6 +37,7 @@ export type Entry = {
   agentGroupKey?: string;
   agentLabel?: string;
   agentState?: string;
+  agentFeed?: string;
   roster?: AgentInfo[];
   embeddedCalls?: Entry[];
   steering?: boolean;
@@ -916,11 +918,12 @@ export function renderTranscript(
     }
   }
   let liveRun: Mounted["liveRun"];
-  const openedAgents = new Set(
-    same
-      ? [...container.querySelectorAll<HTMLElement>(".agent-log[open]")].map((x) => x.dataset.agent)
-      : [],
-  );
+  if (!same && prior) clearAgentLoads(container);
+  const agentPanels = new Map<string, HTMLDetailsElement>();
+  if (same) {
+    for (const panel of container.querySelectorAll<HTMLDetailsElement>(".agent-log[data-agent]"))
+      agentPanels.set(panel.dataset.agent!, panel);
+  }
   const openedPatches = new Set(
     same
       ? [
@@ -982,8 +985,15 @@ export function renderTranscript(
     );
   const working = options.state === "working";
   const { turns, controls, folds } = responseLayout(entries, options.state, options.activeTurn);
-  // Keep the latest version of each edited file accessible outside folded tool logs.
   const agents = agentClusters(entries);
+  function addAgents(index: number) {
+    for (const members of agents.get(index) ?? []) {
+      add("agent:" + JSON.stringify(members), () => agentCluster(members, agentPanels, context));
+      for (const member of members) agentPanels.delete(member.key);
+    }
+  }
+  addAgents(-1);
+  // Keep the latest version of each edited file accessible outside folded tool logs.
   const changes = new Map<number | string, { end: number; files: ChangeSet }>();
   let unreadFrom = options.unreadFrom;
   if (unreadFrom !== undefined) {
@@ -1232,21 +1242,15 @@ export function renderTranscript(
       if (node.hidden !== hidden) node.hidden = hidden;
       details?.children.push(node);
     }
-    for (let n = index; n < i; n++) {
-      for (const members of agents.get(n) ?? []) {
-        add(
-          "agent:" + JSON.stringify(members),
-          () => agentCluster(members, openedAgents, context),
-          members.flatMap((group) => group.rows),
-        );
-      }
-    }
+    for (let n = index; n < i; n++) addAgents(n);
     const updated = changes.get(turns[i - 1] ?? "item-" + (i - 1));
     if (updated && updated.end === i - 1)
       add("changed:" + changeSignature(updated.files), () =>
         changedRows(updated.files, context, openedPatches),
       );
   }
+  for (const panel of agentPanels.values())
+    if (panel.hasAttribute("data-agent-pending")) clearAgentLoads(panel);
   if (afterPrompt === entries.length) addElapsed();
   if (working && !entries.some((entry) => entry.pending)) {
     const label = options.activity?.trim() || "작업 중…";

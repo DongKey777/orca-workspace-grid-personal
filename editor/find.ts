@@ -2,6 +2,7 @@ import { element as el, markdown } from "./markdown";
 import { button } from "./view";
 import { glyph } from "./glyph";
 import { gridKeysHeld } from "./shortcuts";
+import { loadAgentSearch, releaseAgentSearch } from "./transcript-details";
 import type { Entry } from "./transcript";
 
 type SearchPage = {
@@ -32,8 +33,14 @@ type Span = {
   text?: Text;
 };
 const perHighlight = 400;
+const searchDelay = 220;
 const segments =
   ".prose, .request-body, .system-error, .tool-entry, .tool-log > div.tool-line, .agent-step .tool-detail, .agent-step .agent-verb";
+
+function afterDelay(signal: AbortSignal, run: () => void) {
+  const timer = setTimeout(run, searchDelay);
+  signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+}
 
 // Count literal matches. Fold punctuation without changing offsets in the original DOM.
 function fold(s: string) {
@@ -62,6 +69,8 @@ function scan(container: HTMLElement, entries: Entry[], query: string) {
   }
   for (const root of container.querySelectorAll<HTMLElement>(segments)) {
     if (found.length === 20000) break;
+    // An open panel can retain superseded rows. Confirmed partial pages still count.
+    if (root.closest("[data-agent-stale]")) continue;
     const key = root.closest<HTMLElement>("[data-item-id],[data-message-id]")?.dataset;
     const id = key?.itemId ?? key?.messageId ?? "";
     const row = rows.get(id);
@@ -203,13 +212,16 @@ export function createFind(
     old = -1,
     scope: string | undefined;
   let request: SearchInput | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let seq = 0,
-    paint = 0,
-    pending = false,
+  let pending: { controller: AbortController; index?: number } | undefined;
+  let agents: AbortController | undefined;
+  const failedAgents = new Map<HTMLElement, string>();
+  let cancelPaint: (() => void) | undefined;
+  let resting = false,
     partial = false;
   let prior: HTMLElement | undefined;
   function clear() {
+    cancelPaint?.();
+    cancelPaint = undefined;
     for (const [layer, ranges] of highlights) for (const range of ranges) layer.delete(range);
     highlights.clear();
     stream.querySelector(".find-focus")?.classList.remove("find-focus");
@@ -228,22 +240,24 @@ export function createFind(
     const total = before + hits.length;
     const pos = old >= 0 ? old : local >= 0 ? before + local : -1;
     const amount = total.toLocaleString() + (hits.length === 20000 ? "+" : "");
+    const waiting = !!pending || (!!agents && old < 0 && !hits.length);
+    const incomplete = partial || !!agents || failedAgents.size > 0;
     count.textContent = !input.value.trim()
       ? ""
-      : pending
+      : waiting
         ? "검색 중…"
-        : (pos + 1).toLocaleString() + " / " + amount + (partial ? "*" : "");
-    count.title = partial ? "불러온 대화만 검색했어요." : "";
-    prev.disabled = next.disabled = total === 0 || pending;
+        : (pos + 1).toLocaleString() + " / " + amount + (incomplete ? "*" : "");
+    count.title = incomplete ? "불러온 대화만 검색했어요." : "";
+    prev.disabled = next.disabled = total === 0 || waiting;
   }
   function draw(items: Span[], i: number, viewport: HTMLElement, scroll: boolean) {
     clear();
-    const token = ++paint;
     const hit = items[i];
     if (!hit) return;
     if (scroll) unfold(hit.root);
     const position = () => {
-      if (paint !== token || bar.hidden || !hit.root.isConnected) return;
+      cancelPaint = undefined;
+      if (bar.hidden || !hit.root.isConnected) return;
       const current = asRange(hit);
       const start = Math.max(0, i - Math.floor(perHighlight / 2));
       const ranges = items
@@ -257,8 +271,13 @@ export function createFind(
       if (scroll) center(current, hit.root, viewport);
     };
     // details loads its payload on toggle, after the click handler.
-    if (scroll && hit.selector?.startsWith("pre")) setTimeout(position, 24);
-    else requestAnimationFrame(position);
+    if (scroll && hit.selector?.startsWith("pre")) {
+      const timer = setTimeout(position, 24);
+      cancelPaint = () => clearTimeout(timer);
+    } else {
+      const frame = requestAnimationFrame(position);
+      cancelPaint = () => cancelAnimationFrame(frame);
+    }
   }
   function hideArchive() {
     old = -1;
@@ -268,8 +287,7 @@ export function createFind(
     stream.removeAttribute("inert");
   }
   function select(i: number) {
-    ++seq;
-    pending = false;
+    cancelArchive();
     hideArchive();
     local = i;
     label();
@@ -302,46 +320,93 @@ export function createFind(
       draw(matches, matches.indexOf(targets[page.occurrence] ?? targets[0]), history, true);
     else count.title = "본문 일부가 생략되어 이 메시지에서 강조할 수 없어요.";
   }
-  async function search(index?: number) {
-    if (!request) return;
-    const token = ++seq;
-    pending = true;
+  function cancelArchive() {
+    pending?.controller.abort();
+    pending = undefined;
+  }
+  function search(index?: number) {
+    if (!request || resting) return;
+    cancelArchive();
+    const controller = new AbortController();
+    const input = index === undefined ? request : { ...request, index };
+    pending = { controller, index };
     label();
+    if (index === undefined)
+      afterDelay(controller.signal, () => readArchive(input, controller.signal));
+    else void readArchive(input, controller.signal);
+  }
+  async function readArchive(input: SearchInput, signal: AbortSignal) {
+    const { index } = input;
     try {
-      const answer = await orca.plugin.request("grid.find", {
-        ...request,
-        ...(index === undefined ? {} : { index }),
-      });
-      if (token !== seq || read().scope !== scope || bar.hidden) return;
+      const answer = await orca.plugin.request("grid.find", input, { signal });
+      if (signal.aborted || read().scope !== scope || bar.hidden) return;
       before = answer.count;
       partial = false;
-      pending = false;
+      pending = undefined;
       if (answer.window && index !== undefined) {
         old = index;
         showPage(answer.window);
-      } else if (!hits.length && before && index === undefined) return void search(before - 1);
+      } else if (!hits.length && !agents && before && index === undefined)
+        return search(before - 1);
       else if (index !== undefined) select(hits.length ? 0 : -1);
       label();
     } catch {
-      if (token !== seq || bar.hidden) return;
+      if (signal.aborted || bar.hidden) return;
       partial = true;
-      pending = false;
+      pending = undefined;
       before = 0;
       select(local);
-      if (!hits.length) count.textContent = "검색 실패";
+      if (!hits.length && !agents) count.textContent = "검색 실패";
     }
   }
   function move(delta: number) {
-    if (pending) return;
+    if (next.disabled) return;
     const n = before + hits.length;
     if (!n) return;
     const at = old >= 0 ? old : before + local;
     const i = (at + n + delta) % n;
-    if (i < before) void search(i);
+    if (i < before) search(i);
     else select(i - before);
   }
-  function update(reset = false) {
-    if (bar.hidden) return;
+  function stopAgents() {
+    agents?.abort();
+    agents = undefined;
+    releaseAgentSearch(stream);
+  }
+  function searchAgents() {
+    if (agents) return;
+    for (const [panel, version] of failedAgents)
+      if (!stream.contains(panel) || panel.dataset.agentPending !== version)
+        failedAgents.delete(panel);
+    const panels: [HTMLElement, string][] = [];
+    for (const panel of stream.querySelectorAll<HTMLElement>(".agent-log[data-agent-pending]"))
+      if (!failedAgents.has(panel)) panels.push([panel, panel.dataset.agentPending!]);
+    if (!panels.length) return;
+    // The feed is independent of the query. Share one bounded batch across keystrokes
+    // and live updates, then scan once with the latest text.
+    agents = new AbortController();
+    const { signal } = agents;
+    async function loadNext() {
+      while (!signal.aborted && panels.length && read().scope === scope) {
+        const [panel, version] = panels.pop()!;
+        // Leave a still-changing feed for the next batch.
+        if (!stream.contains(panel) || panel.dataset.agentPending !== version) continue;
+        try {
+          await loadAgentSearch(panel, signal);
+        } catch {
+          if (!signal.aborted) failedAgents.set(panel, version);
+        }
+      }
+    }
+    afterDelay(signal, async () => {
+      await Promise.all([loadNext(), loadNext()]);
+      if (signal.aborted) return;
+      agents = undefined;
+      update("agents");
+    });
+  }
+  function update(change: "query" | "agents" | "stream" | "wake" = "stream") {
+    if (bar.hidden || resting) return;
     const state = read();
     if (!state.id || scope !== state.scope) {
       input.value = "";
@@ -349,46 +414,56 @@ export function createFind(
       return;
     }
     const query = input.value;
+    const active = !!query.trim();
+    const reset = change === "query";
+    if (reset) failedAgents.clear();
+    if (active) searchAgents();
+    else if (reset || agents) stopAgents();
     const prior = hits[local];
-    hits = query.trim() ? scan(stream, state.entries, query) : [];
-    const first = state.entries.find((row) => row.sequence !== undefined)?.sequence;
-    const canSearch = !!(query.trim() && state.older && first && state.scope);
-    // A moving live tail must not displace an older result the user is reading.
-    if (reset || (old < 0 && (canSearch !== !!request || (request && first !== request.before)))) {
-      ++seq;
-      ++paint;
-      clearTimeout(timer);
-      hideArchive();
-      before = 0;
-      pending = false;
-      request =
-        query.trim() && state.older && first && state.scope
-          ? { id: state.id, query, scope: state.scope, before: first }
-          : undefined;
-      partial = !!query.trim() && state.older && !request;
-      if (request) {
-        pending = true;
-        timer = setTimeout(() => void search(), 220);
+    hits = active ? scan(stream, state.entries, query) : [];
+    // A prepended child page can start later than a retained parent message.
+    let first: number | undefined;
+    if (active && state.older && state.scope) {
+      for (const { sequence } of state.entries) {
+        if (sequence === undefined || !Number.isFinite(sequence)) continue;
+        if (first === undefined || sequence < first) first = sequence;
       }
     }
+    // A moving live tail must not displace an older result the user is reading.
+    if (reset || (old < 0 && first !== request?.before)) {
+      cancelArchive();
+      hideArchive();
+      before = 0;
+      request = first !== undefined && state.scope
+        ? { id: state.id, query, scope: state.scope, before: first }
+        : undefined;
+      partial = active && state.older && !request;
+      if (request?.before) search();
+    }
+    // Different paragraphs in one message can match at the same offset.
+    const mounted = prior && (prior.text ?? prior.root).isConnected;
     const found =
       prior && !reset
         ? hits.findIndex(
             (hit) =>
-              hit.key === prior.key &&
+              (mounted ? hit.root === prior.root && hit.text === prior.text : hit.key === prior.key) &&
               hit.offset === prior.offset &&
               hit.selector === prior.selector,
           )
         : -1;
     local = found >= 0 ? found : hits.length - 1;
     if (old < 0) {
-      if (reset && hits.length) leaveBottom();
-      draw(hits, local, stream, reset);
+      const reveal = reset || (!prior && (change !== "stream" || !!agents));
+      if (reveal && hits.length) leaveBottom();
+      draw(hits, local, stream, reveal);
+      // Do not let a continuously streaming child block an available archive match.
+      const ready = change === "agents" || (change === "wake" && !agents);
+      if (ready && !pending && !hits.length && before) search(before - 1);
     }
     label();
   }
   function open() {
-    if (!read().id) return;
+    if (resting || !read().id) return;
     if (bar.hidden) {
       showLoadedHistory();
       if (scope !== read().scope) input.value = "";
@@ -404,15 +479,15 @@ export function createFind(
         selected.toString().trim()
       )
         input.value = selected.toString().slice(0, 512);
-      update(true);
+      update("query");
     }
     input.focus({ preventScroll: true });
     input.select();
   }
   function dismiss(restore = true) {
-    ++seq;
-    ++paint;
-    clearTimeout(timer);
+    cancelArchive();
+    stopAgents();
+    failedAgents.clear();
     clear();
     hideArchive();
     bar.hidden = true;
@@ -430,9 +505,12 @@ export function createFind(
   prev.onclick = () => move(-1);
   next.onclick = () => move(1);
   input.oninput = (e) => {
-    if (!(e as InputEvent).isComposing) update(true);
+    if (!(e as InputEvent).isComposing) update("query");
   };
-  input.addEventListener("compositionend", () => update(true));
+  input.addEventListener("compositionend", () => update("query"));
+  stream.addEventListener("agentloaded", () => {
+    if (!agents && input.value.trim()) update("agents");
+  }, { signal });
   bar.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
@@ -475,6 +553,25 @@ export function createFind(
     bar,
     open,
     update: () => update(),
+    rest() {
+      if (resting) return;
+      resting = true;
+      if (bar.hidden) return;
+      stopAgents();
+      pending?.controller.abort();
+      // Keep only a mounted selection. The other spans and highlights can
+      // otherwise hold every released child row alive behind a hidden tab.
+      const selected = old < 0 ? hits[local] : undefined;
+      if (old < 0) clear();
+      hits = selected && (selected.text ?? selected.root).isConnected ? [selected] : [];
+      local = hits.length - 1;
+    },
+    wake() {
+      if (!resting) return;
+      resting = false;
+      update("wake");
+      if (pending?.controller.signal.aborted) search(pending.index);
+    },
     dispose() {
       controller.abort();
       dismiss(false);

@@ -132,3 +132,13 @@ for (const live of [false, true]) {
     assert.equal(updated.group, initial.group);
   });
 }
+
+test("a sibling announcement does not use up the parent's last message slot", async () => {
+  const { grid } = conversation(true);
+  const { entries } = await grid.read({ id, limit: 5 }, undefined, "panel");
+  assert.deepEqual(
+    entries.filter((row) => row.kind === "message").map((row) => row.text),
+    ["Start", "Plan", "Reviewing", "Checking", "Summary"],
+  );
+  assert.equal(entries.flatMap((row) => row.roster ?? []).length, 13);
+});
