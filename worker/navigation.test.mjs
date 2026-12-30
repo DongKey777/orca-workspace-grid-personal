@@ -39,6 +39,7 @@ function fixture(key = "local.workspace-grid") {
     waits: [],
     inventories: 0,
     tones: [],
+    badges: [],
     tab: "active",
     probes: [],
   };
@@ -72,6 +73,8 @@ function fixture(key = "local.workspace-grid") {
           return { projects: state.projects, truncated: state.truncated };
         if (method === "statusBar.update") {
           state.tones.push(p.tone);
+          state.badges.push(p);
+          if (state.holdStatus) await state.holdStatus;
           return { ok: true };
         }
         calls.push([method, p]);
@@ -260,6 +263,73 @@ test("a change of workspace or cancellation during the tab check prevents either
     nav.dispose();
   }
 });
+test("clearing a navigation warning restores the newest available release", async () => {
+  const { create, state } = fixture();
+  const nav = create();
+  try {
+    await nav.showRelease("0.18.37");
+    assert.deepEqual(state.badges[0], {
+      id: "grid",
+      tone: "accent",
+      text: "⊞ Grid ↑",
+      tooltip: "Grid 0.18.37 업데이트 · 열기 / 돌아가기 · ⌘⌥G",
+    });
+    state.wrongOwner = true;
+    await nav.run();
+    await nav.showRelease("0.18.38");
+    assert.equal(state.badges.at(-1).tone, "warning");
+    state.wrongOwner = false;
+    assert.equal(await nav.run(), "opened");
+    assert.equal(state.badges.at(-1).tone, "accent");
+    assert.match(state.badges.at(-1).tooltip, /0\.18\.38/);
+    await nav.showRelease(null);
+    assert.deepEqual(state.badges.at(-1), {
+      id: "grid",
+      text: "⊞ Grid",
+      tone: "neutral",
+      tooltip: "Workspace Grid 열기 / 돌아가기 · ⌘⌥G",
+    });
+  } finally {
+    nav.dispose();
+  }
+});
+
+test("a slow status bar update cannot replace a dismissal or outlive the worker", async () => {
+  const { create, state } = fixture();
+  const nav = create();
+  let release;
+  state.holdStatus = new Promise((resolve) => { release = resolve; });
+  const first = nav.showRelease("0.18.37");
+  await Promise.resolve();
+  const clear = nav.showRelease(null);
+  await Promise.resolve();
+  assert.deepEqual(state.tones, ["accent"]);
+  release();
+  await Promise.all([first, clear]);
+  assert.deepEqual(state.tones, ["accent", "neutral"]);
+  nav.dispose();
+  await nav.showRelease("0.18.38");
+  assert.deepEqual(state.tones, ["accent", "neutral"]);
+});
+
+test("the ten-second warning timer respects both new and dismissed updates", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const dismissed of [false, true]) {
+    const { create, state } = fixture();
+    const nav = create();
+    state.wrongOwner = true;
+    await nav.run();
+    await nav.showRelease("0.18.37");
+    if (dismissed) await nav.showRelease(null);
+    t.mock.timers.tick(9999);
+    assert.deepEqual(state.tones, ["warning"]);
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+    assert.deepEqual(state.tones, ["warning", dismissed ? "neutral" : "accent"]);
+    nav.dispose();
+  }
+});
+
 test("a refused editor reports a safe warning and waits for a new action after a partial switch", async () => {
   const { create, state, calls, grid, saved } = inGrid();
   state.active = "original";

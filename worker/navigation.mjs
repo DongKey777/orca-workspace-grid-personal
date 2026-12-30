@@ -252,10 +252,36 @@ export function createNavigation(
     }
     return "opened";
   }
-  async function status(tone, tooltip) {
-    try {
-      await orca.host.call("statusBar.update", { id: "grid", tone, tooltip, text: label });
-    } catch {}
+  let warning, release, lastStatus;
+  let disposed = false;
+  let writing = Promise.resolve();
+  function status() {
+    writing = writing.then(async () => {
+      if (disposed) return;
+      const tooltip = warning || (release ? `Grid ${release} 업데이트 · 열기 / 돌아가기 · ⌘⌥G` : title);
+      if (lastStatus === tooltip) return;
+      try {
+        await orca.host.call("statusBar.update", {
+          id: "grid",
+          tone: warning ? "warning" : release ? "accent" : "neutral",
+          text: release && !warning ? label + " ↑" : label,
+          tooltip,
+        });
+        lastStatus = tooltip;
+      } catch {
+        lastStatus = undefined;
+      }
+    });
+    return writing;
+  }
+  function showRelease(version) {
+    release = version;
+    return status();
+  }
+  function clearWarning() {
+    timer = undefined;
+    warning = undefined;
+    return status();
   }
   function run(signal) {
     if (pending) return pending;
@@ -265,22 +291,18 @@ export function createNavigation(
     pending = toggle(signal)
       .then(async (result) => {
         lastStart = start;
-        if (timer) {
-          timer = undefined;
-          await status("neutral", title);
-        }
+        if (warning) await clearWarning();
         return result;
       })
       .catch(async (error) => {
         const message =
           explanations[error?.code] ||
           "Grid를 열지 못했어요. Orca의 플러그인 권한과 작업 공간을 확인하세요.";
-        await status("warning", message);
+        warning = message;
+        await status();
+        if (disposed) return message;
         orca.log("Grid: " + message);
-        timer = setTimeout(() => {
-          timer = undefined;
-          void status("neutral", title);
-        }, 10000);
+        timer = setTimeout(clearWarning, 10_000);
         timer.unref?.();
         return message;
       })
@@ -306,5 +328,11 @@ export function createNavigation(
       return { outcome };
     });
   }
-  return { run, register, dispose: () => clearTimeout(timer) };
+  return {
+    run, register, showRelease,
+    dispose() {
+      disposed = true;
+      clearTimeout(timer);
+    },
+  };
 }

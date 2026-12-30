@@ -10,10 +10,15 @@ import { createWorktreeCatalog, WORKTREE_LIMIT } from "./worktree-catalog.mjs";
 import { createLive } from "./stream.mjs";
 import { createUpdates } from "./update.mjs";
 import { createNavigation } from "./navigation.mjs";
+import { subscribeReleases } from "./release-channel.mjs";
+import { releaseChannel, validChannel } from "./release-config.mjs";
 let live;
 let navigation;
+let updates;
 let quiet;
 export async function deactivate() {
+  updates?.dispose();
+  updates = undefined;
   navigation?.dispose();
   navigation = undefined;
   live?.dispose();
@@ -36,7 +41,15 @@ export default function activate(orca) {
   orca.panels.handle("grid.imageCache", retention.request);
   navigation = createNavigation(orca);
   navigation.register();
-  orca.panels.handle("grid.update", createUpdates(orca.storage));
+  const bar = navigation;
+  updates = createUpdates(orca.storage, {
+    channel: validChannel(releaseChannel) ? releaseChannel : null,
+    subscribe: subscribeReleases,
+    onChange: () => orca.panels.post("grid.updateChanged", {}),
+    onOffer: (latest) => bar.showRelease(latest),
+  });
+  orca.panels.handle("grid.update", updates);
+  void updates.start().catch(() => orca.log("Grid: 업데이트 알림 설정을 읽지 못했어요."));
   live = createLive(orca);
   const grid = createGrid(
     runCLI,
