@@ -26,7 +26,10 @@ function tool(n, done = false, text = "안녕 " + n) {
 }
 async function fixture(
   t,
-  { initial = 1, opt = true, limit = 100, verify = false, hook, refusePost } = {},
+  {
+    initial = 1, opt = true, limit = 100, verify = false, activities = false, hook, refusePost,
+    windowCursor = false,
+  } = {},
 ) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1700000000000 });
   const agent = {
@@ -51,6 +54,10 @@ async function fixture(
     queuedMessages: [],
     items: Array.from({ length: initial }, (_, i) => tool(i + 1, i + 1 < initial)),
   };
+  if (windowCursor) {
+    page.window = { nextCursor: page.liveCursor };
+    delete page.liveCursor;
+  }
   const posts = [];
   let push;
   const live = createLive(
@@ -96,7 +103,7 @@ async function fixture(
   );
   await live.configure({ action: "connect", code: "orca://pair?code=synthetic" }, host.runtimeId);
   await grid.list({ fresh: true });
-  live.show({ ids: [id], shellRuns: opt, verify }, panel);
+  live.show({ ids: [id], shellRuns: opt, verify, activities }, panel);
   const read = () => grid.read({ id, limit }, undefined, panel);
   const first = await read();
   assert.equal(first.entries.at(-1)?.itemId, "tool-" + seq);
@@ -131,6 +138,15 @@ async function fixture(
     updated.revision = prior.revision + 1;
     receive([updated]);
   }
+  function reply() {
+    receive([{
+      itemId: "reply",
+      sequence: ++seq,
+      revision: 1,
+      turnScope: { kind: "turn", turnItemId: turn.itemId },
+      body: { kind: "message", role: "assistant", blocks: [{ type: "text", text: "첫 답변" }] },
+    }]);
+  }
   function take() {
     tick();
     assert.equal(posts.length, 1);
@@ -143,6 +159,7 @@ async function fixture(
     next,
     separate,
     append,
+    reply,
     take,
     posts,
     host,
@@ -154,6 +171,182 @@ async function fixture(
     receive,
   };
 }
+
+// Status changes normally precede the first text of a new reply.
+const progress = (text) => ({ activity: { turnId: turn.turn.turnId, text } });
+
+test("the first status can match the window cursor when no live cursor was supplied", async (t) => {
+  const f = await fixture(t, { activities: true, windowCursor: true });
+  f.receive([], progress("작성 중"));
+  f.tick(12);
+  assert.equal(f.posts.shift().data.appends?.[0].role, "activity");
+  f.tick(48);
+  f.reply();
+  f.tick(12);
+  assert.deepEqual(f.posts.shift().data, { ids: [id] });
+});
+
+test("a full read cannot carry activity across turns or accept another turn's label", async (t) => {
+  const f = await fixture(t, { activities: true });
+  f.receive([], progress("이전 작업"));
+  f.take();
+  f.receive([], { latestTurn: { itemId: "turn-b", turn: { ...turn.turn, turnId: "b" } } });
+  assert.notEqual((await f.read()).activity, "이전 작업");
+  f.receive([], progress("다른 작업"));
+  assert.notEqual((await f.read()).activity, "다른 작업");
+  f.receive([], { activity: { text: "이전 버전의 알림" } });
+  assert.equal((await f.read()).activity, "이전 버전의 알림");
+});
+
+test("an activity update leaves the next full read available to the new reply", async (t) => {
+  const f = await fixture(t, { activities: true, verify: true });
+  const { ownerToken, scope, activeTurn, liveRevision: from } = f.first;
+  f.receive([], progress("Drafting a response"));
+  f.tick(12);
+  const { data, to } = f.posts.shift();
+  assert.deepEqual(to, { panel });
+  assert.ok(data.appends?.[0].to);
+  assert.deepEqual(data, {
+    ids: [id],
+    appends: [{
+      id, ownerToken, scope, activeTurn, from, to: data.appends[0].to,
+      role: "activity", text: "Drafting a response",
+    }],
+  });
+  assert.notEqual(data.appends[0].to, from);
+  f.tick(48);
+  f.reply();
+  f.tick(12);
+  assert.deepEqual(f.posts.splice(0), [{ data: { ids: [id] }, to: undefined }]);
+  const latest = await f.read();
+  assert.equal(latest.entries.at(-1).text, "첫 답변");
+  assert.equal(latest.activity, "Drafting a response");
+  f.tick(600);
+  assert.deepEqual(f.posts, []);
+});
+
+test("only the latest activity is delivered and its revision is checked once", async (t) => {
+  const f = await fixture(t, { activities: true, verify: true });
+  f.receive([], progress("시작"));
+  f.receive([], progress("답".repeat(300)));
+  const { data, to } = f.take();
+  assert.deepEqual(to, { panel });
+  const [patch] = data.appends;
+  assert.equal(patch.text, "답".repeat(256));
+  assert.equal(patch.from, f.first.liveRevision);
+  f.tick(800);
+  assert.deepEqual(f.posts.splice(0), [
+    { data: { ids: [id], checks: [{ id, revision: patch.to }] }, to: { panel } },
+  ]);
+  const after = await f.read();
+  assert.equal(after.liveRevision, patch.to);
+  assert.equal(after.activity, patch.text);
+  assert.deepEqual(after.entries, f.first.entries);
+});
+
+test("a delivered activity preserves the projected command and output chain", async (t) => {
+  const f = await fixture(t, { activities: true });
+  f.receive([], progress("실행 중"));
+  const [status] = f.take().data.appends;
+  f.append(" 추가");
+  const [append] = f.take().data.appends;
+  assert.equal(append.from, status.to);
+  f.next();
+  const [run] = f.take().data.runs;
+  assert.equal(run.from, append.to);
+  const latest = await f.read();
+  assert.equal(latest.liveRevision, run.to);
+  assert.deepEqual(latest.entries, run.rows);
+});
+
+test("new text arriving during the initial gather uses one immediate full read", async (t) => {
+  const f = await fixture(t, { activities: true });
+  f.receive([], progress("작성 중"));
+  f.tick(11);
+  f.reply();
+  f.tick(1);
+  assert.deepEqual(f.posts, [{ data: { ids: [id] }, to: undefined }]);
+  assert.equal((await f.read()).entries.at(-1).text, "첫 답변");
+});
+
+for (const [reason, extra, change] of [
+  ["unrecognized metadata", { unknown: true }],
+  ["retry", { activity: { ...progress("retry").activity, retry: { attempt: 1 } } }],
+  ["other turn", { activity: { turnId: "old", text: "private" } }],
+  ["missing turn", { activity: { text: "private" } }],
+  ["turn end", { working: false }],
+  ["empty label", progress("  ")],
+  ["control character", progress("bad\0label")],
+  ["approval", { actionablePromptIds: ["item"] }],
+  ["changed fence", { fence: 2 }],
+  ["queued message", { queuedMessages: [{ messageId: "queue-1" }] }],
+  ["read before publication", {}, (f) => f.live.beginRead(id, panel)],
+  ["hidden panel", {}, (f) => f.live.show({ ids: [] }, panel)],
+  ["another panel", {}, (f) => f.live.show({ ids: [id], activities: true }, "other")],
+  ["revoked opt-in", {}, (f) => f.live.show({ ids: [id], shellRuns: true }, panel)],
+  ["connection loss", {}, (f) => f.live.offline()],
+  ["another command", {}, (f) => f.next()],
+  ["output suffix", {}, (f) => f.append("tail")],
+]) {
+  test("activity requires a full read with " + reason, async (t) => {
+    const f = await fixture(t, { activities: true });
+    f.receive([], { ...progress("작성 중"), ...extra });
+    change?.(f);
+    assert.deepEqual(f.take(), { data: { ids: [id] }, to: undefined });
+  });
+}
+
+test("an activity received during an open read cannot borrow the previous grant", async (t) => {
+  const f = await fixture(t, { activities: true });
+  f.live.beginRead(id, panel);
+  f.receive([], progress("작성 중"));
+  assert.deepEqual(f.take(), { data: { ids: [id] }, to: undefined });
+});
+
+test("clearing activity reads the command label from native history", async (t) => {
+  const f = await fixture(t, { activities: true });
+  f.receive([], progress("작성 중"));
+  f.take();
+  f.receive([], { activity: null });
+  assert.deepEqual(f.take(), { data: { ids: [id] }, to: undefined });
+  assert.equal((await f.read()).activity, "Running a command");
+});
+
+test("a stale row filtered from the wire cannot become a progress patch", async (t) => {
+  const f = await fixture(t, { activities: true });
+  f.receive([{ ...tool(1, false, "discarded"), revision: 0 }], progress("작성 중"));
+  assert.deepEqual(f.take(), { data: { ids: [id] }, to: undefined });
+  assert.deepEqual((await f.read()).entries, f.first.entries);
+});
+
+test("the first empty batch can reorder a freshly read snapshot", async (t) => {
+  const f = await fixture(t, { activities: true, initial: 2 });
+  f.push({ type: "reset", sessionId: sid, page: { ...f.page, items: [...f.page.items].reverse() } });
+  const before = await f.read();
+  f.receive([], progress("작성 중"));
+  assert.deepEqual(f.take(), { data: { ids: [id] }, to: undefined });
+  assert.notDeepEqual((await f.read()).entries, before.entries);
+});
+
+test("activities require an opted-in panel with a full projection", async (t) => {
+  const f = await fixture(t, { limit: 50, activities: true });
+  f.receive([], progress("작성 중"));
+  assert.deepEqual(f.take(), { data: { ids: [id] }, to: undefined });
+  f.live.show({ ids: [id], shellRuns: true }, panel);
+  await f.grid.read({ id }, undefined, panel);
+  f.receive([], progress("다른 작업"));
+  assert.deepEqual(f.take(), { data: { ids: [id] }, to: undefined });
+});
+
+test("a failed activity post never grants its revision to a later output", async (t) => {
+  let attempts = 0;
+  const f = await fixture(t, { activities: true, refusePost: () => ++attempts === 1 });
+  f.receive([], progress("작성 중"));
+  f.tick(12);
+  f.append("tail");
+  assert.deepEqual(f.take(), { data: { ids: [id] }, to: undefined });
+  assert.equal(attempts, 2);
+});
 
 test("bounded targeted command updates equal a fresh read across a 100-row shift", async (t) => {
   const f = await fixture(t, { initial: 99 });
@@ -295,12 +488,13 @@ test("an intervening read or action cannot authorize a pending run", async (t) =
   assert.deepEqual(f.take(), { data: { ids: [id] }, to: undefined });
 });
 
-for (const kind of ["run", "append"]) {
+for (const kind of ["run", "append", "activity"]) {
   test("check only the newest revision after a quiet period of " + kind + " updates", async (t) => {
-    const f = await fixture(t, { verify: true });
+    const f = await fixture(t, { verify: true, activities: true });
     let final;
     for (let i = 0; i < 6; i++) {
       if (kind === "run") f.next();
+      else if (kind === "activity") f.receive([], progress("진행 " + i));
       else f.append(" suffix");
       const { data } = f.take();
       final = (data.runs ?? data.appends)[0].to;
@@ -315,12 +509,14 @@ for (const kind of ["run", "append"]) {
   test("a grant expiring while packing the " + kind + " cannot release its body", async (t) => {
     let clocks;
     const f = await fixture(t, {
+      activities: true,
       hook() {
         if (clocks !== undefined && ++clocks === 2) t.mock.timers.setTime(Date.now() + 4);
       },
     });
     f.tick(2487);
     if (kind === "run") f.next();
+    else if (kind === "activity") f.receive([], progress("작성 중"));
     else f.append(" more");
     clocks = 0;
     f.tick(12);

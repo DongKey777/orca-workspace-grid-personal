@@ -20,6 +20,7 @@ import { imageService } from "./images.mjs";
 import { createPreviews } from "./attachment-preview.mjs";
 import { createUploads } from "./uploads.mjs";
 import { createOptions } from "./options.mjs";
+import { MAX_PANES } from "./limits.mjs";
 import { createPicker } from "./picker.mjs";
 import { createOlder } from "./older.mjs";
 import { createFileSaves } from "./file-save.mjs";
@@ -524,7 +525,33 @@ export function createGrid(
   };
   const find = createFind(native, targetFor);
   const sessionAction = createSessionActions(native, targetFor, store, creationTargets);
-  const options = createOptions(native, targetFor);
+  const models = createOptions(native, targetFor);
+  async function options(input, signal) {
+    const result = await models.request(input, signal);
+    if (input.ownerToken !== undefined) {
+      const target = await targetFor(input.id, signal, false);
+      if (target?.ownerToken !== input.ownerToken) throw failure("conflict");
+    }
+    return result;
+  }
+  async function initialOptions(input, signal) {
+    validate(input, ["items"]);
+    const { items } = input;
+    if (!Array.isArray(items) || items.length < 2 || items.length > MAX_PANES)
+      throw failure("invalid_params");
+    const seen = new Set();
+    for (const item of items) {
+      validate(item, ["id", "ownerToken", "scope"]);
+      if (seen.has(item.id) || typeof item.ownerToken !== "string" || !NONCE.test(item.ownerToken) ||
+          typeof item.scope !== "string" || !/^[a-f0-9]{64}$/.test(item.scope))
+        throw failure("invalid_params");
+      seen.add(item.id);
+    }
+    return models.initial(items, signal, ({ id, ownerToken }) => {
+      const target = cached?.targets.get(id);
+      if (target?.ownerToken === ownerToken && inventoryCurrent()) return target;
+    });
+  }
   const { picker, validateSelection, creationAgents } = createPicker(native, targetFor);
   async function createChat(target, agent, signal, beforeCreate) {
     if (!agent || !(await creationAgents(target, signal, agent)).length)
@@ -809,65 +836,91 @@ export function createGrid(
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw failure("invalid_params");
     check(signal);
     const ticket = live?.beginRead?.(id, caller);
+    try {
+      return await readCurrent(id, limit, ifVersion, retainHistory, signal, caller, ticket);
+    } finally {
+      ticket?.finish?.();
+    }
+  }
+  async function readCurrent(id, limit, ifVersion, retainHistory, signal, caller, ticket) {
     await requireChat(id, signal, false);
     const owner = cached?.owners.get(id);
     if (!owner) throw failure("not_permitted");
     const target = cached.targets.get(id);
-    const frame = live?.watch(id, target, caller);
-    const livePage = frame && (await checkLive(target, frame, owner.generation));
+    let frame = live?.watch(id, target, caller, ticket);
+    let livePage = frame && (await checkLive(target, frame, owner.generation));
     checkOwner(id, owner);
-    if (livePage) {
-      const data = history(
-        id,
-        await nativeHistory(native, target, id, limit, images, livePage, previews, questions),
-        limit,
-        owner.token,
-      );
-      const response = await deliverCurrent(owner, signal, data, target, caller, {
-        ifVersion,
-        retainHistory,
-        ticket,
-        frame,
-        superseded: livePage.superseded,
-      });
-      if (frame.liveRevision) {
-        live.confirm?.(id, caller, frame, ticket, frame.fence === livePage.fence
-          ? {
-              entries: data.entries, room: data.edge?.available,
-              current: livePage.fenceCurrent, renew: livePage.renewFence,
-              // Structural deltas never extend a browsing window or issue a
-              // new access token. A normal read still owns those operations.
-              view:
-                limit === 100 && !retainHistory && data.state === "working" &&
-                data.activeTurn && !data.workers && !data.question &&
-                !data.promptSuggestion && data.queue?.cards.length === 0 && !data.queue.pause
-                  ? { ownerToken: owner.token, scope: data.scope, activeTurn: data.activeTurn }
-                  : undefined,
-            }
-          : undefined);
-        response.liveRevision = frame.liveRevision;
+    if (!livePage) {
+      const key = [owner.generation, limit].join("/");
+      let source = reads.get(key);
+      if (!source) {
+        source = {
+          readers: 0,
+          at: Date.now(),
+          page: target && native ? tail(native, target, 200).catch(() => null) : null,
+        };
+        reads.set(key, source);
       }
-      return response;
-    }
-    const key = [owner.generation, limit].join("/");
-    if (!reads.has(key)) {
-      const fallback = () => {
+      source.readers++;
+      try {
+        const page = await source.page;
+        check(signal);
         checkOwner(id, owner);
-        return call(["read", "orca_session_id:" + id, "--limit", String(limit)]);
-      };
-      const result = (
-        target && native
-          ? nativeHistory(native, target, id, limit, images, undefined, previews, questions).catch(
-              fallback,
-            )
-          : fallback()
-      )
-        .then((data) => history(id, data, limit, owner.token))
-        .finally(() => reads.delete(key));
-      reads.set(key, result);
+        const first = !frame && page && ticket?.snapshot?.();
+        if (first) {
+          livePage = await checkLive(target, first, owner.generation, { at: source.at, page });
+          if (livePage) frame = first;
+        }
+        if (!livePage) {
+          const fallback = () => {
+            checkOwner(id, owner);
+            return call(["read", "orca_session_id:" + id, "--limit", String(limit)]);
+          };
+          source.data ??= (page
+            ? nativeHistory(native, target, id, limit, images, undefined, previews, questions, page)
+                .catch(fallback)
+            : fallback()
+          ).then((raw) => history(id, raw, limit, owner.token));
+          return deliverCurrent(owner, signal, await source.data, target, caller, {
+            ifVersion, retainHistory, ticket, frame,
+          });
+        }
+      } finally {
+        if (--source.readers === 0) reads.delete(key);
+      }
     }
-    const data = await reads.get(key);
-    return deliverCurrent(owner, signal, data, target, caller, { ifVersion, retainHistory, ticket, frame });
+    const data = history(
+      id,
+      await nativeHistory(native, target, id, limit, images, livePage, previews, questions),
+      limit,
+      owner.token,
+    );
+    const response = await deliverCurrent(owner, signal, data, target, caller, {
+      ifVersion,
+      retainHistory,
+      ticket,
+      frame,
+      superseded: livePage.superseded,
+    });
+    if (frame.liveRevision) {
+      live.confirm?.(id, caller, frame, ticket, frame.fence === livePage.fence
+        ? {
+            entries: data.entries, room: data.edge?.available,
+            current: livePage.fenceCurrent, renew: livePage.renewFence,
+            // Structural deltas never extend a browsing window or issue a
+            // new access token. A normal read still owns those operations.
+            view:
+              limit === 100 && !retainHistory && data.state === "working" &&
+              data.activeTurn && !data.workers && !data.question &&
+              !data.promptSuggestion && data.queue?.cards.length === 0 && !data.queue.pause
+                ? { ownerToken: owner.token, scope: data.scope, activeTurn: data.activeTurn }
+                : undefined,
+          }
+        : undefined);
+      response.liveRevision = frame.liveRevision;
+      if (ticket?.openingToken) response.openingToken = ticket.openingToken;
+    }
+    return response;
   }
 
   async function send(input, signal, caller) {
@@ -997,6 +1050,7 @@ export function createGrid(
     createChat,
     stream,
     options,
+    initialOptions,
     picker,
     catalog,
     older,

@@ -11,7 +11,7 @@ function statusFixture(id) {
   const request = orca.plugin.request;
   const sessions = [
     { id: "example-chat-0", title: "코드 검토", state: "done" },
-    { id, title: "세션 컨텍스트와 마지막 질문 확인", state: "working" },
+    { id, title: "세션 컨텍스트와 마지막 질문 확인", state: "working", ownerToken: "owner" },
   ].map((s) => ({ ...s, updatedAt: 1, workspace: "main", project: "Grid", agent: "codex" }));
   const state = (window.feed = {
     sessions,
@@ -26,6 +26,16 @@ function statusFixture(id) {
       state.version++;
       testGrid.changed({ ids: [id] });
     },
+    progress(text, fields = {}) {
+      const from = state.revision;
+      const to = (state.revision = "r" + ++state.version);
+      state.activity = text;
+      const patch = {
+        id, role: "activity", from, to, text, scope: state.scope,
+        ownerToken: "owner", activeTurn: "turn", ...fields,
+      };
+      testGrid.changed({ ids: [id], appends: [patch] });
+    },
     append(text) {
       const from = state.revision;
       const to = (state.revision = "r" + ++state.version);
@@ -39,15 +49,22 @@ function statusFixture(id) {
   });
   orca.plugin.request = async (method, input, options) => {
     if (method === "grid.list") return { sessions: structuredClone(sessions) };
+    if (method === "grid.visible") state.activities = input.activities;
     if (method !== "grid.read" || input.id !== id) return request(method, input, options);
     state.reads++;
+    state.condition = input.ifVersion;
     const result = {
       id,
       state: state.state,
       version: String(state.version),
       scope: state.scope,
+      ownerToken: "owner",
+      activeTurn: state.state === "working" ? "turn" : undefined,
+      activity: state.activity,
+      queue: { key: "queue", cards: [] },
       live: true,
       liveRevision: state.revision,
+      openingToken: state.openingToken,
       truncated: false,
       entries: state.empty
         ? []
@@ -244,6 +261,73 @@ async function run() {
     console.log("PASS first reply in an empty chat and list alerts ahead of the history fallback");
 
     await mount();
+    const progress = stream.locator('.working[role="status"] .clip');
+    const reads = () => page.evaluate(() => feed.reads);
+    for (const mode of ["covered", "changed", "unknown"]) {
+      const before = await reads();
+      await update({ openingToken: "same", hold: true });
+      await page.evaluate(({ id, mode }) => {
+        testGrid.changed({ ids: [id], openings: [{ id, token: mode === "unknown" ? "other" : "same" }] });
+        if (mode === "changed") feed.change({ text: "보류 중 새 본문" });
+        feed.release();
+      }, { id, mode });
+      await page.clock.runFor(200);
+      assert.equal(await reads(), before + (mode === "covered" ? 1 : 2), mode);
+      if (mode === "changed") assert.match(await stream.textContent(), /보류 중 새 본문/);
+    }
+    console.log("PASS late opening notices skip only the read covered by the same response");
+    await mount();
+    const initial = await reads();
+    const label = await progress.elementHandle();
+    await input.click();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
+    await page.evaluate(() => feed.progress("  새 답변을 쓰고 있어요  "));
+    await page.clock.runFor(40);
+    assert.equal(await reads(), initial, "a verified status should not read the transcript");
+    assert.ok(await page.evaluate(() => feed.activities));
+    assert.equal(await label.evaluate((node) => node.isConnected), true);
+    assert.equal(await progress.textContent(), "새 답변을 쓰고 있어요");
+    assert.equal(await input.evaluate((node) => document.activeElement === node), true);
+    await cdp.send("Input.insertText", { text: "한" });
+    assert.equal(await input.inputValue(), "한");
+    await cdp.detach();
+    await update({ activity: undefined });
+    assert.equal(await progress.textContent(), "작업 중…", "the progress cache must follow its label");
+    assert.equal(await page.evaluate(() => feed.condition), undefined);
+    await other.click();
+    await page.evaluate(() => feed.progress("조사 중"));
+    assert.equal(await marker.count(), 0);
+    await page.evaluate(() => feed.append(" 이어진 본문"));
+    await page.clock.runFor(40);
+    assert.match(await stream.textContent(), /이어진 본문/);
+    assert.equal(await reads(), initial + 1, "an append can use the new status revision");
+    assert.equal(await marker.count(), 1);
+    console.log("PASS status updates preserve composition, revision continuity and the progress cache");
+
+    await mount();
+    for (const fields of [
+      { ownerToken: "another" }, { scope: "another" }, { activeTurn: "another" },
+      { from: "missed" }, { to: "" }, { text: "x".repeat(257) }, { text: " " },
+    ]) {
+      const count = await reads();
+      await page.evaluate((fields) => feed.progress("다시 확인한 상태", {
+        text: "확인 안 된 문구", ...fields,
+      }), fields);
+      await page.clock.runFor(40);
+      assert.equal(await reads(), count + 1);
+      assert.equal(await progress.textContent(), "다시 확인한 상태");
+    }
+    await update({ activity: "이전 상태", hold: true });
+    await page.evaluate(() => {
+      feed.progress("읽는 동안 바뀐 상태");
+      feed.release();
+    });
+    await page.clock.runFor(200);
+    assert.equal(await progress.textContent(), "읽는 동안 바뀐 상태");
+    console.log("PASS stale, malformed and in-flight status changes recover from the current page");
+
+    await mount();
     const before = await page.evaluate(() => feed.reads);
     await page.evaluate(() => {
       feed.append(" 계속");
@@ -287,6 +371,11 @@ async function run() {
     });
     const top = await stream.evaluate((node) => node.scrollTop);
     assert.ok(top > 0);
+    const prior = await reads();
+    await page.evaluate(() => feed.progress("계속 작성 중"));
+    await page.clock.runFor(40);
+    assert.equal(await stream.evaluate((node) => node.scrollTop), top);
+    assert.equal(await reads(), prior);
     await page.evaluate(() => feed.append("새 내용"));
     assert.equal(await stream.evaluate((node) => node.scrollTop), top);
     await update({ state: "done" });

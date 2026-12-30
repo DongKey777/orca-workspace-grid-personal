@@ -1,7 +1,8 @@
 import { retainedRoster } from "./history-detail.mjs";
 import { randomUUID } from "node:crypto";
 import {
-  replyAppend, joinAppend, unchangedBatch, matchesOutput, retainLiveItems, shellStep, shellCompletion,
+  replyAppend, joinAppend, sameCursorBatch, activityAppend, matchesOutput, retainLiveItems,
+  shellStep, shellCompletion,
 } from "./live-append.mjs";
 import { shellWindow, mergeRun, projectRun, advanceRun } from "./shell-run.mjs";
 import { connectLocal } from "./stream-client.mjs";
@@ -180,6 +181,7 @@ export function mergeEvent(page, event, normalized = false) {
   // this field. Omission keeps the last value, explicit null retracts it.
   const sameSession = prior && prior.sessionId === page.sessionId && prior.epoch === page.epoch;
   const turnChanged = prior?.latestTurn?.itemId !== page.latestTurn?.itemId;
+  if (turnChanged && event.type === "batch" && event.activity === undefined) page.activity = null;
   const next =
     event.type === "batch" && event.promptSuggestion !== undefined
       ? event.promptSuggestion
@@ -278,6 +280,7 @@ export function createLive(
   const visible = new Map(),
     subscriptions = new Map(),
     dirty = new Map();
+  const openingNotices = new WeakMap();
   const maySave = orca.grantedCapabilities?.includes("secrets:own") === true;
   let client,
     runtime,
@@ -296,6 +299,15 @@ export function createLive(
   const hostRetry = createRetry(clock, setTimer, clearTimer, () => {
     if (!disposed && !offline && runtime && isShown()) void ensure(runtime);
   });
+  function openingReader(id, panel, ticket, target) {
+    const lease = visible.get(panel);
+    return (
+      ticket?.sole && !ticket.revision && !offline && visible.size === 1 &&
+      lease?.confirmed.get(id) === ticket && lease.until > clock() &&
+      inventory?.runtimeId === runtime && inventory?.current?.() &&
+      sameTarget(inventory.targets.get(id), target)
+    );
+  }
   // Only the latest read started under the same visible lease may grant output.
   // Reserve it before any inventory or native request can suspend the read.
   function beginRead(id, panel) {
@@ -305,6 +317,24 @@ export function createLive(
       kind: "pending",
       revision: lease?.confirmed.get(id)?.revision,
       sole: shown && visible.size === 1,
+      snapshot() {
+        const pending = dirty.get(id);
+        const sub = subscriptions.get(id);
+        if (
+          !ticket.finished && pending?.opening?.ticket === ticket && pending.opening.until > postClock() &&
+          pending.revision && pending.revision === sub?.page?.liveRevision &&
+          openingReader(id, panel, ticket, sub)
+        ) return sub.page;
+      },
+      finish() {
+        if (ticket.finished) return;
+        ticket.finished = true;
+        const pending = dirty.get(id);
+        if (pending?.opening?.ticket === ticket && pending.revision) {
+          ticket.releaseAt = Math.min(pending.opening.until, postClock() + gatherMs);
+          schedule(ticket.releaseAt);
+        }
+      },
       current(frame, edge, live) {
         const now = visible.get(panel);
         if (shown && (!now?.ids.has(id) || now.until <= clock())) return false;
@@ -322,7 +352,10 @@ export function createLive(
         );
       },
     };
-    if (shown) lease.confirmed.set(id, ticket);
+    if (shown) {
+      if (dirty.get(id)?.opening) schedule(postClock() + gatherMs);
+      lease.confirmed.set(id, ticket);
+    }
     return ticket;
   }
   function confirm(id, panel, frame, ticket, projection) {
@@ -358,6 +391,10 @@ export function createLive(
       proof.room = projection.room;
       proof.rows = new Map();
       if (lease.shellRuns) proof.window = shellWindow(frame, projection);
+      if (lease.activities && projection.renew && projection.view) {
+        const { ownerToken, scope, activeTurn } = projection.view;
+        if (ownerToken && scope && activeTurn) proof.activity = { ownerToken, scope, activeTurn };
+      }
       for (const row of projection.entries) {
         if (!row.itemId || row.shortened || row.settled || row.agentKey) continue;
         if (row.kind === "tool" && row.name === "shell" && row.state === "running" &&
@@ -371,6 +408,10 @@ export function createLive(
       }
     }
     lease.confirmed.set(id, proof);
+    if (ticket?.sole && lease.openings && sub.page === frame) {
+      const notice = openingNotices.get(frame);
+      if (notice?.panel === panel) ticket.openingToken = notice.token;
+    }
     if (prior?.revision === frame.liveRevision) return;
     if (catchUp) schedule(postClock() + gatherMs);
     else if (visible.size === 1 && pending?.revision === frame.liveRevision) {
@@ -412,9 +453,10 @@ export function createLive(
   function wake(id, append, revision, before, batch) {
     if (disposed) return;
     const previous = dirty.get(id);
-    const patch = previous ? joinAppend(previous.patch, append) : append;
     const lease = visible.size === 1 ? visible.values().next().value : undefined;
     const proof = lease?.confirmed.get(id);
+    if (append?.role === "activity" && !proof?.activity) append = undefined;
+    const patch = previous ? joinAppend(previous.patch, append) : append;
     const sub = subscriptions.get(id);
     let run, completion;
     if (
@@ -439,25 +481,31 @@ export function createLive(
     // check still publishes the ID alone, and grid.read shares the pending tail.
     if (
       confirmed && !previous && proof.renew && !offline && lease.until > clock() &&
-      inventory?.current?.() && matchesRow(proof, patch)
+      inventory?.current?.() && matchesProjection(proof, patch)
     ) proof.renew(renewalWindow());
     let base;
     if (patch && !confirmed && lease?.ids.has(id))
       base = previous ? previous.base : { page: before, owner: lease.confirmed };
     // Joining more text does not give a displaced suffix another retry.
+    let opening = sub?.opening;
+    if (opening && revision) {
+      sub.opening = undefined;
+      if (opening.ticket.finished || batch?.type !== "snapshot") opening = undefined;
+    }
     dirty.set(id, {
       patch, run, completion, runProof: run || completion ? proof : undefined,
-      revision, base, deferred: previous?.deferred,
+      revision, base, opening, deferred: previous?.deferred,
     });
     const after = (run ? sub.runAfter : confirmed ? undefined : sub?.readAfter) ?? -Infinity;
     schedule(Math.max(postClock() + gatherMs, after));
   }
   function granted(proof, patch, bytes) {
-    if (proof?.kind === "frame") return patch.role !== "tool-output";
+    if (proof?.kind === "frame") return patch.role === "assistant" || patch.role === "reasoning";
     if (proof?.kind !== "projection") return false;
-    return bytes <= proof.room && matchesRow(proof, patch) && proof.current();
+    return bytes <= proof.room && matchesProjection(proof, patch) && proof.current();
   }
-  function matchesRow(proof, patch) {
+  function matchesProjection(proof, patch) {
+    if (patch.role === "activity") return !!proof.activity;
     const row = proof.rows.get(patch.itemId);
     return (
       row?.role === patch.role &&
@@ -519,6 +567,12 @@ export function createLive(
     let room = appendRoom(packedIds, batch.some(([, change]) => change.run), checks);
     for (const [id, update] of batch) {
       const sub = subscriptions.get(id);
+      const opening = update.opening;
+      const releaseAt = opening?.ticket.releaseAt ?? opening?.until;
+      if (releaseAt > now && openingReader(id, panel, opening.ticket, sub)) {
+        next = Math.min(next, releaseAt);
+        continue;
+      }
       const { patch } = update;
       const proof = lease?.confirmed.get(id);
       if (
@@ -558,7 +612,9 @@ export function createLive(
         lease.confirmed.get(id)?.revision === patch.from &&
         sub?.page?.liveRevision === patch.to
       ) {
-        const candidate = { id, ...patch };
+        const candidate = patch.role === "activity"
+          ? { id, ...patch, ...proof.activity }
+          : { id, ...patch };
         const single = Buffer.byteLength(JSON.stringify(candidate));
         const bytes = single + (appends.length ? 1 : 0);
         // Even if the stream is newer, the target row must be in the granted page.
@@ -598,7 +654,7 @@ export function createLive(
         next = Math.min(next, sub.readAfter);
         continue;
       }
-      if (sub) refresh.push({ id, sub, retry: update.retry });
+      if (sub) refresh.push({ id, sub, retry: update.retry, opening, revision: update.revision });
       ids.push(id);
       dirty.delete(id);
     }
@@ -630,9 +686,23 @@ export function createLive(
         proof.verifyAt = postedAt + verifyAfterMs;
         next = Math.min(next, proof.verifyAt);
       }
-      for (const { id, sub, retry } of refresh) {
+      const openings = [];
+      for (const { id, sub, retry, opening, revision } of refresh) {
         sub.readAfter = postedAt + refreshIntervalMs;
         if (!retry) arrangeCheck(lease?.confirmed.get(id));
+        if (
+          mayDeliver && lease.openings && opening && revision && sub.page?.liveRevision === revision &&
+          openingReader(id, panel, opening.ticket, sub)
+        ) {
+          const token = randomUUID();
+          const bytes = Buffer.byteLength(JSON.stringify({ id, token })) +
+            (openings.length ? 1 : ',"openings":[]'.length);
+          if (bytes <= room) {
+            room -= bytes;
+            openings.push({ id, token });
+            openingNotices.set(sub.page, { panel, token });
+          }
+        }
       }
       function post(data, route) {
         try {
@@ -650,7 +720,7 @@ export function createLive(
           return false;
         }
       }
-      if (suffixes.length || runs.length || confirmed.length) {
+      if (suffixes.length || runs.length || confirmed.length || openings.length) {
         const data = { ids };
         if (confirmed.length) {
           for (const check of confirmed) ids.push(check.id);
@@ -658,6 +728,7 @@ export function createLive(
         }
         if (suffixes.length) data.appends = suffixes.map(({ patch }) => patch);
         if (runs.length) data.runs = runs.map(({ run }) => run);
+        if (openings.length) data.openings = openings;
         if (!post(data, { panel })) {
           if (next < Infinity) schedule(next);
           return;
@@ -720,11 +791,13 @@ export function createLive(
     // a pending suffix to the last remaining panel.
     for (const lease of visible.values())
       for (const [id, proof] of lease.confirmed) {
-        if (proof.kind === "pending") proof.sole = false;
-        else lease.confirmed.set(id, { kind: "links", revision: proof.revision });
+        if (proof.kind === "pending") {
+          proof.sole = false;
+          if (dirty.get(id)?.opening) schedule(postClock() + gatherMs);
+        } else lease.confirmed.set(id, { kind: "links", revision: proof.revision });
       }
   }
-  function show({ ids, shellRuns, verify }, panel) {
+  function show({ ids, shellRuns, activities, openings, verify }, panel) {
     if (
       !panel ||
       !Array.isArray(ids) ||
@@ -741,11 +814,13 @@ export function createLive(
       for (const id of confirmed.keys()) if (!ids.includes(id)) confirmed.delete(id);
       for (const proof of confirmed.values()) {
         if (shellRuns !== true) delete proof.window;
+        if (activities !== true) delete proof.activity;
         if (verify !== true) delete proof.verifyAt;
       }
       visible.set(panel, {
         ids: new Set(ids), until: clock() + 30000, confirmed,
-        shellRuns: shellRuns === true, verify: verify === true,
+        shellRuns: shellRuns === true, activities: activities === true,
+        openings: openings === true, verify: verify === true,
       });
     } else visible.delete(panel);
     prune();
@@ -825,7 +900,21 @@ export function createLive(
         saved = false;
       }
     }
-    for (const v of visible.values()) for (const id of v.ids) wake(id);
+    for (const [panel, v] of visible) {
+      for (const id of v.ids) {
+        const ticket = v.confirmed.get(id);
+        const intent = ticket?.restore;
+        if (manual || intent?.generation !== seq || !openingReader(id, panel, ticket, intent.target)) {
+          wake(id);
+          continue;
+        }
+        delete ticket.restore;
+        watch(id, intent.target, panel, ticket);
+        const sub = subscriptions.get(id);
+        if (sub?.page || dirty.has(id)) continue;
+        wake(id);
+      }
+    }
   }
   function ensure(runtimeId, code, remember = false) {
     if (disposed) throw failure("cancelled");
@@ -863,7 +952,7 @@ export function createLive(
   const sameTarget = (a, b) =>
     !!a && !!b && a.sessionId === b.sessionId && a.worktreeId === b.worktreeId &&
     a.agent === b.agent && a.generation === b.generation;
-  function watch(id, target, caller) {
+  function watch(id, target, caller, ticket) {
     const lease = visible.get(caller);
     if (
       disposed ||
@@ -879,11 +968,23 @@ export function createLive(
     )
       return;
     const prior = subscriptions.get(id);
-    if (prior && runtime === target.runtimeId && sameTarget(prior, target)) return prior.page;
+    if (prior && runtime === target.runtimeId && sameTarget(prior, target)) {
+      const pending = dirty.get(id);
+      if (
+        pending?.opening?.ticket.finished && pending.revision &&
+        pending.revision === prior.page?.liveRevision && openingReader(id, caller, ticket, target)
+      ) pending.opening.ticket = ticket;
+      return prior.page;
+    }
     stop(id);
     if (offline) return;
     void ensure(target.runtimeId);
-    if (!client || subscriptions.size >= 24) return;
+    const first = openingReader(id, caller, ticket, target);
+    if (!client) {
+      if (first && ready) ticket.restore = { generation, target: { ...target } };
+      return;
+    }
+    if (subscriptions.size >= 24) return;
     const owner = client;
     const sub = {
       sessionId: target.sessionId,
@@ -891,6 +992,7 @@ export function createLive(
       agent: target.agent,
       generation: target.generation,
       page: null,
+      opening: first ? { ticket, until: postClock() + refreshIntervalMs } : undefined,
       stream: 0,
       retry: createRetry(clock, setTimer, clearTimer, subscribe),
     };
@@ -906,6 +1008,7 @@ export function createLive(
         sub.dispose?.();
         sub.dispose = undefined;
         sub.page = null;
+        sub.opening = undefined;
         sub.retry.fail(reason, !offline && isShown(id));
         wake(id);
       }
@@ -917,7 +1020,8 @@ export function createLive(
             const event = packet && decode(packet);
             if (!event || event.sessionId !== target.sessionId || !intactAppends(packet, event))
               return lost();
-            const unchanged = unchangedBatch(sub.page, wire);
+            const change = sameCursorBatch(sub.page, wire);
+            const unchanged = change === "unchanged";
             const next = unchanged ? sub.page : mergeEvent(sub.page, event, normalized);
             if (!next) return lost();
             hostRetry.delivered();
@@ -929,7 +1033,11 @@ export function createLive(
             normalized = event.type === "batch";
             next.liveRevision = randomUUID();
             const prior = sub.page;
-            const append = packet === wire ? replyAppend(prior, next, event) : undefined;
+            let append;
+            if (packet === wire)
+              append = change === "activity"
+                ? activityAppend(prior, next)
+                : replyAppend(prior, next, event);
             sub.page = next;
             wake(id, append, next.liveRevision, prior, packet === wire ? event : undefined);
           } catch {

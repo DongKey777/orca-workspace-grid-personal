@@ -48,13 +48,19 @@ function manualClock() {
   };
 }
 
-async function fixture(t, ids = [left], synchronous = false, appendRules) {
+async function fixture(t, ids = [left], synchronous = false, appendRules, restore = false) {
   const timers = manualClock();
   const retry = manualClock();
   const receivers = new Map();
   const posts = [];
   const live = createLive(
     {
+      ...(restore ? {
+        grantedCapabilities: ["secrets:own"],
+        storage: { get: async () => true },
+        host: { call: async () => ({ status: "os-keyring" }) },
+        secrets: { get: async () => "grid-local-v1:synthetic" },
+      } : {}),
       panels: { post: (name, data, route) => posts.push({ at: timers.now(), name, data, route }) },
     },
     undefined,
@@ -78,7 +84,7 @@ async function fixture(t, ids = [left], synchronous = false, appendRules) {
     },
   );
   t.after(() => live.dispose());
-  await live.configure({ action: "connect", code: "orca://pair?code=fake" }, "host");
+  if (!restore) await live.configure({ action: "connect", code: "orca://pair?code=fake" }, "host");
   live.show({ ids }, panel);
   const frame = (id) => live.watch(id, target(id), panel);
   const confirmed = (id) => live.confirmedFrame(id, target(id), panel);
@@ -119,6 +125,185 @@ async function fixture(t, ids = [left], synchronous = false, appendRules) {
   return {
     live, timers, retry, posts, receivers, frame, confirmed, append, update, snapshot, ready, end,
   };
+}
+
+async function opening(t, { restore = false, sync = false, both = false } = {}) {
+  const f = await fixture(t, [], sync, undefined, restore);
+  const ids = both ? [left, right] : [left];
+  const targets = new Map(ids.map((id) => [id, target(id)]));
+  const { live } = f;
+  live.reconcile("host", targets, () => true);
+  live.show({ ids, verify: true }, panel);
+  const ticket = live.beginRead(left, panel);
+  const first = live.watch(left, targets.get(left), panel, ticket);
+  const connected = () => live.configure({ action: "status" }, "host");
+  return { ...f, ticket, first, connected, targets };
+}
+
+test("restoring a connection subscribes only the chat already requested by its sole reader", async (t) => {
+  const f = await opening(t, { restore: true, both: true });
+  assert.equal(f.first, undefined);
+  assert.equal(f.receivers.size, 0);
+  await f.connected();
+  assert.deepEqual([...f.receivers.keys()], [left]);
+  f.timers.advance(12);
+  assert.deepEqual(f.posts.shift().data, { ids: [right] });
+  f.snapshot(left);
+  f.timers.advance(70);
+  const initial = f.ticket.snapshot();
+  assert.equal(initial, f.frame(left));
+  f.live.confirm(left, panel, initial, f.ticket);
+  f.ticket.finish();
+  f.timers.advance(300);
+  assert.deepEqual(f.posts, []);
+  assert.equal(f.confirmed(left), initial);
+});
+
+test("a completed history keeps the subscription request but cannot claim the later snapshot", async (t) => {
+  const f = await opening(t, { restore: true });
+  f.ticket.finish();
+  await f.connected();
+  f.timers.advance(20);
+  assert.deepEqual(f.posts, []);
+  f.snapshot(left);
+  assert.equal(f.ticket.snapshot(), undefined);
+  f.timers.advance(12);
+  assert.deepEqual(f.posts.shift().data, { ids: [left] });
+});
+
+test("a first stream failure cannot defer the recovery read", async (t) => {
+  const f = await opening(t, { restore: true });
+  await f.connected();
+  f.end(left);
+  f.timers.advance(12);
+  assert.deepEqual(f.posts.shift().data, { ids: [left] });
+  assert.equal(f.ticket.snapshot(), undefined);
+  f.retry.advance(750);
+  f.snapshot(left);
+  assert.equal(f.ticket.snapshot(), undefined);
+  f.timers.advance(134);
+  assert.deepEqual(f.posts.shift().data, { ids: [left] });
+});
+
+test("a restored socket which never sends its snapshot still wakes the reader", async (t) => {
+  const f = await opening(t, { restore: true });
+  await f.connected();
+  f.timers.advance(134);
+  assert.deepEqual(f.posts.map((p) => p.data), [{ ids: [left] }]);
+  assert.equal(f.ticket.snapshot(), undefined);
+});
+
+for (const [reason, retire] of [
+  ["a new request", (f) => f.live.beginRead(left, panel)],
+  ["expiry", (f) => f.retry.advance(30001)],
+  ["offline", (f) => f.live.offline()],
+  ["a newer owner", (f) =>
+    f.live.reconcile("host", new Map([[left, { ...target(left), generation: 2 }]]), () => true)],
+  ["an inventory row rebound in place", (f) => {
+    f.targets.get(left).sessionId = right;
+    f.live.reconcile("host", f.targets, () => true);
+  }],
+  ["closing and reopening the same pane", (f) => {
+    f.live.show({ ids: [] }, panel);
+    f.live.show({ ids: [left] }, panel);
+  }],
+  ["a stale inventory", (f) => f.live.reconcile("host", f.targets, () => false)],
+  ["a second panel", (f) => f.live.show({ ids: [left] }, "other")],
+  ["a hidden pane", (f) => f.live.show({ ids: [] }, panel)],
+]) {
+  test("a connection restored after " + reason + " cannot start the old subscription", async (t) => {
+    const f = await opening(t, { restore: true });
+    retire(f);
+    await f.connected();
+    assert.equal(f.receivers.size, 0);
+  });
+}
+
+for (const sync of [true, false]) {
+  test((sync ? "a synchronous" : "a late") + " initial snapshot can be covered by its exact read", async (t) => {
+    const f = await opening(t, { sync });
+    if (!sync) f.snapshot(left);
+    const initial = f.ticket.snapshot();
+    assert.equal(initial, f.frame(left));
+    f.timers.advance(80);
+    assert.deepEqual(f.posts, []);
+    f.live.confirm(left, panel, initial, f.ticket, {
+      room: 850000,
+      current: () => true,
+      entries: [{ itemId: "reply", kind: "message", role: "assistant", text: "첫" }],
+    });
+    f.ticket.finish();
+    assert.equal(f.ticket.snapshot(), undefined);
+    f.append(left, " 갱신");
+    f.timers.advance(12);
+    assert.equal(f.posts.shift().data.appends[0].text, " 갱신");
+  });
+}
+
+test("an unrelated post cannot flush the pending snapshot and a failed read releases it", async (t) => {
+  const f = await opening(t, { both: true });
+  f.snapshot(left);
+  f.frame(right);
+  f.snapshot(right);
+  f.timers.advance(12);
+  assert.deepEqual(f.posts.shift().data, { ids: [right] });
+  f.ticket.finish();
+  f.ticket.finish();
+  f.timers.advance(56);
+  assert.deepEqual(f.posts.shift().data, { ids: [left] });
+  assert.equal(f.ticket.snapshot(), undefined);
+  f.timers.advance(200);
+  assert.deepEqual(f.posts, []);
+});
+
+test("a pending read cannot indefinitely hold a first snapshot", async (t) => {
+  const f = await opening(t);
+  f.snapshot(left);
+  f.timers.advance(133);
+  assert.deepEqual(f.posts, []);
+  f.timers.advance(1);
+  assert.deepEqual(f.posts.shift().data, { ids: [left] });
+  assert.equal(f.ticket.snapshot(), undefined);
+});
+
+test("a neighbor's earlier post leaves the conflict retry time to claim its snapshot", async (t) => {
+  const f = await opening(t, { both: true });
+  f.snapshot(left);
+  f.frame(right);
+  f.snapshot(right);
+  f.timers.advance(10);
+  f.ticket.finish();
+  f.timers.advance(2);
+  assert.deepEqual(f.posts.shift().data, { ids: [right] });
+  f.timers.advance(4);
+  const retry = f.live.beginRead(left, panel);
+  const next = f.live.watch(left, f.targets.get(left), panel, retry);
+  f.timers.advance(60);
+  f.live.confirm(left, panel, next, retry);
+  retry.finish();
+  f.timers.advance(300);
+  assert.deepEqual(f.posts, []);
+  assert.equal(f.confirmed(left), next);
+});
+
+for (const [reason, revoke] of [
+  ["a replacement frame", (f) => f.snapshot(left, "reset", "교체")],
+  ["a new revision", (f) => f.update(left, { fence: 2 })],
+  ["loss of the stream", (f) => f.end(left)],
+  ["a new read", (f) => f.live.beginRead(left, panel)],
+  ["an offline host", (f) => f.live.offline()],
+  ["a second panel", (f) => f.live.show({ ids: [left] }, "other")],
+  ["a stale inventory", (f) => f.live.reconcile("host", f.targets, () => false)],
+]) {
+  test("the first snapshot cannot mask " + reason, async (t) => {
+    const f = await opening(t);
+    f.snapshot(left);
+    f.timers.advance(18);
+    revoke(f);
+    assert.equal(f.ticket.snapshot(), undefined);
+    f.timers.advance(134);
+    assert.deepEqual(f.posts.map((p) => p.data), [{ ids: [left] }]);
+  });
 }
 
 test("command output deltas require both host capabilities", () => {

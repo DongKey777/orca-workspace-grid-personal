@@ -1,6 +1,6 @@
 // Generated from editor/main.ts by tools/vendor/editor.mjs.
-// Sources SHA-256 c455934ee55e4fba9fd491bf5497bd439977a3a1be1d49f0c8ac1206ffa8a9f2
-// Payload SHA-256 cefe3888a9bb5b9bb07087ec9153e902def16575ae85bf9c02f78b6b46018b27
+// Sources SHA-256 2febe1b704bf7f8b761b91d96bf70f35fbc9afd5ef50a1eada124b80a066d329
+// Payload SHA-256 1a6f6459e6154356b392b1fbc4615cdb66821d22712ad69ed1c08a0c747afec9
 // editor/agent-counts.ts
 var agentStates = {
   working: "작업 중",
@@ -4068,7 +4068,7 @@ function createWriter(store2, budget = frameBudget) {
   const { known: known2, hold, unseen } = link;
   const newest = /* @__PURE__ */ new Map();
   const running = /* @__PURE__ */ new Map();
-  const waiting3 = /* @__PURE__ */ new Map();
+  const waiting4 = /* @__PURE__ */ new Map();
   function changes2(key2) {
     const { layout: layout2, tabs } = newest.get(key2);
     const list = [];
@@ -4184,7 +4184,7 @@ function createWriter(store2, budget = frameBudget) {
   }
   function write2(key2, board2) {
     newest.set(key2, { layout: snapshot(board2), tabs: tabsValue(board2.groups) });
-    const queued = waiting3.get(key2);
+    const queued = waiting4.get(key2);
     if (queued) return queued.done;
     const before = running.get(key2);
     if (!before && !hold(changes2(key2).length)) return start2(key2);
@@ -4192,16 +4192,16 @@ function createWriter(store2, budget = frameBudget) {
     };
     const done = new Promise((resolve) => {
       send = () => {
-        waiting3.delete(key2);
+        waiting4.delete(key2);
         resolve(start2(key2));
       };
     });
     const next = { done, send };
-    waiting3.set(key2, next);
+    waiting4.set(key2, next);
     void (async () => {
       await before?.catch(() => {
       });
-      while (waiting3.get(key2) === next) {
+      while (waiting4.get(key2) === next) {
         const wait = hold(changes2(key2).length);
         if (wait) await later(wait);
         else send();
@@ -4210,7 +4210,7 @@ function createWriter(store2, budget = frameBudget) {
     return done;
   }
   function flush() {
-    for (const [key2, { send }] of waiting3) {
+    for (const [key2, { send }] of waiting4) {
       link.spend(changes2(key2).length);
       send();
     }
@@ -6957,6 +6957,17 @@ function appendTranscript(container, before, after) {
   if (item.activeReply) item.activeReply.entry.text = after.text;
   item.source[0] = after;
   item.signature = void 0;
+  return true;
+}
+function updateActivity(container, patch) {
+  const current = mounted.get(container);
+  const row = current?.rows.at(-1);
+  if (!current || current.id !== patch.id || current.scope !== patch.scope || current.ownerToken !== patch.ownerToken || !row?.signature?.startsWith("progress:") || row.node !== container.lastElementChild || !row.node.matches('.working[role="status"]')) return false;
+  const label2 = row.node.querySelector(":scope > .clip");
+  const text2 = patch.text.trim();
+  if (!label2 || !text2) return false;
+  if (label2.textContent !== text2) label2.textContent = text2;
+  row.signature = "progress:" + text2;
   return true;
 }
 function turnDuration(seconds) {
@@ -13839,6 +13850,53 @@ var optionsCss = `
 .option-reveal svg{height:13px;width:13px;color:var(--muted)}
 `;
 
+// editor/initial-options.ts
+var waiting3;
+function initialOptions(id, ownerToken, scope, current) {
+  return new Promise((finish) => {
+    waiting3 ??= { entries: [], timer: window.setTimeout(flushInitialOptions, 105) };
+    waiting3.entries.push({ id, ownerToken, scope, current, finish });
+  });
+}
+function prioritizeOptions(id) {
+  if (!waiting3) return;
+  const index = waiting3.entries.findIndex((entry) => entry.id === id && entry.current());
+  if (index < 0) return;
+  const [selected] = waiting3.entries.splice(index, 1);
+  selected.finish();
+  if (!waiting3.entries.length) {
+    window.clearTimeout(waiting3.timer);
+    waiting3 = void 0;
+  }
+}
+async function flushInitialOptions() {
+  if (waiting3?.timer === void 0) return;
+  const group2 = waiting3;
+  window.clearTimeout(group2.timer);
+  group2.timer = void 0;
+  const ready = () => group2.entries.filter((entry) => entry.current());
+  const results = await readWithRetry(async () => {
+    let admitted = false;
+    await requestSlot(() => {
+      admitted = ready().length >= 2;
+      return admitted;
+    });
+    if (waiting3 === group2) waiting3 = void 0;
+    if (!admitted) return;
+    const items2 = ready().map(({ id, ownerToken, scope }) => ({ id, ownerToken, scope }));
+    if (items2.length < 2) return;
+    return orca.plugin.request("grid.initialOptions", { items: items2 });
+  }).catch(() => void 0);
+  const items = Array.isArray(results?.items) ? results.items : [];
+  const refused2 = Array.isArray(results?.refused) ? results.refused : [];
+  for (const { id, ownerToken, scope, finish } of group2.entries) {
+    if (refused2.includes(id)) finish(null);
+    else finish(items.find(
+      (item) => item?.id === id && item.ownerToken === ownerToken && item.scope === scope
+    )?.settings);
+  }
+}
+
 // editor/suggestion.ts
 var idle = "무엇이든 물어보세요.";
 function acceptsSuggestionKey(e) {
@@ -18108,6 +18166,7 @@ function focus(index) {
   const changed = active2 !== index;
   active2 = index;
   if (changed) {
+    prioritizeOptions(cells2[index].id);
     rememberFocus();
     updateRail();
   }
@@ -19014,7 +19073,7 @@ var Cell = class {
     this.update();
   }
   async loadModels(life) {
-    const { id, scope } = this;
+    const { id, scope, ownerToken } = this;
     if (!id || this.changingOption) throw { code: "conflict" };
     const revision2 = ++this.optionRevision;
     const signal = AbortSignal.any([life, AbortSignal.timeout(6500)]);
@@ -19030,7 +19089,7 @@ var Cell = class {
       check4();
       const result = await orca.plugin.request(
         "grid.options",
-        { id, action: "catalog" },
+        { id, action: "catalog", ownerToken, scope },
         { signal }
       );
       check4();
@@ -19043,7 +19102,7 @@ var Cell = class {
     throw { code: "unavailable" };
   }
   async changeOptions(values, version) {
-    const id = this.id;
+    const { id, ownerToken, scope } = this;
     if (!id || this.disposed || doc.readOnly || !online || !valid3 || this.stale || !lookup.has(id) || this.changingOption || this.settings?.version !== version || sending.has(id))
       throw { code: "conflict" };
     this.changingOption = true;
@@ -19055,13 +19114,15 @@ var Cell = class {
         const value = values[key2];
         if (value === void 0) continue;
         const settings4 = this.settings;
-        if (!settings4 || settings4.agent !== lookup.get(id)?.agent || this.stale || this.id !== id)
+        if (!settings4 || settings4.agent !== lookup.get(id)?.agent || this.stale || this.id !== id || this.scope !== scope || this.ownerToken !== ownerToken || lookup.get(id)?.ownerToken !== ownerToken)
           throw { code: "conflict" };
         const selected = key2 === "model" || key2 === "effort" ? settings4[key2] : settings4.speed?.key === key2 ? settings4.speed.value : void 0;
         if (selected === value) continue;
         const result = await orca.plugin.request("grid.options", {
           id,
           action: "set",
+          ownerToken,
+          scope,
           key: key2,
           value,
           version: settings4.version
@@ -19295,6 +19356,8 @@ var Cell = class {
   stamp = "";
   lastRead = 0;
   readPending;
+  openingToken;
+  pendingOpening;
   again = false;
   loaded = false;
   following = true;
@@ -19687,6 +19750,15 @@ var Cell = class {
   acceptsReply(patch) {
     return !this.disposed && !this.node.hidden && !document.hidden && !this.stale && online && this.id === patch.id && lookup.has(patch.id) && this.live && !!this.liveRevision && !!this.scope && (patch.role === "assistant" || patch.role === "reasoning" || patch.role === "tool-output") && typeof patch.itemId === "string" && !!patch.itemId && typeof patch.text === "string" && typeof patch.from === "string" && !!patch.from && typeof patch.to === "string" && !!patch.to && patch.from !== patch.to;
   }
+  holdOpening(token) {
+    if (!token || typeof token !== "string" || token.length > 64) return false;
+    if (this.live && !this.stale && this.openingToken === token) return true;
+    if (!this.readPending) return false;
+    if (this.readPending === "queued") return true;
+    if (this.pendingOpening && this.pendingOpening !== token) this.again = true;
+    this.pendingOpening = token;
+    return true;
+  }
   holdReply(patch) {
     const pending = this.readPending;
     if (!pending) return false;
@@ -19697,7 +19769,10 @@ var Cell = class {
     else pending.push(patch);
     return true;
   }
-  finishRead(scope, received2) {
+  finishRead(scope, received2, openingToken) {
+    if (received2) this.openingToken = openingToken;
+    if (this.pendingOpening && (!received2 || openingToken !== this.pendingOpening)) this.again = true;
+    this.pendingOpening = void 0;
     const pending = this.readPending;
     this.readPending = void 0;
     if (!pending || pending === "queued" || !pending.length || this.disposed || this.again) return;
@@ -19752,9 +19827,18 @@ var Cell = class {
     else this.finder.update();
     return true;
   }
+  matchesTurn(patch) {
+    return !this.disposed && !this.node.hidden && !this.body.hidden && this.loaded && online && !this.readPending && !this.recheck && !this.stale && this.live && !this.question && !this.expandedHistory && !this.requestEarlier && !this.olderRequest && !this.queueView?.cards.length && !!this.id && this.id === patch.id && !!this.scope && this.scope === patch.scope && !!this.ownerToken && this.ownerToken === patch.ownerToken && lookup.get(this.id)?.ownerToken === patch.ownerToken && !!this.liveRevision && this.liveRevision === patch.from && !!this.renderState.activeTurn && this.renderState.activeTurn === patch.activeTurn;
+  }
+  applyActivity(patch) {
+    if (!this.matchesTurn(patch) || this.renderState.state !== "working" || this.queueView?.pause || this.promptSuggestion || typeof patch.to !== "string" || !patch.to || patch.to === patch.from || typeof patch.text !== "string" || patch.text.length > 256 || patch.text.includes("\0") || !updateActivity(this.stream, patch)) return false;
+    this.renderState.activity = patch.text;
+    this.liveRevision = patch.to;
+    this.version = void 0;
+    return true;
+  }
   stageRun(run) {
-    if (this.disposed || this.node.hidden || this.body.hidden || !this.loaded || !online || this.readPending || this.recheck || this.stale || !this.live || this.question || this.expandedHistory || this.requestEarlier || this.queueView?.cards.length || this.id !== run.id || !this.id || this.scope !== run.scope || this.ownerToken !== run.ownerToken || lookup.get(this.id)?.ownerToken !== run.ownerToken || this.liveRevision !== run.from || this.renderState.activeTurn !== run.activeTurn || !this.canTrimHistory())
-      return false;
+    if (!this.matchesTurn(run) || !this.canTrimHistory()) return false;
     const next = applyShellRun(this.entries, run);
     if (!next) return false;
     if (this.away()) {
@@ -19774,22 +19858,32 @@ var Cell = class {
     this.version = void 0;
     return true;
   }
-  async refreshOptions(id) {
+  async refreshOptions(id, first = false) {
     if (this.node.hidden || this.changingOption || this.options.picking() || this.slash.busy())
       return;
     const every = this.settings && !frameBudget.canPoll() ? 3e4 : 8e3;
     if (Date.now() - this.optionsRead <= every) return;
     this.optionsRead = Date.now();
     const generation = ++this.optionRevision;
-    const current = () => !this.disposed && generation === this.optionRevision;
-    const visible = () => current() && !this.node.hidden;
+    const { ownerToken, scope } = this;
+    const current = () => !this.disposed && generation === this.optionRevision && this.id === id && this.scope === scope && this.ownerToken === ownerToken && lookup.get(id)?.ownerToken === ownerToken;
+    const visible = () => current() && !this.node.hidden && !muted && !suspended();
     try {
-      const settings4 = await readWithRetry(async () => {
+      const grouped = first && ownerToken && scope && active2 !== this.index && cells2.filter((c) => c.id && !c.node.hidden).length >= 6 ? await initialOptions(id, ownerToken, scope, visible) : void 0;
+      if (!visible()) throw { code: "cancelled" };
+      if (grouped === null) return;
+      const settings4 = grouped ?? await readWithRetry(async () => {
         await requestSlot(visible);
         if (!visible()) throw { code: "cancelled" };
-        return orca.plugin.request("grid.options", { id, action: "get" });
+        return orca.plugin.request("grid.options", {
+          id,
+          action: "get",
+          ownerToken,
+          scope
+        });
       });
-      if (!current() || this.settings?.version === settings4?.version) return;
+      if (!visible()) throw { code: "cancelled" };
+      if (this.settings?.version === settings4?.version) return;
       this.settings = settings4;
     } catch (error) {
       if (!current()) return;
@@ -19805,7 +19899,7 @@ var Cell = class {
   async refresh(force = false) {
     const id = this.id;
     const s = id && lookup.get(id);
-    if (!id || !s || this.disposed || !online || this.node.hidden) return;
+    if (!id || !s || this.disposed || !online || this.node.hidden || muted || suspended()) return;
     if (this.loaded && !this.recheck) void this.refreshOptions(id);
     if (this.readPending) {
       this.again = this.again || force;
@@ -19820,15 +19914,13 @@ var Cell = class {
     const scope = this.scope;
     const wasReady = this.loaded && !this.stale;
     let received2;
+    let openingToken;
     let redraw = true;
     const revision2 = this.queueRevision;
     try {
       const data = await readWithRetry(async () => {
-        const current = () => !this.disposed && !this.node.hidden && lookup.has(id) && revision2 === this.queueRevision;
-        if (this.live && wakingLease) {
-          while (wakingLease && current()) await wakingLease.ready;
-          if (muted || suspended()) throw { code: "cancelled" };
-        }
+        const current = () => !this.disposed && !this.node.hidden && !muted && !suspended() && lookup.has(id) && revision2 === this.queueRevision;
+        while (this.live && wakingLease && current()) await wakingLease.ready;
         await requestSlot(current);
         if (!current()) throw { code: "cancelled" };
         this.again = false;
@@ -19845,7 +19937,7 @@ var Cell = class {
           { timeoutMs: 3e4 }
         );
       });
-      if (this.disposed || data.id !== this.id || !lookup.has(id)) return;
+      if (this.disposed || data.id !== this.id || !lookup.has(id) || muted || suspended()) return;
       if (revision2 !== this.queueRevision) {
         this.again = true;
         return;
@@ -19867,6 +19959,7 @@ var Cell = class {
       }
       this.lastRead = Date.now();
       this.stamp = stamp;
+      openingToken = data.openingToken;
       redraw = !data.unchanged || !!this.stale;
       this.stale = "";
       if (data.unchanged) {
@@ -19989,10 +20082,14 @@ var Cell = class {
         } else this.stream.scrollTop = first ? this.draft.scroll?.top ?? 0 : scroll;
         this.bottom.hidden = this.unreadFrom === void 0 && this.stream.scrollHeight - this.stream.scrollTop - this.stream.clientHeight < 48;
       }
-      if (first || checking) void this.refreshOptions(id);
+      if (first || checking) {
+        void this.refreshOptions(id, first && !checking);
+        if (cells2.every((c) => !c.id || c.node.hidden || c.loaded))
+          void flushInitialOptions();
+      }
       received2 = data.liveRevision;
     } catch (e) {
-      if (this.disposed) return;
+      if (this.disposed || muted || suspended()) return;
       if (revision2 !== this.queueRevision) {
         this.again = true;
         return;
@@ -20010,7 +20107,7 @@ var Cell = class {
       this.version = void 0;
       announce();
     } finally {
-      this.finishRead(scope, received2);
+      this.finishRead(scope, received2, openingToken);
       if (!this.disposed) {
         if (!this.stale && this.draft.turn) void followTurn(id, this.draft);
         if (scope !== this.scope || wasReady !== (this.loaded && !this.stale)) quiet.update();
@@ -20032,7 +20129,7 @@ var Cell = class {
         }
         if (this.again) {
           this.again = false;
-          if (!document.hidden) void this.refresh(true);
+          void this.refresh(true);
         }
       }
     }
@@ -20473,7 +20570,13 @@ function reportVisible() {
   visibleAt = now;
   const send = async () => {
     try {
-      await orca.plugin.request("grid.visible", { ids, shellRuns: true, verify: true });
+      await orca.plugin.request("grid.visible", {
+        ids,
+        shellRuns: true,
+        activities: true,
+        openings: true,
+        verify: true
+      });
     } catch (error) {
       if (retryAfter(error) !== void 0) throw error;
       if (visibleKey === key2 && visibleAt === now) {
@@ -20487,7 +20590,7 @@ function reportVisible() {
   if (ids.length) visibleReport.send(send);
   else visibleReport.now(send);
 }
-orca.plugin.on("grid.changed", ({ ids, appends, runs: runs2, checks }) => {
+orca.plugin.on("grid.changed", ({ ids, appends, runs: runs2, checks, openings }) => {
   if (muted || suspended() || !Array.isArray(ids)) return;
   const patches = [];
   const follow = [];
@@ -20495,9 +20598,19 @@ orca.plugin.on("grid.changed", ({ ids, appends, runs: runs2, checks }) => {
     if (!cell.id || cell.node.hidden || !ids.includes(cell.id)) continue;
     const matching = Array.isArray(appends) ? appends.filter((item) => item?.id === cell.id) : [];
     const commands = Array.isArray(runs2) ? runs2.filter((item) => item?.id === cell.id) : [];
-    if (!matching.length && !commands.length && Array.isArray(checks)) {
-      const check4 = checks.find((item) => item?.id === cell.id);
-      if (check4?.revision && check4.revision === cell.liveRevision && cell.live && !cell.stale) continue;
+    const check4 = Array.isArray(checks) && checks.find((item) => item?.id === cell.id);
+    if (Array.isArray(openings)) {
+      const notices = openings.filter((item) => item?.id === cell.id);
+      if (notices.length) {
+        if (notices.length === 1 && !matching.length && !commands.length && !check4 && cell.holdOpening(notices[0].token)) continue;
+        void cell.refresh(true);
+        continue;
+      }
+    }
+    if (check4) {
+      if (!matching.length && !commands.length && check4.revision && check4.revision === cell.liveRevision && cell.live && !cell.stale) continue;
+      void cell.refresh(true);
+      continue;
     }
     if (commands.length) {
       if (commands.length === 1 && !matching.length && cell.stageRun(commands[0])) follow.push(cell);
@@ -20505,15 +20618,21 @@ orca.plugin.on("grid.changed", ({ ids, appends, runs: runs2, checks }) => {
       continue;
     }
     const patch = matching.length === 1 ? matching[0] : void 0;
-    if (patch && cell.holdReply(patch)) continue;
+    if (patch && patch.role !== "activity" && cell.holdReply(patch)) continue;
     if (patch)
-      patches.push({ cell, patch, top: cell.following ? void 0 : cell.stream.scrollTop });
+      patches.push({
+        cell,
+        patch,
+        top: cell.following || patch.role === "activity" ? void 0 : cell.stream.scrollTop
+      });
     else void cell.refresh(true);
   }
   for (const cell of follow) cell.renderHistory(true);
   const scroll = [];
   for (const { cell, patch, top } of patches) {
-    if (!cell.appendReply(patch)) void cell.refresh(true);
+    if (patch.role === "activity") {
+      if (!cell.applyActivity(patch)) void cell.refresh(true);
+    } else if (!cell.appendReply(patch)) void cell.refresh(true);
     else if (patch.text) {
       if (top === void 0) follow.push(cell);
       else scroll.push({ cell, top });

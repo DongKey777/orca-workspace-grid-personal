@@ -10,6 +10,7 @@ import {
 } from "./history-detail.mjs";
 import { questionReceipt } from "./questions.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { cardsFor, queueParams, fingerprint } from "./queue-model.mjs";
 import { toolImages } from "./images.mjs";
 import { stripSentImagePromptMarkers } from "./image-markers.mjs";
@@ -292,19 +293,38 @@ export async function stopTurn(call, target, key, signal) {
   if (!result?.ok || !result.value?.cancelled || result.value.turnId !== fields.turnId) refuse();
   return { stopped: true };
 }
+// The first live snapshot can arrive during the native history read. Only
+// promote that exact view. A cursor alone cannot identify uncheckpointed text.
+function sameInitialHistory(page, live) {
+  const cursor = page.liveCursor ?? page.window?.nextCursor;
+  if (
+    page.sessionId !== live.sessionId || page.epoch !== live.epoch ||
+    !page.epoch || page.fence !== live.fence || page.fence <= 0 ||
+    !cursor || cursor.epoch !== page.epoch || !Number.isSafeInteger(cursor.sequence) ||
+    cursor.sequence < 0 || !isDeepStrictEqual(cursor, live.liveCursor ?? live.window?.nextCursor)
+  ) return false;
+  for (const field of [
+    "working", "latestTurn", "queuedMessages", "queuePause", "actionablePromptIds",
+    "asyncQuestionsSkippedThrough", "submissions", "hasOlder", "hasNewer", "items",
+  ]) if (!isDeepStrictEqual(page[field], live[field])) return false;
+  return true;
+}
+
 // A stop can advance the host fence after the last streamed batch. Refresh the
 // write context separately, leaving the uncheckpointed transcript intact.
 export function liveContext(call) {
   const cache = new Map();
-  function query({ runtimeId, sessionId }, key, at) {
+  function query({ runtimeId, sessionId }, key, at, initial) {
     const observed = cache.get(sessionId)?.observed;
     if (!cache.has(sessionId) && cache.size >= 24) cache.delete(cache.keys().next().value);
     const entry = { key, at, observed };
     cache.set(sessionId, entry);
-    entry.pending = tail(call, { runtimeId, sessionId }, 1)
+    const read = initial ? Promise.resolve(initial) : tail(call, { runtimeId, sessionId }, 1);
+    entry.pending = read
       .then((page) => {
         const { epoch, fence, working, queuePause, latestTurn } = page;
         entry.observed = { epoch, fence };
+        entry.completedAt = Date.now();
         return { epoch, fence, working, paused: !!queuePause, turn: latestTurn?.turn?.turnId };
       })
       .catch(() => null);
@@ -336,7 +356,7 @@ export function liveContext(call) {
     };
     return { fenceCurrent, superseded, renewFence };
   }
-  return async (target, live, generation) => {
+  return async (target, live, generation, initial) => {
     const key = hash([
       generation,
       target.runtimeId,
@@ -350,8 +370,16 @@ export function liveContext(call) {
     const ttl = live.queuePause ? 320 : 2500;
     const old = cache.get(target.sessionId);
     const now = Date.now();
+    if (initial) {
+      if (old && (
+        old.key !== key || old.observed?.epoch !== live.epoch || old.observed?.fence !== live.fence ||
+        !(old.completedAt >= old.at && old.completedAt < initial.at)
+      )) return null;
+      if (now < initial.at || now - initial.at > ttl || !sameInitialHistory(initial.page, live))
+        return null;
+    }
     const checked = !old || key !== old.key || now < old.at || now - old.at > ttl
-      ? query(target, key, now)
+      ? query(target, key, initial?.at ?? now, initial?.page)
       : old;
     const current = await checked.pending;
     if (!current || current.epoch !== live.epoch || !Number.isSafeInteger(current.fence))
@@ -398,8 +426,9 @@ export async function nativeHistory(
   livePage,
   previews,
   questions,
+  storedPage,
 ) {
-  const page = livePage ?? (await tail(call, target, questions ? 200 : limit));
+  const page = livePage ?? storedPage ?? (await tail(call, target, questions ? 200 : limit));
   const imageRef = images.bind(target, id, page.epoch);
   const attachments = previews?.bind(target, id, page.epoch);
   const prompts = new Set(page.actionablePromptIds);
@@ -468,6 +497,9 @@ export async function nativeHistory(
     .filter(Boolean);
   const turn = page.latestTurn?.turn;
   const working = page.working === true;
+  const activity = page.activity;
+  const currentActivity = activity?.text &&
+    (!activity.turnId || !turn?.turnId || activity.turnId === turn.turnId);
   const failed = turn?.outcome === "failure" && turn.state !== "running";
   const question = await questions?.view(target, page);
   const promptSuggestion = !question && readSuggestion(livePage);
@@ -503,8 +535,8 @@ export async function nativeHistory(
     ...(working && turn?.state === "running" && Number.isFinite(turn.startedAt)
       ? { startedAt: turn.startedAt }
       : {}),
-    ...(working && page.activity?.text
-      ? { activity: String(page.activity.text).slice(0, 256) }
+    ...(working && currentActivity
+      ? { activity: String(activity.text).slice(0, 256) }
       : working && command
         ? { activity: "Running a command" }
         : {}),

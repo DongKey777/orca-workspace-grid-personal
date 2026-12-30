@@ -1,4 +1,4 @@
-import { withCurrentTarget } from "./session-scope.mjs";
+import { chatScope, withCurrentTarget } from "./session-scope.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { fingerprint } from "./queue-model.mjs";
 
@@ -19,6 +19,9 @@ function check(signal) {
 function ownerKey(id, { runtimeId, sessionId, agent, worktreeId, ownerToken }) {
   return hash([runtimeId, id, sessionId, agent, worktreeId, ownerToken]);
 }
+
+const optionKey = (owner, scope) => scope ? owner + "/" + scope : owner;
+const permanent = (error) => ["not_permitted", "too_large", "invalid_params"].includes(error?.code);
 
 function choices(rows, key) {
   const unique = new Map();
@@ -126,7 +129,12 @@ export function createOptions(call, targetFor) {
   const catalogs = new Map();
   const writes = new Set();
 
-  async function read({ id, target, owner, action }, signal) {
+  function remember(key, entry) {
+    if (!cache.has(key) && cache.size >= 24) cache.delete(cache.keys().next().value);
+    cache.set(key, { ...entry, expires: Date.now() + 3000 });
+  }
+
+  async function read({ id, target, owner, action, scope }, signal) {
     const { runtimeId, sessionId, agent } = target;
     const [raw, history] = await Promise.all([
       call(runtimeId, "agentSession.options", { sessionId }, signal),
@@ -137,6 +145,7 @@ export function createOptions(call, targetFor) {
       !history?.ok ||
       page?.sessionId !== sessionId ||
       !page.epoch ||
+      (scope !== undefined && chatScope(target, page.epoch) !== scope) ||
       !Number.isSafeInteger(page.fence) ||
       page.fence <= 0
     )
@@ -166,15 +175,19 @@ export function createOptions(call, targetFor) {
     return { view: { ...view, version }, fence: page.fence, epoch: page.epoch };
   }
 
-  return async function options(input, signal) {
-    const { id, action, key, value, version } = input ?? {};
+  async function request(input, signal, grouped = false) {
+    const { id, action, key, value, version, ownerToken, scope } = input ?? {};
     const set = action === "set";
-    const allowed = set ? ["id", "action", "key", "value", "version"] : ["id", "action"];
+    const allowed = set
+      ? ["id", "action", "ownerToken", "scope", "key", "value", "version"]
+      : ["id", "action", "ownerToken", "scope"];
     if (
       (!set && action !== "get" && action !== "catalog") ||
       typeof id !== "string" ||
       !SESSION.test(id) ||
       id.startsWith("term_") ||
+      (ownerToken !== undefined && !valid(ownerToken, 128)) ||
+      (scope !== undefined && (typeof scope !== "string" || !/^[a-f0-9]{64}$/.test(scope))) ||
       Object.keys(input).some((k) => !allowed.includes(k)) ||
       (set &&
         (!["model", "effort", "serviceTier", "fastMode"].includes(key) ||
@@ -197,37 +210,46 @@ export function createOptions(call, targetFor) {
     )
       refuse("not_permitted");
     const { runtimeId, sessionId } = target;
+    if (ownerToken !== undefined && target.ownerToken !== ownerToken) refuse("conflict");
     const owner = ownerKey(id, target);
-    const context = { id, target, owner, action };
+    const context = { id, target, owner, action, scope };
     if (writes.has(owner)) refuse("conflict");
     if (!set) {
-      const old = action === "get" && cache.get(owner);
-      if (old && Date.now() < old.expires) return old.view;
+      const slot = optionKey(owner, scope);
+      const old = action === "get" && cache.get(slot);
+      if (old && Date.now() < old.expires) {
+        if (old.refused) {
+          cache.delete(slot);
+          refuse(old.refused);
+        }
+        return old.view;
+      }
       const active = action === "catalog" ? catalogs : reads;
-      if (!active.has(owner)) {
+      if (!active.has(slot)) {
         // A single reader closing must not cancel another pane's pending read.
         const pending = read(context)
           .then(({ view }) => {
-            if (active.get(owner) !== pending) refuse("conflict");
-            if (action === "get") {
-              if (cache.size >= 24) cache.delete(cache.keys().next().value);
-              cache.set(owner, { view, expires: Date.now() + 3000 });
-            }
+            if (active.get(slot)?.pending !== pending) refuse("conflict");
+            if (action === "get") remember(slot, { owner, view });
             return view;
           })
+          .catch((error) => {
+            if (grouped && permanent(error) && active.get(slot)?.pending === pending)
+              remember(slot, { owner, refused: error.code });
+            throw error;
+          })
           .finally(() => {
-            if (active.get(owner) === pending) active.delete(owner);
+            if (active.get(slot)?.pending === pending) active.delete(slot);
           });
-        active.set(owner, pending);
+        active.set(slot, { owner, pending });
       }
-      const view = await active.get(owner);
+      const view = await active.get(slot).pending;
       check(signal);
       return view;
     }
     writes.add(owner);
-    reads.delete(owner);
-    catalogs.delete(owner);
-    cache.delete(owner);
+    for (const table of [reads, catalogs, cache])
+      for (const [slot, entry] of table) if (entry.owner === owner) table.delete(slot);
     try {
       const before = await read(context, signal);
       check(signal);
@@ -268,5 +290,59 @@ export function createOptions(call, targetFor) {
     } finally {
       writes.delete(owner);
     }
-  };
+  }
+
+  async function initial(items, signal, current) {
+    const eligible = items.filter(current);
+    const ready = await readGroup(eligible, signal, request);
+    check(signal);
+    const refused = eligible
+      .filter((item) => current(item) && ready.get(item.id) === null)
+      .map((item) => item.id);
+    const result = { items: [], ...(refused.length ? { refused } : {}) };
+    let bytes = Buffer.byteLength(JSON.stringify(result));
+    for (const item of eligible) {
+      const { id, ownerToken, scope } = item;
+      const settings = ready.get(id);
+      const target = current(item);
+      if (!target || !settings) continue;
+      const entry = cache.get(optionKey(ownerKey(id, target), scope));
+      if (entry?.view !== settings || Date.now() >= entry.expires) continue;
+      const row = { id, ownerToken, scope, settings };
+      const cost = Buffer.byteLength(JSON.stringify(row)) + (result.items.length ? 1 : 0);
+      if (bytes + cost > 800000) continue;
+      bytes += cost;
+      result.items.push(row);
+    }
+    result.items = result.items.filter(current);
+    return result;
+  }
+
+  return { request, initial };
+}
+
+async function readGroup(items, signal, request) {
+  check(signal);
+  let ready = new Map();
+  let timer, finish;
+  const deadline = new Promise((resolve) => { finish = resolve; });
+  signal?.addEventListener("abort", finish, { once: true });
+  try {
+    const reads = items.map(async ({ id, ownerToken, scope }) => {
+      try {
+        const settings = await request({ id, ownerToken, scope, action: "get" }, signal, true);
+        ready?.set(id, settings);
+      } catch (error) {
+        if (permanent(error) || error?.code === "conflict")
+          ready?.set(id, null);
+      }
+      if (ready) timer ??= setTimeout(finish, 24);
+    });
+    await Promise.race([Promise.all(reads), deadline]);
+    return ready;
+  } finally {
+    ready = undefined;
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", finish);
+  }
 }

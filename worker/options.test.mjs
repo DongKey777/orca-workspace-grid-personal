@@ -37,7 +37,7 @@ function fixture(readCatalog = (response) => response) {
   const calls = [],
     writes = [];
   const catalog = { origin: "unknown" };
-  const opts = createOptions(
+  const { request: opts } = createOptions(
     async (rid, method, params) => {
       assert.equal(rid, target.runtimeId);
       calls.push(method);

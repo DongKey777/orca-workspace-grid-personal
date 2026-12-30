@@ -87,6 +87,16 @@ export type ReplyAppend = {
   | { role: "assistant" | "reasoning" }
   | { role: "tool-output"; fromRevision: number; revision: number }
 );
+export type ActivityUpdate = {
+  id: string;
+  role: "activity";
+  from: string;
+  to: string;
+  text: string;
+  scope: string;
+  ownerToken: string;
+  activeTurn: string;
+};
 export type OlderPage = { id: string; scope: string; older?: string; entries: Entry[] };
 export type History =
   | {
@@ -116,9 +126,10 @@ declare module "orca" {
   interface PluginPanelEvents {
     "grid.changed": {
       ids: string[];
-      appends?: ReplyAppend[];
+      appends?: (ReplyAppend | ActivityUpdate)[];
       runs?: ShellRun[];
       checks?: { id: string; revision: string }[];
+      openings?: { id: string; token: string }[];
     };
   }
   interface PluginRequests {
@@ -133,8 +144,15 @@ declare module "orca" {
         | { id: string; action: "models"; agent: string; selectedModel?: string; relist?: true };
       output: PickerAgents | PickerModels;
     };
+    "grid.initialOptions": {
+      input: { items: { id: string; ownerToken: string; scope: string }[] };
+      output: {
+        items: { id: string; ownerToken: string; scope: string; settings: SessionOptions }[];
+        refused?: string[];
+      };
+    };
     "grid.options": {
-      input:
+      input: { ownerToken?: string; scope?: string } & (
         | { id: string; action: "get" | "catalog" }
         | {
             id: string;
@@ -142,7 +160,8 @@ declare module "orca" {
             key: "model" | "effort" | "serviceTier" | "fastMode";
             value: string;
             version: string;
-          };
+          }
+      );
       output: SessionOptions;
     };
     "grid.answer": {
@@ -223,7 +242,10 @@ declare module "orca" {
         pendingUntil?: number;
       };
     };
-    "grid.visible": { input: { ids: string[]; shellRuns?: boolean; verify?: boolean }; output: {} };
+    "grid.visible": {
+      input: { ids: string[]; shellRuns?: boolean; activities?: boolean; openings?: boolean; verify?: boolean };
+      output: {};
+    };
     "grid.quiet": {
       input:
         | { action: "status" }
@@ -303,7 +325,7 @@ declare module "orca" {
     };
     "grid.read": {
       input: { id: string; limit: number; ifVersion?: string; retainHistory?: boolean };
-      output: History & { liveRevision?: string };
+      output: History & { liveRevision?: string; openingToken?: string };
     };
     "grid.queue": {
       input: {

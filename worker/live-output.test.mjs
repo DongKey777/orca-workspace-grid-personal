@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setImmediate as turn } from "node:timers/promises";
 import { createGrid } from "./grid.mjs";
+import { liveContext } from "./native-chat.mjs";
 import { createLive } from "./stream.mjs";
 
 const id = "visible-chat";
@@ -156,7 +157,7 @@ async function fixture(t, role = "tool-output") {
   const idOnly = () => assert.deepEqual(take(), { data: { ids: [id] }, route: undefined });
   const inventory = await refresh();
   show();
-  return Object.assign(f, { refresh, inventory, show, read, append, tick, take, idOnly });
+  return Object.assign(f, { live, refresh, inventory, show, read, append, tick, take, idOnly });
 }
 
 test("the targeted shell suffix matches the full page, including UTF-8 and revisions", async (t) => {
@@ -470,6 +471,212 @@ test("native history stays available before the first snapshot arrives", async (
   assert(!page.live);
   assert.equal(page.entries[0].output, "start");
 });
+
+test("a delayed opening notice can only be acknowledged by the same authorized page", async (t) => {
+  const f = await fixture(t, "assistant");
+  f.live.show({ ids: [id], openings: true }, panel);
+  f.defer = true;
+  const held = (f.nextRead = Promise.withResolvers());
+  const opening = f.read();
+  await turn();
+  f.initial();
+  f.tick(160);
+  const { data, route } = f.posts.shift();
+  assert.deepEqual(route, { panel });
+  const token = data.openings[0].token;
+  assert.equal(typeof token, "string");
+  assert.deepEqual(data, { ids: [id], openings: [{ id, token }] });
+  held.resolve();
+  const stored = await opening;
+  assert(!stored.openingToken);
+  const bound = await f.read();
+  assert.equal(bound.openingToken, token);
+  assert.notEqual(bound.liveRevision, token);
+  f.append(" changed");
+  const newer = await f.read();
+  assert.equal(newer.openingToken, undefined);
+  assert.equal(newer.entries.at(-1).text, "start changed");
+});
+
+test("a replacement snapshot covered by the conflict retry does not start a third read", async (t) => {
+  const f = await fixture(t, "assistant");
+  f.defer = true;
+  const stale = (f.nextRead = Promise.withResolvers());
+  const opening = f.read();
+  await turn();
+  f.tick(35);
+  f.page.fence++;
+  f.page.items[0].body.blocks[0].text = "new reply";
+  f.initial();
+  f.tick(15);
+  stale.resolve();
+  await assert.rejects(opening, { code: "conflict" });
+  const fresh = (f.nextRead = Promise.withResolvers());
+  const retry = f.read();
+  await turn();
+  f.tick(50);
+  fresh.resolve();
+  const result = await retry;
+  assert.equal(result.entries.at(-1).text, "new reply");
+  assert.equal(result.live, true);
+  f.tick(200);
+  assert.deepEqual(f.posts, []);
+  assert.equal(f.nativeCalls, 2);
+});
+
+test("one cancelled reader cannot start another retry behind a shared fallback", async () => {
+  const native = Promise.withResolvers();
+  const fallback = Promise.withResolvers();
+  let calls = 0, retries = 0;
+  const grid = createGrid(
+    async ([method]) => {
+      if (method === "list") return {
+        runtimeId: "host",
+        agents: [{
+          kind: "chat", hostId: "local", orcaSessionId: id, agent: "codex",
+          worktreeId: "repo::path", paneKey: pane(sessionId),
+        }],
+      };
+      assert.equal(method, "read");
+      retries++;
+      return fallback.promise;
+    },
+    () => {
+      calls++;
+      return native.promise;
+    },
+  );
+  await grid.list();
+  const controller = new AbortController();
+  const cancelled = assert.rejects(grid.read({ id }, controller.signal, panel), { code: "cancelled" });
+  const next = grid.read({ id }, undefined, "second");
+  await turn();
+  controller.abort();
+  native.resolve({ ok: false });
+  await cancelled;
+  await turn();
+  const last = grid.read({ id }, undefined, "third");
+  await turn();
+  fallback.resolve({
+    kind: "chat", orcaSessionId: id,
+    entries: [{ kind: "message", role: "assistant", text: "same" }],
+  });
+  for (const response of await Promise.all([next, last])) assert.equal(response.entries[0].text, "same");
+  assert.deepEqual({ calls, retries }, { calls: 1, retries: 1 });
+});
+
+for (const age of [200, 3000]) {
+  test("returning to the same chat after " + age + "ms can use its matching snapshot", async (t) => {
+    const f = await fixture(t, "assistant");
+    assert.ok((await f.read()).live);
+    f.show([]);
+    f.tick(age);
+    f.posts.length = 0;
+    await f.refresh();
+    f.show();
+    f.defer = true;
+    const slow = (f.nextRead = Promise.withResolvers());
+    const reading = f.read();
+    await turn();
+    f.initial();
+    f.tick(30);
+    slow.resolve();
+    const next = await reading;
+    assert.ok(next.live && next.liveRevision);
+    assert.equal(next.entries.at(-1).text, "start");
+    f.tick(200);
+    assert.deepEqual(f.posts, []);
+    assert.equal(f.nativeCalls, 2);
+    if (age === 200) {
+      f.tick(2100);
+      await f.read();
+      assert.equal(f.nativeCalls, 3, "the first approval was not extended by reopening");
+    } else {
+      await f.read();
+      assert.equal(f.nativeCalls, 2, "the completed expired approval was replaced");
+    }
+  });
+}
+
+for (const event of ["pending", "late", "same millisecond", "failed", "newer fence", "new owner"]) {
+  test("a native read cannot replace a " + event + " check", async (t) => {
+    const f = await fixture(t);
+    const held = Promise.withResolvers();
+    const target = { runtimeId: "host", sessionId };
+    const check = liveContext(() => held.promise);
+    const approval = check(target, f.page, 1);
+    const start = Date.now();
+    if (event === "late") f.tick(20);
+    if (event !== "pending") {
+      held.resolve({ ok: event !== "failed", page: {
+        ...f.page,
+        fence: event === "newer fence" ? 2 : 1,
+      } });
+      await approval;
+    }
+    if (event !== "same millisecond") f.tick(10);
+    const initial = { at: event === "late" ? start : Date.now(), page: f.page };
+    const second = check(target, f.page, event === "new owner" ? 2 : 1, initial);
+    if (event === "pending") held.resolve({ ok: true, page: f.page });
+    assert.equal(await second, null);
+    if (event === "pending") assert.ok((await approval).fenceCurrent());
+  });
+}
+
+for (const cursor of ["liveCursor", "window"]) {
+  test("a matching first snapshot shares the pending native read via " + cursor, async (t) => {
+    const f = await fixture(t, "assistant");
+    if (cursor === "window") {
+      f.page.window = { nextCursor: f.page.liveCursor };
+      delete f.page.liveCursor;
+    }
+    f.defer = true;
+    const slow = (f.nextRead = Promise.withResolvers());
+    const reading = f.read();
+    await turn();
+    f.initial();
+    f.tick(50);
+    slow.resolve();
+    const first = await reading;
+    assert.equal(first.live, true);
+    assert.equal(first.entries.at(-1).text, "start");
+    assert.ok(first.liveRevision);
+    f.tick(200);
+    assert.deepEqual(f.posts, []);
+    assert.equal(f.nativeCalls, 1);
+    f.page.liveCursor ??= f.page.window.nextCursor;
+    f.append(" more");
+    const { data } = f.take();
+    assert.equal(data.appends[0].from, first.liveRevision);
+    assert.equal(data.appends[0].text, " more");
+    assert.equal(f.nativeCalls, 1);
+  });
+}
+
+for (const [reason, change] of [
+  ["an older cursor", (page) => { page.liveCursor.sequence = 0; }],
+  ["different rows at the same cursor", (page) => { page.items[0].body.blocks[0].text = "late"; }],
+  ["a different active turn", (page) => { page.latestTurn = { itemId: "new" }; }],
+  ["an incoming prompt", (page) => { page.actionablePromptIds.push("new"); }],
+  ["a paused queue", (page) => { page.queuePause = { reason: "blocked" }; }],
+  ["a missing cursor", (page) => { delete page.liveCursor; }],
+]) {
+  test("the first native read cannot confirm " + reason, async (t) => {
+    const f = await fixture(t, "assistant");
+    f.defer = true;
+    const slow = (f.nextRead = Promise.withResolvers());
+    const reading = f.read();
+    await turn();
+    change(f.page);
+    f.initial();
+    slow.resolve();
+    const first = await reading;
+    assert(!first.liveRevision);
+    assert.equal(first.entries.at(-1).text, "start");
+    f.idOnly();
+    assert.ok((await f.read()).live);
+  });
+}
 
 test("a large inventory keeps all bindings and order, shortening only oversized titles", async () => {
   const agents = Array.from({ length: 950 }, (_, i) => ({

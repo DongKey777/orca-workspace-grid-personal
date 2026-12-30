@@ -29,9 +29,9 @@ const frameFields = new Set([
 ]);
 const empty = (rows) => Array.isArray(rows) && rows.length === 0;
 
-export function unchangedBatch(page, event) {
+export function sameCursorBatch(page, event) {
   if (event.type !== "batch" || !page?.liveRevision || event.sessionId !== page.sessionId)
-    return false;
+    return;
   const batch = event.batch;
   const cursor = batch?.cursor;
   if (
@@ -46,15 +46,19 @@ export function unchangedBatch(page, event) {
     !Number.isSafeInteger(cursor.sequence) ||
     cursor.sequence < 0 ||
     Object.keys(cursor).length !== 2 ||
-    !isDeepStrictEqual(cursor, page.liveCursor)
+    !isDeepStrictEqual(cursor, page.liveCursor ?? page.window?.nextCursor)
   )
-    return false;
+    return;
+  let change = "unchanged";
   for (const key of Object.keys(event)) {
     if (key === "type" || key === "sessionId" || key === "batch") continue;
     if (key === "hostNow" && Number.isFinite(event.hostNow)) continue;
-    if (!frameFields.has(key) || !isDeepStrictEqual(page[key], event[key])) return false;
+    if (!frameFields.has(key)) return;
+    if (isDeepStrictEqual(page[key], event[key])) continue;
+    if (key !== "activity") return;
+    change = "activity";
   }
-  return true;
+  return change;
 }
 
 // Reply and shell deltas must match native-chat.projectItem. Any action, file or
@@ -468,6 +472,29 @@ function toolAppend(before, after, event, prior, item) {
   };
 }
 
+export function activityAppend(before, after) {
+  const { activity, latestTurn } = after;
+  if (
+    after.working !== true || !nonnegative(after.fence) || after.fence === 0 ||
+    after.hasNewer || after.direction === "before" || after.queuePause ||
+    !empty(after.actionablePromptIds) ||
+    (after.queuedMessages != null && !empty(after.queuedMessages)) ||
+    !validId(latestTurn?.itemId) || latestTurn.agentId != null ||
+    latestTurn.turn?.state !== "running" || latestTurn.turn.agentId != null ||
+    !validId(latestTurn.turn.turnId) || latestTurn.turn.turnId !== activity?.turnId ||
+    before.activity?.retry || Object.keys(activity).length !== 2 ||
+    typeof activity.text !== "string" ||
+    (before.items !== after.items &&
+      (before.items.length !== after.items.length ||
+        before.items.some((row, i) => row !== after.items[i]))) ||
+    !isDeepStrictEqual(before.submissions ?? [], after.submissions ?? [])
+  )
+    return;
+  const text = activity.text.slice(0, 256);
+  if (!text.trim() || text.includes("\0")) return;
+  return { role: "activity", from: before.liveRevision, to: after.liveRevision, text };
+}
+
 export function replyAppend(before, after, event) {
   const batch = event.batch;
   if (
@@ -514,6 +541,8 @@ export function replyAppend(before, after, event) {
 }
 
 export function joinAppend(first, next) {
+  if (first?.role === "activity" && next?.role === "activity" && first.to === next.from)
+    return { ...next, from: first.from };
   if (
     first &&
     next &&

@@ -110,6 +110,37 @@ function pagedHistory() {
   };
 }
 
+function initialModels() {
+  const request = orca.plugin.request;
+  const owner = (id) => "owner-" + id;
+  const model = (id) => ({ agent: "codex", version: id, model: id, models: [] });
+  testGrid.storage["grid.layout.v2.default.focus"] = 0;
+  testGrid.individual = [];
+  testGrid.groups = [];
+  testGrid.drafts = 0;
+  orca.plugin.request = async (method, args, options) => {
+    if (method === "grid.backup" && args.action === "read") testGrid.drafts++;
+    if (method === "grid.options") {
+      if (args.ownerToken !== owner(args.id)) throw Error("unbound settings request");
+      testGrid.individual.push(args.id);
+      return model(args.id);
+    }
+    if (method === "grid.initialOptions") {
+      testGrid.groups.push({ items: args.items, drafts: testGrid.drafts });
+      const items = args.items.map((item) => ({ ...item, settings: model(item.id) }));
+      items[0].ownerToken = "stale";
+      items.pop();
+      return { items: items.reverse() };
+    }
+    const value = await request(method, args, options);
+    if (method === "grid.list") {
+      for (const session of value.sessions) session.ownerToken = owner(session.id);
+    }
+    if (method === "grid.read") value.ownerToken = owner(args.id);
+    return value;
+  };
+}
+
 async function run() {
   const { outputFiles } = await build({
     entryPoints: [join(__dirname, "../editor", process.env.GRID_SOURCE ? "main.ts" : "entry.ts")],
@@ -544,6 +575,47 @@ async function run() {
       assert.equal(await page.evaluate(() => testGrid.sends.length), 0);
     }
     console.log("PASS returning live panes wait for visibility and recover if its reply stalls");
+    await mount(1, () => {
+      const request = orca.plugin.request;
+      let first = true;
+      testGrid.hiddenReads = [];
+      orca.plugin.request = async (method, args, options) => {
+        if (method === "grid.read" && first) {
+          first = false;
+          testGrid.show("hidden");
+          requestAnimationFrame(() => requestAnimationFrame(() => testGrid.show("visible")));
+          throw { code: "conflict" };
+        }
+        if (
+          testGrid.visibility === "hidden" &&
+          (method === "grid.read" || method === "grid.options" ||
+            (method === "grid.backup" && args.action === "read"))
+        ) testGrid.hiddenReads.push(method);
+        return request(method, args, options);
+      };
+    });
+    await page.waitForFunction(() => testGrid.visibility === "visible");
+    assert.deepEqual(await page.evaluate(() => testGrid.hiddenReads), []);
+    assert.equal(await page.locator('.pane [data-message-id="a41"]').count(), 1);
+    console.log("PASS an interrupted first read retries only after the tab returns");
+    await mount(8, initialModels);
+    await page.waitForFunction(() =>
+      document.querySelectorAll(".pane .chat-context:not([hidden])").length === 8,
+    );
+    const { groups, individual } = await page.evaluate(() => ({
+      groups: testGrid.groups,
+      individual: testGrid.individual,
+    }));
+    assert.equal(groups.length, 1);
+    const [{ items, drafts }] = groups;
+    assert.equal(drafts, 8);
+    assert.equal(new Set(items.map((item) => item.id)).size, 7);
+    assert(items.every((item) =>
+      item.id !== "example-chat-0" && item.ownerToken === "owner-" + item.id,
+    ));
+    assert.equal(individual[0], "example-chat-0");
+    assert.deepEqual(individual.slice(1).sort(), [items[0].id, items.at(-1).id].sort());
+    console.log("PASS focused controls load separately and only missing or stale options retry");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

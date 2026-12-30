@@ -1,7 +1,40 @@
 import { assert, test } from "orca/testing";
-import { createBudget, errorCode, readWithRetry, SAVE_RESERVE } from "./requests";
+import { createBudget, errorCode, readWithRetry, requestSlot, SAVE_RESERVE } from "./requests";
+import { initialOptions, flushInitialOptions, prioritizeOptions } from "./initial-options";
 import { fakeClock } from "./test-grid";
 import { describeError } from "./protocol";
+
+test("a queued model lookup collects late panes and releases the newly selected pane", async () => {
+  const clock = fakeClock();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "orca");
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const calls: string[][] = [];
+  const request = async (name: string, input: { items: { id: string }[] }) => {
+    assert.equal(name, "grid.initialOptions");
+    calls.push(input.items.map((item) => item.id));
+    return { items: [], refused: ["third"] };
+  };
+  Object.defineProperty(globalThis, "orca", { configurable: true, value: { plugin: { request } } });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: globalThis });
+  try {
+    for (let i = 0; i < 24; i++) await requestSlot();
+    const first = initialOptions("first", "a", "scope-a", () => true);
+    const selected = initialOptions("selected", "b", "scope-b", () => true);
+    void flushInitialOptions();
+    await clock.advance(50);
+    const third = initialOptions("third", "c", "scope-c", () => true);
+    prioritizeOptions("selected");
+    await clock.advance(84);
+    assert.deepEqual(calls, [["first", "third"]]);
+    assert.deepEqual(await Promise.all([first, selected, third]), [undefined, undefined, null]);
+  } finally {
+    clock.restore();
+    if (original) Object.defineProperty(globalThis, "orca", original);
+    else Reflect.deleteProperty(globalThis, "orca");
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
 
 test("six busy chats leave room for file and send actions in every 10-second window", async () => {
   let now = 0;

@@ -1,4 +1,5 @@
 import { glyph, replyIcon, fileIcon } from "./glyph";
+import type { ActivityUpdate } from "./protocol";
 import { copyText } from "./clipboard";
 import { commandPreview } from "./command-preview";
 import {
@@ -809,6 +810,22 @@ export function appendTranscript(container: HTMLElement, before: Entry, after: E
   if (item.activeReply) item.activeReply.entry.text = after.text;
   item.source[0] = after;
   item.signature = undefined;
+  return true;
+}
+
+export function updateActivity(container: HTMLElement, patch: ActivityUpdate) {
+  const current = mounted.get(container);
+  const row = current?.rows.at(-1);
+  if (
+    !current || current.id !== patch.id || current.scope !== patch.scope ||
+    current.ownerToken !== patch.ownerToken || !row?.signature?.startsWith("progress:") ||
+    row.node !== container.lastElementChild || !row.node.matches('.working[role="status"]')
+  ) return false;
+  const label = row.node.querySelector<HTMLElement>(":scope > .clip");
+  const text = patch.text.trim();
+  if (!label || !text) return false;
+  if (label.textContent !== text) label.textContent = text;
+  row.signature = "progress:" + text;
   return true;
 }
 
